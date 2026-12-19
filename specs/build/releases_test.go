@@ -150,20 +150,25 @@ func TestACommitThatCarriesAUnitSTagIsReleasedAndPlansNoNewVersion(t *testing.T)
 }
 
 // Planning a release / A version already tagged on another commit is refused when planned.
+//
+// A release comes after everything released of what it is held to, so
+// what can be tagged at another commit already is a prerelease: here
+// one spelled by its branch, of no time, tagged, and planned again at a
+// later commit of that branch.
 func TestPlanningAReleaseAVersionAlreadyTaggedOnAnotherCommitIsRefusedWhenPlanned(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.onRelease("1.0").tagged("services", "greet/v1.0.0")
-	workspace.onBranch("services", "elsewhere").
-		changesGreet("fix: somewhere else").
-		tagged("services", "greet/v1.0.1")
-	workspace.switchTo("services", "release/1.0").
-		changesGreet("fix: trim the greeting")
+	workspace := spec.releasable().releases("greet", "prerelease: 'pr-{branch}'", "prerelease-tag: true").releaseWorkspace().
+		tagged("services", "greet/v1.0.0")
+	workspace.onBranch("services", "fix/trim").
+		changesGreet("fix: trim the greeting").
+		tagged("services", "greet/v1.0.1-pr-fix-trim").
+		changesGreet("fix: trim it again")
 
 	_, refusal := workspace.planning(spec.releaseOf("greet"))
 
-	spec.Expect(refusal).To(BeRefusedSaying("greet 1.0.1 is not new: greet/v1.0.1 names another commit"))
+	spec.Expect(refusal).To(BeRefusedSaying("greet 1.0.1-pr-fix-trim is not new: greet/v1.0.1-pr-fix-trim names another commit"))
 	spec.Expect(spec.refusedAs(refusal)).To(Equal("failed_precondition"))
 }
 

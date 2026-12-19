@@ -88,7 +88,7 @@ pub struct GlobResponse {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReleaseRoles {
     /// Branchings are the branching strategies it answers Branch for, by
-    /// name, lower-case \[a-z0-9-\]: "github-flow", "release-flow".
+    /// name, lower-case \[a-z0-9-\]: "release-flow", "trunk".
     #[prost(string, repeated, tag = "1")]
     pub branchings: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Versionings are the versioning strategies it answers Version for, by
@@ -122,13 +122,14 @@ pub struct BranchRequest {
     /// control system names it: "main", "release/1.26".
     #[prost(string, tag = "3")]
     pub branch: ::prost::alloc::string::String,
-    /// Last_version is the value of the unit's last stable release, as
+    /// Last_version is the value of the unit's highest stable release,
+    /// anywhere in the repository, in the branch's history or not, as
     /// three dotted numbers whatever its scheme writes: 108 is "108.0.0",
     /// 4.2.23.Final "4.2.23". To weigh by, never to spell. Empty if none.
     #[prost(string, tag = "4")]
     pub last_version: ::prost::alloc::string::String,
-    /// Commits are the commits since the last release that changed a
-    /// member's files, oldest first.
+    /// Commits are the commits the branch has that that release lacks
+    /// which changed a member's files, oldest first.
     #[prost(message, repeated, tag = "5")]
     pub commits: ::prost::alloc::vec::Vec<ReleaseCommit>,
     /// Default_branch is the repository's default branch: "main".
@@ -150,10 +151,13 @@ pub struct BranchResponse {
     /// and calendar, "1.26" holding it to 1.26.x; one or two under
     /// major-minor, "2" holding it to 2.x and "2.541" to 2.541 and then its
     /// maintenance releases, 2.541.1; one under number, "109" holding it to
-    /// 109 alone. Empty holds it to none. A unit whose last release is below
-    /// the line, as on a branch cut for a line not yet released, is
-    /// released at the line's first version, 1.26.0, whatever its commits
-    /// call for. A line of another shape is a wrong answer.
+    /// 109 alone. Empty holds it to none. Held to a line, a release comes
+    /// after the line's highest release, anywhere in the repository, in the
+    /// branch's history or not; held to none, after the unit's highest. A
+    /// unit with no release on the line and one below it, as on a branch cut
+    /// for a line not yet released, is released at the line's first
+    /// version, 1.26.0, whatever its commits call for. A line of another
+    /// shape is a wrong answer.
     #[prost(string, tag = "3")]
     pub line: ::prost::alloc::string::String,
     /// Channel is the name of what it releases: "latest", "next", a
@@ -186,13 +190,14 @@ pub struct VersionRequest {
     /// Unit is the unit.
     #[prost(message, optional, tag = "2")]
     pub unit: ::core::option::Option<ReleaseUnitFacts>,
-    /// Last_version is the value of its last release, as three dotted
-    /// numbers whatever its scheme writes, as BranchRequest says; empty if
-    /// it has none.
+    /// Last_version is the value of the release it comes after, as
+    /// BranchResponse.line says, as three dotted numbers whatever its
+    /// scheme writes, as BranchRequest says; empty if it has none.
     #[prost(string, tag = "3")]
     pub last_version: ::prost::alloc::string::String,
-    /// Commits are the commits since the last release that changed a
-    /// member's files, oldest first.
+    /// Commits are the commits the branch has that changed a member's
+    /// files and that neither that release nor the branch's own last release
+    /// of what it is held to has, oldest first.
     #[prost(message, repeated, tag = "5")]
     pub commits: ::prost::alloc::vec::Vec<ReleaseCommit>,
     /// Branch is what the branch releases, as Branch answered.

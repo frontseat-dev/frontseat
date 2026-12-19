@@ -465,19 +465,26 @@ func highest(releases []released, keep func(released) bool) *released {
 }
 
 // alone refuses a release to come after that is tagged at another
-// commit of the branch's history too, as another writing of its value:
-// which commit the unit was released at decides its commits and notes.
+// commit too, as another writing of its value, where which one it is
+// cannot be told: two commits of the branch's history, or two commits
+// neither of which is in it. Of one in the branch's history and one
+// not, it is the branch's own (highest). Which commit the unit was
+// released at decides its commits and notes.
 func alone(unit entity.Ref, releases []released, last *released) error {
 	if last == nil {
 		return nil
 	}
 	for _, other := range releases {
-		if other.reachable && !other.former && other.revision != last.revision && other.value.compare(last.value) == 0 {
+		if (other.reachable || !last.reachable) && !other.former && other.revision != last.revision && other.value.compare(last.value) == 0 {
 			first, second := last.tag, other.tag
 			if second < first {
 				first, second = second, first
 			}
-			return mistaken("%s was released as %s at two commits of this branch's history, tagged %s and %s; which one it is released after is not known: remove one tag", unit.Name, last.text, first, second)
+			where := "of this branch's history"
+			if !last.reachable {
+				where = "neither in this branch's history"
+			}
+			return mistaken("%s was released as %s at two commits %s, tagged %s and %s; which one it is released after is not known: remove one tag", unit.Name, last.text, where, first, second)
 		}
 	}
 	return nil
@@ -662,10 +669,18 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		}
 		return out, nil
 	}
-	// A branch is asked with the unit's last release in its own history,
-	// by its value: to weigh by, never to spell.
+	// A release comes after the highest release, anywhere in the
+	// repository, of what it is held to: of its line, where its branch
+	// holds it to one; of the unit, where it does not. Its commits are
+	// those the branch has that that release does not. So a release is
+	// above everything released of what it is held to, on whichever
+	// branch its tag is: under Release Flow a line's tags are on its
+	// release branch, in no history but its own, and under trunk the
+	// default branch comes after a release made on a release branch. A
+	// branch asks with the unit's highest release, by its value: to weigh
+	// by, never to spell.
 	facts := &pluginv1.ReleaseUnitFacts{Unit: entity.Proto(unit), Members: entity.Protos(members), Scheme: SchemeOf(settings.Scheme)}
-	last := highest(releases, func(r released) bool { return r.reachable })
+	last := highest(releases, func(released) bool { return true })
 	since, lastVersion, lastValue := "", "", ""
 	if last != nil {
 		since, lastVersion, lastValue = last.revision, last.text, last.value.three()
@@ -689,37 +704,17 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		return holds(buildv1.ReleaseReason_KIND_BRANCH, branch.GetReason())
 	}
 	planned.Channel = branch.GetChannel()
-	// plannedAfter makes a release the one the unit is planned after: its
-	// commits are then those since that one, read again where it is
-	// another than they were read since.
-	plannedAfter := func(release *released) error {
-		was := since
-		since, lastVersion, lastValue = "", "", ""
-		if release != nil {
-			since, lastVersion, lastValue = release.revision, release.text, release.value.three()
-		}
-		if since == was {
-			return nil
-		}
-		var err error
-		commits, err = changes(since)
-		return err
-	}
-	// On a line, its last release is the line's own, in the branch's
-	// history. A line with none comes after the highest release below it,
-	// wherever that one's tag is: under Release Flow it is on another
-	// release branch, in no history but its own. A line that has only
-	// later releases is not released after them.
+	// On a line, its last release is the line's highest, wherever its
+	// tag is. A line with none comes after the highest release below it:
+	// under Release Flow that is on another release branch. A line that
+	// has only later releases is not released after them.
 	newLine := false
 	if line != nil {
-		on := highest(releases, func(r released) bool { return r.reachable && line.holds(r.value) })
+		on := highest(releases, func(r released) bool { return line.holds(r.value) })
 		below := highest(releases, func(r released) bool { return line.above(r.value) })
 		later := highest(releases, func(r released) bool { return !line.holds(r.value) && !line.above(r.value) })
 		switch {
 		case on != nil:
-			if err := alone(unit, releases, on); err != nil {
-				return nil, "", none, err
-			}
 			last = on
 		case below != nil:
 			last, newLine = below, true
@@ -728,29 +723,45 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		default:
 			last = nil
 		}
-		if err := plannedAfter(last); err != nil {
-			return unread(err)
+		was := since
+		since, lastVersion, lastValue = "", "", ""
+		if last != nil {
+			since, lastVersion, lastValue = last.revision, last.text, last.value.three()
 		}
-	}
-	// A prerelease comes after the unit's highest release, wherever its
-	// tag is: under Release Flow that is on a release branch, in no
-	// history but its own, and a branch that does not reach it would
-	// offer a prerelease of a version already released, which a semantic
-	// version puts before it. Its commits are those of the branch that
-	// release does not have.
-	if branch.GetPrerelease() {
-		last = highest(releases, func(released) bool { return true })
-		if err := plannedAfter(last); err != nil {
-			return unread(err)
+		if since != was {
+			if commits, err = changes(since); err != nil {
+				return unread(err)
+			}
 		}
 	}
 	// Which commit the release it comes after is at decides its commits
-	// and notes: one tagged at two commits of the branch's history is
-	// refused. On a line, the line's own was held so already.
-	if line == nil {
-		if err := alone(unit, releases, last); err != nil {
-			return nil, "", none, err
+	// and notes: one it cannot tell is refused.
+	if err := alone(unit, releases, last); err != nil {
+		return nil, "", none, err
+	}
+	// A commit the branch released already, under a release of what it
+	// is held to in its own history, is none of its commits again: where
+	// the release it comes after is another branch's, as a line's and the
+	// default branch's interleave, its commits are those the branch has
+	// that neither release has (git log HEAD ^last ^own).
+	if own := highest(releases, func(r released) bool {
+		return r.reachable && (line == nil || line.holds(r.value))
+	}); last != nil && own != nil && own.revision != last.revision {
+		mine, err := changes(own.revision)
+		if err != nil {
+			return unread(err)
 		}
+		fresh := map[string]bool{}
+		for _, commit := range mine {
+			fresh[commit.GetId()] = true
+		}
+		kept := commits[:0:0]
+		for _, commit := range commits {
+			if fresh[commit.GetId()] {
+				kept = append(kept, commit)
+			}
+		}
+		commits = kept
 	}
 	planned.LastVersion = lastVersion
 	if last != nil && len(commits) == 0 {
@@ -832,11 +843,6 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 	}
 	if line != nil && !line.holds(next) {
 		return nil, "", none, mistaken("%s %s leaves the line %s of %s", unit.Name, write(next, settings.Scheme, settings.Marker), branch.GetLine(), standing.Branch)
-	}
-	// Off a line, a release is above every release of its unit anywhere,
-	// in the branch's history or not.
-	if above := highest(releases, func(released) bool { return true }); line == nil && !branch.GetPrerelease() && above != nil && next.compare(above.value) <= 0 {
-		return nil, "", none, mistaken("%s %s is not above %s, a release of it this branch's history does not hold: a release off a line is above every release of its unit", unit.Name, write(next, settings.Scheme, settings.Marker), above.tag)
 	}
 	// A prerelease is of the version its commits give, or of the one its
 	// branch is heading for where that is further: a branch heading for a

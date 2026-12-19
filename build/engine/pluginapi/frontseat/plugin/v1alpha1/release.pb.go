@@ -9,8 +9,7 @@
 //
 //   - A branching strategy (Branch) says what a branch releases: whether
 //     it releases at all, a release or a prerelease, and held to which
-//     line. GitHub Flow, GitLab
-//     Flow's release branches and Release Flow are three such.
+//     line. Release Flow and trunk are two such.
 //   - A versioning strategy (Version) says how far a unit's next version
 //     is from its last, and why, from its commits. Conventional commits
 //     is one such. The host moves the version, by the unit's scheme.
@@ -55,7 +54,7 @@ const (
 type ReleaseRoles struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Branchings are the branching strategies it answers Branch for, by
-	// name, lower-case [a-z0-9-]: "github-flow", "release-flow".
+	// name, lower-case [a-z0-9-]: "release-flow", "trunk".
 	Branchings []string `protobuf:"bytes,1,rep,name=branchings,proto3" json:"branchings,omitempty"`
 	// Versionings are the versioning strategies it answers Version for, by
 	// name: "conventional-commits".
@@ -182,12 +181,13 @@ type BranchRequest struct {
 	// Branch is the branch the release is planned from, as the version
 	// control system names it: "main", "release/1.26".
 	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
-	// Last_version is the value of the unit's last stable release, as
+	// Last_version is the value of the unit's highest stable release,
+	// anywhere in the repository, in the branch's history or not, as
 	// three dotted numbers whatever its scheme writes: 108 is "108.0.0",
 	// 4.2.23.Final "4.2.23". To weigh by, never to spell. Empty if none.
 	LastVersion string `protobuf:"bytes,4,opt,name=last_version,json=lastVersion,proto3" json:"last_version,omitempty"`
-	// Commits are the commits since the last release that changed a
-	// member's files, oldest first.
+	// Commits are the commits the branch has that that release lacks
+	// which changed a member's files, oldest first.
 	Commits []*ReleaseCommit `protobuf:"bytes,5,rep,name=commits,proto3" json:"commits,omitempty"`
 	// Default_branch is the repository's default branch: "main".
 	DefaultBranch string `protobuf:"bytes,6,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
@@ -280,10 +280,13 @@ type BranchResponse struct {
 	// and calendar, "1.26" holding it to 1.26.x; one or two under
 	// major-minor, "2" holding it to 2.x and "2.541" to 2.541 and then its
 	// maintenance releases, 2.541.1; one under number, "109" holding it to
-	// 109 alone. Empty holds it to none. A unit whose last release is below
-	// the line, as on a branch cut for a line not yet released, is
-	// released at the line's first version, 1.26.0, whatever its commits
-	// call for. A line of another shape is a wrong answer.
+	// 109 alone. Empty holds it to none. Held to a line, a release comes
+	// after the line's highest release, anywhere in the repository, in the
+	// branch's history or not; held to none, after the unit's highest. A
+	// unit with no release on the line and one below it, as on a branch cut
+	// for a line not yet released, is released at the line's first
+	// version, 1.26.0, whatever its commits call for. A line of another
+	// shape is a wrong answer.
 	Line string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
 	// Channel is the name of what it releases: "latest", "next", a
 	// branch's name.
@@ -385,12 +388,13 @@ type VersionRequest struct {
 	Strategy string `protobuf:"bytes,1,opt,name=strategy,proto3" json:"strategy,omitempty"`
 	// Unit is the unit.
 	Unit *ReleaseUnitFacts `protobuf:"bytes,2,opt,name=unit,proto3" json:"unit,omitempty"`
-	// Last_version is the value of its last release, as three dotted
-	// numbers whatever its scheme writes, as BranchRequest says; empty if
-	// it has none.
+	// Last_version is the value of the release it comes after, as
+	// BranchResponse.line says, as three dotted numbers whatever its
+	// scheme writes, as BranchRequest says; empty if it has none.
 	LastVersion string `protobuf:"bytes,3,opt,name=last_version,json=lastVersion,proto3" json:"last_version,omitempty"`
-	// Commits are the commits since the last release that changed a
-	// member's files, oldest first.
+	// Commits are the commits the branch has that changed a member's
+	// files and that neither that release nor the branch's own last release
+	// of what it is held to has, oldest first.
 	Commits []*ReleaseCommit `protobuf:"bytes,5,rep,name=commits,proto3" json:"commits,omitempty"`
 	// Branch is what the branch releases, as Branch answered.
 	Branch        *BranchResponse `protobuf:"bytes,6,opt,name=branch,proto3" json:"branch,omitempty"`

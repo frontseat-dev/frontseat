@@ -26,14 +26,14 @@ fn after(last: &str, messages: &[&str]) -> VersionRequest {
     }
 }
 
-// Branch and Version answer by the one strategy of each the plugin
-// claims, whatever they are asked: a second claimed is served by a match
-// on the strategy, and this test is changed with it.
+// Branch answers by the branching strategy it is asked of, and Version
+// by the one versioning strategy the plugin claims: a second claimed is
+// served by a match on the strategy, and this test is changed with it.
 #[test]
 fn it_says_the_strategies_it_serves() {
     let described = crate::served().describe();
     assert_eq!(described.name, "release");
-    assert_eq!(described.branchings, ["release-flow"]);
+    assert_eq!(described.branchings, ["release-flow", "trunk"]);
     assert_eq!(described.versionings, ["conventional-commits"]);
 }
 
@@ -187,6 +187,128 @@ fn a_release_branch_that_is_the_default_branch_still_releases() {
     let mut request = on("release/1.2");
     request.default_branch = "release/1.2".into();
     assert!(crate::served().branch(&request).unwrap().releases);
+}
+
+fn under(strategy: &str, branch: &str, default_branch: &str) -> BranchRequest {
+    BranchRequest {
+        strategy: strategy.into(),
+        default_branch: default_branch.into(),
+        ..on(branch)
+    }
+}
+
+/// Under trunk the rules are Release Flow's, the first that fits, but
+/// the fourth: a release branch releases its line; a branch beneath
+/// release/ that names none releases nothing; where the default branch
+/// is not known nothing else releases; the default branch releases,
+/// stable and held to no line; any other branch a prerelease of what its
+/// commits call for. The control is Release Flow, asked the same, which
+/// differs in the default branch's answer alone.
+#[test]
+fn under_trunk_the_default_branch_releases_and_every_other_rule_is_release_flows() {
+    let plugin = crate::served();
+    let cases = [
+        ("release/1.26", "main"),
+        ("release/next", "main"),
+        ("feat/greet", ""),
+        ("main", "main"),
+        ("feat/greet", "main"),
+    ];
+    let trunk: Vec<_> = cases
+        .iter()
+        .map(|(branch, default)| plugin.branch(&under("trunk", branch, default)).unwrap())
+        .collect();
+    let flow: Vec<_> = cases
+        .iter()
+        .map(|(branch, default)| {
+            plugin
+                .branch(&under("release-flow", branch, default))
+                .unwrap()
+        })
+        .collect();
+    // 1: a line.
+    assert!(trunk[0].releases && !trunk[0].prerelease, "{:?}", trunk[0]);
+    assert_eq!(
+        (trunk[0].line.as_str(), trunk[0].channel.as_str()),
+        ("1.26", "1.26")
+    );
+    // 2: beneath release/, no line: nothing, saying what a release branch is.
+    assert!(!trunk[1].releases, "{:?}", trunk[1]);
+    assert_eq!(
+        trunk[1].reason,
+        r#""release/next" is no release branch; under trunk a release is made from the default branch or from a branch release/<major>.<minor>"#
+    );
+    // 3: the default branch not known: nothing, saying so.
+    assert!(!trunk[2].releases, "{:?}", trunk[2]);
+    assert!(
+        trunk[2].reason.contains("is not known here"),
+        "{}",
+        trunk[2].reason
+    );
+    // 4: the default branch: stable, held to no line, at no least.
+    assert_eq!(
+        trunk[3],
+        BranchResponse {
+            releases: true,
+            channel: "latest".into(),
+            ..Default::default()
+        }
+    );
+    // 5: any other: a prerelease of what its commits call for.
+    assert!(trunk[4].releases && trunk[4].prerelease, "{:?}", trunk[4]);
+    assert_eq!(trunk[4].channel, "feat-greet");
+    assert!(trunk[4].line.is_empty());
+    assert_eq!(trunk[4].at_least, i32::from(Bump::Unspecified));
+    // The control: Release Flow answers each alike, but the default
+    // branch, which is a prerelease heading for the next minor.
+    for (i, (t, f)) in trunk.iter().zip(&flow).enumerate() {
+        if i == 3 {
+            assert!(f.releases && f.prerelease && f.line.is_empty(), "{f:?}");
+            assert_eq!(f.channel, "main");
+            assert_eq!(f.at_least, i32::from(Bump::Minor));
+            continue;
+        }
+        assert_eq!(
+            (t.releases, &t.line, &t.channel, t.prerelease, t.at_least),
+            (f.releases, &f.line, &f.channel, f.prerelease, f.at_least),
+            "{:?}",
+            cases[i]
+        );
+    }
+}
+
+/// A release branch is a line by its name alone, under both strategies,
+/// whether the default branch is known or not, and whether it is that
+/// branch or not: a commit is planned one way wherever it is planned.
+/// The control is another branch, which releases nothing where the
+/// default branch is not known, and a default branch named main, which
+/// is no line.
+#[test]
+fn a_release_branch_is_a_line_whatever_is_known_of_the_default_branch() {
+    let plugin = crate::served();
+    for strategy in ["trunk", "release-flow"] {
+        for default in ["", "main", "release/1.26"] {
+            let answered = plugin
+                .branch(&under(strategy, "release/1.26", default))
+                .unwrap();
+            assert!(
+                answered.releases && !answered.prerelease,
+                "{strategy} {default:?}: {answered:?}"
+            );
+            assert_eq!(answered.line, "1.26", "{strategy} {default:?}");
+            assert_eq!(answered.channel, "1.26", "{strategy} {default:?}");
+        }
+        let unknown = plugin.branch(&under(strategy, "feat/x", "")).unwrap();
+        assert!(
+            !unknown.releases && !unknown.reason.is_empty(),
+            "{strategy}: {unknown:?}"
+        );
+        let main = plugin.branch(&under(strategy, "main", "main")).unwrap();
+        assert!(
+            main.releases && main.line.is_empty(),
+            "{strategy}: {main:?}"
+        );
+    }
 }
 
 /// Conventional commits say how far a unit moves, by its heaviest

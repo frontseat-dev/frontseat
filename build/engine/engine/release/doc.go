@@ -18,7 +18,7 @@
 // entity is part of is held by the workspace, or planning is refused.
 //
 // Served: a component alone, a system and a domain as a synced group;
-// Release Flow and conventional commits through the strategies a
+// Release Flow, trunk and conventional commits through the strategies a
 // repository lists; a branch's line; a first release; a unit that holds.
 // Not served, and refused by name: a domain within a domain (Backstage's
 // subdomainOf). Not yet held: a unit is not refused against

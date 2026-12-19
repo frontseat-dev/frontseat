@@ -9,12 +9,17 @@ import (
 // releaseFixture is what the release plugin is asked and must answer,
 // spelled out independently of the Rust: Release Flow, where a branch
 // release/<line> releases its line, of as many numbers as the unit's
-// scheme takes, and every other branch a prerelease; and conventional
+// scheme takes, and every other branch a prerelease; trunk, which
+// differs only where the default branch releases, stable and held to no
+// line; and conventional
 // commits, where the heaviest commit says how far a version moves, and
 // never to what.
 func releaseFixture() conformance.Fixture {
 	on := func(branch string) *pluginv1.BranchRequest {
 		return &pluginv1.BranchRequest{Strategy: "release-flow", Branch: branch, DefaultBranch: "main"}
+	}
+	trunk := func(branch, defaultBranch string) *pluginv1.BranchRequest {
+		return &pluginv1.BranchRequest{Strategy: "trunk", Branch: branch, DefaultBranch: defaultBranch}
 	}
 	of := func(branch string, scheme typev1.VersionScheme) *pluginv1.BranchRequest {
 		request := on(branch)
@@ -38,7 +43,7 @@ func releaseFixture() conformance.Fixture {
 	return conformance.Fixture{
 		Name: "release",
 		ABI:  44, Description: &pluginv1.DescribeResponse{Name: "release", Release: &pluginv1.ReleaseRoles{
-			Branchings: []string{"release-flow"}, Versionings: []string{"conventional-commits"},
+			Branchings: []string{"release-flow", "trunk"}, Versionings: []string{"conventional-commits"},
 		}},
 		Branches: []conformance.BranchCase{
 			{Request: on("release/0.77"), Want: &pluginv1.BranchResponse{Releases: true, Line: "0.77", Channel: "0.77"}},
@@ -52,6 +57,21 @@ func releaseFixture() conformance.Fixture {
 			{Request: of("release/2", typev1.VersionScheme_VERSION_SCHEME_MAJOR_MINOR), Want: &pluginv1.BranchResponse{Releases: true, Line: "2", Channel: "2"}},
 			{Request: of("release/2.541", typev1.VersionScheme_VERSION_SCHEME_MAJOR_MINOR), Want: &pluginv1.BranchResponse{Releases: true, Line: "2.541", Channel: "2.541"}},
 			{Request: of("release/2026.1", typev1.VersionScheme_VERSION_SCHEME_CALENDAR), Want: &pluginv1.BranchResponse{Releases: true, Line: "2026.1", Channel: "2026.1"}},
+			// The rules in order, the first that fits: a line by its name,
+			// whatever is known of the default branch and whether it is that
+			// branch; a branch beneath release/ of no line releases nothing;
+			// nothing else releases where the default branch is not known;
+			// the default branch releases, stable under trunk; any other
+			// branch a prerelease.
+			{Request: trunk("release/1.26", "main"), Want: &pluginv1.BranchResponse{Releases: true, Line: "1.26", Channel: "1.26"}},
+			{Request: trunk("release/1.26", ""), Want: &pluginv1.BranchResponse{Releases: true, Line: "1.26", Channel: "1.26"}},
+			{Request: trunk("release/1.26", "release/1.26"), Want: &pluginv1.BranchResponse{Releases: true, Line: "1.26", Channel: "1.26"}},
+			{Request: &pluginv1.BranchRequest{Strategy: "release-flow", Branch: "release/1.26", DefaultBranch: "release/1.26"}, Want: &pluginv1.BranchResponse{Releases: true, Line: "1.26", Channel: "1.26"}},
+			{Request: &pluginv1.BranchRequest{Strategy: "release-flow", Branch: "release/1.26"}, Want: &pluginv1.BranchResponse{Releases: true, Line: "1.26", Channel: "1.26"}},
+			{Request: trunk("release/next", "main"), Want: &pluginv1.BranchResponse{Reason: `"release/next" is no release branch; under trunk a release is made from the default branch or from a branch release/<major>.<minor>`}},
+			{Request: trunk("feat/x", ""), Want: &pluginv1.BranchResponse{Reason: `the default branch of this repository is not known here, so what "feat/x" is heading for is not; under trunk a release is made from the default branch or from a branch release/<major>.<minor>`}},
+			{Request: trunk("main", "main"), Want: &pluginv1.BranchResponse{Releases: true, Channel: "latest"}},
+			{Request: trunk("feat/greet", "main"), Want: &pluginv1.BranchResponse{Releases: true, Prerelease: true, Channel: "feat-greet"}},
 			{Request: &pluginv1.BranchRequest{Strategy: "github-flow", Branch: "main", DefaultBranch: "main"}, Refused: "UNCLAIMED_STRATEGY"},
 		},
 		Versions: []conformance.VersionCase{

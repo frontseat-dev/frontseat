@@ -1044,10 +1044,11 @@ the change that fixes it.
   `TestAComponentOrASystemOfASyncedDomainIsReleasedWithItsDomainUnlessItSaysIndependent`.
 - A branch that releases nothing stable releases a prerelease, where
   its branching strategy says so (Release Flow: every branch that is no
-  release branch): of the version its commits give since the unit's
-  highest release, wherever that one's tag is, and by a minor at least
-  on the default branch, which a clone must know (where it does not,
-  the branch releases nothing and says so). The host spells it, from the unit's setting
+  release branch; trunk: every branch that is neither a release branch
+  nor the default branch): of the version its commits give since the
+  unit's highest release, wherever that one's tag is, and by a minor at
+  least on Release Flow's default branch, which a clone must know (where
+  it does not, the branch releases nothing and says so). The host spells it, from the unit's setting
   (`spec.frontseat.release.prerelease`, `{branch}-{timestamp}` by
   default), the branch, and when the commit planned at was made: the
   commit's time, never the clock's, so a plan is of the repository
@@ -1057,8 +1058,11 @@ the change that fixes it.
   means is that strategy's plugin's option, never a release setting.
   Held by: `TestABranchThatReleasesNothingStableReleasesAPrerelease`,
   `TestAPrereleaseIsBuiltAtItsVersionAndNotTagged`,
-  `TestAStrategysAnswerIsHeldToTheContract` and the release plugin's
-  `under_release_flow_a_branch_that_is_no_release_branch_releases_a_prerelease`.
+  `TestAStrategysAnswerIsHeldToTheContract`,
+  `TestUnderTrunkAnotherBranchReleasesAPrereleaseAboveEverything` and the
+  release plugin's
+  `under_release_flow_a_branch_that_is_no_release_branch_releases_a_prerelease`
+  and `under_trunk_the_default_branch_releases_and_every_other_rule_is_release_flows`.
   Not held: two commits of a branch made in one second have one
   version, and a commit's time is what whoever made it says; a release
   made again of a commit that carries a prerelease's tag and a
@@ -1066,6 +1070,44 @@ the change that fixes it.
   tagged is tagged again, and not found released, where it is released
   again; nothing publishes a prerelease, under its channel or any, so
   one that is not tagged is built and kept nowhere.
+- **A release comes after the highest release, anywhere in the
+  repository, of what it is held to**: of its line, where its branch
+  holds it to one; of the unit, where it does not. Its commits are those
+  the branch has that that release lacks, so a branch behind it, or
+  beside it with nothing of the unit's, holds and never goes back. A
+  unit says which branches release in `branching`: Release Flow
+  (`release:release-flow`, the default) releases from `release/<line>`
+  alone, and trunk (`release:trunk`) from the default branch too, held
+  to no line; under both a branch is answered by the first rule that
+  fits, a line known by the branch's name before anything else, so a
+  default branch named `release/<line>` is that line. A line and the
+  default branch may release one line in turn, each after the other's
+  last release. The release to come after tagged at two commits it
+  cannot tell, two in the branch's history or two outside it, is
+  refused naming both. Where the release it comes after is another
+  branch's, a commit the branch released itself, under its own last
+  release of what it is held to, is none of its commits again. Held by:
+  `TestUnderTrunkTheDefaultBranchComesAfterTheHighestReleaseWhereverItsTagIs`,
+  `TestABranchApartFromTheHighestReleaseComesAfterItOrHolds`,
+  `TestALineComesAfterItsHighestReleaseAnywhere`,
+  `TestTheReleaseAUnitComesAfterIsTaggedAtOneCommitItCanTell`,
+  `TestAfterItsTagAUnitIsReleasedAndThenComesAfterIt`,
+  `TestALineAndTheDefaultBranchReleaseInTurnInEitherOrder`,
+  `TestANewLineComesAfterAReleaseBelowItThatItCanTell`,
+  `TestUnderTrunkTheDefaultBranchReleasesEachSchemeAsItMoves`, the
+  release plugin's
+  `a_release_branch_is_a_line_whatever_is_known_of_the_default_branch`,
+  and the specs
+  `TestUnderTrunkTheDefaultBranchReleasesBuiltAtItsVersionTaggedAndPushed`,
+  `TestUnderTrunkTheDefaultBranchComesAfterAReleaseTaggedOnAReleaseBranch`,
+  `TestUnderTrunkAMaintenanceLineAndTheDefaultBranchReleaseOneLineInTurn`
+  and `TestALineWhoseOnlyReleaseIsTaggedOffItsBranchContinuesAboveIt`.
+  Not held: under trunk a maintenance branch named otherwise than
+  `release/<line>` releases prereleases; a line's versions interleave
+  between it and the default branch until the default branch leaves the
+  line, and a branch's notes after the other's release say the commits
+  of the other's it has that neither release has, a merge of the other
+  among them.
 - A release pushes each tag it writes to where its repository was
   brought from, the tag alone, never over one the remote has at another
   commit, and never one of a commit no branch of the remote has, by
@@ -1283,15 +1325,16 @@ the change that fixes it.
   a member of a synced group; `initial` under `calendar`; a line not of
   the scheme's shape (a wrong answer of the strategy); an increment that
   does not fit; a release to come after that is tagged at two commits
-  of the branch's history (of one value at two commits, the branch's
-  own is the one it comes after); a release off a line that is not
-  above every release of its unit, wherever its tag is; a history whose
+  of the branch's history, or at two commits neither of which is in it
+  (of one value at two commits, the branch's own is the one it comes
+  after); a history whose
   tag spells another unit's tags; a version an action would be told
   that is not of that form. A repository that says none of these keys
   is read as before, but that a first release says how many tags it
-  passed over, and that what was taken from tags at two commits of the
-  branch's history, or a prerelease form spelled past 128 bytes, is now
-  refused. Held by: the engine's
+  passed over, that a release comes after the highest release of what it
+  is held to wherever its tag is (above), and that what was taken from
+  tags at two commits it cannot tell, or a prerelease form spelled past
+  128 bytes, is now refused. Held by: the engine's
   `TestAMajorMinorUnitMovesItsSecondNumberAndItsLinesKeepAThird`,
   `TestANumberUnitMovesByOneForAnyBumpAndItsLineIsOneVersion`,
   `TestACalendarUnitMovesByItsCommitsYearAndOtherwiseByAPatch`,
