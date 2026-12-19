@@ -473,14 +473,15 @@ func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 			of = append(of, label)
 		}
 	}
-	// Three of hello's actions read the file whole: hello is vetted
-	// apart, so its lint is lint/., of its one package. Its two
-	// evaluations and what lists what it is built with read it only as
-	// far as its imports, which the change keeps, so they are the actions
-	// they were, and so are what compiles what it is built with and what
-	// vet learns of what hello imports, which reads its go.mod alone:
-	// none of them is asked about.
-	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.format //hello:go.lint/.]" {
-		t.Errorf("with a body of a file of hello changed the grid was asked about %v; want the three of its actions that read it whole", of)
+	// Four of hello's actions read the file whole: hello is vetted
+	// apart, so its lint is lint/., of its one package, and whether it
+	// has directives is asked of its whole files. Its two evaluations of
+	// what it is made of and what lists what it is built with read it only
+	// as far as its imports, which the change keeps, so they are the
+	// actions they were, and so are what compiles what it is built with
+	// and what vet learns of what hello imports, which reads its go.mod
+	// alone: none of them is asked about.
+	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.evaluate/generate //hello:go.format //hello:go.lint/.]" {
+		t.Errorf("with a body of a file of hello changed the grid was asked about %v; want the four of its actions that read it whole", of)
 	}
 }
