@@ -26,7 +26,7 @@ type wholeRepository struct {
 	// Analyze declared leave, and generated the generated regions: each
 	// left out whole.
 	left, generated []string
-	// leaves is left as a set, made where it is first asked.
+	// leaves is left as a set.
 	leaves map[string]bool
 }
 
@@ -41,6 +41,10 @@ func wholeOf(repository string, out *Evaluation) *wholeRepository {
 			}
 			w.left = leftBy(w.left, action)
 		}
+	}
+	w.leaves = make(map[string]bool, len(w.left))
+	for _, place := range w.left {
+		w.leaves[place] = true
 	}
 	for _, generated := range out.Generated {
 		if generated.Repository == repository {
@@ -101,8 +105,8 @@ func givenWhole(repository string, out *Evaluation) {
 }
 
 // hold holds an evaluation given the whole repository as an action given
-// it is held (leftOut), of what the workspace's actions leave (left), where what it is given leaves the checkout out:
-// what its own source and what it says it reads of the repository select
+// it is held (leftOut), of what the workspace's actions leave (left),
+// where what it is given leaves the checkout out: what its own source and what it says it reads of the repository select
 // (WholeRepository.reads) is refused before it runs at each place an
 // action Analyze declared leaves, and in each generated region not bound
 // into it (stage). It is given the checkout at a place only a Plan's
@@ -114,12 +118,6 @@ func (w *wholeRepository) hold(evaluation *plan.Action, out *Evaluation, left *p
 	plain := w.group()
 	own := ownGroups(evaluation.Sources, plain, evaluation.Declared)
 	evaluation.Unexcluded = own
-	if w.leaves == nil {
-		w.leaves = make(map[string]bool, len(w.left))
-		for _, place := range w.left {
-			w.leaves[place] = true
-		}
-	}
 	evaluation.Shadowed = slices.DeleteFunc(left.shadowed(*evaluation, own, guarded(*evaluation, exportersOf(evaluation.Repository, out.Actions))), func(shadow plan.Shadow) bool {
 		return !w.leaves[shadow.Place]
 	})

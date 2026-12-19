@@ -150,7 +150,7 @@ func Select(patterns []string, p string) bool {
 	for _, pattern := range patterns {
 		pattern, _ = IsAll(pattern)
 		negated := strings.HasPrefix(pattern, "!")
-		if Matches(strings.TrimPrefix(pattern, "!"), p) {
+		if matches(strings.TrimPrefix(pattern, "!"), p) {
 			keep = !negated
 		}
 	}
@@ -169,7 +169,7 @@ func SelectAll(patterns []string, p string) bool {
 		if !all && !negated {
 			continue
 		}
-		if Matches(strings.TrimPrefix(inner, "!"), p) {
+		if matches(strings.TrimPrefix(inner, "!"), p) {
 			keep = !negated
 		}
 	}
@@ -532,21 +532,21 @@ func mayReach(p, directory string) bool {
 		case part == "**", i >= len(at):
 			return true
 		}
-		if !Matches(part, at[i]) {
+		if !matches(part, at[i]) {
 			return false
 		}
 	}
 	return false
 }
 
-// Matches reports whether one pattern, with no "!" before it, matches a
+// matches reports whether one pattern, with no "!" before it, matches a
 // path, as doublestar's Match does where it returns no error: a pattern
 // doublestar refuses matches nothing. Whether a pattern is one doublestar
 // reads is asked once (validOnce), and a valid one is matched without
 // being validated again, which Match does each time a path does not
 // match, almost every path of a repository given whole: what it says is
 // the same, since Match differs from MatchUnvalidated only by validating.
-func Matches(pattern, name string) bool {
+func matches(pattern, name string) bool {
 	if validOnce(pattern) {
 		return doublestar.MatchUnvalidated(pattern, name)
 	}
@@ -554,7 +554,7 @@ func Matches(pattern, name string) bool {
 	return err == nil && matched
 }
 
-// validated is whether each pattern asked of Matches is one doublestar
+// validated is whether each pattern asked of matches is one doublestar
 // reads, by the pattern, and remembered how many are kept: patterns are
 // what plugins and the host write of a workspace, and a daemon that
 // meets more than validatedAtMost validates the rest each time, as

@@ -10,9 +10,8 @@ import (
 
 // What a daemon keeps (retained.go) holds a workspace of a thousand Go
 // modules, each a Component: asked twice what there is to build, it is
-// evaluated once, and what is kept of it is within both limits. A session
-// that went over would have dropped what it derived and evaluated again,
-// so limits lowered beneath what such a workspace needs fail this.
+// evaluated once, and what is kept of it is within both limits, so limits
+// lowered beneath what such a workspace needs fail this.
 func TestAThousandModulesAreKeptWithinWhatADaemonKeeps(t *testing.T) {
 	t.Parallel()
 	const modules = 1000

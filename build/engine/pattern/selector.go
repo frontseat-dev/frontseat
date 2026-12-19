@@ -25,7 +25,7 @@ type Selector struct {
 const looksUp = 8
 
 // step is one pattern doublestar matches (glob), checked once
-// (Matches), or a run of patterns that each name a path (exact) or a path
+// (matches), or a run of patterns that each name a path (exact) or a path
 // and everything beneath it (under), which select, or exclude where
 // negated.
 type step struct {
@@ -106,7 +106,7 @@ func (s Selector) Select(p string) bool {
 // matches reports whether a step matches a path.
 func (st *step) matches(p string) bool {
 	if !st.looked {
-		return Matches(st.glob, p)
+		return matches(st.glob, p)
 	}
 	if st.exact[p] || st.under[p] {
 		return true

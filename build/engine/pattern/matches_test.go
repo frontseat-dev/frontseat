@@ -18,7 +18,7 @@ func TestAPatternValidatedOnceMatchesWhatMatchSays(t *testing.T) {
 		for _, p := range patterns {
 			for _, at := range paths {
 				matched, err := doublestar.Match(p, at)
-				if got, want := Matches(p, at), err == nil && matched; got != want {
+				if got, want := matches(p, at), err == nil && matched; got != want {
 					t.Errorf("%s: %q of %q matches %v; Match says %v (%v)", name, at, p, got, matched, err)
 				}
 			}
