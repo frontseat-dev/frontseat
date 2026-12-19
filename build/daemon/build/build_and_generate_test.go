@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
@@ -148,9 +149,13 @@ type sending struct {
 }
 
 func (s *sending) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	s.mu.Lock()
-	s.actions[action.Label] = action
-	s.mu.Unlock()
+	// What a build's tools are is asked once, by whichever action needs
+	// a tool first, told what that one is told: no part of any one plan.
+	if !toolstest.Asks(action) {
+		s.mu.Lock()
+		s.actions[action.Label] = action
+		s.mu.Unlock()
+	}
 	if action.Changes {
 		return exec.Result{Observation: &exec.Observation{Files: map[string]exec.Entry{}}}, nil
 	}
