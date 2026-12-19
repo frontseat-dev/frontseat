@@ -182,3 +182,66 @@ func TestACheckoutThatCouldNotBePushedFromIsNotPlannedFrom(t *testing.T) {
 		})
 	}
 }
+
+// A release made from a checkout the daemon was given records a
+// workspace of one repository of no name. Judged later in a workspace
+// that holds that repository by a name, and nothing else that answers
+// what it needs, it is the same repository: what it was released as
+// holds. The control is a change to what it is built from, which moves
+// it.
+func TestAReleaseFromACheckoutIsJudgedInAWorkspaceOfItsRepositoryAsItWas(t *testing.T) {
+	t.Parallel()
+	written := func(remote string) {
+		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      pack:\n        command: [tool, pack]\n        inputs: [greet.go]\n        outputs: [out/greet.tgz]\n        kind: package\n")
+		write(t, remote, "log/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: log\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundle:\n        command: [tool, bundle]\n        inputs: [log.go, \"//greet:custom.pack\"]\n        outputs: [out/log.tgz]\n        kind: package\n")
+	}
+	remote := releasingRemote(t, written)
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	commits.Git(t, filepath.Dir(checkout), "clone", "--quiet", "--branch", "release/1.0", "file://"+remote, checkout)
+	alone := serveFirst(t, configuration{Workspace: checkout, Mounted: true, Executor: bringing{}}, 3)
+	s := &releaseService{graph: alone.daemon.releases.graph, releases: alone.daemon.releases}
+	if release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId()); release.GetState() != buildv1.Release_STATE_SUCCEEDED {
+		t.Fatalf("greet's release from the checkout ended %v (%s)", release.GetState(), release.GetFailure())
+	}
+	if message := commits.Git(t, remote, "tag", "--list", "--format=%(contents)", "greet/v1.0.0"); !strings.HasPrefix(message, "frontseat release record 1\n\nthis ") || strings.Contains(message, "repository ") {
+		t.Fatalf("the checkout's release recorded %q", message)
+	}
+	c, clone := releasingFrom(t, bringing{}, "release/1.0", remote)
+	commit := func(file, message string) {
+		t.Helper()
+		write(t, clone, file, "package x // "+message+"\n")
+		commits.Git(t, clone, "add", "--all")
+		commits.Git(t, clone, "-c", "user.name=someone", "-c", "user.email=someone@example.com", "commit", "--quiet", "-m", message)
+	}
+	commit("log/log.go", "fix: log more")
+	ws := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	planned, err := ws.PlanRelease(context.Background(), releaseOf("log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	greet := unitNamed(t, planned.GetPlan(), "greet")
+	if greet.GetNextVersion() != "" || greet.GetReasons()[0].GetKind() != buildv1.ReleaseReason_KIND_UNCHANGED {
+		t.Errorf("greet, released from a checkout of the repository, moves in a workspace of it: %v", greet)
+	}
+	// The control: what greet is built from changes, and it moves.
+	commit("greet/greet.go", "chore: tidy")
+	planned, err = ws.PlanRelease(context.Background(), releaseOf("log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if greet := unitNamed(t, planned.GetPlan(), "greet"); greet.GetNextVersion() == "" {
+		t.Errorf("greet, changed, holds: %v", greet)
+	}
+}
+
+// unitNamed is a plan's unit of a name.
+func unitNamed(t *testing.T, plan *buildv1.ReleasePlan, name string) *buildv1.ReleaseUnit {
+	t.Helper()
+	for _, unit := range plan.GetUnits() {
+		if unit.GetEntity().GetName() == name {
+			return unit
+		}
+	}
+	t.Fatalf("the plan has no unit %s: %v", name, plan)
+	return nil
+}

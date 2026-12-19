@@ -1,6 +1,8 @@
 package build_test
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,4 +144,122 @@ func TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas(t *testing.T) {
 	// another plan.
 	workspace.tagged("services", "kiosk/v1.0.0-rc.1")
 	spec.Expect(workspace.plan(spec.releaseOf("banner")).etag()).NotTo(Equal(planned.etag()))
+}
+
+// acrossRepositories is the source made to release where log, in
+// platform, requires gateway, in platform too, which requires greet, in
+// services; gateway is released alone, and both repositories stand on a
+// release branch.
+func (spec *scenario) acrossRepositories() *Workspace {
+	spec.Helper()
+	source := spec.releasable()
+	source.required["log"] = []string{"gateway"}
+	source.releases("log").releases("gateway", "grouping: independent")
+	return source.releaseWorkspace().onBranch("services", "release/1.0").onBranch("platform", "release/1.0")
+}
+
+// Releases / What is released / What needs another repository is held as its record says that repository was, and moves where it moved on.
+func TestWhatNeedsAnotherRepositoryIsHeldAsItsRecordSaysAndMovesWhereThatMovedOn(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.acrossRepositories()
+	first := workspace.release(spec.releaseOf("log"))
+	spec.Expect(first.state()).NotTo(Equal("failed"), first.release.GetFailure())
+	spec.Expect(first.tagsOf("gateway")).To(Equal([]string{"platform:gateway/v1.0.0"}))
+	spec.Expect(first.tagsOf("greet")).To(Equal([]string{"services:greet/v1.0.0"}))
+	workspace.commits("fix: log more", "platform/log/log.go")
+
+	held := workspace.plan(spec.releaseOf("log"))
+
+	spec.Expect(held.unit("log").next()).To(Equal("1.0.1"))
+	spec.Expect(held.unit("gateway").why()).To(Equal([]string{"unchanged"}))
+	// services stands where greet was released.
+	spec.Expect(held.unit("greet").why()).To(Equal([]string{"released"}))
+
+	// The control: services moved on in what gateway is built from.
+	workspace.commits("chore: tidy the greeting", "services/greet/greet.go")
+
+	moved := workspace.plan(spec.releaseOf("log"))
+
+	spec.Expect(moved.unit("gateway").next()).To(Equal("1.0.1"))
+	spec.Expect(moved.unit("gateway").why()).To(HaveExactElements("needed: by log", "not as released: on greet"))
+}
+
+// Releases / What is released / A unit whose record names a repository the workspace does not hold moves once where it is needed.
+func TestAUnitWhoseRecordNamesARepositoryTheWorkspaceDoesNotHoldMovesOnce(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	source := spec.releasable()
+	both := source.releaseWorkspace().onBranch("services", "release/1.0")
+	first := both.release(spec.releaseOf("banner"))
+	spec.Expect(first.state()).To(Equal("succeeded"), first.release.GetFailure())
+	// greet's tag records services and platform; this workspace holds
+	// services alone.
+	alone := source.releaseWorkspaceOf("services").onBranch("services", "release/1.0")
+	alone.commits("fix: scroll the ticker", "services/ticker/ticker.go")
+
+	plan := alone.plan(spec.releaseOf("banner"))
+
+	spec.Expect(plan.unit("greet").next()).To(Equal("1.0.1"))
+	spec.Expect(plan.unit("greet").why()).To(Equal([]string{"needed: by kiosk", "not as released: its release greet/v1.0.0 was made in a workspace that held platform, which this one does not"}))
+	// Once: released here, its tag records this workspace.
+	plan.release()
+	alone.commits("fix: scroll the ticker again", "services/ticker/ticker.go")
+	spec.Expect(alone.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"unchanged"}))
+
+	// The control: the workspace that holds platform holds greet.
+	both.commits("fix: scroll the ticker", "services/ticker/ticker.go")
+	spec.Expect(both.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"unchanged"}))
+}
+
+// Releases / What is released / A recorded commit the workspace lacks is fetched alone from where its repository was brought from.
+func TestARecordedCommitTheWorkspaceLacksIsFetchedAloneFromWhereItWasBrought(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	source := spec.releasable()
+	platform := filepath.Join(source.Dir, "platform")
+	recorded := source.releaseWorkspace().onBranch("services", "release/1.0")
+	// platform moves on where the release is made, to a commit its
+	// remote keeps on no branch, which no clone brings.
+	recorded.commits("chore: note the log", "platform/log/log.go")
+	spec.git(filepath.Join(recorded.directory, "platform"), "push", "--quiet", "origin", "HEAD:refs/kept/recorded")
+	kept := spec.git(filepath.Join(recorded.directory, "platform"), "rev-parse", "HEAD")
+	spec.Expect(recorded.release(spec.releaseOf("banner")).state()).To(Equal("succeeded"))
+
+	lacking := source.releaseWorkspace().onBranch("services", "release/1.0")
+	lacking.commits("fix: scroll the ticker", "services/ticker/ticker.go")
+	// Asked with nothing fetched that a partial clone lacks, as the
+	// daemon asks it.
+	holds := func(w *Workspace) bool {
+		asked := exec.Command("git", "-C", filepath.Join(w.directory, "platform"), "cat-file", "-e", kept+"^{commit}")
+		asked.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+		return asked.Run() == nil
+	}
+	spec.Expect(holds(lacking)).To(BeFalse(), "the workspace holds the recorded commit already, so this proves nothing")
+
+	spec.Expect(lacking.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"unchanged"}))
+	spec.Expect(holds(lacking)).To(BeTrue(), "the recorded commit was not fetched")
+	spec.Expect(spec.git(filepath.Join(lacking.directory, "platform"), "for-each-ref", "--format=%(refname)", "refs/kept")).To(BeEmpty(), "more than the commit was fetched")
+
+	// The control: where the remote has it no more, greet moves.
+	spec.git(platform, "update-ref", "-d", "refs/kept/recorded")
+	spec.git(platform, "reflog", "expire", "--expire=now", "--all")
+	spec.git(platform, "gc", "--quiet", "--prune=now")
+	gone := source.releaseWorkspace().onBranch("services", "release/1.0")
+	gone.commits("fix: scroll the ticker", "services/ticker/ticker.go")
+	spec.Expect(gone.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"needed: by kiosk", "not as released: its release greet/v1.0.0 recorded platform at a commit neither it nor where it was brought from has"}))
+
+	// And where the remote cannot be reached, the plan fails, and
+	// nothing is released for a failure to look.
+	unreached := source.releaseWorkspace().onBranch("services", "release/1.0")
+	unreached.commits("fix: scroll the ticker", "services/ticker/ticker.go")
+	away := platform + ".away"
+	spec.Expect(os.Rename(platform, away)).To(Succeed())
+	defer func() { spec.Expect(os.Rename(away, platform)).To(Succeed()) }()
+	_, refusal := unreached.planning(spec.releaseOf("banner"))
+	spec.Expect(refusal).To(HaveOccurred())
+	spec.Expect(refusal.Error()).To(ContainSubstring("the workspace greet/v1.0.0 recorded could not be brought"))
 }
