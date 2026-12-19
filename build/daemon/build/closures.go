@@ -415,8 +415,21 @@ func (j *judging) AsReleased(ctx context.Context, last release.Last) (release.Ve
 	if err != nil {
 		return release.Verdict{}, err
 	}
+	differs, requirement, err := compared(then.produced, j.now, thenPlaces, nowPlaces, last.Members, thenFiles, nowFiles, last.Tag)
+	if err != nil {
+		return release.Verdict{}, err
+	}
+	verdict.Differs, verdict.Requirement = differs, requirement
+	return verdict, nil
+}
+
+// compared says what differs between a unit's closure in the workspace
+// its release recorded (then) and now, of the members given: empty where
+// nothing does, and the entity required whose inputs differ where that
+// is said.
+func compared(then, now *produced, thenPlaces, nowPlaces []string, of []entity.Ref, thenFiles, nowFiles func(string) []vcs.File, tag string) (string, entity.Ref, error) {
 	members := map[entity.Ref]bool{}
-	for _, member := range last.Members {
+	for _, member := range of {
 		members[member] = true
 	}
 	places := map[string]bool{}
@@ -426,57 +439,65 @@ func (j *judging) AsReleased(ctx context.Context, last release.Last) (release.Ve
 	var own, required, unowned string
 	var requirement entity.Ref
 	for _, at := range slices.Sorted(maps.Keys(places)) {
-		if why, failed := then.produced.unplanned[at]; failed && why != "" {
+		if why, failed := then.unplanned[at]; failed && why != "" {
 			if own == "" {
-				own = fmt.Sprintf("%s could not be planned in the workspace its release %s recorded", at, last.Tag)
+				own = fmt.Sprintf("%s could not be planned in the workspace its release %s recorded", at, tag)
 			}
 			continue
 		}
-		_, before := then.produced.actions[at]
-		_, after := j.now.actions[at]
+		_, before := then.actions[at]
+		_, after := now.actions[at]
 		same := before && after
 		if same {
-			was, err := then.produced.inputs(at, thenFiles)
+			was, err := then.inputs(at, thenFiles)
 			if err != nil {
-				return release.Verdict{}, err
+				return "", entity.Ref{}, err
 			}
-			is, err := j.now.inputs(at, nowFiles)
+			is, err := now.inputs(at, nowFiles)
 			if err != nil {
-				return release.Verdict{}, err
+				return "", entity.Ref{}, err
 			}
 			same = was == is
 		}
 		if same {
 			continue
 		}
-		owner, owned := j.now.owners.Of(at)
+		owner, owned := now.owners.Of(at)
 		if !owned {
-			owner, owned = then.produced.owners.Of(at)
+			owner, owned = then.owners.Of(at)
+		}
+		// A place built on one side alone is the unit's own change: it
+		// requires what it did not, or no longer what it did. A
+		// requirement is named only where it is there on both sides, and
+		// differs.
+		if !before || !after {
+			if own == "" {
+				own = fmt.Sprintf("what it is built with is not what its release %s was built with: %s is there on one side alone", tag, at)
+			}
+			continue
 		}
 		switch {
 		case owned && members[owner.Ref]:
 			if own == "" {
-				own = fmt.Sprintf("what %s is built from at %s is not what its release %s was built from", owner.Ref.Name, at, last.Tag)
+				own = fmt.Sprintf("what %s is built from at %s is not what its release %s was built from", owner.Ref.Name, at, tag)
 			}
 		case owned:
 			if required == "" {
-				required, requirement = fmt.Sprintf("%s is not what its release %s was built with", owner.Ref.Name, last.Tag), owner.Ref
+				required, requirement = fmt.Sprintf("%s is not what its release %s was built with", owner.Ref.Name, tag), owner.Ref
 			}
 		case unowned == "":
-			unowned = fmt.Sprintf("%s, which no entity owns, is not what its release %s was built with", at, last.Tag)
+			unowned = fmt.Sprintf("%s, which no entity owns, is not what its release %s was built with", at, tag)
 		}
 	}
 	// A requirement that differs is said first: what a unit is handed of
 	// it is among its own inputs too, and differs with it.
 	switch {
 	case required != "":
-		verdict.Differs, verdict.Requirement = required, requirement
+		return required, requirement, nil
 	case own != "":
-		verdict.Differs = own
-	default:
-		verdict.Differs = unowned
+		return own, entity.Ref{}, nil
 	}
-	return verdict, nil
+	return unowned, entity.Ref{}, nil
 }
 
 // commitNow is where a repository of the workspace stands now.

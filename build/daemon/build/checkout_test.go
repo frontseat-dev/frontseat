@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -237,11 +238,10 @@ func TestAReleaseFromACheckoutIsJudgedInAWorkspaceOfItsRepositoryAsItWas(t *test
 // unitNamed is a plan's unit of a name.
 func unitNamed(t *testing.T, plan *buildv1.ReleasePlan, name string) *buildv1.ReleaseUnit {
 	t.Helper()
-	for _, unit := range plan.GetUnits() {
-		if unit.GetEntity().GetName() == name {
-			return unit
-		}
+	units := plan.GetUnits()
+	at := slices.IndexFunc(units, func(unit *buildv1.ReleaseUnit) bool { return unit.GetEntity().GetName() == name })
+	if at < 0 {
+		t.Fatalf("no unit of the plan is %s: %v", name, plan)
 	}
-	t.Fatalf("the plan has no unit %s: %v", name, plan)
-	return nil
+	return units[at]
 }

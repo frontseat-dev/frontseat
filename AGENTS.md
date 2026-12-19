@@ -1343,7 +1343,7 @@ the change that fixes it.
   `TestARecordedCommitTheWorkspaceLacksIsFetchedAloneFromWhereItWasBrought`,
   the daemon's
   `TestAReleaseFromACheckoutIsJudgedInAWorkspaceOfItsRepositoryAsItWas`
-  and `TestTheGitHubPluginsPublishVerifiesTheAnnotatedTagAReleaseWrites`, the
+  and `TestTheGitHubPluginsPublishAsksForTheAnnotatedTagAReleasePushes`, the
   engine's `TestAUnitThatMovesReleasesWhatItNeedsThatIsNotAsReleased`,
   `TestAUnitReleasedWithWhatItNeedsBeforeThatWasReleasedSinceMoves`,
   `TestASyncedGroupNeededThroughOneMemberMovesWholeAndWhatItsOtherMembersNeed`,
@@ -1356,6 +1356,7 @@ the change that fixes it.
   `TestARequirementIsNamedByItsUnit`,
   `TestAUnitReleasedWhereItIsPlannedThatRequiresAUnitThatMovesRefusesThePlan`,
   the daemon's `TestASharedActionIsRequiredOfNoOne`,
+  `TestWhatDiffersIsSaidByItsCause`,
   `TestARecordIsWrittenExactlyAndReadOnlyAsWritten`, the daemon's
   `TestWhatAReleaseIsBuiltFromIsWhatItShipsNeedsAndNotWhatOnlyItsTestsDo`,
   and git's
@@ -1381,13 +1382,23 @@ the change that fixes it.
   requirement that a repository of the workspace answered at a release
   and none answers now, or the other way (a former provider, a provider
   gained), since a Go requirement no repository answers is fetched from
-  outside, which the specs do not reach: what holds them is that a
-  record naming a repository the workspace lacks moves its unit, and
-  that a checkout's record is judged as its repository in a workspace;
-  the GitHub plugin's `gh release create --verify-tag` is run by a
-  release with a recording gh only where the daemon's platform is the
-  workers', so its test runs that gh with the plugin's arguments after
-  the release; and what a planning brings and
+  outside, which the specs do not reach: a record naming a repository
+  the workspace lacks moves its unit whatever it required of it, and a
+  checkout's record judged in a workspace of its repository holds where
+  it required nothing of another;
+  no gh is run: that `gh release create --verify-tag` takes the
+  annotated tag a release pushes is GitHub's, and what is held is that
+  the plugin asks for the tag by its name at the remote, which answers
+  with the annotated tag; a recorded workspace that does not evaluate,
+  and a grid that fails while one is evaluated, are held by the
+  engine's stand-in judge alone, no daemon test making either; a
+  requirement gained since a release, of a place there on one side
+  alone, is said as the unit's own change; whether a remote has a
+  commit is read from git's own words, so a server that refuses a commit
+  it does not advertise though it has it is taken to have none, and the
+  unit moves; under trunk a needed unit whose last release is a
+  maintenance line's is judged against it, and moved, at its least,
+  from it; and what a planning brings and
   evaluates is kept for it alone, which cost the specs' workspace of two
   repositories about 0.4 s a planning (0.59 to 0.69 s against 0.20 s
   for one that judged nothing) and a larger one more, not measured.
