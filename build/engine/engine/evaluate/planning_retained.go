@@ -50,6 +50,31 @@ type keptPlanning struct {
 	// failed (withoutFailedProducers): what was planned then is not
 	// held, so that a producer that passes again is given once more.
 	retried bool
+	// held is what the source held once each evaluation that ran had
+	// run and passed (Unchanging.Holding): a source that holds the same
+	// gives every evaluation what it gave it then, so none is run again
+	// for it; nil, each is run again as it was given.
+	held any
+}
+
+// passed says whether every evaluation that ran passed, each leaving
+// what its digests say.
+func (k *keptPlanning) passed() bool {
+	for _, evaluation := range k.ran {
+		if len(k.left[evaluation.Label]) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hold keeps what the source holds now as what the evaluations were
+// given, where each passed and the source can say (held).
+func (k *keptPlanning) hold(src Source) {
+	k.held = nil
+	if unchanging, can := src.(Unchanging); can && !k.retried && k.passed() {
+		k.held = unchanging.Holding()
+	}
 }
 
 // planEvaluations plans every project of a kept evaluation that has an
@@ -133,6 +158,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		return retainedResult{}, nil, false, err
 	}
 	traced.reads, traced.rested, traced.generated = reads, answers.rested, plan.CloneGenerated(e.Generated)
+	traced.hold(src)
 	kept := retainedResult{evaluation: e}
 	for _, a := range e.Actions {
 		if a.IsPublish() {
@@ -207,16 +233,23 @@ func kind(build bool) int {
 // Plan read what it read, or, asked again as it was, answers what it
 // answered, as a project's Analyze holds an evaluation
 // (retainedTrace.same): what it reads then is what holds the plan. The
-// Plans it asks are counted in work.
+// Plans it asks are counted in work. Where the source holds what it held
+// once every evaluation had run and passed (held), each is given what it
+// was given then, and leaves what it left then: none is run, nor made
+// ready to be, again.
 func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
 	if k.retried {
 		return false, nil
 	}
-	left := grid(ctx, src, k.needed, k.ran)
-	for _, evaluation := range k.ran {
-		if !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
-			return false, ctx.Err()
+	unchanging, can := src.(Unchanging)
+	if !can || k.held == nil || !unchanging.Holds(ctx, k.held) {
+		left := grid(ctx, src, k.needed, k.ran)
+		for _, evaluation := range k.ran {
+			if !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
+				return false, ctx.Err()
+			}
 		}
+		defer k.hold(src)
 	}
 	for ref, asked := range k.reads {
 		view := repositoryView{source: listedView{Source: src, generated: k.generated}, repository: ref.Repository}

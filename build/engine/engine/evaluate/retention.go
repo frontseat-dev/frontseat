@@ -5,17 +5,16 @@ import (
 	"fmt"
 )
 
-// RetentionLimits say how much may be kept for a session to keep an
-// evaluation between requests. Records counts the answers and repository
-// configuration kept and the queries of the trace; WireBytes counts each
-// kept answer's response once and each query's request, and a text they
-// share once however many hold it (keptWire). Over either, what
-// the evaluation does not rest on is let go and then the evaluation; the
-// answers a workspace rests on are not, so those of a workspace that does
-// not fit stay over, as a daemon that keeps no evaluation keeps them. They
-// are no limit on the Go heap: parsed configuration, graphs, read sets and
-// what others own are not counted. Zero in either keeps nothing between
-// requests.
+// RetentionLimits say how much may be kept for a session beside the
+// evaluation it keeps between requests. Records counts the answers and
+// repository configuration kept and the queries of the trace; WireBytes
+// counts each kept answer's response once and each query's request, and
+// a text they share once however many hold it (keptWire). Over either,
+// what neither the evaluation nor a plan kept of it rests on is let go;
+// those are not, so a workspace that does not fit stays over, kept whole.
+// They are no limit on the Go heap: parsed configuration, graphs, read
+// sets and what others own are not counted. Zero in either keeps nothing
+// between requests.
 type RetentionLimits struct{ Records, WireBytes int64 }
 type retentionUsage struct{ Records, WireBytes int64 }
 
@@ -99,31 +98,27 @@ func (p *retainedEngine) discardAll() {
 
 // enforceRetention holds what is kept to the limits after each request,
 // one that failed included; the request's own result was copied for its
-// caller before. Where a limit is passed, the answers the evaluation kept
-// does not rest on go first: those of another profile, of a run, or of
-// what a file held before it changed. Where that is not enough, the
-// evaluation and its plan go, and the answers it rested on stay, so that
-// a workspace too large for the limits is evaluated for every request as
-// by a daemon that keeps no evaluation, and no plugin is asked again for
-// it. Zero in either limit keeps nothing at all.
+// caller before. Where a limit is passed, the answers nothing kept rests
+// on go: those of another profile, of a run, or of what a file held
+// before it changed. The evaluation, the plans kept of it and the
+// answers they rest on are never let go of for a limit, however much
+// they hold: a workspace larger than the limits is evaluated and planned
+// once, as one within them is, and not again for every request (a no-op
+// build of a workspace of 97 evaluations, whose answers are 34.7 MB, was
+// planned again in 35 s each time). Zero in either limit keeps nothing
+// at all.
 func (p *retainedEngine) enforceRetention() {
 	if p.retention.Records == 0 || p.retention.WireBytes == 0 {
 		p.discardAll()
 		p.evictions++
 		return
 	}
-	over := func() bool {
-		usage := p.retainedUsage()
-		return usage.Records > p.retention.Records || usage.WireBytes > p.retention.WireBytes
-	}
-	if !over() {
+	usage := p.retainedUsage()
+	if usage.Records <= p.retention.Records && usage.WireBytes <= p.retention.WireBytes {
 		return
 	}
 	p.evictions++
 	p.keepWhatIsRestedOn()
-	if over() {
-		p.discardDerived()
-	}
 }
 
 // keepWhatIsRestedOn lets go of every answer the evaluation kept does not

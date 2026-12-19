@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -148,7 +150,7 @@ func Select(patterns []string, p string) bool {
 	for _, pattern := range patterns {
 		pattern, _ = IsAll(pattern)
 		negated := strings.HasPrefix(pattern, "!")
-		if matched, err := doublestar.Match(strings.TrimPrefix(pattern, "!"), p); err == nil && matched {
+		if Matches(strings.TrimPrefix(pattern, "!"), p) {
 			keep = !negated
 		}
 	}
@@ -167,7 +169,7 @@ func SelectAll(patterns []string, p string) bool {
 		if !all && !negated {
 			continue
 		}
-		if matched, err := doublestar.Match(strings.TrimPrefix(inner, "!"), p); err == nil && matched {
+		if Matches(strings.TrimPrefix(inner, "!"), p) {
 			keep = !negated
 		}
 	}
@@ -530,9 +532,50 @@ func mayReach(p, directory string) bool {
 		case part == "**", i >= len(at):
 			return true
 		}
-		if matched, err := doublestar.Match(part, at[i]); err != nil || !matched {
+		if !Matches(part, at[i]) {
 			return false
 		}
 	}
 	return false
+}
+
+// Matches reports whether one pattern, with no "!" before it, matches a
+// path, as doublestar's Match does where it returns no error: a pattern
+// doublestar refuses matches nothing. Whether a pattern is one doublestar
+// reads is asked once (validOnce), and a valid one is matched without
+// being validated again, which Match does each time a path does not
+// match, almost every path of a repository given whole: what it says is
+// the same, since Match differs from MatchUnvalidated only by validating.
+func Matches(pattern, name string) bool {
+	if validOnce(pattern) {
+		return doublestar.MatchUnvalidated(pattern, name)
+	}
+	matched, err := doublestar.Match(pattern, name)
+	return err == nil && matched
+}
+
+// validated is whether each pattern asked of Matches is one doublestar
+// reads, by the pattern, and remembered how many are kept: patterns are
+// what plugins and the host write of a workspace, and a daemon that
+// meets more than validatedAtMost validates the rest each time, as
+// Match does.
+var (
+	validated       sync.Map
+	validatedKept   atomic.Int64
+	validatedAtMost = int64(1 << 16)
+)
+
+// validOnce reports whether doublestar reads a pattern, validating it
+// once for the process.
+func validOnce(pattern string) bool {
+	if valid, known := validated.Load(pattern); known {
+		return valid.(bool)
+	}
+	valid := doublestar.ValidatePattern(pattern)
+	if validatedKept.Load() < validatedAtMost {
+		if _, had := validated.LoadOrStore(pattern, valid); !had {
+			validatedKept.Add(1)
+		}
+	}
+	return valid
 }

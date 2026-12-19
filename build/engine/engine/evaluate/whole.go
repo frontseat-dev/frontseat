@@ -4,6 +4,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -25,6 +26,8 @@ type wholeRepository struct {
 	// Analyze declared leave, and generated the generated regions: each
 	// left out whole.
 	left, generated []string
+	// leaves is left as a set, made where it is first asked.
+	leaves map[string]bool
 }
 
 // wholeOf reads what a repository holds for the actions given the whole
@@ -72,6 +75,7 @@ func wholeFor(group pattern.Group, declared *pluginv1.Action) pattern.Group {
 // it what it is given (wholeRepository.group).
 func givenWhole(repository string, out *Evaluation) {
 	var whole *wholeRepository
+	var left *placesLeft
 	for _, actions := range [][]plan.Action{out.Actions, out.Evaluations} {
 		for i := range actions {
 			action := &actions[i]
@@ -87,14 +91,17 @@ func givenWhole(repository string, out *Evaluation) {
 			}
 			action.Sources = append(action.Sources, wholeFor(whole.group(), action.Declared))
 			if action.Declared.GetEvaluate() != nil {
-				whole.hold(action, out)
+				if left == nil {
+					left = placesLeftOf(out.Actions, out.Evaluations)
+				}
+				whole.hold(action, out, left)
 			}
 		}
 	}
 }
 
 // hold holds an evaluation given the whole repository as an action given
-// it is held (leftOut), where what it is given leaves the checkout out:
+// it is held (leftOut), of what the workspace's actions leave (left), where what it is given leaves the checkout out:
 // what its own source and what it says it reads of the repository select
 // (WholeRepository.reads) is refused before it runs at each place an
 // action Analyze declared leaves, and in each generated region not bound
@@ -103,12 +110,18 @@ func givenWhole(repository string, out *Evaluation) {
 // Its own source groups are given nothing of the checkout at those
 // places either, as the whole repository is not, so that what they
 // select there is refused and not read as it is.
-func (w *wholeRepository) hold(evaluation *plan.Action, out *Evaluation) {
+func (w *wholeRepository) hold(evaluation *plan.Action, out *Evaluation, left *placesLeft) {
 	plain := w.group()
 	own := ownGroups(evaluation.Sources, plain, evaluation.Declared)
 	evaluation.Unexcluded = own
-	evaluation.Shadowed = slices.DeleteFunc(shadowed(*evaluation, own, guarded(*evaluation, exportersOf(evaluation.Repository, out.Actions)), out.Actions, out.Evaluations), func(shadow plan.Shadow) bool {
-		return !slices.Contains(w.left, shadow.Place)
+	if w.leaves == nil {
+		w.leaves = make(map[string]bool, len(w.left))
+		for _, place := range w.left {
+			w.leaves[place] = true
+		}
+	}
+	evaluation.Shadowed = slices.DeleteFunc(left.shadowed(*evaluation, own, guarded(*evaluation, exportersOf(evaluation.Repository, out.Actions))), func(shadow plan.Shadow) bool {
+		return !w.leaves[shadow.Place]
 	})
 	var places []string
 	for _, shadow := range evaluation.Shadowed {
@@ -169,6 +182,7 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		plain, wider = whole.group(), whole.group(more...)
 	}
 	exporting := exportersOf(repository, out.Actions)
+	var left *placesLeft
 	for i := range out.Actions {
 		action := &out.Actions[i]
 		if action.Repository != repository || action.IsShared() || action.Declared.GetEvaluate() != nil {
@@ -182,7 +196,10 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		if whole != nil && pluginhost.WholeRepositoryOf(action.Declared) != nil {
 			own := ownGroups(action.Sources, plain, action.Declared)
 			action.Unexcluded = own
-			action.Shadowed = shadowed(*action, own, places, out.Actions, out.Evaluations)
+			if left == nil {
+				left = placesLeftOf(out.Actions, out.Evaluations)
+			}
+			action.Shadowed = left.shadowed(*action, own, places)
 			places = slices.Concat(places, whole.left, more)
 		}
 		if len(places) == 0 && len(more) == 0 {
@@ -486,37 +503,115 @@ func ownGroups(sources []pattern.Group, whole pattern.Group, declared *pluginv1.
 // nothing of the checkout at and that its own source groups may select
 // (plan.Action.Shadowed), but those where what it is handed or exports
 // sits (guarded), which it is given otherwise. What its own groups do
-// select there is refused before it runs (stage).
-func shadowed(action plan.Action, own []pattern.Group, guarded []string, groups ...[]plan.Action) []plan.Shadow {
-	if len(own) == 0 {
+// select there is refused before it runs (stage). They are in the order
+// of the actions and of what each leaves (leftBy), as the places each
+// action leaves are looked through; what each leaves is read of the
+// index made once for all of them (placesLeft), and only the places its own
+// groups may reach are looked at, so that a repository of many actions
+// that each leave thousands of places is not looked through for each.
+func (l *placesLeft) shadowed(action plan.Action, own []pattern.Group, guarded []string) []plan.Shadow {
+	in := l.repositories[action.Repository]
+	if len(own) == 0 || in == nil {
 		return nil
 	}
-	reaches := func(place string) bool {
-		for _, group := range own {
-			if within, beneath := holds(path.Clean(group.Directory), place); beneath && (within == "" || !pattern.Excludes(group.Patterns, within)) {
-				return true
-			}
-			// A group beneath the place may select something of it.
-			if _, beneath := holds(place, path.Clean(group.Directory)); beneath {
-				return true
+	reached := map[string]bool{}
+	for _, group := range own {
+		directory := path.Clean(group.Directory)
+		// What the group may select beneath a place it holds, beneath
+		// the group's directory: the places that begin with it and a
+		// slash, which are together among the places sorted.
+		from, to := 0, len(in.sorted)
+		if directory != "." {
+			from = sort.SearchStrings(in.sorted, directory+"/")
+			to = from
+			for to < len(in.sorted) && strings.HasPrefix(in.sorted[to], directory+"/") {
+				to++
 			}
 		}
-		return false
-	}
-	var out []plan.Shadow
-	for _, actions := range groups {
-		for _, other := range actions {
-			if other.Repository != action.Repository || other.Label == action.Label {
+		for _, place := range in.sorted[from:to] {
+			if reached[place] {
 				continue
 			}
-			for _, place := range leftBy(nil, other) {
-				if place = path.Clean(place); !slices.Contains(guarded, place) && reaches(place) {
-					out = append(out, plan.Shadow{Place: place, By: other.Label})
+			if within, beneath := holds(directory, place); beneath && (within == "" || !pattern.Excludes(group.Patterns, within)) {
+				reached[place] = true
+			}
+		}
+		// A group at a place, or beneath it, may select something of it:
+		// the place is the group's directory, one above it, or the top.
+		if _, there := in.at["."]; there {
+			reached["."] = true
+		}
+		if _, there := in.at[directory]; there {
+			reached[directory] = true
+		}
+		for i := range len(directory) {
+			if directory[i] == '/' && i > 0 {
+				if _, there := in.at[directory[:i]]; there {
+					reached[directory[:i]] = true
 				}
 			}
 		}
 	}
+	var picked []int
+	for place := range reached {
+		if slices.Contains(guarded, place) {
+			continue
+		}
+		picked = append(picked, in.at[place]...)
+	}
+	slices.Sort(picked)
+	var out []plan.Shadow
+	for _, i := range picked {
+		if shadow := in.entries[i]; shadow.By != action.Label {
+			out = append(out, shadow)
+		}
+	}
 	return out
+}
+
+// placesLeft is, of each repository, every place an action of it leaves,
+// and by which action (leftBy), in the order of the actions and of what
+// each leaves: what shadowed looks places up in, made once of the
+// actions there are and not for each action given the whole repository.
+type placesLeft struct {
+	repositories map[string]*leftIn
+}
+
+// leftIn is what the actions of one repository leave: each place, by the
+// action that leaves it, in order (entries); where each place is among
+// them (at); and the places, each once, sorted.
+type leftIn struct {
+	entries []plan.Shadow
+	at      map[string][]int
+	sorted  []string
+}
+
+// placesLeftOf is what the actions of groups leave, read once of each.
+func placesLeftOf(groups ...[]plan.Action) *placesLeft {
+	l := &placesLeft{repositories: map[string]*leftIn{}}
+	var places []string
+	for _, actions := range groups {
+		for _, action := range actions {
+			in := l.repositories[action.Repository]
+			if in == nil {
+				in = &leftIn{at: map[string][]int{}}
+				l.repositories[action.Repository] = in
+			}
+			places = leftBy(places[:0], action)
+			for _, place := range places {
+				place = path.Clean(place)
+				if _, known := in.at[place]; !known {
+					in.sorted = append(in.sorted, place)
+				}
+				in.at[place] = append(in.at[place], len(in.entries))
+				in.entries = append(in.entries, plan.Shadow{Place: place, By: action.Label})
+			}
+		}
+	}
+	for _, in := range l.repositories {
+		slices.Sort(in.sorted)
+	}
+	return l
 }
 
 // holds reports whether a root holds a place, at it or beneath it, and

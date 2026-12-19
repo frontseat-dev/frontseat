@@ -527,8 +527,11 @@ func (p *planner) fresh() (*Evaluation, error) {
 		planned[ref.Repository] = true
 		e.Projects[len(e.Projects)-1].Closed = true
 	}
-	for _, i := range held {
-		p.st.wholes[e.Evaluations[i].Repository].hold(&e.Evaluations[i], &e)
+	if len(held) > 0 {
+		left := placesLeftOf(e.Actions, e.Evaluations)
+		for _, i := range held {
+			p.st.wholes[e.Evaluations[i].Repository].hold(&e.Evaluations[i], &e, left)
+		}
 	}
 	for repository := range planned {
 		leftOut(repository, &e, p.st.wholes[repository])

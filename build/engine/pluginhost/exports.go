@@ -40,9 +40,16 @@ func checkResultSource(what func() string, action *pluginv1.Action, source *plug
 // is given, and none is in the checkout's place for it.
 func Leaves(action *pluginv1.Action) []string {
 	var out []string
+	// An action may leave thousands of places (a Go module's gathered
+	// modules): each is told from those before it by a set, and not by
+	// looking through them.
+	seen := make(map[string]struct{}, len(action.GetOutputs()))
 	add := func(at string) {
-		if at = strings.TrimSuffix(at, "/"); at != "" && !slices.Contains(out, at) {
-			out = append(out, at)
+		if at = strings.TrimSuffix(at, "/"); at != "" {
+			if _, again := seen[at]; !again {
+				seen[at] = struct{}{}
+				out = append(out, at)
+			}
 		}
 	}
 	for _, output := range action.GetOutputs() {

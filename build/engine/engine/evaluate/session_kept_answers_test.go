@@ -54,12 +54,12 @@ func TestAnswersAKeptEvaluationRestsOnAreNotLetGo(t *testing.T) {
 	}
 }
 
-// A workspace that does not fit what a session keeps is evaluated for
-// every request, as by a daemon that keeps no evaluation, and no plugin is
-// asked again for it: the answers its evaluation rested on stay. What an
+// A workspace that does not fit what a session keeps is evaluated once,
+// as one that fits is, and no plugin is asked again for it: the
+// evaluation and the answers it rests on stay, over the limits. What an
 // evaluation no longer rests on goes: a module changed again and again
 // leaves no more kept than the workspace needs. The control is the same
-// workspace within the limits, which is evaluated once.
+// workspace within the limits.
 func TestAWorkspaceOverTheLimitsAsksNoPluginAgain(t *testing.T) {
 	plugins := retainedPlugins(t)
 	for name, limits := range map[string]RetentionLimits{"within": {8192, 8 << 20}, "over": {8, 8 << 20}} {
@@ -85,8 +85,8 @@ func TestAWorkspaceOverTheLimitsAsksNoPluginAgain(t *testing.T) {
 			if again.Asked != 0 {
 				t.Errorf("an unchanged workspace had %d plugins asked again: %+v", again.Asked, again)
 			}
-			if within := name == "within"; again.Retained != within {
-				t.Errorf("the evaluation was kept=%v, want %v", again.Retained, within)
+			if !again.Retained {
+				t.Error("the evaluation the workspace rests on was not kept")
 			}
 			// A request that is refused between two that are not takes no
 			// answer with it, over the limits as within them.

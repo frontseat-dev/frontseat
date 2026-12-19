@@ -40,6 +40,13 @@
 //! placed at its root, that prints each file beneath the directory as
 //! `compile/consume` does.
 //!
+//! A line `many <count> <stem>` is answered by a compile given the whole
+//! repository and its project's `evaluating.txt`, that leaves `<count>`
+//! files, `out/many/<stem>-<n>`, as a tool that gathers what a module is
+//! built with leaves thousands; and the evaluation of a project of such a
+//! line is given its `evaluating.txt` by its own pattern too, besides the
+//! whole repository, as a tool's evaluation is given its manifest.
+//!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
 //! file its evaluation read, and of each line `requires-unread
@@ -95,9 +102,13 @@ impl Plugin for Evaluating {
         let script = format!(
             "sed -n 's/^requires //p' evaluating.txt | while read -r d; do cat \"{top}$d/evaluating.txt\" >/dev/null; done && {into}sed '/^stdout$/d' evaluating.txt && echo \"evaluated-at $PWD\""
         );
+        let many = String::from_utf8_lossy(&said)
+            .lines()
+            .any(|line| line.trim_start().starts_with("many "));
         let evaluate = Action::new(kinds::EVALUATE, Command::new(["sh", "-c", script.as_str()]))
             .evaluate(result)
-            .inputs([Input::whole_repository()]);
+            .inputs([Input::whole_repository()])
+            .inputs(many.then(|| Input::source("evaluating.txt")));
         Ok(Analysis {
             projects: vec![Project {
                 root: root.into(),
@@ -215,6 +226,19 @@ impl Plugin for Evaluating {
                     show = show.inputs([Input::dependency(coordinate(provider), "{root}")]);
                 }
                 return Ok(Plan::replace(vec![show], requires, provides));
+            }
+            ["many", count, stem] => {
+                let count: usize = count.parse().unwrap_or_default();
+                let script = "mkdir -p out/many && n=0 && while [ \"$n\" -lt \"$1\" ]; do : > \"out/many/$2-$n\"; n=$((n + 1)); done";
+                let mut compile = Action::new(
+                    kinds::COMPILE,
+                    Command::new(["sh", "-c", script, "compile", &count.to_string(), stem]),
+                )
+                .inputs([Input::whole_repository(), Input::source("evaluating.txt")]);
+                for n in 0..count {
+                    compile = compile.output(Output::required(format!("out/many/{stem}-{n}")));
+                }
+                return Ok(Plan::replace(vec![compile], requires, provides));
             }
             ["export" | "reported", directory, ..] => {
                 let script = rest(first, 2);

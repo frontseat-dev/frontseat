@@ -46,8 +46,9 @@ type retainedEngine struct {
 
 	// What the engine counts of its own work: evaluations run, plans
 	// made, plugin questions asked again to hold an evaluation to its
-	// source, and times everything kept was dropped at a limit. Nothing
-	// is decided by them; Session.Stats and the engine's tests read them.
+	// source, and times a limit was passed, or everything kept let go of
+	// where a limit is zero. Nothing is decided by them; Session.Stats and
+	// the engine's tests read them.
 	evaluations, plans, reasked, evictions int
 
 	// grid runs a workspace's evaluations, for a source, and root is the
