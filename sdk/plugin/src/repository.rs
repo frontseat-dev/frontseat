@@ -212,13 +212,6 @@ impl<'a> Repository<'a> {
         self.host.glob(directory, patterns)
     }
 
-    /// Whether the build generates source (`frontseat generate`,
-    /// `Context.generating`): what generates source in place, and what
-    /// only that needs, is declared then, and never for another build.
-    pub fn generating(&self) -> bool {
-        self.context.generating
-    }
-
     /// The one absolute root every action of the grid runs at, as the
     /// host says it (`Context.root`): what an evaluation's tool names
     /// paths beneath, which a plan says relative to the repository.

@@ -68,7 +68,8 @@ pub(super) const ASKED: &str = concat!(
 /// What runs the listing (`ASKED`), given first where the go command's
 /// build cache is (`EVALUATED`, beneath the module), after saying first what the go
 /// command is told that the actions built apart would not repeat, each
-/// a letter and the value, ended by a NUL: F each of `TOLD`, as `go env`
+/// a letter and the value, ended by a NUL: first W each Go file beneath
+/// it that holds a `//go:generate` directive line (`crate::generate`); F each of `TOLD`, as `go env`
 /// says it, in its order; and Y each Go file beneath the module that
 /// says `//go:debug` anywhere, which the go command checks as it builds
 /// where it is a directive and lists as nothing: wherever it is in a
@@ -77,6 +78,7 @@ pub(super) const ASKED: &str = concat!(
 const LISTED: &str = concat!(
     "set -e\n",
     "GOCACHE=$1; export GOCACHE; shift\n",
+    searched!(),
     "go env GOFLAGS GOAMD64 GOARM64 GOEXPERIMENT GOFIPS140 GOVERSION > \"$HOME/told\"\n",
     "while IFS= read -r told; do printf 'F%s\\0' \"$told\"; done < \"$HOME/told\"\n",
     "find . -name '*.go' -type f -exec grep -lF '//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
@@ -322,6 +324,9 @@ impl Graph {
 /// Reads what the evaluation printed (`ASKED`).
 pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
     let mut graph = Graph::default();
+    // Each file that holds a directive line, which it says first
+    // (`crate::generate::named`), is passed by, whatever bytes it names.
+    let content = crate::generate::listed(content);
     for (what, value) in crate::listed::letters(manifest, name, content)? {
         let value = value.to_string();
         if what == 'O' {

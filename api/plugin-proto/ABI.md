@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 46. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 47. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -370,15 +370,14 @@ its patterns, through a link, or in `.git`, `.frontseat`, a generated
 directory or another Component fails the action, naming the path. Each is
 held to the checkout as it is, a path version control ignores and does not
 track being a byproduct, and `generate --fix` writes what is out of step over
-the file the build read. The host tells a plugin when a build generates
-(`Context.generating`, `frontseat generate` alone), and a plugin declares
-what generates in place, and what only that needs (the Go plugin's
-`go generate -n`), then and never otherwise, so that no other build is
-changed, slowed or failed by it. Patterns whose directory is `.git` or
-`.frontseat` are refused; two actions whose patterns could name one path
-are each refused, naming the other, which fails `generate` alone;
-what they select of a generated directory or another Component is none of
-theirs.
+the file the build read. A plugin is not told what the build is: it
+declares what generates in place whatever the build, and a build, a test
+and a release leave it out, so that a project is planned once for all of
+them and no build but `generate` runs it. Patterns whose directory is
+`.git` or `.frontseat` are refused; two actions whose patterns could name
+one path are each refused, naming the other, where one `generate` runs
+both, which fails that `generate` alone; what they select of a generated
+directory or another Component is none of theirs.
 
 An evaluation is given generated source as any action is: where an input set it
 reads accepts it, the producer runs before the workspace is planned, and the

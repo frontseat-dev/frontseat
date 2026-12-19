@@ -121,9 +121,15 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(names, expected);
         let evaluate = &project.actions[expected.len() - 2];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
+        // The search for each file that holds a directive line, then the
+        // listing.
         assert_eq!(
-            evaluate.command.as_ref().unwrap().arguments[..4],
-            ["go", "list", "-e", "-find"]
+            evaluate.command.as_ref().unwrap().arguments[..2],
+            ["sh", "-c"]
+        );
+        assert_eq!(
+            evaluate.command.as_ref().unwrap().arguments[3..8],
+            ["listing", "go", "list", "-e", "-find"]
         );
         assert_eq!(
             evaluate.command.as_ref().unwrap().environment["GOARCH"],

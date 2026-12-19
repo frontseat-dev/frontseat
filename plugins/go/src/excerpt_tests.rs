@@ -22,6 +22,11 @@ fn a_file_is_read_as_far_as_its_imports_and_what_comments_follow_them() {
     );
     // One with no imports, as far as its package clause and what follows.
     assert_eq!(cut("package a\n\nvar V = 1\n"), "package a\n\n");
+    // One that says go:generate otherwise than whole is cut where it was.
+    assert_eq!(
+        cut("package a\n\nimport \"fmt\"\n\n// go:generate is no directive\nvar _ = fmt.Sprint\n"),
+        "package a\n\nimport \"fmt\"\n\n// go:generate is no directive\n"
+    );
     // One that is no more than its imports is read whole.
     assert_eq!(
         cut("package a\n\nimport \"fmt\"\n"),
@@ -48,6 +53,10 @@ fn a_file_the_go_command_reads_more_of_is_read_whole() {
         // It says //go:debug, which the evaluation looks for anywhere.
         "//go:debug panicnil=1\npackage main\n\nfunc main() {}\n",
         "package a\n\nfunc F() string { return \"//go:debug\" }\n",
+        // It holds //go:generate, which the listing looks for on every line
+        // (`crate::generate`).
+        "package a\n\nimport \"fmt\"\n\n//go:generate echo a\nvar _ = fmt.Sprint\n",
+        "package a\n\nfunc F() string { return \"//go:generate\" }\n",
         // The reader fails, and the go command parses the whole file.
         "package a\n\nimport (\n\t\"fmt\"\n\nfunc F() {}\n",
         "package a\n\nimport \"fmt\nfunc F() {}\n",

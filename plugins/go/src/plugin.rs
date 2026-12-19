@@ -229,10 +229,11 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
-        // Where it has a directive, the one action that runs them all, of
-        // a build that generates alone.
-        let generating = repo.generating() && crate::generate::directed(evaluations, root);
-        let whole = (!planned.tested.is_empty() || generating)
+        // Where its listing named a file with a directive that `go
+        // generate ./...` reaches, the one action that runs them all, which
+        // only a build that generates keeps.
+        let generating = crate::generate::reached(&listed.directed, &nested);
+        let whole = (!planned.tested.is_empty())
             .then(|| crate::work::gathered_whole(&locked))
             .flatten();
         let fetched_whole: Vec<Input> = whole
@@ -271,12 +272,19 @@ impl Plugin for GoPlugin {
                 .flatten()
                 .cloned()
                 .collect();
+            // Every go.mod and archive locked: through what gathers them for
+            // its tests, where it has some, and else each fetch, so that no
+            // build has an action more.
+            let locked_whole = match &whole {
+                Some(_) => fetched_whole.clone(),
+                None => crate::work::fetch_inputs(&locked),
+            };
             actions.push(crate::generate::producer(
                 repo,
                 &nested,
                 command,
                 &beside,
-                &fetched_whole,
+                &locked_whole,
             ));
         }
         actions.extend(whole);
@@ -457,6 +465,7 @@ impl Plugin for GoPlugin {
                     arch,
                     options.tags,
                     module.unpruned_replacing(root),
+                    true,
                 ));
             }
         }
@@ -476,15 +485,6 @@ impl Plugin for GoPlugin {
                 &fetched,
             ));
         }
-        // And, of a build that generates alone, whether it has a
-        // directive, once whatever it is built for: what `go generate`
-        // runs is run where the worker is. No other build asks it.
-        if repo.generating() {
-            actions.push(crate::generate::evaluate(
-                options.tags,
-                module.unpruned_replacing(root).is_some(),
-            ));
-        }
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
@@ -496,7 +496,7 @@ impl Plugin for GoPlugin {
                 !module.replacements.is_empty(),
             )?);
         }
-        let input_sets = input_sets(&nested, repo.generating());
+        let input_sets = input_sets(&nested);
         let name = module.path.clone();
         let (provides, requires) = interface(module, &manifest);
         let project = Project {

@@ -113,13 +113,7 @@ type Context struct {
 	// the worker installs the tool. A tool the lock resolves to one
 	// version alone is here; one it does not lock, or locks at several,
 	// is not.
-	Locked map[string]string `protobuf:"bytes,6,rep,name=locked,proto3" json:"locked,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Generating says the build generates source (`frontseat generate`):
-	// what generates source in place (Action.changes), and what only that
-	// needs, an evaluation of whether there is any among it, is declared
-	// then and never otherwise, so that no other build is changed, slowed
-	// or failed by it. Unset for every other build.
-	Generating    bool `protobuf:"varint,7,opt,name=generating,proto3" json:"generating,omitempty"`
+	Locked        map[string]string `protobuf:"bytes,6,rep,name=locked,proto3" json:"locked,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -194,13 +188,6 @@ func (x *Context) GetLocked() map[string]string {
 		return x.Locked
 	}
 	return nil
-}
-
-func (x *Context) GetGenerating() bool {
-	if x != nil {
-		return x.Generating
-	}
-	return false
 }
 
 // OptionDeclaration is an option a plugin takes: something a repository, or an
@@ -2733,8 +2720,9 @@ type Changes struct {
 	// Patterns are the paths, relative to the project, it may create,
 	// change or remove, as an input's patterns are written, beneath the
 	// project and never above; at least one. One whose directory is .git
-	// or .frontseat is refused, and so are two actions whose patterns
-	// could name one path, naming both. A path of a generated directory
+	// or .frontseat is refused. Two actions whose patterns could name one
+	// path are refused, naming each other, where one build that generates
+	// runs both: each would change what the other was worked out from. A path of a generated directory
 	// (GeneratedSource) or of another Component that they would select is
 	// none of them: changed, it fails the action.
 	Patterns []string `protobuf:"bytes,1,rep,name=patterns,proto3" json:"patterns,omitempty"`
@@ -6074,17 +6062,14 @@ var File_frontseat_plugin_v1alpha1_plugin_proto protoreflect.FileDescriptor
 
 const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
-	"&frontseat/plugin/v1alpha1/plugin.proto\x12\x19frontseat.plugin.v1alpha1\x1a'frontseat/plugin/v1alpha1/release.proto\x1a(frontseat/type/v1alpha1/diagnostic.proto\x1a$frontseat/type/v1alpha1/option.proto\x1a%frontseat/type/v1alpha1/service.proto\x1a#frontseat/type/v1alpha1/types.proto\x1a\x17google/rpc/status.proto\"\xc6\x04\n" +
+	"&frontseat/plugin/v1alpha1/plugin.proto\x12\x19frontseat.plugin.v1alpha1\x1a'frontseat/plugin/v1alpha1/release.proto\x1a(frontseat/type/v1alpha1/diagnostic.proto\x1a$frontseat/type/v1alpha1/option.proto\x1a%frontseat/type/v1alpha1/service.proto\x1a#frontseat/type/v1alpha1/types.proto\x1a\x17google/rpc/status.proto\"\xa6\x04\n" +
 	"\aContext\x12I\n" +
 	"\aoptions\x18\x01 \x03(\v2/.frontseat.plugin.v1alpha1.Context.OptionsEntryR\aoptions\x12C\n" +
 	"\x05tools\x18\x02 \x03(\v2-.frontseat.plugin.v1alpha1.Context.ToolsEntryR\x05tools\x12:\n" +
 	"\aprofile\x18\x03 \x01(\x0e2 .frontseat.type.v1alpha1.ProfileR\aprofile\x12\x1c\n" +
 	"\tplatforms\x18\x04 \x03(\tR\tplatforms\x12\x12\n" +
 	"\x04root\x18\x05 \x01(\tR\x04root\x12F\n" +
-	"\x06locked\x18\x06 \x03(\v2..frontseat.plugin.v1alpha1.Context.LockedEntryR\x06locked\x12\x1e\n" +
-	"\n" +
-	"generating\x18\a \x01(\bR\n" +
-	"generating\x1a`\n" +
+	"\x06locked\x18\x06 \x03(\v2..frontseat.plugin.v1alpha1.Context.LockedEntryR\x06locked\x1a`\n" +
 	"\fOptionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12:\n" +
 	"\x05value\x18\x02 \x01(\v2$.frontseat.type.v1alpha1.OptionValueR\x05value:\x028\x01\x1a8\n" +

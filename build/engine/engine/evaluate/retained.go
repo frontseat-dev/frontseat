@@ -32,14 +32,11 @@ type retainedEngine struct {
 
 	// The evaluation that is kept, what it was asked with, and what it
 	// read, by which it is held to a later source.
-	valid   bool
-	profile typev1.Profile
-	// generating is whether what is kept was evaluated for a build that
-	// generates (generatingOf), which plugins are told.
-	generating bool
-	supplied   []record.Located
-	result     retainedResult
-	trace      *retainedTrace
+	valid    bool
+	profile  typev1.Profile
+	supplied []record.Located
+	result   retainedResult
+	trace    *retainedTrace
 
 	// The plan last made of that evaluation, and what it was asked with.
 	planValid bool
@@ -105,8 +102,7 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	default:
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
-	// A build that generates is evaluated as one, every plugin told so.
-	return p.projected(generatingFor(ctx, kind == projectGenerating), src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned || kind == projectGenerating, kind == projectPlan, own)
+	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned || kind == projectGenerating, kind == projectPlan, own)
 }
 
 // projected is one admitted request: it holds what is kept to src, or
@@ -142,7 +138,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		}
 	}()
 	same := false
-	if p.valid && p.profile == profile && p.generating == generatingOf(ctx) && slices.Equal(p.supplied, supplied) {
+	if p.valid && p.profile == profile && slices.Equal(p.supplied, supplied) {
 		same, err = p.trace.same(ctx, src, p.answers, &p.reasked, &out.work)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -177,7 +173,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		// Whole, and of this source: kept from here, whatever becomes of
 		// the plan asked of it. No plan of the evaluation before is its.
 		p.trace = &retainedTrace{structural: observed.reads(), queries: queries.queries, rested: queries.rested, repositories: queries.repositories}
-		p.valid, p.profile, p.generating, p.supplied, p.result = true, profile, generatingOf(ctx), slices.Clone(supplied), result
+		p.valid, p.profile, p.supplied, p.result = true, profile, slices.Clone(supplied), result
 		p.planValid, p.asked, p.targets, p.only = false, nil, nil, nil
 	}
 	// A workspace whose projects have evaluations is planned from what

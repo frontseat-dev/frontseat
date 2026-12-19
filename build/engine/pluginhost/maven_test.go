@@ -41,7 +41,7 @@ func mavenFixture(t *testing.T) conformance.Fixture {
 		Arrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"compile"}, Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "maven", Name: "com.example:lib"}, Into: "lib"}}},
 		Files:   []*pluginv1.File{}, InvalidArrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"invented"}},
 		ArrangeErrorCode: "UNSUPPORTED_ARRANGEMENT", ArrangeErrorPath: "app/pom.xml",
-		Name: "maven", ABI: 46, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{
+		Name: "maven", ABI: 47, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{
 			{Name: "publish-username", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "MAVEN_USERNAME"}}, EntitySettable: true},
 			{Name: "publish-password", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "MAVEN_PASSWORD"}}, EntitySettable: true},
 			{Name: "publish-mirror", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "MAVEN_MIRROR"}}, EntitySettable: true},
