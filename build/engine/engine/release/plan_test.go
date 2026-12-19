@@ -134,12 +134,16 @@ type strategies struct {
 	// held to no line: a stand-in for a strategy that releases from the
 	// default branch.
 	offLine bool
+	// trunk answers as trunk does: the default branch releases, held to
+	// no line, and every other branch that is no release branch releases
+	// a prerelease.
+	trunk bool
 	// asked is the last request Version was asked.
 	asked *pluginv1.VersionRequest
 }
 
 func (*strategies) Serves(plugin string, branching bool, name string) bool {
-	return plugin == "release" && ((branching && name == "release-flow") || (!branching && name == "conventional-commits"))
+	return plugin == "release" && ((branching && (name == "release-flow" || name == "trunk")) || (!branching && name == "conventional-commits"))
 }
 
 func (s *strategies) Branch(_ context.Context, _ string, r *pluginv1.BranchRequest) (*pluginv1.BranchResponse, error) {
@@ -147,8 +151,11 @@ func (s *strategies) Branch(_ context.Context, _ string, r *pluginv1.BranchReque
 	if line, ok := strings.CutPrefix(r.GetBranch(), "release/"); ok {
 		return &pluginv1.BranchResponse{Releases: true, Line: line, Channel: line}, nil
 	}
-	if s.offLine {
+	if s.offLine || (s.trunk && r.GetBranch() == r.GetDefaultBranch()) {
 		return &pluginv1.BranchResponse{Releases: true, Channel: "latest"}, nil
+	}
+	if s.trunk {
+		return &pluginv1.BranchResponse{Releases: true, Prerelease: true, Channel: strings.ReplaceAll(r.GetBranch(), "/", "-")}, nil
 	}
 	if s.prereleases {
 		channel := strings.Map(func(r rune) rune {
@@ -275,8 +282,6 @@ func TestUnderReleaseFlowAUnitMovesOnItsBranchsLine(t *testing.T) {
 }
 
 func TestWhatLeavesABranchsLineOrIsNotNewIsRefused(t *testing.T) {
-	elsewhere := on("release/1.26", []string{"greet/v1.26.0"}, "fix: trim")
-	elsewhere["services"].tags = append(elsewhere["services"].tags, vcs.Tag{Name: "greet/v1.26.1", Revision: "elsewhere", Reachable: false})
 	above := on("release/1.26", []string{"greet/v1.27.2"}, "fix: trim")
 	detached := on("", nil, "fix: trim")
 	for name, c := range map[string]struct {
@@ -286,7 +291,6 @@ func TestWhatLeavesABranchsLineOrIsNotNewIsRefused(t *testing.T) {
 	}{
 		"a feature on a release branch":           {on("release/1.26", []string{"greet/v1.26.0"}, "feat: by name"), nil, "greet 1.27.0 leaves the line 1.26 of release/1.26"},
 		"an initial version off the line":         {on("release/0.77", nil, "fix: trim"), []config.Release{says("greet", "initial", "0.1.0")}, "greet: spec.frontseat.release.initial: 0.1.0 is not on the line 0.77 of release/0.77"},
-		"a version tagged on another commit":      {elsewhere, nil, "greet 1.26.1 is not new: greet/v1.26.1 names another commit"},
 		"a last release above the line":           {above, nil, "greet has no release on the line 1.26 of release/1.26, and is released as 1.27.2 already"},
 		"a repository on no branch":               {detached, nil, "services stands on no branch"},
 		"a strategy no listed plugin serves":      {on("release/1.26", nil), []config.Release{says("greet", "versioning", "release:guesswork")}, "no plugin the repository lists serves the versioning strategy release:guesswork"},
@@ -515,12 +519,13 @@ func TestALinesLastReleaseIsItsOwnWhereverItsTagIs(t *testing.T) {
 			t.Errorf("%s: last %q, next %q, changes since %q, first %v; want %q, %q, %q, %v", name, greet.GetLastVersion(), greet.GetNextVersion(), history["services"].since, isFirst, c.last, c.next, c.since, c.first)
 		}
 	}
-	// A tag of the line that is not in the branch's history is no release
-	// of the branch: the line's first version is then taken, and not new.
+	// A tag of the line that is not in the branch's history is the line's
+	// release all the same, as a branch made again after its tag is: the
+	// line continues above it, its commits read since it.
 	astray := on("release/1.26", nil, "fix: trim")
 	astray["services"].tags = tags(false, "greet/v1.26.0")
-	if _, err := release.Plan(context.Background(), company(), &strategies{}, astray, asking("greet")); err == nil || !strings.Contains(err.Error(), "greet 1.26.0 is not new: greet/v1.26.0 names another commit") {
-		t.Errorf("a line whose tag is not in its history: %v", err)
+	if greet := greetOf(t, "a line whose tag is not in its history", &strategies{}, astray); greet != nil && (greet.GetLastVersion() != "1.26.0" || greet.GetNextVersion() != "1.26.1" || astray["services"].since != "r0") {
+		t.Errorf("a line whose tag is not in its history: %s after %s, since %s", greet.GetNextVersion(), greet.GetLastVersion(), astray["services"].since)
 	}
 	// A line with no release of its own, when a later one is released, is
 	// not released after it.
@@ -543,12 +548,20 @@ func TestOfTwoTagsOnTheCommitPlannedFromTheHigherIsItsRelease(t *testing.T) {
 	}
 }
 
-// A version is the same version whatever is written after its plus.
+// A version is the same version whatever is written after its plus: a
+// line's release tagged so elsewhere is the line's 1.0.1, and the line
+// comes after it.
 func TestBuildMetadataNamesNoOtherVersion(t *testing.T) {
 	history := on("release/1.0", []string{"greet/v1.0.0"}, "fix: trim")
 	history["services"].tags = append(history["services"].tags, vcs.Tag{Name: "greet/v1.0.1+b1", Revision: "elsewhere"})
-	if _, err := release.Plan(context.Background(), company(), &strategies{}, history, asking("greet")); err == nil || !strings.Contains(err.Error(), "greet 1.0.1 is not new") {
-		t.Errorf("a version tagged with build metadata elsewhere: %v", err)
+	if greet := greetOf(t, "a version tagged with build metadata elsewhere", &strategies{}, history); greet != nil && greet.GetNextVersion() != "1.0.2" {
+		t.Errorf("a version tagged with build metadata elsewhere: %s after %s", greet.GetNextVersion(), greet.GetLastVersion())
+	}
+	// A prerelease, which is tagged at another commit already, is not new
+	// with build metadata written after it either.
+	then := on("main", []string{"greet/v1.26.0", "greet/v1.27.0-main-20261121101500+b1"}, "feat: by name").at("0123abcdef0123abcdef0123abcdef0123abcdef", 2026, time.November, 21, 10, 15, 0)
+	if _, err := release.Plan(context.Background(), company(says("greet", "prerelease-tag", "true")), &strategies{prereleases: true}, then, asking("greet")); err == nil || !strings.Contains(err.Error(), "greet 1.27.0-main-20261121101500 is not new: greet/v1.27.0-main-20261121101500+b1 names another commit") {
+		t.Errorf("a prerelease tagged with build metadata elsewhere: %v", err)
 	}
 }
 

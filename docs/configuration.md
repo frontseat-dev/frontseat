@@ -426,7 +426,7 @@ is released with its System or its Domain where that group is synced.
 | `flavour` | text, a dash, a letter, then letters and digits | none | What the entity's own version ends with, after its unit's, as `-jre`: what its actions are told is its version. No part of its unit's version or tag. |
 | `history` | list of writings, each of `tag`, `scheme` and `marker` | none | How the unit's releases were tagged before: each read, never written. What an entry leaves out is the unit's own `tag` and `scheme`, and no marker. |
 | `versioning` | text, `<plugin>:<name>` | `release:conventional-commits` | The strategy that says how far the next version moves; the host moves it, by `scheme`. |
-| `branching` | text, `<plugin>:<name>` | `release:release-flow` | The strategy that says which branches release what. |
+| `branching` | text, `<plugin>:<name>` | `release:release-flow` | The strategy that says which branches release what: `release:release-flow`, where release branches release and the default branch a prerelease, or `release:trunk`, where the default branch releases too. |
 | `prerelease` | text | `{branch}-{timestamp}` | How a prerelease is spelled after the version's dash, from `{branch}`, `{timestamp}`, `{epoch}` and `{sha}`. |
 | `prerelease-tag` | switch | `false` | Whether a prerelease is tagged. |
 
@@ -449,9 +449,13 @@ by when the commit planned at was made (UTC) and never by the clock, is
 released as, and lists the scheme it leaves in `history`; a tag is a
 release only where the unit's writing, or one of its `history`, reads
 it whole, so a floating `v1` beside `v1.4.2` is none under `semver`.
+A release comes after the highest release, wherever its tag is, of
+what it is held to: on a line, the line's; off one, the unit's. Under
+`release:trunk` a maintenance line and the default branch may therefore
+release one line in turn, each after the other's last release.
 Not served: four numbers, a named train, a calendar period other than
-a year, a maintenance line of `number`, and a stable release from the default
-branch.
+a year, a maintenance line of `number`, and under `release:trunk` a
+maintenance branch named otherwise than `release/<line>`.
 
 ```yaml
 # catalog-info.yaml

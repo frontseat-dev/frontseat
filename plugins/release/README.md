@@ -16,7 +16,18 @@ A unit names its strategies in `spec.frontseat.release`, each as
 `<plugin>:<name>`. Where it names none it has the defaults,
 `release:release-flow` and `release:conventional-commits`.
 
-## Branching: `release-flow`
+## Branching: `release-flow` and `trunk`
+
+Two branching strategies, which differ in what the default branch
+releases. A branch is answered by the first rule that fits:
+
+| # | The branch | `release-flow` | `trunk` |
+|---|---|---|---|
+| 1 | `release/<line>`, a line of the unit's scheme | a release held to that line, channel the line | the same |
+| 2 | beneath `release/`, naming no such line (`release/1` under `semver`, `release/next`) | nothing: a release branch written wrongly, and the plan says so | the same |
+| 3 | any, where the repository's default branch is not known (a clone with no `origin/HEAD`) | nothing: where it is heading is not known, and the plan says so | the same |
+| 4 | the default branch | a prerelease heading for a line not cut yet: the next minor at least, above everything the unit was released as | a release held to no line, channel `latest` |
+| 5 | any other | a prerelease of whatever its commits call for, above everything the unit was released as, of a channel its name gives (`feat/greet` is `feat-greet`) | the same |
 
 A branch named `release/<line>` releases, held to the line its name
 gives: `release/0.77` releases 0.77.x and nothing else. A line is as
@@ -25,18 +36,27 @@ takes: two under `semver` and `calendar`; one or two under
 `major-minor`, `release/2` releasing 2.x and `release/2.541` releasing
 2.541 and then 2.541.1, 2.541.2; one under `number`, `release/109`
 releasing 109 alone. Each number is written as a version writes it,
-with no sign and no leading zero. A release is made by cutting the
-branch.
+with no sign and no leading zero. A line is known by the branch's name
+alone, whatever is known of the default branch: a default branch named
+`release/1.26` is that line, under either strategy.
 
-Every other branch releases a prerelease of the version it is heading
-for, of a channel its name gives (`feat/greet` is `feat-greet`):
+Under Release Flow a release is made by cutting a release branch. Under
+trunk the default branch releases, as Jenkins' weekly and
+commons-parent do, and a release branch maintains a line beside it.
 
-| Branch | Is heading for |
-|---|---|
-| the default branch | a line not cut yet: the next minor at least, above everything the unit was released as |
-| any other | whatever its commits call for, above everything the unit was released as |
-| one beneath `release/` that names no line of the unit's scheme (`release/1` under `semver`, `release/next`) | nothing: it is a release branch written wrongly, and the plan says so |
-| any, where the repository's default branch is not known (a clone with no `origin/HEAD`) | nothing: where it is heading is not known, and the plan says so |
+What a release comes after is the host's to say, and is the same under
+either: the highest release, anywhere in the repository, of what it is
+held to, its line's on a line and the unit's off one; its commits are
+those its branch has that that release lacks. So a line and the default
+branch may release one line in turn: with main's last release `1.26.2`
+and `release/1.26` cut there, whichever releases `1.26.3` first has it,
+and the other then releases `1.26.4`. A maintenance line is meant for a
+line the default branch has left.
+
+Not served: under trunk a maintenance branch named otherwise than
+`release/<line>` (`1.x`, `stable-2.541`) is rule 5, and releases
+prereleases; a calendar train is opened by a line, not from the
+default branch.
 
 A prerelease is never a unit's last release: the release that follows
 is planned from the last release, and its notes say everything since,
@@ -108,7 +128,7 @@ written for it is refused by name.
 
 | Key | Read by | What it does |
 |---|---|---|
-| `spec.frontseat.release.branching` | the host, which asks the plugin | The branching strategy of a unit, `<plugin>:<name>`. Default `release:release-flow`. |
+| `spec.frontseat.release.branching` | the host, which asks the plugin | The branching strategy of a unit, `<plugin>:<name>`: `release:release-flow` or `release:trunk`. Default `release:release-flow`. |
 | `spec.frontseat.release.versioning` | the host, which asks the plugin | The versioning strategy of a unit, `<plugin>:<name>`. Default `release:conventional-commits`. |
 | `spec.frontseat.release.prerelease` | the host | How a prerelease is spelled. Default `{branch}-{timestamp}`. |
 | `spec.frontseat.release.prerelease-tag` | the host | Whether a prerelease is tagged. Default `false`. |

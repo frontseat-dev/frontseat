@@ -483,7 +483,9 @@ func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
 			})
 		},
 		"no strategy it does not serve": func(f *conformance.Fixture) {
-			f.Branches = branches(*f, func(c conformance.BranchCase) bool { return c.Request.GetStrategy() == "release-flow" })
+			f.Branches = branches(*f, func(c conformance.BranchCase) bool {
+				return c.Request.GetStrategy() == "release-flow" || c.Request.GetStrategy() == "trunk"
+			})
 			f.Versions = versions(*f, func(c conformance.VersionCase) bool { return c.Request.GetStrategy() == "conventional-commits" })
 		},
 		"a strategy it says and is never asked": func(f *conformance.Fixture) {

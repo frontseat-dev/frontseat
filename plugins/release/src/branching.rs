@@ -1,20 +1,32 @@
 use frontseat_plugin::prelude::*;
 
 pub(super) const RELEASE_FLOW: &str = "release-flow";
+pub(super) const TRUNK: &str = "trunk";
 
-/// Release Flow: a release branch, `release/<line>`, releases, held to
-/// the line its name gives, and a release is cut from the default branch
-/// by making one. A line is as many numbers as the unit's scheme takes:
-/// `release/1.26` under semver and calendar; `release/2` or
-/// `release/2.541` under major-minor; `release/109` under number. Every other branch releases a
-/// prerelease of the version it is heading for, named by the branch: the
-/// default branch, where work lands, is heading for a line not cut yet,
-/// and so for the next minor at least above everything released; any
-/// other branch for whatever its commits call for. A branch beneath
-/// `release/` that names no line releases nothing: it is a release
-/// branch written wrongly, and says so. So does any branch where the
-/// default branch is not known: where it is heading is then not either.
-pub(super) fn release_flow(request: &BranchRequest) -> BranchResponse {
+/// What a branch releases, by the rules of a strategy, the first that
+/// fits:
+///
+/// 1. A release branch, `release/<line>`, releases, held to the line its
+///    name gives. A line is as many numbers as the unit's scheme takes:
+///    `release/1.26` under semver and calendar; `release/2` or
+///    `release/2.541` under major-minor; `release/109` under number. A
+///    line is known by the branch's name alone, so a release branch
+///    releases whatever is known of the default branch, and a default
+///    branch so named is a line too.
+/// 2. A branch beneath `release/` that names no line releases nothing:
+///    it is a release branch written wrongly, and says so.
+/// 3. Where the default branch is not known, a branch releases nothing,
+///    and says so: what it is heading for is not known either.
+/// 4. The default branch: under trunk, it releases, held to no line,
+///    channel `latest`; under Release Flow, where work lands, it is
+///    heading for a line not cut yet, and releases a prerelease of the
+///    next minor at least above everything released.
+/// 5. Any other branch releases a prerelease of whatever its commits
+///    call for, of a channel its name gives.
+///
+/// The two strategies differ in rule 4 alone.
+pub(super) fn answer(request: &BranchRequest) -> BranchResponse {
+    let trunk = request.strategy == TRUNK;
     let scheme = request
         .unit
         .as_ref()
@@ -28,32 +40,47 @@ pub(super) fn release_flow(request: &BranchRequest) -> BranchResponse {
             ..Default::default()
         };
     }
+    // Where a release is made from, as a branch that releases none is told.
+    let from = format!(
+        "under {} a release is made from {}release/{}",
+        if trunk { "trunk" } else { "Release Flow" },
+        if trunk {
+            "the default branch or from a branch "
+        } else {
+            "a branch "
+        },
+        shape(scheme)
+    );
     let channel = channel_of(&request.branch);
     if request.branch.starts_with("release/") || channel.is_empty() {
         return BranchResponse {
-            reason: format!(
-                "{:?} is no release branch; under Release Flow a release is made from a branch release/{}",
-                request.branch,
-                shape(scheme)
-            ),
+            reason: format!("{:?} is no release branch; {from}", request.branch),
             ..Default::default()
         };
     }
     // Which branch is the default is a fact of where the repository was
     // brought from, and a clone made otherwise does not know it: where a
-    // branch is heading is then not known either, and it is said so, not
+    // branch is heading, and under trunk whether it is the one that
+    // releases, is then not known either, and it is said so, not
     // guessed, so that one commit is not planned two ways.
     if request.default_branch.is_empty() {
         return BranchResponse {
             reason: format!(
-                "the default branch of this repository is not known here, so what {:?} is heading for is not; under Release Flow a release is made from a branch release/{}",
-                request.branch,
-                shape(scheme)
+                "the default branch of this repository is not known here, so what {:?} is heading for is not; {from}",
+                request.branch
             ),
             ..Default::default()
         };
     }
-    let at_least = if request.branch == request.default_branch {
+    let default = request.branch == request.default_branch;
+    if default && trunk {
+        return BranchResponse {
+            releases: true,
+            channel: "latest".into(),
+            ..Default::default()
+        };
+    }
+    let at_least = if default {
         Bump::Minor
     } else {
         Bump::Unspecified

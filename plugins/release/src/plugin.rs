@@ -8,7 +8,7 @@ impl Plugin for ReleasePlugin {
     fn describe(&self) -> Description {
         Description {
             name: "release".into(),
-            branchings: vec![branching::RELEASE_FLOW.into()],
+            branchings: vec![branching::RELEASE_FLOW.into(), branching::TRUNK.into()],
             versionings: vec![versioning::CONVENTIONAL_COMMITS.into()],
             ..Default::default()
         }
@@ -16,10 +16,10 @@ impl Plugin for ReleasePlugin {
 
     // The SDK asks Branch and Version only of a strategy the plugin
     // says it serves, and refuses any other (`unclaimed-strategy`) before
-    // the plugin is asked: it serves one of each, so the one is what it
-    // is asked.
+    // the plugin is asked: of branching it serves two, which differ in
+    // one rule, and of versioning one, which is what it is asked.
     fn branch(&self, request: &BranchRequest) -> Result<BranchResponse, Error> {
-        Ok(branching::release_flow(request))
+        Ok(branching::answer(request))
     }
 
     fn version(&self, request: &VersionRequest) -> Result<VersionResponse, Error> {

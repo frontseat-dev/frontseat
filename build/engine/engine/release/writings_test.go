@@ -44,18 +44,20 @@ func lastOf(t *testing.T, name string, answering *strategies, branch string, tag
 
 // Two writings of one value are one version: a marker and a shorter
 // writing name no other version than the full one, as build metadata
-// does not. The control is another value, which is new.
+// does not. A line's release elsewhere so written is the line's own, and
+// what the line releases next comes after it. The control is the line
+// with no release elsewhere.
 func TestAMarkerAndAShorterWritingNameNoOtherVersion(t *testing.T) {
 	final := historyOf(says("greet", "marker", ".Final"), config.Writing{})
-	if _, err := planGreet(&strategies{}, "release/1.0", 0, []vcs.Tag{at("greet/v1.0.0.Final", "r0", true), at("greet/v1.0.1", "elsewhere", false)}, []string{"fix: trim"}, final); err == nil || !strings.Contains(err.Error(), "greet 1.0.1.Final is not new: greet/v1.0.1 names another commit") {
-		t.Errorf("a marked version tagged unmarked elsewhere: %v", err)
+	if greet, err := planGreet(&strategies{}, "release/1.0", 0, []vcs.Tag{at("greet/v1.0.0.Final", "r0", true), at("greet/v1.0.1", "elsewhere", false)}, []string{"fix: trim"}, final); err != nil || greet.GetLastVersion() != "1.0.1" || greet.GetNextVersion() != "1.0.2.Final" {
+		t.Errorf("a marked version tagged unmarked elsewhere: %v, %v", greet, err)
 	}
-	if greet, err := planGreet(&strategies{}, "release/1.0", 0, []vcs.Tag{at("greet/v1.0.0.Final", "r0", true), at("greet/v1.0.2", "elsewhere", false)}, []string{"fix: trim"}, final); err != nil || greet.GetNextVersion() != "1.0.1.Final" {
-		t.Errorf("control, another value elsewhere: %v, %v", greet.GetNextVersion(), err)
+	if greet, err := planGreet(&strategies{}, "release/1.0", 0, []vcs.Tag{at("greet/v1.0.0.Final", "r0", true)}, []string{"fix: trim"}, final); err != nil || greet.GetNextVersion() != "1.0.1.Final" {
+		t.Errorf("control, nothing elsewhere: %v, %v", greet.GetNextVersion(), err)
 	}
 	shorter := historyOf(says("greet"), config.Writing{Scheme: "major-minor"})
-	if _, err := planGreet(&strategies{}, "release/1.1", 0, []vcs.Tag{at("greet/v1.0.0", "r0", true), at("greet/v1.1", "elsewhere", false)}, []string{"fix: trim"}, shorter); err == nil || !strings.Contains(err.Error(), "greet 1.1.0 is not new: greet/v1.1 names another commit") {
-		t.Errorf("a version tagged shorter elsewhere: %v", err)
+	if greet, err := planGreet(&strategies{}, "release/1.1", 0, []vcs.Tag{at("greet/v1.0.0", "r0", true), at("greet/v1.1", "elsewhere", false)}, []string{"fix: trim"}, shorter); err != nil || greet.GetLastVersion() != "1.1" || greet.GetNextVersion() != "1.1.1" {
+		t.Errorf("a version tagged shorter elsewhere: %v, %v", greet, err)
 	}
 	if greet, err := planGreet(&strategies{}, "release/1.1", 0, []vcs.Tag{at("greet/v1.0.0", "r0", true), at("greet/v1.2", "elsewhere", false)}, []string{"fix: trim"}, shorter); err != nil || greet.GetNextVersion() != "1.1.0" {
 		t.Errorf("control, another value elsewhere: %v, %v", greet.GetNextVersion(), err)
@@ -286,12 +288,14 @@ func TestOfOneValueAtTwoCommitsAPrereleaseComesAfterTheBranchsOwn(t *testing.T) 
 }
 
 // Off a line, a release is above every release of its unit, wherever
-// its tag is; on a line it is held to the line's own. The control is
-// the same branch with no higher release elsewhere.
+// its tag is: it comes after the highest, and its commits are those the
+// branch has that that one lacks. On a line it is held to the line's
+// own. The control is the same branch with no higher release elsewhere.
 func TestAReleaseOffALineIsAboveEveryReleaseOfItsUnit(t *testing.T) {
-	_, err := planGreet(offLine(), "main", 0, []vcs.Tag{at("greet/v1.4.2", "r0", true), at("greet/v1.9.0", "elsewhere", false)}, []string{"fix: trim"})
-	if err == nil || !strings.Contains(err.Error(), "greet 1.4.3 is not above greet/v1.9.0") {
-		t.Errorf("a release below one elsewhere: %v", err)
+	history := on("main", nil, "fix: trim")
+	history["services"].tags = []vcs.Tag{at("greet/v1.4.2", "r0", true), at("greet/v1.9.0", "elsewhere", false)}
+	if greet := greetOf(t, "a release below one elsewhere", offLine(), history); greet != nil && (greet.GetLastVersion() != "1.9.0" || greet.GetNextVersion() != "1.9.1") {
+		t.Errorf("a release below one elsewhere: %s after %s", greet.GetNextVersion(), greet.GetLastVersion())
 	}
 	if greet, err := planGreet(offLine(), "main", 0, []vcs.Tag{at("greet/v1.4.2", "r0", true), at("greet/v1.4.1", "elsewhere", false)}, []string{"fix: trim"}); err != nil || greet.GetNextVersion() != "1.4.3" {
 		t.Errorf("control, nothing higher elsewhere: %v, %v", greet.GetNextVersion(), err)
