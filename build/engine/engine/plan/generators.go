@@ -86,7 +86,9 @@ func Producers(actions []Action) map[model.Label]bool {
 // Generators keeps, of what a build was asked, the actions that generate
 // source, whatever they are named and whichever plugin declared them,
 // or an entity's own action that says it generates; and of what it
-// needed, what those need: what `frontseat generate` builds. needed
+// needed, what those need: what `frontseat generate` builds. Of those
+// that generate source in place, two that could change one path are each
+// refused (Overlapping), which fails this build and no other. needed
 // holds all that asked needs. Where asked holds no producer, it is
 // *NoGenerators, with ungenerated, the configurations found and not
 // generated in what was pointed at.
@@ -128,5 +130,15 @@ func Generators(needed, asked []Action, targets []string, ungenerated []Found) (
 	if len(producers) == 0 {
 		return nil, nil, &NoGenerators{Targets: slices.Clone(targets), Ungenerated: ungenerated}
 	}
-	return With(needed, producers), producers, nil
+	// What it runs, each in-place producer refused where another it runs
+	// could change a path it could, and the producers kept as it runs them.
+	runs = Overlapping(With(needed, producers))
+	ran := make(map[model.Label]Action, len(runs))
+	for _, action := range runs {
+		ran[action.Label] = action
+	}
+	for i := range producers {
+		producers[i] = ran[producers[i].Label]
+	}
+	return runs, producers, nil
 }

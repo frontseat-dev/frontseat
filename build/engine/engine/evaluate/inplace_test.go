@@ -36,14 +36,15 @@ func labelled(t *testing.T, evaluated Evaluation, label string) plan.Action {
 }
 
 // Two actions that generate source in place whose patterns could name
-// one path are each refused, naming the other, and nothing else is: a
-// refused action fails generate, which alone runs them, and no other
-// build. What changes in place and anything else, or in .git, is refused
-// where it is written. The controls: one that leaves the other's
-// directory out (!dir/**) is taken, and one whose patterns select within
-// a generated directory beneath its project, even one that names it, is
-// taken and changes nothing there (Unchangeable).
-func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *testing.T) {
+// one path are each refused, naming the other, by the build that
+// generates and runs both, and by no other: the evaluation refuses
+// neither, and a generate that keeps one of them refuses nothing. What
+// changes in place and anything else, or in .git, is refused where it is
+// written. The controls: one that leaves the other's directory out
+// (!dir/**) is taken, and one whose patterns select within a generated
+// directory beneath its project, even one that names it, is taken and
+// changes nothing there (Unchangeable).
+func TestOverlappingInPlaceProducersAreRefusedOnlyWhereOneGenerateRunsBoth(t *testing.T) {
 	r := templated(t)
 	for _, c := range []struct{ name, actions, says string }{
 		{"one path twice", inPlaceAction("one", "[\"*.txt\"]") + inPlaceAction("two", "[notes.txt]"), "//api:custom.one and //api:custom.two could each change api/notes.txt in place"},
@@ -53,12 +54,23 @@ func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *test
 		retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    actions:\n"+c.actions))
 		evaluated, err := r.evaluated()
 		if err != nil {
-			t.Fatalf("%s: %v; want the workspace evaluated, and the two refused", c.name, err)
+			t.Fatalf("%s: %v; want the workspace evaluated", c.name, err)
 		}
-		for _, label := range []string{"//api:custom.one", "//api:custom.two"} {
-			if action := labelled(t, evaluated, label); !action.IsRefused() || !strings.Contains(action.Declared.GetRefusal().GetMessage(), c.says) {
-				t.Errorf("%s: %s refused %v; want it refused saying %q", c.name, label, action.Declared.GetRefusal(), c.says)
+		one, two := labelled(t, evaluated, "//api:custom.one"), labelled(t, evaluated, "//api:custom.two")
+		if one.IsRefused() || two.IsRefused() {
+			t.Errorf("%s: evaluated, one refused %v and two %v; want neither, which a build that does not run both is not failed for", c.name, one.Declared.GetRefusal(), two.Declared.GetRefusal())
+		}
+		_, kept, err := plan.Generators(evaluated.Actions, []plan.Action{one, two}, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		for _, action := range kept {
+			if !action.IsRefused() || !strings.Contains(action.Declared.GetRefusal().GetMessage(), c.says) {
+				t.Errorf("%s: a generate of both: %s refused %v; want it refused saying %q", c.name, action.Label, action.Declared.GetRefusal(), c.says)
 			}
+		}
+		if _, alone, err := plan.Generators(evaluated.Actions, []plan.Action{one}, nil, nil); err != nil || len(alone) != 1 || alone[0].IsRefused() {
+			t.Errorf("%s: a generate of one alone kept %v, %v; want it kept and not refused", c.name, alone, err)
 		}
 	}
 	for _, c := range []struct{ name, actions, says string }{
