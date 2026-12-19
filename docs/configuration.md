@@ -116,7 +116,8 @@ alias or a merge key.
 | `plugins` | Component, System, Domain | map | Plugin options for member projects. |
 | `platforms` | Component, System, Domain | list | Target platforms for member projects. |
 | `test` | Component | map | What the Component's tests are given beyond their own package. |
-| `generated` | Component | list | Which Component generates a directory of this one. |
+| `generated` | Component | list | What is said of a generated directory of this one: which Component generates it, which of its files are generated, whether the checkout keeps a copy. |
+| `generators` | Component | list | The generator configurations beneath this one that take part, and where each is run. |
 | `actions` | any entity | map | Actions written by hand, for the catalog file's directory. |
 | `service` | Resource, Component | map | How the entity is started beside a test that depends on it. |
 | `release` | Domain, System, Component | map | How the entity is versioned and tagged. |
@@ -129,7 +130,7 @@ A project's directory identifies its owning Component. The catalog provider supp
 |---|---|---|
 | By membership | `plugins`, `platforms` | The Component overrides its System, which overrides its Domain. Each plugin option resolves independently and falls back to the project's repository settings and plugin defaults. An explicit platforms list replaces the entire inherited list. |
 | By group | `release`, except `grouping` | A Component takes each setting it does not say from its System, then from the System's Domain, then the default. `grouping` is each entity's own; `flavour` is each entity's own too, inherited where it says none. |
-| Not inherited | `test`, `generated`, `actions`, `service`, `release.grouping` | The value is the entity's alone. |
+| Not inherited | `test`, `generated`, `generators`, `actions`, `service`, `release.grouping` | The value is the entity's alone. |
 
 ### `plugins`
 
@@ -233,13 +234,25 @@ own project, where its tool looks for them.
 
 ### `generated`
 
-A generator writes into a directory outside its own project only where
-the Component that owns the directory says so. A list, never empty, of:
+What the Component that owns a generated directory says of it. A
+generator writes into a directory outside its own project only where
+that Component says so (`by`). Where a generator's plugin does not know
+which of the files it writes there are the generator's, the Component
+says (`files`): only those are hidden from other actions, compared,
+written and deleted, and a generated directory whose files neither says
+is refused (`ownership-not-said`). Whether the checkout keeps a copy is
+read of its version control ([What `generate` runs](command-line.md));
+`checked-in` says it where version control cannot. A list, never empty,
+of:
 
 | Key | Type | Meaning |
 |---|---|---|
 | `directory` | text, required | A directory beneath the catalog file, written plainly: no `..`, no leading or trailing slash. Each directory is said once. |
-| `by` | reference, required | The Component whose project generates it. The kind is `component` where none is written. |
+| `by` | reference | The Component whose project generates it, where that is not this one. The kind is `component` where none is written. |
+| `files` | list of patterns | Which of the directory's files are generated, relative to it; added to what the generator's plugin knows. |
+| `checked-in` | switch | `true`: the checkout's copy is always compared, though nothing of it is tracked or there (a first copy, or a checkout of no version control). `false`: what the checkout holds there is not compared. |
+
+An entry says `by`, `files` or `checked-in`, one at least.
 
 ```yaml
 # library/catalog-info.yaml
@@ -255,6 +268,44 @@ spec:
     generated:
       - directory: api
         by: component:contracts
+```
+
+### `generators`
+
+The generator configurations beneath this Component that take part (a
+Buf template), where its plugin's own way of finding a project does
+not find them. A list of entries, each a file beneath the catalog
+file, written plainly, run in the directory that holds it; or a map of:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `file` | text, required | The configuration, beneath the catalog file. |
+| `from` | text | The directory it is run in, where that is another: relative to the catalog file, or from the repository's root as `/…`. |
+
+Each is handed to the plugin whose patterns of generator configurations
+select it, which declares the action that generates from it. One that
+is not there, that no plugin the repository lists generates from, or
+that its plugin does not serve, is refused at its line. A configuration
+a plugin's patterns select that takes part nowhere runs nothing and
+fails nothing: `frontseat generate` and `frontseat query` list it as
+found and not generated, with the line that would enable it. One
+beneath a `testdata` directory is a fixture, and is not listed.
+
+```yaml
+# platform/apis/api-proto/go/catalog-info.yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: api-go
+spec:
+  type: library
+  lifecycle: production
+  owner: team
+  frontseat:
+    generators:
+      - buf.gen.yaml                 # run in the directory that holds it
+      - file: templates/buf.gen.ts.yaml
+        from: .                      # run in this one
 ```
 
 ### `actions`
@@ -276,6 +327,7 @@ the name written is the name printed.
 | `rewrites` | list of text | `[]` | Patterns of the inputs `fix` may change. Only of kind `check`, and with `fix`. |
 | `versioned` | switch | `false` | It is given the version of the release it is built for, where its command names it. Only of kind `build` or `package`. |
 | `inherit-environment` | list of text | `[]` | Names of variables of where the daemon runs that the action is given, their values as the daemon has them. Only of kind `publish`. |
+| `generates` | list of maps | | What of its outputs goes into the source: each a directory output (`output`), where it goes (`into`, `.` or a directory beneath the catalog file) and which files there are the generator's (`files`, required). What it leaves there is given to whatever reads that directory, in place of the checkout's copy, which is held to it as a plugin's generated source is (`frontseat generate`). Only of kind `build`. |
 
 | Kind | What it is |
 |---|---|
@@ -305,6 +357,15 @@ spec:
         inputs: ["**/*.md"]
         fix: [markdownlint, --fix, "**/*.md"]
         rewrites: ["**/*.md"]
+      queries:
+        command: [sqlc, generate]
+        tools: [sqlc]
+        inputs: [sqlc.yaml, "schema/**", "queries/**"]
+        outputs: [.gen/]
+        generates:
+          - output: .gen/
+            into: internal/db
+            files: ["*.sql.go", models.go, db.go]
       site:
         command: [mkdocs, build, --site-dir, site]
         tools: [mkdocs]

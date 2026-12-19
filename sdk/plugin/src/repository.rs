@@ -37,6 +37,7 @@ pub struct Repository<'a> {
     host: &'a dyn Host,
     context: wire::Context,
     matched: std::collections::BTreeSet<String>,
+    generators: Vec<wire::GeneratorConfiguration>,
 }
 
 impl<'a> Repository<'a> {
@@ -159,7 +160,31 @@ impl<'a> Repository<'a> {
             host,
             context: context.unwrap_or_default(),
             matched: std::collections::BTreeSet::new(),
+            generators: Vec::new(),
         }
+    }
+
+    /// The view of an analysis, told the generator configurations
+    /// Components declared for the plugin (`AnalyzeRequest.generators`).
+    pub(crate) fn declaring(mut self, generators: Vec<wire::GeneratorConfiguration>) -> Self {
+        self.generators = generators;
+        self
+    }
+
+    /// The generator configurations Components declared that the
+    /// plugin's `generator_configurations` select and that are run in a
+    /// directory, relative to the repository (empty for its root): each
+    /// its file, relative to the repository. Each one given takes part:
+    /// the plugin declares, in the project of that directory, the
+    /// producer that generates from it, naming it
+    /// (`GeneratedSource::configuration`), or refuses it by name. Outside
+    /// an analysis, and for a directory none is run in, there are none.
+    pub fn generators(&self, directory: &str) -> Vec<&str> {
+        self.generators
+            .iter()
+            .filter(|declared| declared.directory == directory)
+            .map(|declared| declared.file.as_str())
+            .collect()
     }
 
     /// The view of an analysis, told the files the plugin's interests

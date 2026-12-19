@@ -224,3 +224,10 @@ func Gib(t testing.TB, dir string) {
 func OpenAPIGenerator(t testing.TB, dir string) {
 	add(t, dir, "openapi-generator", "[tools.openapi-generator")
 }
+
+// Sqlc pins sqlc, by its own release archives, for the specs of a
+// generator an entity writes by hand in its catalog file. It names where
+// sqlc comes from in a [tool_alias] table of its own, as Gib does.
+func Sqlc(t testing.TB, dir string) {
+	add(t, dir, "sqlc", "[tools.sqlc")
+}

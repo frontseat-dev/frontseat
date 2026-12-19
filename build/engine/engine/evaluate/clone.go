@@ -31,6 +31,9 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	// and is shared: what plans works on a copy of what it holds.
 	out.Projects = graph.CloneProjects(e.Projects)
 	out.Generated = plan.CloneGenerated(e.Generated)
+	out.said = maps.Clone(e.said)
+	out.Found = plan.CloneFound(e.Found)
+	out.configurations = slices.Clone(e.configurations)
 	out.producerReads = slices.Clone(e.producerReads)
 	for i := range out.producerReads {
 		out.producerReads[i].matched = slices.Clone(out.producerReads[i].matched)

@@ -62,6 +62,18 @@ type Evaluation struct {
 	// Generated sources are discovered before consumer analysis.
 	Generated     []plan.GeneratedSource
 	producerReads []observedGeneration
+	// said is what each repository's Components say of their generated
+	// directories (spec.frontseat.generated): which of its files are
+	// generated, and whether the checkout keeps a copy, which every claim
+	// of the directory is given as it is admitted (ownedBy).
+	said map[string][]config.Generated
+	// Found are the generator configurations the plugins' patterns
+	// select, each with the actions that generate from it, or the line
+	// that would enable it, in the order of their repositories and files.
+	Found []plan.Found
+	// configurations are the files the plugins' patterns of generator
+	// configurations selected, by repository, for Found.
+	configurations []selectedConfiguration
 	// Entities are the entities the workspace holds, each with where it
 	// lives.
 	Entities []record.Located
@@ -273,15 +285,43 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		}
 		if said := configured.Generated(); len(said) > 0 {
 			consents[repository] = said
+			if out.said == nil {
+				out.said = map[string][]config.Generated{}
+			}
+			out.said[repository] = said
 		}
 		selected := selectedBy[i]
+		generatorsOf, err := declaredGenerators(ctx, view, configured, selected)
+		if err != nil {
+			return out, err
+		}
 		for _, plugin := range selected {
 			if !plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
+			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out, generatorsOf[plugin.Description.GetName()]); err != nil {
 				return out, err
 			}
+		}
+		// What an entity's own action says it generates is generated
+		// source as a plugin's is, known before any project reads it.
+		for _, own := range configured.Actions() {
+			claims, err := ownGenerated(repository, own)
+			if err != nil {
+				return out, err
+			}
+			for _, claim := range claims {
+				if err := out.ownedBy(&claim); err != nil {
+					return out, err
+				}
+				out.Generated = append(out.Generated, claim)
+			}
+		}
+		if err := generatedFrom(repository, generatorsOf, out.Generated); err != nil {
+			return out, err
+		}
+		if err := out.selectConfigurations(ctx, view, selected); err != nil {
+			return out, err
 		}
 		if err := checkGenerationDiscovery(ctx, src, out); err != nil {
 			return out, err
@@ -291,7 +331,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
+			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out, nil); err != nil {
 				return out, err
 			}
 		}
@@ -365,6 +405,10 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := consented(out, consents); err != nil {
 		return out, err
 	}
+	if err := ownedGenerators(out, configurations, names); err != nil {
+		return out, err
+	}
+	out.found()
 	// An evaluation reads no checkout copy of what a producer generates,
 	// as no action does: what its tool says of a project is of the source
 	// written by hand.
@@ -1296,7 +1340,10 @@ func discover(ctx context.Context, view repositoryView, plugin *pluginhost.Plugi
 
 // analyze asks one plugin about one repository: about each directory
 // that holds a file the plugin looks for, on its own.
-func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
+//
+// A plugin given generator configurations Components declared is asked
+// about the directory each is run in too, with them (generators).
+func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation, generators []config.Generator) error {
 	name := plugin.Description.GetName()
 	declared := plugin.Description.GetOptions()
 	// Discover roots against the original snapshot, so a claimed manifest cannot
@@ -1316,20 +1363,28 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 	// order the directories come in, whichever answer came first.
 	roots := directories(files)
 	matched := pluginhost.ByDirectory(files)
+	given := map[string][]*pluginv1.GeneratorConfiguration{}
+	for _, generator := range generators {
+		if !slices.Contains(roots, generator.Directory) {
+			roots = append(roots, generator.Directory)
+		}
+		given[generator.Directory] = append(given[generator.Directory], &pluginv1.GeneratorConfiguration{File: generator.File, Directory: generator.Directory})
+	}
+	sort.Strings(roots)
 	requests := make([]*pluginv1.AnalyzeRequest, len(roots))
 	for i, root := range roots {
 		options, err := configured.Options(name, declared, directory(root))
 		if err != nil {
 			return err
 		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root], Generators: given[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
-	given := make([]bool, len(roots))
+	again := make([]bool, len(roots))
 	observed := make([][]pluginhost.Read, len(roots))
 	err = each(len(roots), func(i int) (err error) {
 		answered[i] = &pluginv1.AnalyzeResponse{}
-		given[i], observed[i], err = answers.askObserved(ctx, plugin, view, "Analyze", requests[i], answered[i])
+		again[i], observed[i], err = answers.askObserved(ctx, plugin, view, "Analyze", requests[i], answered[i])
 		return err
 	})
 	if err != nil {
@@ -1344,7 +1399,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		}
 	}()
 	for i, answer := range answered {
-		out.count(given[i])
+		out.count(again[i])
 		if err := pluginhost.CheckAnalysis(name, requests[i].GetRoots(), answer); err != nil {
 			return err
 		}
@@ -1411,11 +1466,16 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		if at == "" {
 			at = path.Join(project.GetRoot(), generated.GetDirectory())
 		}
-		out.Generated = append(out.Generated, plan.GeneratedSource{
+		claim := plan.GeneratedSource{
 			Repository: repository, ProjectRoot: project.GetRoot(),
-			Directory: at, Output: generated.GetOutput(), Patterns: generated.GetPatterns(),
-			Producer: model.Label{Path: path.Join(repository, project.GetRoot()), Plugin: name, Name: generated.GetAction()},
-		})
+			Directory: at, Output: generated.GetOutput(), Patterns: slices.Clone(generated.GetPatterns()),
+			Producer:      model.Label{Path: path.Join(repository, project.GetRoot()), Plugin: name, Name: generated.GetAction()},
+			Configuration: generated.GetConfiguration(),
+		}
+		if err := out.ownedBy(&claim); err != nil {
+			return err
+		}
+		out.Generated = append(out.Generated, claim)
 	}
 	optional := map[string]map[string]bool{}
 	byName := map[string]*pluginv1.Action{}

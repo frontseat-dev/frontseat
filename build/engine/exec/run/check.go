@@ -120,3 +120,55 @@ func changed(action plan.Action, proposals []proposal) string {
 	}
 	return strings.Join(names, ", ")
 }
+
+// outOfStep says what of a producer's copies is out of step: each file
+// that is not what it generated, or that it did not, and each it no
+// longer generates, which a run asked to fix deletes.
+func outOfStep(action plan.Action, proposals []proposal) string {
+	written, deleted := apart(proposals)
+	var said []string
+	if len(written) > 0 {
+		said = append(said, changed(action, written)+": not what it generated, which the checkout's copy should say")
+	}
+	if len(deleted) > 0 {
+		said = append(said, changed(action, deleted)+": no longer generated")
+	}
+	return strings.Join(said, "; ") + ": frontseat generate --fix writes it"
+}
+
+// wroteGenerated says what a run asked to fix wrote of a producer's
+// copies, and names each file it deleted.
+func wroteGenerated(action plan.Action, proposals []proposal) string {
+	written, deleted := apart(proposals)
+	var said []string
+	if len(written) > 0 {
+		said = append(said, "wrote "+changed(action, written))
+	}
+	if len(deleted) > 0 {
+		said = append(said, "deleted "+changed(action, deleted)+", no longer generated")
+	}
+	return strings.Join(said, "; ")
+}
+
+// apart is what is written and what is deleted of proposals.
+func apart(proposals []proposal) (written, deleted []proposal) {
+	for _, each := range proposals {
+		if each.change.Kind == source.Delete {
+			deleted = append(deleted, each)
+		} else {
+			written = append(written, each)
+		}
+	}
+	return written, deleted
+}
+
+// leftOutOf says what a producer generated that the checkout leaves out
+// on purpose, a sparse checkout's rules or skip-worktree, and that was
+// neither compared nor written.
+func leftOutOf(action plan.Action, files []string) string {
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		names = append(names, path.Join(action.Repository, file))
+	}
+	return strings.Join(names, ", ") + ": left out of the checkout on purpose, and neither compared nor written"
+}

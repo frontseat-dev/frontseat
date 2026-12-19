@@ -212,7 +212,7 @@ func TestAResourceThatSaysLaunchIsRefusedByNameTheSameSaidAsServiceIsStarted(t *
 	refused := spec.greeterWorkspace(greeterComponent(true), launched).build(testsOnly())
 	spec.Expect(refused.says()).To(And(
 		ContainSubstring("catalog-info.yaml"),
-		ContainSubstring("spec.frontseat takes no key launch; it takes actions, generated, platforms, plugins, release, service and test"),
+		ContainSubstring("spec.frontseat takes no key launch; it takes actions, generated, generators, platforms, plugins, release, service and test"),
 	))
 	spec.Expect(refused.actions()).To(BeEmpty())
 

@@ -71,3 +71,24 @@ enum Grouping {
   // GROUPING_INDEPENDENT: each member has its own version and tag.
   GROUPING_INDEPENDENT = 2;
 }
+
+// GeneratorConfiguration is a file a generator reads its configuration
+// from (a Buf template, buf.gen.yaml), as a plugin's patterns of them
+// select it (generator_configurations, in the plugin contract).
+message GeneratorConfiguration {
+  // Repository is the workspace's name for its repository; empty where
+  // the build daemon was given one directory and nothing was cloned.
+  string repository = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Path is the file, relative to the repository.
+  string path = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Plugin is the plugin whose patterns select it.
+  string plugin = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Producers are the actions that generate from it, as they are
+  // printed; none where it takes no part.
+  repeated string producers = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Enable is, for one that takes no part, what makes it take part,
+  // run in the directory that holds it: the entry to write under
+  // spec.frontseat.generators of the catalog file of the Component that
+  // owns its directory, which it names. Empty where it takes part.
+  string enable = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

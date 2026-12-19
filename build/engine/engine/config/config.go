@@ -64,9 +64,10 @@ type Repository struct {
 	releases []Release
 	// tests are the runtime data declared for inferred tests of Components.
 	tests []TestRuntime
-	// generated are what Components say other Components generate of
-	// their directories.
+	// generated are what Components say of their generated directories.
 	generated []Generated
+	// generators are the generator configurations Components declare.
+	generators []Generator
 }
 
 // platform is what a platform is written as: an operating system and
@@ -152,6 +153,34 @@ type Action struct {
 	// InheritEnvironment names the variables of where the daemon runs
 	// that an action of KindPublish is given (inherit-environment).
 	InheritEnvironment []string
+	// Generates are the directories of its outputs that go into the
+	// source (generates): what it generates.
+	Generates []Generates
+}
+
+// Generates is a directory an action leaves that goes into the source,
+// one entry of its generates:
+//
+//	generates:
+//	  - output: .gen/            # a directory output of the action
+//	    into: internal/db        # where it goes, from the catalog file
+//	    files: ["*.sql.go"]      # which files there are the generator's
+//
+// What it leaves there is given to whatever reads that directory in
+// place of the checkout's copy, which is held to it, as a plugin's
+// generated source is.
+type Generates struct {
+	// Line is the entry's line in the catalog file.
+	Line int
+	// Output is the directory output, as the action's outputs write it,
+	// ending in a slash.
+	Output string
+	// Into is where it goes, relative to the entity's directory: "." or
+	// a directory beneath it.
+	Into string
+	// Files are patterns, relative to Into, of the files there that are
+	// the generator's.
+	Files []string
 }
 
 // The kinds of an action an entity writes, as its kind says each: the
@@ -182,6 +211,7 @@ var onlyOf = map[string][]string{
 	"rewrites":            {KindCheck},
 	"inherit-environment": {KindPublish},
 	"versioned":           {KindBuild, KindPackage},
+	"generates":           {KindBuild},
 }
 
 // scope holds the settings and membership of one catalog entity.
@@ -303,8 +333,8 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 			if frontseat != nil && frontseat.Kind == yaml.MappingNode {
 				for i := 0; i+1 < len(frontseat.Content); i += 2 {
 					key := frontseat.Content[i]
-					if key.Value != "actions" && key.Value != "plugins" && key.Value != "service" && key.Value != "release" && key.Value != "test" && key.Value != "generated" && key.Value != "platforms" {
-						return nil, &model.Mistake{Repository: r.name, File: file, Line: key.Line, Message: fmt.Sprintf("spec.frontseat takes no key %s", key.Value), Help: "it takes actions, generated, platforms, plugins, release, service and test"}
+					if key.Value != "actions" && key.Value != "plugins" && key.Value != "service" && key.Value != "release" && key.Value != "test" && key.Value != "generated" && key.Value != "generators" && key.Value != "platforms" {
+						return nil, &model.Mistake{Repository: r.name, File: file, Line: key.Line, Message: fmt.Sprintf("spec.frontseat takes no key %s", key.Value), Help: "it takes actions, generated, generators, platforms, plugins, release, service and test"}
 					}
 				}
 			}
@@ -362,6 +392,13 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 					}
 					r.generated = append(r.generated, said)
 				}
+			}
+			if node := yamlnode.Child(frontseat, "generators"); node != nil {
+				read, err := readGenerators(written, directory, ref, node)
+				if err != nil {
+					return nil, err
+				}
+				r.generators = append(r.generators, read...)
 			}
 			if node := yamlnode.Child(frontseat, "platforms"); node != nil {
 				if settings == nil {
@@ -476,8 +513,15 @@ func actions(file place, directory string, node *yaml.Node) ([]Action, error) {
 					return nil, file.at(value.Line, "versioned is true or false")
 				}
 				continue
+			case "generates":
+				read, err := generates(file, value)
+				if err != nil {
+					return nil, err
+				}
+				action.Generates = read
+				continue
 			default:
-				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an action takes no key " + key.Value, Help: "it takes command, description, fix, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"}
+				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an action takes no key " + key.Value, Help: "it takes command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"}
 			}
 			read, wrong := textList(value)
 			switch {
@@ -502,6 +546,57 @@ func actions(file place, directory string, node *yaml.Node) ([]Action, error) {
 			return nil, file.at(said["kind"], "the action %s is of kind package and says no outputs: what it leaves is what is shipped", name.Value)
 		}
 		out = append(out, action)
+	}
+	return out, nil
+}
+
+// generates reads what an action says it generates: a list of maps of
+// output, into and files.
+func generates(file place, node *yaml.Node) ([]Generates, error) {
+	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
+		return nil, file.at(node.Line, "generates is a list, each entry a directory output of the action (output), where it goes (into) and which files there are the generator's (files)")
+	}
+	out := make([]Generates, 0, len(node.Content))
+	for _, entry := range node.Content {
+		if entry.Kind != yaml.MappingNode {
+			return nil, file.at(entry.Line, "an entry of generates is a map of output, into and files")
+		}
+		said := Generates{Line: entry.Line}
+		var files *yaml.Node
+		for i := 0; i+1 < len(entry.Content); i += 2 {
+			key, value := entry.Content[i], entry.Content[i+1]
+			switch key.Value {
+			case "output", "into":
+				written, ok := text(value)
+				if !ok {
+					return nil, file.at(value.Line, "generates %s is text", key.Value)
+				}
+				if key.Value == "output" {
+					said.Output = written
+				} else {
+					said.Into = written
+				}
+			case "files":
+				files = value
+			default:
+				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an entry of generates takes no key " + key.Value, Help: "it takes output, into and files"}
+			}
+		}
+		if said.Output == "" || said.Into == "" {
+			return nil, file.at(entry.Line, "an entry of generates says the directory output it is (output) and where it goes (into)")
+		}
+		if said.Into != "." && !plainBeneath(said.Into) {
+			return nil, file.at(entry.Line, "generates into is not \".\" or a directory beneath this catalog file, written plainly")
+		}
+		if files == nil {
+			return nil, file.at(entry.Line, "an entry of generates says which files of where it goes are the generator's (files): what is hidden, compared, written and deleted there")
+		}
+		read, bad := textList(files)
+		if bad != nil || len(read) == 0 {
+			return nil, file.at(files.Line, "generates files is a list of patterns, relative to where it goes, of the files there that are the generator's")
+		}
+		said.Files = read
+		out = append(out, said)
 	}
 	return out, nil
 }

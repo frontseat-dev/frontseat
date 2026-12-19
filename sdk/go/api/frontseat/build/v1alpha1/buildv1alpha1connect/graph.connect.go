@@ -32,6 +32,9 @@ const (
 	GraphServiceListEntitiesProcedure = "/frontseat.build.v1alpha1.GraphService/ListEntities"
 	// GraphServiceListProjectsProcedure is the procedure name of the GraphService's ListProjects RPC.
 	GraphServiceListProjectsProcedure = "/frontseat.build.v1alpha1.GraphService/ListProjects"
+	// GraphServiceListGeneratorConfigurationsProcedure is the procedure name of the GraphService's
+	// ListGeneratorConfigurations RPC.
+	GraphServiceListGeneratorConfigurationsProcedure = "/frontseat.build.v1alpha1.GraphService/ListGeneratorConfigurations"
 )
 
 var (
@@ -48,6 +51,14 @@ var (
 			StreamType:       connect.StreamTypeUnary,
 			Schema:           v1alpha1.File_frontseat_build_v1alpha1_graph_proto.Services().ByName("GraphService").Methods().ByName("ListProjects"),
 			Procedure:        GraphServiceListProjectsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	graphServiceListGeneratorConfigurationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_frontseat_build_v1alpha1_graph_proto.Services().ByName("GraphService").Methods().ByName("ListGeneratorConfigurations"),
+			Procedure:        GraphServiceListGeneratorConfigurationsProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
@@ -99,6 +110,24 @@ type GraphServiceClient interface {
 	//   ListEntities.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
+	// ListGeneratorConfigurations returns the files the plugins' patterns
+	// of generator configurations select (a Buf template), each with the
+	// actions that generate from it, or, for one that takes no part,
+	// the line that would enable it. Nothing is run of one that takes no
+	// part. A fixture beneath a testdata directory, and what
+	// .frontseatignore names, is none. It returns them a page at a time,
+	// in the order of their repositories and paths. A page token names a
+	// position in that order: where the workspace's source changes
+	// between two pages, the next page may repeat one or leave one out.
+	//
+	// ### Errors
+	// - INVALID_ARGUMENT: the page token is not one this call gave
+	//   (PAGE_TOKEN_INVALID).
+	// - FAILED_PRECONDITION: as for ListEntities.
+	// - A plugin's refusal of what a repository says: as for
+	//   ListEntities.
+	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+	ListGeneratorConfigurations(context.Context, *v1alpha1.ListGeneratorConfigurationsRequest) (*v1alpha1.ListGeneratorConfigurationsResponse, error)
 }
 
 // NewGraphServiceClient constructs a client for the frontseat.build.v1alpha1.GraphService service.
@@ -153,6 +182,24 @@ type GraphServiceHandler interface {
 	//   ListEntities.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
+	// ListGeneratorConfigurations returns the files the plugins' patterns
+	// of generator configurations select (a Buf template), each with the
+	// actions that generate from it, or, for one that takes no part,
+	// the line that would enable it. Nothing is run of one that takes no
+	// part. A fixture beneath a testdata directory, and what
+	// .frontseatignore names, is none. It returns them a page at a time,
+	// in the order of their repositories and paths. A page token names a
+	// position in that order: where the workspace's source changes
+	// between two pages, the next page may repeat one or leave one out.
+	//
+	// ### Errors
+	// - INVALID_ARGUMENT: the page token is not one this call gave
+	//   (PAGE_TOKEN_INVALID).
+	// - FAILED_PRECONDITION: as for ListEntities.
+	// - A plugin's refusal of what a repository says: as for
+	//   ListEntities.
+	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+	ListGeneratorConfigurations(context.Context, *v1alpha1.ListGeneratorConfigurationsRequest) (*v1alpha1.ListGeneratorConfigurationsResponse, error)
 }
 
 // RegisterGraphServiceHandler registers svc as the frontseat.build.v1alpha1.GraphService
@@ -162,6 +209,7 @@ func RegisterGraphServiceHandler(server *connect.Server, svc GraphServiceHandler
 	server.Register(
 		connect.Method{Spec: graphServiceListEntitiesSpec(), Handler: adapter.listEntities},
 		connect.Method{Spec: graphServiceListProjectsSpec(), Handler: adapter.listProjects},
+		connect.Method{Spec: graphServiceListGeneratorConfigurationsSpec(), Handler: adapter.listGeneratorConfigurations},
 	)
 }
 
@@ -174,6 +222,10 @@ func (UnimplementedGraphServiceHandler) ListEntities(context.Context, *v1alpha1.
 
 func (UnimplementedGraphServiceHandler) ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "frontseat.build.v1alpha1.GraphService.ListProjects is not implemented")
+}
+
+func (UnimplementedGraphServiceHandler) ListGeneratorConfigurations(context.Context, *v1alpha1.ListGeneratorConfigurationsRequest) (*v1alpha1.ListGeneratorConfigurationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "frontseat.build.v1alpha1.GraphService.ListGeneratorConfigurations is not implemented")
 }
 
 type graphServiceClient struct {
@@ -191,6 +243,14 @@ func (c *graphServiceClient) ListEntities(ctx context.Context, req *v1alpha1.Lis
 func (c *graphServiceClient) ListProjects(ctx context.Context, req *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error) {
 	var res v1alpha1.ListProjectsResponse
 	if err := c.client.CallUnary(ctx, graphServiceListProjectsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *graphServiceClient) ListGeneratorConfigurations(ctx context.Context, req *v1alpha1.ListGeneratorConfigurationsRequest) (*v1alpha1.ListGeneratorConfigurationsResponse, error) {
+	var res v1alpha1.ListGeneratorConfigurationsResponse
+	if err := c.client.CallUnary(ctx, graphServiceListGeneratorConfigurationsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -216,6 +276,18 @@ func (h graphServiceHandler) listProjects(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.ListProjects(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h graphServiceHandler) listGeneratorConfigurations(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ListGeneratorConfigurationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListGeneratorConfigurations(ctx, &req)
 	if err != nil {
 		return err
 	}

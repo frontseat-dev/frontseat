@@ -176,7 +176,10 @@ the change that fixes it.
   the gate's box, `FRONTSEAT_TEST_BOX`). Held for the stack by
   `TestAStackRunsTheImageAndBoxOfItsCheckout`.
 - **What to build is pointed at**: an entity, a path, or an action as it is
-  printed, by `frontseat build` and `frontseat test` alike. `build`
+  printed, by `frontseat build`, `frontseat test` and `frontseat
+  generate` alike; `generate` keeps what generates source, and a path
+  points it at the producer of what is generated beneath it too
+  (`docs/command-line.md`). `build`
   runs no test, as `bazel build` runs none: it leaves out the actions
   their plugins say run tests (the contract's action kind `Test`, never
   an action's name) and builds what each needs, so a test program that
@@ -226,7 +229,13 @@ the change that fixes it.
   `.cargo/config.toml`), and one it could not look at, or that was no
   file, as that, so that whatever it becomes is answered; each
   repository's ignore file, listed or not; with the workspace's
-  manifest and what the daemon is made of, each looked at as it was
+  manifest, what the build's verdicts read of each repository's index,
+  the entries of the generated regions it judged (`checkout`, so that
+  `git add` and `git rm` start a round, and the index written again
+  with the same entries, as `git status` may, starts none, while a
+  change of a sparse checkout's rules starts one:
+  `TestGitRewritingTheIndexWithTheSameEntriesAnswersNoWait`), and what
+  the daemon is made of, each looked at as it was
   opened to be read, by the engine's one look, and read through it
   (`source.Looks.Read`), and nothing waited for; what the daemon is
   made of said by one reading, its directory of plugins held by its
@@ -860,7 +869,10 @@ the change that fixes it.
   evaluation, or a producer of what is generated into its project that
   failed before it, fails a build, a run or a release by name only where
   what it selects reaches that project, through its actions or a
-  requirement; what else it selects is built as usual, and a query lists
+  requirement (for `generate`, what it selects is the producers it keeps
+  and what they need, and a target that points at such a project is
+  refused with why: `TestGenerateIsRefusedOnlyWhereAProducerReachesAProjectThatCouldNotBePlanned`);
+  what else it selects is built as usual, and a query lists
   the project with why (`Project.failure`). A Plan's requirement of a
   project of the same repository is held to what the worker saw the
   evaluation read. `--only evaluate` is refused as a name no action has.

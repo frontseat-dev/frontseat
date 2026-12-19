@@ -77,6 +77,7 @@ var worked = []struct{ words, given []string }{
 	{[]string{"build", "logs"}, []string{"secret-word", "//secret-word:go.lint"}},
 	{[]string{"build", "cancel"}, []string{"secret-word"}},
 	{[]string{"test"}, []string{"secret-word", "--only", "secret-word"}},
+	{[]string{"generate"}, []string{"secret-word", "--fix"}},
 	{[]string{"run"}, []string{"//secret-word:go.run/greet", "--", "secret-word"}},
 	{[]string{"run", "list"}, nil},
 	{[]string{"run", "describe"}, []string{"secret-word"}},

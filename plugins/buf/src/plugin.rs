@@ -10,6 +10,7 @@ impl Plugin for BufPlugin {
             name: "buf".into(),
             interests: vec!["**/buf.yaml".into()],
             generates_sources: true,
+            generator_configurations: vec!["**/buf.gen.yaml".into(), "**/buf.gen.*.yaml".into()],
             ..Default::default()
         }
     }

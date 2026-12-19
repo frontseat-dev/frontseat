@@ -13,6 +13,10 @@ import (
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
+// NothingBuilt is the rule of a target that is a path at which nothing
+// is built.
+const NothingBuilt = "target/nothing-built"
+
 // Pointed returns, of a workspace's actions, those the targets point at,
 // in the order they were given, and of those only the ones named in
 // only. No target is every action; no name is every name. A target that
@@ -193,7 +197,7 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 		if deepest != "" {
 			return beneath(actions, deepest), nil
 		}
-		return nil, &model.Mistake{Message: fmt.Sprintf("nothing is built at %s", at)}
+		return nil, &model.Mistake{Rule: NothingBuilt, Message: fmt.Sprintf("nothing is built at %s", at)}
 	}
 
 	// What reads as no reference names no entity, and is answered as a

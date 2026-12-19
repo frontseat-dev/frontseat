@@ -53,9 +53,12 @@ const (
 	exitBuildFailure = buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE
 	exitTestsFailed  = buildv1.ExitCode_EXIT_CODE_TESTS_FAILED
 	// exitNoTests is Bazel's for a test of what holds no tests.
-	exitNoTests     = buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND
-	exitInterrupted = buildv1.ExitCode_EXIT_CODE_INTERRUPTED
-	exitInternal    = buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR
+	exitNoTests = buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND
+	// exitNoGenerators is a generate of what holds nothing that
+	// generates source, as exitNoTests is a test of what holds no test.
+	exitNoGenerators = buildv1.ExitCode_EXIT_CODE_NO_GENERATORS_FOUND
+	exitInterrupted  = buildv1.ExitCode_EXIT_CODE_INTERRUPTED
+	exitInternal     = buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR
 )
 
 // bazelName is how a build ended, by Bazel's name for it: SUCCESS.
@@ -374,7 +377,7 @@ func versioned(actions []plan.Action, entities []record.Located, of *versions) [
 // what the one program its target names is made of, and brings that to
 // where the daemon is; every other build is given nil. A build given
 // versions is made for a release.
-func (bs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix, testsOnly bool, running *delivery, released *versions) (*build, error) {
+func (bs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix, testsOnly, generatesOnly bool, running *delivery, released *versions) (*build, error) {
 	id, err := newID(history.IDPrefix, history.IDBytes)
 	if err != nil {
 		return nil, err
@@ -387,6 +390,7 @@ func (bs *builds) create(parent context.Context, profile typev1.Profile, targets
 		released:  released,
 		only:      only,
 		testsOnly: testsOnly,
+		generates: generatesOnly,
 		fix:       fix,
 		tests:     map[string]bool{},
 		cancel:    cancel,
@@ -460,7 +464,7 @@ func (bs *builds) execute(ctx context.Context, r *build) {
 	started := time.Now()
 	code, err, cancelled := bs.work(ctx, r)
 	fallback := codes.Internal
-	if code == exitBuildFailure || code == exitNoTests {
+	if code == exitBuildFailure || code == exitNoTests || code == exitNoGenerators {
 		fallback = codes.FailedPrecondition
 	}
 	// What the daemon does not serve is refused as not served, whatever
@@ -554,7 +558,14 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	evaluating := withTools(ctx, held)
 	if r.running == nil {
 		var selected evaluate.BuildPlan
-		selected, err = bs.evaluation.Build(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
+		// A build that generates is refused for a project that could not
+		// be planned only where a producer it keeps, or what one needs,
+		// reaches it (below); any other build where what it points at does.
+		plans := bs.evaluation.Build
+		if r.generates {
+			plans = bs.evaluation.Generating
+		}
+		selected, err = plans(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 		if err == nil {
 			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
 			r.owned(entities)
@@ -568,11 +579,30 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		// is refused where there is none, as Bazel refuses one.
 		// Any other build, a release's among them, runs no test and
 		// builds what each needs, as `bazel build` does.
+		// A build that generates keeps what generates source, and is
+		// refused where there is none, naming the configurations found
+		// there that take no part.
 		switch {
 		case err == nil && r.testsOnly:
 			needed, asked, err = plan.Tests(needed, asked, r.state.GetTargets())
+		case err == nil && r.generates && selected.PointedAt != nil && selected.PointedAt(r.state.GetTargets()) != nil:
+			err = selected.PointedAt(r.state.GetTargets())
+		case err == nil && r.generates:
+			ungenerated := ungeneratedIn(selected.Found, r.state.GetTargets(), asked)
+			r.mu.Lock()
+			r.state.Ungenerated = ungenerated
+			r.mu.Unlock()
+			needed, asked, err = plan.Generators(needed, asked, r.state.GetTargets(), foundOf(ungenerated))
+			if err == nil && selected.Unplanned != nil {
+				err = selected.Unplanned(needed)
+			}
 		case err == nil:
 			needed, asked = plan.Untested(needed, asked)
+		case r.generates && pointedAtNothingBuilt(err):
+			// A path that is no project's, a generator configuration that
+			// takes no part, is nothing that generates source: the
+			// workspace's are read to say what was found there.
+			err = bs.pointedAtNothing(evaluating, snapshot, r, entities, err)
 		}
 	} else {
 		evaluating, evaluation := telemetry.Start(evaluating, "evaluate")
@@ -600,12 +630,15 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			telemetry.End(planning, err)
 		}
 	}
-	read := snapshot.Hashed()
+	hashed := snapshot.Hashed()
 	var mistake *model.Mistake
 	var none *plan.NoTests
+	var nothing *plan.NoGenerators
 	switch {
 	case errors.As(err, &none):
 		return exitNoTests, err, false
+	case errors.As(err, &nothing):
+		return exitNoGenerators, err, false
 	case errors.As(err, &mistake):
 		return exitBuildFailure, err, false
 	case err != nil:
@@ -618,7 +651,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	r.stage(buildv1.Build_STAGE_EXECUTING)
 	executing, execution := telemetry.Start(ctx, "execute", attribute.Int("actions", len(needed)))
 	defer func() {
-		execution.SetAttributes(attribute.Int("read", snapshot.Hashed()-read))
+		execution.SetAttributes(attribute.Int("read", snapshot.Hashed()-hashed))
 		var failed error
 		if code != buildv1.ExitCode_EXIT_CODE_UNSPECIFIED && code != exitSuccess {
 			failed = fmt.Errorf("%s", bazelName(code))
@@ -626,6 +659,27 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		telemetry.End(execution, failed)
 	}()
 	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held, Excerpts: bs.excerpts}
+	// Whether the checkout keeps a copy of what is generated is its
+	// version control's to say, read as the build needs it.
+	if index := bs.workspace.Index(); index != nil {
+		checked := &checkout{index: index, clock: bs.clock}
+		r.reading(func(of *read) { of.checkout = checked })
+		// Read once, as the build begins to run, of each repository a
+		// producer it runs generates into.
+		var directories []string
+		for _, action := range needed {
+			for _, claim := range action.GeneratedSources {
+				at := filepath.Join(snapshot.Root, filepath.FromSlash(snapshot.Paths[claim.Repository]))
+				if claim.Producer == action.Label && !slices.Contains(directories, at) {
+					directories = append(directories, at)
+				}
+			}
+		}
+		if err := checked.prefetch(executing, directories); err != nil {
+			return exitInternal, err, ctx.Err() != nil
+		}
+		runner.Checkout = checked
+	}
 	// What a release's build packages is what the release ships.
 	if r.released != nil {
 		runner.Packaged = func(action plan.Action, left map[string]exec.Held) { r.packaged(action, left) }
@@ -705,6 +759,9 @@ type build struct {
 	// testsOnly keeps, of what the build was asked, the actions that run
 	// tests and what they need; without it the build runs none of them.
 	testsOnly bool
+	// generates keeps, of what the build was asked, the actions that
+	// generate source and what they need.
+	generates bool
 	// tests are the labels of the actions that are tests, whose failure
 	// is a test that failed and not a build that broke.
 	tests map[string]bool
@@ -1178,4 +1235,83 @@ func (bs *builds) tested(ctx context.Context, action plan.Action, exitCode int, 
 // says it exports.
 func (bs *builds) exported(ctx context.Context, action plan.Action, export string, report runexec.Report) ([]string, string, error) {
 	return evaluate.Exported(ctx, bs.plugins, bs.answers, action, export, evaluate.ToolReport{SHA256: report.SHA256, Size: report.Size, Read: report.Read})
+}
+
+// ungeneratedIn are, of the generator configurations found in the
+// workspace, those that take no part, where a build pointed at targets
+// would find them: beneath a path it points at, or beneath the project
+// of an action it asked for; every one for a build of the workspace.
+func ungeneratedIn(found []plan.Found, targets []string, asked []plan.Action) []*buildv1.GeneratorConfiguration {
+	var directories []string
+	whole := len(targets) == 0
+	for _, target := range targets {
+		if at, ok := plan.Directory(target); ok {
+			whole = whole || at == ""
+			directories = append(directories, at)
+		}
+	}
+	for _, action := range asked {
+		if !action.IsShared() {
+			at := path.Join(action.Repository, action.ProjectRoot)
+			if at == "." {
+				at = ""
+			}
+			whole = whole || at == ""
+			directories = append(directories, at)
+		}
+	}
+	var out []*buildv1.GeneratorConfiguration
+	for _, each := range found {
+		if len(each.Producers) > 0 {
+			continue
+		}
+		if !whole && !slices.ContainsFunc(directories, each.Within) {
+			continue
+		}
+		out = append(out, &buildv1.GeneratorConfiguration{Repository: each.Repository, Path: each.File, Plugin: each.Plugin, Enable: each.Enable})
+	}
+	return out
+}
+
+// foundOf is what a build says of the configurations it found and that
+// take no part, as the plan says them.
+func foundOf(configurations []*buildv1.GeneratorConfiguration) []plan.Found {
+	out := make([]plan.Found, 0, len(configurations))
+	for _, each := range configurations {
+		out = append(out, plan.Found{Repository: each.GetRepository(), File: each.GetPath(), Plugin: each.GetPlugin(), Enable: each.GetEnable()})
+	}
+	return out
+}
+
+// pointedAtNothingBuilt reports whether a build was refused for a path
+// it points at where nothing is built.
+func pointedAtNothingBuilt(err error) bool {
+	var mistake *model.Mistake
+	return errors.As(err, &mistake) && mistake.Rule == plan.NothingBuilt
+}
+
+// pointedAtNothing is why a build that generates, pointed at what holds
+// nothing that is built, ends: where a generator configuration that
+// takes no part is there, it is that nothing there generates source,
+// with what would enable it (plan.NoGenerators); otherwise why, as it
+// was.
+func (bs *builds) pointedAtNothing(ctx context.Context, snapshot *source.Snapshot, r *build, entities []record.Located, why error) error {
+	whole, err := bs.evaluation.Generating(ctx, snapshot, r.base, entities, nil, nil)
+	if err != nil {
+		return why
+	}
+	// Nothing is built where a project could not be planned: why is said.
+	if whole.PointedAt != nil {
+		if err := whole.PointedAt(r.state.GetTargets()); err != nil {
+			return err
+		}
+	}
+	ungenerated := ungeneratedIn(whole.Found, r.state.GetTargets(), nil)
+	if len(ungenerated) == 0 {
+		return why
+	}
+	r.mu.Lock()
+	r.state.Ungenerated = ungenerated
+	r.mu.Unlock()
+	return &plan.NoGenerators{Targets: r.state.GetTargets(), Ungenerated: foundOf(ungenerated)}
 }

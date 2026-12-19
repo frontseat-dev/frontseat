@@ -22,6 +22,12 @@ const (
 	// plans them: each project with an evaluation planned from what it
 	// left, an evaluation that fails failing it.
 	projectPlanned
+	// projectGenerating is the plan of what was asked for, made for a
+	// build that keeps what generates source: what it points at is not
+	// refused for reaching a project that could not be planned, since
+	// what it builds is only the producers it holds and what they need,
+	// which its caller holds to it (BuildPlan.Unplanned).
+	projectGenerating
 )
 
 // Work belongs to one operation, never to a retained evaluation. Counters are
@@ -40,6 +46,17 @@ type BuildPlan struct {
 	// the build was pointed at: no build runs them, and a release does.
 	Publishes []plan.Action
 	Entities  []record.Located
+	// Found are the generator configurations the plugins' patterns select
+	// in the whole workspace, each with what generates from it or the line
+	// that would enable it.
+	Found []plan.Found
+	// Unplanned refuses actions that reach a project that could not be
+	// planned, of the evaluation the plan was made of: what a build that
+	// generates holds the producers it keeps, and what they need, to.
+	Unplanned func([]plan.Action) error
+	// PointedAt refuses targets that point at a project that could not be
+	// planned, saying why (Evaluation.PointsAtUnplanned).
+	PointedAt func([]string) error
 	Work      Work
 }
 
@@ -53,6 +70,13 @@ type projectionResult struct {
 	// publishes are the request's own copies of the actions that
 	// publish, of the whole evaluation.
 	publishes []plan.Action
+	// found are the request's own copies of the generator
+	// configurations found, of the whole evaluation.
+	found []plan.Found
+	// unplanned holds actions to the projects of the evaluation that
+	// could not be planned.
+	unplanned func([]plan.Action) error
+	pointedAt func([]string) error
 }
 
 // selectedPlan contains the full execution payloads, asked roots and ownership

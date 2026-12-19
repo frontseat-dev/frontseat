@@ -381,6 +381,22 @@ pub struct DescribeResponse {
     /// Catalog_interests select the files that supply entity descriptors.
     #[prost(string, repeated, tag = "7")]
     pub catalog_interests: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Generator_configurations are patterns, relative to a repository, of
+    /// the files the plugin generates source from (a Buf template:
+    /// "**/buf.gen.yaml"). A file they select takes part only where the
+    /// plugin's own way of finding a project finds it, or where the
+    /// Component that owns its directory says so in its catalog file
+    /// (spec.frontseat.generators), when the host hands it to the plugin
+    /// (AnalyzeRequest.generators); one that takes part is named by the
+    /// producers that generate from it (GeneratedSource.configuration). The
+    /// host lists every other file they select, beneath no testdata
+    /// directory, as found and not generated, with the line that would
+    /// enable it, and runs nothing of it. Only a plugin that generates
+    /// sources (generates_sources) says any.
+    #[prost(string, repeated, tag = "8")]
+    pub generator_configurations: ::prost::alloc::vec::Vec<
+        ::prost::alloc::string::String,
+    >,
 }
 /// ServiceRequest asks how a service of a name the plugin claims is
 /// started.
@@ -461,6 +477,30 @@ pub struct AnalyzeRequest {
     /// it looks for is at a root without reading it.
     #[prost(string, repeated, tag = "3")]
     pub matched: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Generators are the generator configurations a Component declared
+    /// (spec.frontseat.generators) that this plugin's
+    /// generator_configurations select, each run in a directory that is
+    /// one of roots: the plugin is asked about that directory for them,
+    /// whatever its interests select there. A configuration given here
+    /// takes part: the plugin declares, in the project of its directory,
+    /// the producer that generates from it, naming it
+    /// (GeneratedSource.configuration), or refuses it by name; one it does
+    /// neither for is refused by the host, at the line that declares it.
+    #[prost(message, repeated, tag = "4")]
+    pub generators: ::prost::alloc::vec::Vec<GeneratorConfiguration>,
+}
+/// GeneratorConfiguration is a generator configuration a Component
+/// declared.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GeneratorConfiguration {
+    /// File is the configuration, relative to the repository.
+    #[prost(string, tag = "1")]
+    pub file: ::prost::alloc::string::String,
+    /// Directory is the directory its generator is run in, relative to the
+    /// repository, empty for its root: the directory that holds the file,
+    /// unless the Component said another (from).
+    #[prost(string, tag = "2")]
+    pub directory: ::prost::alloc::string::String,
 }
 /// AnalyzeResponse is what a plugin found, root by root.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -629,6 +669,11 @@ pub struct GeneratedSource {
     /// or destination. Checkout files outside these patterns are not hidden. A
     /// producer output containing other files is refused. Manifests and
     /// configuration cannot be claimed; overlapping regions are refused.
+    /// Where the Component that owns the place says which of its files
+    /// are generated (spec.frontseat.generated, files), those patterns are
+    /// added to these. None is a generator whose files the plugin does not
+    /// know: the place's owner must say them, and the host refuses the
+    /// project where it does not (ownership-not-said).
     #[prost(string, repeated, tag = "4")]
     pub patterns: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Destination is where the output goes, relative to the repository's
@@ -641,6 +686,12 @@ pub struct GeneratedSource {
     /// the project. No Component may be nested beneath the place.
     #[prost(string, tag = "5")]
     pub destination: ::prost::alloc::string::String,
+    /// Configuration is the generator configuration the action generates
+    /// from, relative to the repository, where one of the plugin's
+    /// generator_configurations selects it: what makes that file one that
+    /// takes part. Empty where it generates from none.
+    #[prost(string, tag = "6")]
+    pub configuration: ::prost::alloc::string::String,
 }
 /// Coordinate names a package in an ecosystem.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

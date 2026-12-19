@@ -54,7 +54,7 @@ func TestWhatIsBroughtToCompareAGeneratedCopyIsGoneHoweverItEnds(t *testing.T) {
 			}
 			left := map[string]exec.Held{"api/out": {Directory: true, Digest: exec.Digest{Hash: "tree", Size: 1}}}
 
-			changes, err := runner.drift(t.Context(), snapshot, action, left)
+			changes, _, err := runner.drift(t.Context(), snapshot, action, left)
 
 			if !errors.Is(err, fails) {
 				t.Fatalf("drift: %v, want %v", err, fails)

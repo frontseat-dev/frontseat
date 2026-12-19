@@ -124,6 +124,7 @@ fn generate(generation: &Generation) -> (Action, GeneratedSource) {
         directory,
         destination,
         patterns: GENERATED.map(String::from).to_vec(),
+        configuration: String::new(),
     };
     (action, source)
 }
@@ -339,6 +340,7 @@ mod tests {
                     directory: String::new(),
                     destination: "lib/gen".into(),
                     patterns: patterns.clone(),
+                    configuration: String::new(),
                 },
                 GeneratedSource {
                     action: "generate".into(),
@@ -346,6 +348,7 @@ mod tests {
                     directory: "gen".into(),
                     destination: String::new(),
                     patterns: patterns.clone(),
+                    configuration: String::new(),
                 },
             ]
         );

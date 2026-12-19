@@ -151,6 +151,43 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 	return e.needsPlanned(reached)
 }
 
+// PointsAtUnplanned refuses targets, by the first it finds, where one
+// points at a project that could not be planned itself: what a build
+// that generates is pointed at is said why, though what it builds, the
+// producers it keeps and what they need, is held to NeedsUnplanned
+// alone. None points at nothing.
+func (e Evaluation) PointsAtUnplanned(targets []string) error {
+	// The workspace's own directory is all of it, as no target is.
+	targets = slices.DeleteFunc(slices.Clone(targets), func(target string) bool {
+		at, ok := plan.Directory(target)
+		return ok && at == ""
+	})
+	if len(targets) == 0 || len(e.Unplanned) == 0 {
+		return nil
+	}
+	for _, action := range plan.Reached(slices.Concat(e.Actions, e.Evaluations), e.Entities, targets) {
+		if action.IsShared() {
+			continue
+		}
+		if why := e.Unplanned[model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)]; why != "" {
+			return unplannedMistake(action.Label.String(), why)
+		}
+	}
+	for _, target := range targets {
+		at, ok := plan.Directory(target)
+		if !ok {
+			continue
+		}
+		for _, project := range e.Projects {
+			where := project.Path()
+			if why := e.Unplanned[project.Ref()]; why != "" && (where == at || strings.HasPrefix(where, at+"/") || strings.HasPrefix(at, where+"/")) {
+				return unplannedMistake(target, why)
+			}
+		}
+	}
+	return nil
+}
+
 // NeedsUnplanned refuses actions, by the first it finds, where one
 // reaches a project that could not be planned (Unplanned): it is of
 // one, of a project that requires what one provides, however

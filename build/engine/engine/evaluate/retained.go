@@ -88,15 +88,20 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 			out.facts = kept.evaluation.Clone()
 			out.facts.Asked, out.facts.Again = 0, 0
 		}
-	case projectPlan:
+	case projectPlan, projectGenerating:
 		own = func(kept retainedResult, asked []plan.Action, out *projectionResult) {
 			out.plan = ownSelection(kept.actions, asked, kept.evaluation.Entities)
 			out.publishes = plan.CloneActions(kept.publishes)
+			out.found = plan.CloneFound(kept.evaluation.Found)
+			// What is kept of an evaluation is never changed once it is
+			// made: the request holds the one it was planned of.
+			out.unplanned = kept.evaluation.NeedsUnplanned
+			out.pointedAt = kept.evaluation.PointsAtUnplanned
 		}
 	default:
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
-	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned, kind == projectPlan, own)
+	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned || kind == projectGenerating, kind == projectPlan, own)
 }
 
 // projected is one admitted request: it holds what is kept to src, or

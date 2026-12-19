@@ -1091,6 +1091,120 @@ func (x *ListProjectsResponse) GetNextPageToken() string {
 	return ""
 }
 
+// ListGeneratorConfigurationsRequest asks for a page of the workspace's
+// generator configurations.
+type ListGeneratorConfigurationsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// `page_size` is the most configurations to return; zero is a hundred,
+	// and more than a thousand is a thousand.
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// `page_token` is the next_page_token of the page before; empty for the
+	// first page.
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGeneratorConfigurationsRequest) Reset() {
+	*x = ListGeneratorConfigurationsRequest{}
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGeneratorConfigurationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGeneratorConfigurationsRequest) ProtoMessage() {}
+
+func (x *ListGeneratorConfigurationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGeneratorConfigurationsRequest.ProtoReflect.Descriptor instead.
+func (*ListGeneratorConfigurationsRequest) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ListGeneratorConfigurationsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListGeneratorConfigurationsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListGeneratorConfigurationsResponse is a page of the workspace's
+// generator configurations.
+type ListGeneratorConfigurationsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// `generator_configurations` are the configurations.
+	GeneratorConfigurations []*GeneratorConfiguration `protobuf:"bytes,1,rep,name=generator_configurations,json=generatorConfigurations,proto3" json:"generator_configurations,omitempty"`
+	// `next_page_token` asks for the page after this one; empty on the last.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGeneratorConfigurationsResponse) Reset() {
+	*x = ListGeneratorConfigurationsResponse{}
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGeneratorConfigurationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGeneratorConfigurationsResponse) ProtoMessage() {}
+
+func (x *ListGeneratorConfigurationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGeneratorConfigurationsResponse.ProtoReflect.Descriptor instead.
+func (*ListGeneratorConfigurationsResponse) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListGeneratorConfigurationsResponse) GetGeneratorConfigurations() []*GeneratorConfiguration {
+	if x != nil {
+		return x.GeneratorConfigurations
+	}
+	return nil
+}
+
+func (x *ListGeneratorConfigurationsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 var File_frontseat_build_v1alpha1_graph_proto protoreflect.FileDescriptor
 
 const file_frontseat_build_v1alpha1_graph_proto_rawDesc = "" +
@@ -1178,10 +1292,18 @@ const file_frontseat_build_v1alpha1_graph_proto_rawDesc = "" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"}\n" +
 	"\x14ListProjectsResponse\x12=\n" +
 	"\bprojects\x18\x01 \x03(\v2!.frontseat.build.v1alpha1.ProjectR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\xf6\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"`\n" +
+	"\"ListGeneratorConfigurationsRequest\x12\x1b\n" +
+	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x02 \x01(\tR\tpageToken\"\xba\x01\n" +
+	"#ListGeneratorConfigurationsResponse\x12k\n" +
+	"\x18generator_configurations\x18\x01 \x03(\v20.frontseat.build.v1alpha1.GeneratorConfigurationR\x17generatorConfigurations\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\x98\x03\n" +
 	"\fGraphService\x12r\n" +
 	"\fListEntities\x12-.frontseat.build.v1alpha1.ListEntitiesRequest\x1a..frontseat.build.v1alpha1.ListEntitiesResponse\"\x03\x90\x02\x01\x12r\n" +
-	"\fListProjects\x12-.frontseat.build.v1alpha1.ListProjectsRequest\x1a..frontseat.build.v1alpha1.ListProjectsResponse\"\x03\x90\x02\x01B\x82\x02\n" +
+	"\fListProjects\x12-.frontseat.build.v1alpha1.ListProjectsRequest\x1a..frontseat.build.v1alpha1.ListProjectsResponse\"\x03\x90\x02\x01\x12\x9f\x01\n" +
+	"\x1bListGeneratorConfigurations\x12<.frontseat.build.v1alpha1.ListGeneratorConfigurationsRequest\x1a=.frontseat.build.v1alpha1.ListGeneratorConfigurationsResponse\"\x03\x90\x02\x01B\x82\x02\n" +
 	"\x1ccom.frontseat.build.v1alpha1B\n" +
 	"GraphProtoP\x01ZTgithub.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1;buildv1alpha1\xa2\x02\x03FBX\xaa\x02\x18Frontseat.Build.V1alpha1\xca\x02\x18Frontseat\\Build\\V1alpha1\xe2\x02$Frontseat\\Build\\V1alpha1\\GPBMetadata\xea\x02\x1aFrontseat::Build::V1alpha1b\x06proto3"
 
@@ -1197,60 +1319,66 @@ func file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP() []byte {
 	return file_frontseat_build_v1alpha1_graph_proto_rawDescData
 }
 
-var file_frontseat_build_v1alpha1_graph_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_frontseat_build_v1alpha1_graph_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_frontseat_build_v1alpha1_graph_proto_goTypes = []any{
-	(*Entity)(nil),                  // 0: frontseat.build.v1alpha1.Entity
-	(*EntityRelease)(nil),           // 1: frontseat.build.v1alpha1.EntityRelease
-	(*ReleaseWriting)(nil),          // 2: frontseat.build.v1alpha1.ReleaseWriting
-	(*ReleaseSettingOrigin)(nil),    // 3: frontseat.build.v1alpha1.ReleaseSettingOrigin
-	(*EntityRelation)(nil),          // 4: frontseat.build.v1alpha1.EntityRelation
-	(*Project)(nil),                 // 5: frontseat.build.v1alpha1.Project
-	(*ProjectRequirement)(nil),      // 6: frontseat.build.v1alpha1.ProjectRequirement
-	(*ProjectRef)(nil),              // 7: frontseat.build.v1alpha1.ProjectRef
-	(*ProjectOption)(nil),           // 8: frontseat.build.v1alpha1.ProjectOption
-	(*ListEntitiesRequest)(nil),     // 9: frontseat.build.v1alpha1.ListEntitiesRequest
-	(*ListEntitiesResponse)(nil),    // 10: frontseat.build.v1alpha1.ListEntitiesResponse
-	(*ListProjectsRequest)(nil),     // 11: frontseat.build.v1alpha1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),    // 12: frontseat.build.v1alpha1.ListProjectsResponse
-	(*v1alpha1.EntityRef)(nil),      // 13: frontseat.type.v1alpha1.EntityRef
-	(Grouping)(0),                   // 14: frontseat.build.v1alpha1.Grouping
-	(v1alpha1.VersionScheme)(0),     // 15: frontseat.type.v1alpha1.VersionScheme
-	(*v1alpha1.SourceLocation)(nil), // 16: frontseat.type.v1alpha1.SourceLocation
-	(*v1alpha1.OptionValue)(nil),    // 17: frontseat.type.v1alpha1.OptionValue
+	(*Entity)(nil),                              // 0: frontseat.build.v1alpha1.Entity
+	(*EntityRelease)(nil),                       // 1: frontseat.build.v1alpha1.EntityRelease
+	(*ReleaseWriting)(nil),                      // 2: frontseat.build.v1alpha1.ReleaseWriting
+	(*ReleaseSettingOrigin)(nil),                // 3: frontseat.build.v1alpha1.ReleaseSettingOrigin
+	(*EntityRelation)(nil),                      // 4: frontseat.build.v1alpha1.EntityRelation
+	(*Project)(nil),                             // 5: frontseat.build.v1alpha1.Project
+	(*ProjectRequirement)(nil),                  // 6: frontseat.build.v1alpha1.ProjectRequirement
+	(*ProjectRef)(nil),                          // 7: frontseat.build.v1alpha1.ProjectRef
+	(*ProjectOption)(nil),                       // 8: frontseat.build.v1alpha1.ProjectOption
+	(*ListEntitiesRequest)(nil),                 // 9: frontseat.build.v1alpha1.ListEntitiesRequest
+	(*ListEntitiesResponse)(nil),                // 10: frontseat.build.v1alpha1.ListEntitiesResponse
+	(*ListProjectsRequest)(nil),                 // 11: frontseat.build.v1alpha1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),                // 12: frontseat.build.v1alpha1.ListProjectsResponse
+	(*ListGeneratorConfigurationsRequest)(nil),  // 13: frontseat.build.v1alpha1.ListGeneratorConfigurationsRequest
+	(*ListGeneratorConfigurationsResponse)(nil), // 14: frontseat.build.v1alpha1.ListGeneratorConfigurationsResponse
+	(*v1alpha1.EntityRef)(nil),                  // 15: frontseat.type.v1alpha1.EntityRef
+	(Grouping)(0),                               // 16: frontseat.build.v1alpha1.Grouping
+	(v1alpha1.VersionScheme)(0),                 // 17: frontseat.type.v1alpha1.VersionScheme
+	(*v1alpha1.SourceLocation)(nil),             // 18: frontseat.type.v1alpha1.SourceLocation
+	(*v1alpha1.OptionValue)(nil),                // 19: frontseat.type.v1alpha1.OptionValue
+	(*GeneratorConfiguration)(nil),              // 20: frontseat.build.v1alpha1.GeneratorConfiguration
 }
 var file_frontseat_build_v1alpha1_graph_proto_depIdxs = []int32{
-	13, // 0: frontseat.build.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
-	13, // 1: frontseat.build.v1alpha1.Entity.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
+	15, // 0: frontseat.build.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	15, // 1: frontseat.build.v1alpha1.Entity.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
 	4,  // 2: frontseat.build.v1alpha1.Entity.relations:type_name -> frontseat.build.v1alpha1.EntityRelation
 	1,  // 3: frontseat.build.v1alpha1.Entity.release:type_name -> frontseat.build.v1alpha1.EntityRelease
-	13, // 4: frontseat.build.v1alpha1.EntityRelease.unit:type_name -> frontseat.type.v1alpha1.EntityRef
-	13, // 5: frontseat.build.v1alpha1.EntityRelease.group:type_name -> frontseat.type.v1alpha1.EntityRef
-	14, // 6: frontseat.build.v1alpha1.EntityRelease.grouping:type_name -> frontseat.build.v1alpha1.Grouping
+	15, // 4: frontseat.build.v1alpha1.EntityRelease.unit:type_name -> frontseat.type.v1alpha1.EntityRef
+	15, // 5: frontseat.build.v1alpha1.EntityRelease.group:type_name -> frontseat.type.v1alpha1.EntityRef
+	16, // 6: frontseat.build.v1alpha1.EntityRelease.grouping:type_name -> frontseat.build.v1alpha1.Grouping
 	3,  // 7: frontseat.build.v1alpha1.EntityRelease.set_by:type_name -> frontseat.build.v1alpha1.ReleaseSettingOrigin
-	15, // 8: frontseat.build.v1alpha1.EntityRelease.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
+	17, // 8: frontseat.build.v1alpha1.EntityRelease.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
 	2,  // 9: frontseat.build.v1alpha1.EntityRelease.history:type_name -> frontseat.build.v1alpha1.ReleaseWriting
-	15, // 10: frontseat.build.v1alpha1.ReleaseWriting.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
-	13, // 11: frontseat.build.v1alpha1.ReleaseSettingOrigin.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	13, // 12: frontseat.build.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
+	17, // 10: frontseat.build.v1alpha1.ReleaseWriting.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
+	15, // 11: frontseat.build.v1alpha1.ReleaseSettingOrigin.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	15, // 12: frontseat.build.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
 	7,  // 13: frontseat.build.v1alpha1.Project.ref:type_name -> frontseat.build.v1alpha1.ProjectRef
-	13, // 14: frontseat.build.v1alpha1.Project.owner:type_name -> frontseat.type.v1alpha1.EntityRef
+	15, // 14: frontseat.build.v1alpha1.Project.owner:type_name -> frontseat.type.v1alpha1.EntityRef
 	8,  // 15: frontseat.build.v1alpha1.Project.options:type_name -> frontseat.build.v1alpha1.ProjectOption
 	6,  // 16: frontseat.build.v1alpha1.Project.requires:type_name -> frontseat.build.v1alpha1.ProjectRequirement
-	16, // 17: frontseat.build.v1alpha1.ProjectRequirement.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
+	18, // 17: frontseat.build.v1alpha1.ProjectRequirement.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
 	7,  // 18: frontseat.build.v1alpha1.ProjectRequirement.provider_project:type_name -> frontseat.build.v1alpha1.ProjectRef
-	17, // 19: frontseat.build.v1alpha1.ProjectOption.value:type_name -> frontseat.type.v1alpha1.OptionValue
-	16, // 20: frontseat.build.v1alpha1.ProjectOption.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
+	19, // 19: frontseat.build.v1alpha1.ProjectOption.value:type_name -> frontseat.type.v1alpha1.OptionValue
+	18, // 20: frontseat.build.v1alpha1.ProjectOption.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
 	0,  // 21: frontseat.build.v1alpha1.ListEntitiesResponse.entities:type_name -> frontseat.build.v1alpha1.Entity
 	5,  // 22: frontseat.build.v1alpha1.ListProjectsResponse.projects:type_name -> frontseat.build.v1alpha1.Project
-	9,  // 23: frontseat.build.v1alpha1.GraphService.ListEntities:input_type -> frontseat.build.v1alpha1.ListEntitiesRequest
-	11, // 24: frontseat.build.v1alpha1.GraphService.ListProjects:input_type -> frontseat.build.v1alpha1.ListProjectsRequest
-	10, // 25: frontseat.build.v1alpha1.GraphService.ListEntities:output_type -> frontseat.build.v1alpha1.ListEntitiesResponse
-	12, // 26: frontseat.build.v1alpha1.GraphService.ListProjects:output_type -> frontseat.build.v1alpha1.ListProjectsResponse
-	25, // [25:27] is the sub-list for method output_type
-	23, // [23:25] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	20, // 23: frontseat.build.v1alpha1.ListGeneratorConfigurationsResponse.generator_configurations:type_name -> frontseat.build.v1alpha1.GeneratorConfiguration
+	9,  // 24: frontseat.build.v1alpha1.GraphService.ListEntities:input_type -> frontseat.build.v1alpha1.ListEntitiesRequest
+	11, // 25: frontseat.build.v1alpha1.GraphService.ListProjects:input_type -> frontseat.build.v1alpha1.ListProjectsRequest
+	13, // 26: frontseat.build.v1alpha1.GraphService.ListGeneratorConfigurations:input_type -> frontseat.build.v1alpha1.ListGeneratorConfigurationsRequest
+	10, // 27: frontseat.build.v1alpha1.GraphService.ListEntities:output_type -> frontseat.build.v1alpha1.ListEntitiesResponse
+	12, // 28: frontseat.build.v1alpha1.GraphService.ListProjects:output_type -> frontseat.build.v1alpha1.ListProjectsResponse
+	14, // 29: frontseat.build.v1alpha1.GraphService.ListGeneratorConfigurations:output_type -> frontseat.build.v1alpha1.ListGeneratorConfigurationsResponse
+	27, // [27:30] is the sub-list for method output_type
+	24, // [24:27] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_graph_proto_init() }
@@ -1265,7 +1393,7 @@ func file_frontseat_build_v1alpha1_graph_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_build_v1alpha1_graph_proto_rawDesc), len(file_frontseat_build_v1alpha1_graph_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

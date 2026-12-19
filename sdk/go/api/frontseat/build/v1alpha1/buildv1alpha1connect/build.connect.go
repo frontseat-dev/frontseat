@@ -159,8 +159,9 @@ type BuildServiceClient interface {
 	//
 	// ### Errors
 	// - INVALID_ARGUMENT: the profile is a number that is no profile
-	//   (PROFILE_UNKNOWN), or the request_id is longer than 128 bytes
-	//   (REQUEST_ID_INVALID).
+	//   (PROFILE_UNKNOWN), the request_id is longer than 128 bytes
+	//   (REQUEST_ID_INVALID), or it asks for tests and for what generates
+	//   at once (SELECTION_INVALID).
 	// - FAILED_PRECONDITION: the workspace holds no repository that is
 	//   ready to build (WORKSPACE_NOT_READY).
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
@@ -357,8 +358,9 @@ type BuildServiceHandler interface {
 	//
 	// ### Errors
 	// - INVALID_ARGUMENT: the profile is a number that is no profile
-	//   (PROFILE_UNKNOWN), or the request_id is longer than 128 bytes
-	//   (REQUEST_ID_INVALID).
+	//   (PROFILE_UNKNOWN), the request_id is longer than 128 bytes
+	//   (REQUEST_ID_INVALID), or it asks for tests and for what generates
+	//   at once (SELECTION_INVALID).
 	// - FAILED_PRECONDITION: the workspace holds no repository that is
 	//   ready to build (WORKSPACE_NOT_READY).
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).

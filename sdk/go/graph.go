@@ -40,6 +40,23 @@ func (w *Workspace) Projects(ctx context.Context) iter.Seq2[*buildv1.Project, er
 	})
 }
 
+// GeneratorConfigurations are the files the plugins' patterns of
+// generator configurations select (a Buf template), each with the
+// actions that generate from it, or the line that would enable one that
+// takes no part, in the order of their repositories and paths, asked
+// for a page at a time as they are read. Nothing is run of one that
+// takes no part.
+func (w *Workspace) GeneratorConfigurations(ctx context.Context) iter.Seq2[*buildv1.GeneratorConfiguration, error] {
+	return paged(func(token string) ([]*buildv1.GeneratorConfiguration, string, error) {
+		api, err := w.graph(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		page, err := api.ListGeneratorConfigurations(ctx, &buildv1.ListGeneratorConfigurationsRequest{PageToken: token})
+		return page.GetGeneratorConfigurations(), page.GetNextPageToken(), err
+	})
+}
+
 func (w *Workspace) graph(ctx context.Context) (buildv1alpha1connect.GraphServiceClient, error) {
 	daemon, err := w.at()
 	if err != nil {

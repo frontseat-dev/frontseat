@@ -27,6 +27,10 @@ const readKept = 4
 // as the run got, what it listed and read of its repositories.
 type read struct {
 	manifest *source.Looks
+	// checkout is what the run read of its repositories' indexes, to say
+	// whether the checkout keeps a copy of what is generated: a wait holds
+	// the entries of the regions it judged, not the index's bytes.
+	checkout *checkout
 	// snapshot is what the run listed and read; nil where it did not
 	// get as far. unread is, where the run could not list its
 	// repositories, what could be listed of them when it failed to
@@ -84,7 +88,7 @@ func (s *buildService) WaitSourceChanged(ctx context.Context, req *buildv1.WaitS
 	if looks == nil {
 		return nil, refuse(connect.CodeFailedPrecondition, "BUILD_SOURCE_NOT_KEPT", "the daemon no longer keeps what the build read: a build made now reads the files as they are")
 	}
-	changed, err := looks.Await(ctx, s.builds.every)
+	changed, err := r.await(ctx, looks, s.builds.every)
 	if err != nil {
 		return nil, err
 	}
@@ -98,4 +102,37 @@ func (s *buildService) WaitSourceChanged(ctx context.Context, req *buildv1.WaitS
 // under way is someone's, and keeps the daemon.
 func (d *Daemon) Yields(r *http.Request) bool {
 	return r.URL.Path == buildv1alpha1connect.BuildServiceWaitSourceChangedProcedure
+}
+
+// await returns once what the run read looks otherwise, or what it read
+// of a repository's index differs (checkout.Await), whichever is first.
+func (r *build) await(ctx context.Context, looks *source.Looks, every time.Duration) ([]string, error) {
+	r.mu.Lock()
+	var held *checkout
+	if r.read != nil {
+		held = r.read.checkout
+	}
+	r.mu.Unlock()
+	if held == nil {
+		return looks.Await(ctx, every)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		changed []string
+		err     error
+	}
+	answers := make(chan answer, 2)
+	go func() {
+		changed, err := looks.Await(ctx, every)
+		answers <- answer{changed, err}
+	}()
+	go func() {
+		changed, err := held.Await(ctx, every)
+		answers <- answer{changed, err}
+	}()
+	first := <-answers
+	cancel()
+	<-answers
+	return first.changed, first.err
 }

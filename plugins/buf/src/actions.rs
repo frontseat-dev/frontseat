@@ -54,6 +54,7 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
                 directory,
                 destination,
                 patterns: output.patterns.clone(),
+                configuration: frontseat_plugin::repository::join(&manifest.root, &template.file),
             });
         }
         actions.push(Action {
