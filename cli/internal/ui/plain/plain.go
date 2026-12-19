@@ -123,6 +123,10 @@ func (p Printer) Action(result *buildv1.ActionResult) {
 			did = map[bool]string{true: "deleted", false: "would delete"}[change.GetApplied()]
 		case buildv1.Rewrite_KIND_CREATE:
 			did = map[bool]string{true: "created", false: "would create"}[change.GetApplied()]
+		case buildv1.Rewrite_KIND_LINK:
+			did = map[bool]string{true: "linked", false: "would link"}[change.GetApplied()]
+			fmt.Fprintf(p.Out, "        %s %s to %s\n", did, shown(change.GetLocation().GetPath()), shown(change.GetTarget()))
+			continue
 		}
 		fmt.Fprintf(p.Out, "        %s %s\n", did, shown(change.GetLocation().GetPath()))
 	}

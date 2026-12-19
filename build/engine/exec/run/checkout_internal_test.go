@@ -19,6 +19,7 @@ import (
 type indexed struct {
 	tracked []Tracked
 	leftOut []string
+	ignored []string
 	asked   []string
 }
 
@@ -31,6 +32,16 @@ func (i *indexed) LeftOut(_ context.Context, _ string, paths []string) ([]string
 	var out []string
 	for _, each := range paths {
 		if slices.Contains(i.leftOut, each) {
+			out = append(out, each)
+		}
+	}
+	return out, nil
+}
+
+func (i *indexed) IgnoredOf(_ context.Context, _ string, paths []string) ([]string, error) {
+	var out []string
+	for _, each := range paths {
+		if slices.Contains(i.ignored, each) {
 			out = append(out, each)
 		}
 	}

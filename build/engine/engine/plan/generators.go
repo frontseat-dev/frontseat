@@ -68,12 +68,16 @@ func (n *NoGenerators) Error() string {
 }
 
 // Producers are the labels of the actions that generate source, of
-// every claim the actions hold.
+// every claim the actions hold, and of each action that generates source
+// in place.
 func Producers(actions []Action) map[model.Label]bool {
 	out := map[model.Label]bool{}
 	for _, action := range actions {
 		for _, claim := range action.GeneratedSources {
 			out[claim.Producer] = true
+		}
+		if action.InPlace() {
+			out[action.Label] = true
 		}
 	}
 	return out

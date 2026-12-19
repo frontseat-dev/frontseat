@@ -179,7 +179,14 @@ the change that fixes it.
   printed, by `frontseat build`, `frontseat test` and `frontseat
   generate` alike; `generate` keeps what generates source, and a path
   points it at the producer of what is generated beneath it too
-  (`docs/command-line.md`). `build`
+  (`docs/command-line.md`); an action that generates source in place
+  (`Action.changes`) is run by `generate` alone, never by a build or a
+  release, and its result is what it changed (held by
+  `TestABuildRunsNoGeneratorThatWritesInPlace` and the specs of
+  `specs/build/generate_inplace_test.go`; not held: the worker records
+  the name a generator looked up before it wrote it, so a result kept is
+  not used once a file it wrote blindly is edited, and the generator runs
+  again, which leaves the same). `build`
   runs no test, as `bazel build` runs none: it leaves out the actions
   their plugins say run tests (the contract's action kind `Test`, never
   an action's name) and builds what each needs, so a test program that

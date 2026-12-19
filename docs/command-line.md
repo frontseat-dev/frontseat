@@ -81,6 +81,22 @@ generated beneath it wherever that is. It is built as any build builds it, with 
 built or checked. `build` runs the same actions where what it builds
 reads what they generate, and holds the copies the same way.
 
+A generator that writes in place, among files written by hand, where
+nobody says which are its own (`go generate`, a Buf template whose files
+neither its plugin nor the directory's Component says, an entity's own
+action that says what it `changes`), is run by `generate` alone: no
+`build` runs it. Its result is what it changed, a file it wrote with the
+bytes it already held among them, and the checkout is held to that as it
+is now: a file written that holds those bytes and that mode, a link that
+leads there and a path removed that is not there are in step; a path
+version control ignores and does not track is a byproduct, neither
+compared nor written; `--fix` writes the rest, each over the file the
+build read. A grid whose workers cannot give an action its root to write
+and keep what it changed (`changes=v1`) refuses it by name. Nothing of
+this changes another build: plugins are told a build generates, and
+declare it then alone; a directive the go command cannot read, or two
+generators that could change one path, fail `generate` and no build.
+
 The checkout keeps a copy of a generated directory where its version
 control's index tracks a file of it, or the working tree holds one, or
 where the Component that owns it says `checked-in: true`; one it says

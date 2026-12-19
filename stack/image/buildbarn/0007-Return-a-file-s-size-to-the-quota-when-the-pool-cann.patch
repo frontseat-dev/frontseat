@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 09:11:56 +0100
+Subject: [PATCH 07/10] Return a file's size to the quota when the pool cannot
+ create it
+
+NewFile() of the quota enforcing pool took the size of the file from
+the quota, and only gave the file itself back when the underlying pool
+failed to create it. Files that are created with a size become common
+once files of an input root can be made writable.
+---
+ pkg/filesystem/pool/quota_enforcing_file_pool.go   |  1 +
+ .../pool/quota_enforcing_file_pool_test.go         | 14 ++++++++++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/pkg/filesystem/pool/quota_enforcing_file_pool.go b/pkg/filesystem/pool/quota_enforcing_file_pool.go
+index 9d7ece7..be216a2 100644
+--- a/pkg/filesystem/pool/quota_enforcing_file_pool.go
++++ b/pkg/filesystem/pool/quota_enforcing_file_pool.go
+@@ -63,6 +63,7 @@ func (fp *quotaEnforcingFilePool) NewFile(holeSource HoleSource, size uint64) (f
+ 	}
+ 	f, err := fp.base.NewFile(holeSource, size)
+ 	if err != nil {
++		fp.bytesRemaining.release(size)
+ 		fp.filesRemaining.release(1)
+ 		return nil, err
+ 	}
+diff --git a/pkg/filesystem/pool/quota_enforcing_file_pool_test.go b/pkg/filesystem/pool/quota_enforcing_file_pool_test.go
+index 64004a5..6f5a799 100644
+--- a/pkg/filesystem/pool/quota_enforcing_file_pool_test.go
++++ b/pkg/filesystem/pool/quota_enforcing_file_pool_test.go
+@@ -160,3 +160,17 @@ func TestQuotaEnforcingFilePoolExample(t *testing.T) {
+ 	require.Equal(t, err, status.Error(codes.InvalidArgument, "File size quota reached"))
+ 	testRemainingQuota(t, ctrl, underlyingPool, filePool, 10, 1000)
+ }
++
++func TestQuotaEnforcingFilePoolNewFileFailure(t *testing.T) {
++	ctrl := gomock.NewController(t)
++
++	// If the underlying pool fails to create a file of a given
++	// size, both the file and its size should be returned to the
++	// quota.
++	underlyingPool := mock.NewMockFilePool(ctrl)
++	filePool := pool.NewQuotaEnforcingFilePool(underlyingPool, 10, 1000)
++	underlyingPool.EXPECT().NewFile(pool.ZeroHoleSource, uint64(100)).Return(nil, status.Error(codes.Internal, "I/O error"))
++	_, err := filePool.NewFile(pool.ZeroHoleSource, 100)
++	require.Equal(t, status.Error(codes.Internal, "I/O error"), err)
++	testRemainingQuota(t, ctrl, underlyingPool, filePool, 10, 1000)
++}

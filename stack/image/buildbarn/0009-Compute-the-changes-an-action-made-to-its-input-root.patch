@@ -1,0 +1,1554 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 15:57:24 +0100
+Subject: [PATCH 09/10] Compute the changes an action made to its input root
+
+Add InputRootChangesRecorder, which computes the changes an action made
+to an input root whose files it can write (see
+NewCopyOnWriteCASFileFactory): every path at which a file or symbolic
+link is now that is not the input root's own untouched one, and every
+path whose file, symbolic link or directory is gone or was replaced by
+another directory. A file of the input root that the action opened for
+writing, truncated, wrote or changed the permissions of is a change,
+even if it holds the contents and permissions it had before: what is
+recorded is what the action did, not how the input root differs.
+
+Recording is attached to an InMemoryPrepopulatedDirectory through the
+new PrepopulatedDirectory.RecordInputRootChanges(). Each directory
+whose contents are loaded keeps the children it had when recording
+started, or when its contents were loaded afterwards. Once the action
+has finished, Finish() walks the input root, comparing what each
+directory holds with its initial children by identity. Directories
+that were never loaded and are still at their place are not visited,
+so that the cost is proportional to what the action touched. A
+directory that is elsewhere than it was, or new, is reported by its
+files and symbolic links. Every file that was written is uploaded to
+the Content Addressable Storage.
+
+The changes are a buildbarn.inputrootaccess.Changes message, sorted by
+path, so that equal effects yield equal messages.
+---
+ pkg/filesystem/virtual/BUILD.bazel            |   2 +
+ .../in_memory_prepopulated_directory.go       |  46 ++
+ .../virtual/input_root_access_recorder.go     |  16 +-
+ .../virtual/input_root_changes_recorder.go    | 352 +++++++++++++++
+ .../input_root_changes_recorder_test.go       | 420 ++++++++++++++++++
+ .../virtual/prepopulated_directory.go         |   7 +
+ .../inputrootaccess/inputrootaccess.pb.go     | 395 ++++++++++++++--
+ .../inputrootaccess/inputrootaccess.proto     |  83 ++++
+ 8 files changed, 1279 insertions(+), 42 deletions(-)
+ create mode 100644 pkg/filesystem/virtual/input_root_changes_recorder.go
+ create mode 100644 pkg/filesystem/virtual/input_root_changes_recorder_test.go
+
+diff --git a/pkg/filesystem/virtual/BUILD.bazel b/pkg/filesystem/virtual/BUILD.bazel
+index 9035cca..3a9af1a 100644
+--- a/pkg/filesystem/virtual/BUILD.bazel
++++ b/pkg/filesystem/virtual/BUILD.bazel
+@@ -26,6 +26,7 @@ go_library(
+         "in_memory_prepopulated_directory.go",
+         "initial_contents_fetcher.go",
+         "input_root_access_recorder.go",
++        "input_root_changes_recorder.go",
+         "leaf.go",
+         "linkable_leaf.go",
+         "named_attributes_factory.go",
+@@ -89,6 +90,7 @@ go_test(
+         "fuse_handle_allocator_test.go",
+         "in_memory_prepopulated_directory_test.go",
+         "input_root_access_recorder_test.go",
++        "input_root_changes_recorder_test.go",
+         "nfs_handle_allocator_test.go",
+         "pool_backed_file_allocator_test.go",
+         "stateless_handle_allocating_cas_file_factory_test.go",
+diff --git a/pkg/filesystem/virtual/in_memory_prepopulated_directory.go b/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
+index d282b16..7d7de9d 100644
+--- a/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
++++ b/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
+@@ -14,6 +14,9 @@ import (
+ 	"github.com/buildbarn/bb-storage/pkg/filesystem"
+ 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+ 	"github.com/buildbarn/bb-storage/pkg/util"
++
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
+ )
+ 
+ // StringMatcher is a function type that has the same signature as
+@@ -288,6 +291,10 @@ type inMemoryPrepopulatedDirectory struct {
+ 	// Set if the directory is part of the initial contents of an
+ 	// input root whose accesses are recorded.
+ 	inputRootAccessRecording *inputRootAccessRecordingState
++
++	// Set if the directory is part of an input root whose changes
++	// are recorded, as it was when recording started.
++	inputRootChanges *inputRootChangesState
+ }
+ 
+ // NewInMemoryPrepopulatedDirectory creates a new PrepopulatedDirectory
+@@ -314,10 +321,49 @@ func (i *inMemoryPrepopulatedDirectory) getContents() (*inMemoryDirectoryContent
+ 		if s := i.inputRootAccessRecording; s != nil {
+ 			s.start(&i.contents)
+ 		}
++		if s := i.inputRootChanges; s != nil {
++			s.start(&i.contents)
++		}
+ 	}
+ 	return &i.contents, nil
+ }
+ 
++// RecordInputRootChanges causes the changes that are made to this
++// directory and its descendants to be recorded, considering the
++// directory's current contents to be the initial contents of an input
++// root.
++func (i *inMemoryPrepopulatedDirectory) RecordInputRootChanges(recorder *InputRootChangesRecorder) error {
++	i.lock.Lock()
++	defer i.lock.Unlock()
++
++	if _, err := i.getContents(); err != nil {
++		return err
++	}
++	if i.inputRootChanges != nil {
++		return status.Error(codes.FailedPrecondition, "Changes to this directory are already being recorded")
++	}
++	if err := recorder.attach(i); err != nil {
++		return err
++	}
++	i.startRecordingInputRootChanges(&inputRootChangesState{})
++	return nil
++}
++
++// startRecordingInputRootChanges keeps the children of the directory
++// as its initial children, and those of each of its descendants whose
++// contents are loaded. Those of a directory whose contents are not
++// loaded yet are kept when they are. The caller must hold the
++// directory's lock.
++func (i *inMemoryPrepopulatedDirectory) startRecordingInputRootChanges(s *inputRootChangesState) {
++	if i.inputRootChanges != nil {
++		panic("Changes to this directory are already being recorded")
++	}
++	i.inputRootChanges = s
++	if i.initialContentsFetcher == nil {
++		s.start(&i.contents)
++	}
++}
++
+ // RecordInputRootAccesses causes the names in this directory and in
+ // its descendants that are resolved or listed through the virtual file
+ // system to be recorded, insofar they are part of the directory's
+diff --git a/pkg/filesystem/virtual/input_root_access_recorder.go b/pkg/filesystem/virtual/input_root_access_recorder.go
+index 8894b62..2de891f 100644
+--- a/pkg/filesystem/virtual/input_root_access_recorder.go
++++ b/pkg/filesystem/virtual/input_root_access_recorder.go
+@@ -274,14 +274,20 @@ func describeInputRootAccessLookup(ctx context.Context, child inMemoryDirectoryC
+ 	case filesystem.FileTypeSymlink:
+ 		symlink := &inputrootaccess.Lookup_Symlink{}
+ 		if target, ok := attributes.GetSymlinkTarget(); ok {
+-			// Record the target as readlink() returns it.
+-			targetPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
+-			if err := path.Resolve(target, scopeWalker); err == nil {
+-				symlink.Target = targetPath.GetUNIXString()
+-			}
++			symlink.Target = getSymlinkTargetAsReadlinkReturnsIt(target)
+ 		}
+ 		lookup.Result = &inputrootaccess.Lookup_Symlink_{Symlink: symlink}
+ 	default:
+ 		lookup.Result = &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}
+ 	}
+ }
++
++// getSymlinkTargetAsReadlinkReturnsIt converts the target of a symbolic
++// link to the form in which readlink() returns it.
++func getSymlinkTargetAsReadlinkReturnsIt(target path.Parser) string {
++	targetPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
++	if err := path.Resolve(target, scopeWalker); err != nil {
++		return ""
++	}
++	return targetPath.GetUNIXString()
++}
+diff --git a/pkg/filesystem/virtual/input_root_changes_recorder.go b/pkg/filesystem/virtual/input_root_changes_recorder.go
+new file mode 100644
+index 0000000..87bba60
+--- /dev/null
++++ b/pkg/filesystem/virtual/input_root_changes_recorder.go
+@@ -0,0 +1,352 @@
++package virtual
++
++import (
++	"context"
++	"slices"
++	"strings"
++	"sync"
++
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-storage/pkg/blobstore"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/filesystem"
++	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++	"github.com/buildbarn/bb-storage/pkg/util"
++
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/types/known/emptypb"
++)
++
++// InputRootChangesRecorderVersion is the version of the changes that
++// InputRootChangesRecorder computes, and of the input root that the
++// action is given to change. It is to be changed whenever a change to
++// the recorder, or to how the files of an input root can be written,
++// may cause different changes to be computed for the same execution of
++// an action.
++const InputRootChangesRecorderVersion = "v1"
++
++// InputRootChangesRecorder computes the changes an action made to its
++// input root: every path at which it wrote, created, linked, renamed
++// or removed a file, a symbolic link or a directory. The changes are
++// the action's effects, and not a comparison of the input root before
++// and after: a file of the input root the action wrote is a change,
++// even if it holds the contents and permissions it had before. This
++// requires the files of the input root to be created by a
++// CASFileFactory returned by NewCopyOnWriteCASFileFactory(), as those
++// report whether they were modified. Other files of the input root
++// cannot be written.
++//
++// The input root is what the directory holds when recording starts,
++// including anything the worker created in it before the action
++// started (e.g., parent directories of outputs, and "dev").
++//
++// Recording is attached to a directory through
++// PrepopulatedDirectory.RecordInputRootChanges(). For every directory
++// whose contents are loaded, the children it had when recording
++// started, or when its contents were loaded afterwards, are kept. Once
++// the action has finished, Finish() compares these with what the
++// directory holds then, by the identity of each child. Directories
++// whose contents were never loaded, and that are still at their
++// original place, are not visited, so that the cost of computing the
++// changes is proportional to what the action touched, and not to the
++// size of the input root.
++type InputRootChangesRecorder struct {
++	lock sync.Mutex
++	root *inMemoryPrepopulatedDirectory
++}
++
++// NewInputRootChangesRecorder creates an InputRootChangesRecorder that
++// is not attached to an input root yet.
++func NewInputRootChangesRecorder() *InputRootChangesRecorder {
++	return &InputRootChangesRecorder{}
++}
++
++func (r *InputRootChangesRecorder) attach(root *inMemoryPrepopulatedDirectory) error {
++	r.lock.Lock()
++	defer r.lock.Unlock()
++	if r.root != nil {
++		return status.Error(codes.FailedPrecondition, "Recorder is already attached to an input root")
++	}
++	r.root = root
++	return nil
++}
++
++// Finish computes the changes the action made to the input root. Every
++// file the changes say was written is uploaded to the Content
++// Addressable Storage, so that its contents can be read by its digest.
++// The writableFileUploadDelay channel bounds how long uploading waits
++// for files that are still opened for writing, as with outputs.
++//
++// It should only be called once nothing of the action that could
++// still change the input root is running.
++func (r *InputRootChangesRecorder) Finish(ctx context.Context, contentAddressableStorage blobstore.BlobAccess, digestFunction digest.Function, writableFileUploadDelay <-chan struct{}) (*inputrootaccess.Changes, error) {
++	r.lock.Lock()
++	root := r.root
++	r.lock.Unlock()
++	if root == nil {
++		return nil, status.Error(codes.FailedPrecondition, "Recorder is not attached to an input root")
++	}
++
++	w := inputRootChangesWalker{
++		context:            ctx,
++		hiddenFilesMatcher: root.subtree.filesystem.hiddenFilesMatcher,
++	}
++	if err := w.walkInitialDirectory(root, ""); err != nil {
++		return nil, err
++	}
++
++	// Upload the files that were written, without holding any of
++	// the locks of the directories, as uploading may wait for the
++	// files to be closed.
++	for _, written := range w.writtenFiles {
++		p := ApplyUploadFile{
++			Context:                   ctx,
++			ContentAddressableStorage: contentAddressableStorage,
++			DigestFunction:            digestFunction,
++			WritableFileUploadDelay:   writableFileUploadDelay,
++		}
++		if !written.leaf.VirtualApply(&p) {
++			return nil, status.Errorf(codes.Internal, "File %#v cannot be uploaded", written.change.Path)
++		}
++		if p.Err != nil {
++			return nil, util.StatusWrapf(p.Err, "Failed to upload file %#v", written.change.Path)
++		}
++		written.change.GetWritten().Digest = p.Digest.GetProto()
++	}
++
++	slices.SortFunc(w.changes, func(a, b *inputrootaccess.Change) int {
++		return strings.Compare(a.Path, b.Path)
++	})
++	return &inputrootaccess.Changes{Changes: w.changes}, nil
++}
++
++// inputRootChangesState is attached to an inMemoryPrepopulatedDirectory
++// that is part of an input root whose changes are recorded, when the
++// directory is part of the input root as it was when recording started.
++// It is only accessed while the directory's lock is held.
++type inputRootChangesState struct {
++	// The children the directory had when recording started, or
++	// when its contents were loaded, whichever came last. Nil if
++	// the directory's contents have not been loaded yet.
++	initialChildren map[NormalizedComponent]inputRootChangesInitialChild
++}
++
++type inputRootChangesInitialChild struct {
++	name  path.Component
++	child inMemoryDirectoryChild
++}
++
++// start keeping the initial children of a directory, whose contents
++// are loaded. Recording starts for each child directory as well. The
++// caller must hold the lock of the directory.
++func (s *inputRootChangesState) start(contents *inMemoryDirectoryContents) {
++	s.initialChildren = make(map[NormalizedComponent]inputRootChangesInitialChild, len(contents.entriesMap))
++	for normalizedName, entry := range contents.entriesMap {
++		s.initialChildren[normalizedName] = inputRootChangesInitialChild{
++			name:  entry.name,
++			child: entry.child,
++		}
++		if directory, _ := entry.child.GetPair(); directory != nil {
++			directory.lock.Lock()
++			directory.startRecordingInputRootChanges(&inputRootChangesState{})
++			directory.lock.Unlock()
++		}
++	}
++}
++
++// inputRootChangesEntry is a child of a directory, as it was when the
++// directory was visited by inputRootChangesWalker.
++type inputRootChangesEntry struct {
++	name           path.Component
++	normalizedName NormalizedComponent
++	child          inMemoryDirectoryChild
++}
++
++type inputRootChangesWrittenFile struct {
++	change *inputrootaccess.Change
++	leaf   LinkableLeaf
++}
++
++// inputRootChangesWalker walks over an input root once the action has
++// finished, collecting the changes the action made to it.
++type inputRootChangesWalker struct {
++	context            context.Context
++	hiddenFilesMatcher StringMatcher
++	changes            []*inputrootaccess.Change
++	writtenFiles       []inputRootChangesWrittenFile
++}
++
++func inputRootChangesChildPath(parentPath string, name path.Component) string {
++	if parentPath == "" {
++		return name.String()
++	}
++	return parentPath + "/" + name.String()
++}
++
++func getInputRootChangesEntries(contents *inMemoryDirectoryContents) []inputRootChangesEntry {
++	entries := make([]inputRootChangesEntry, 0, len(contents.entriesMap))
++	for entry := contents.entriesList.next; entry != &contents.entriesList; entry = entry.next {
++		entries = append(entries, inputRootChangesEntry{
++			name:           entry.name,
++			normalizedName: entry.normalizedName,
++			child:          entry.child,
++		})
++	}
++	return entries
++}
++
++func (w *inputRootChangesWalker) isHiddenLeaf(child inMemoryDirectoryChild, name path.Component) bool {
++	_, leaf := child.GetPair()
++	return leaf != nil && w.hiddenFilesMatcher(name.String())
++}
++
++// walkInitialDirectory collects the changes made to a directory that
++// is at the place it had in the input root, beneath directories that
++// are at theirs.
++func (w *inputRootChangesWalker) walkInitialDirectory(d *inMemoryPrepopulatedDirectory, p string) error {
++	d.lock.Lock()
++	if d.initialContentsFetcher != nil {
++		// The contents of the directory were never loaded,
++		// meaning that nothing in it was changed.
++		d.lock.Unlock()
++		return nil
++	}
++	s := d.inputRootChanges
++	if s == nil || s.initialChildren == nil {
++		d.lock.Unlock()
++		return status.Errorf(codes.Internal, "Initial contents of directory %#v were not kept", p)
++	}
++	initialChildren := s.initialChildren
++	entries := getInputRootChangesEntries(&d.contents)
++	d.lock.Unlock()
++
++	// Children of the input root that are no longer present.
++	present := make(map[NormalizedComponent]struct{}, len(entries))
++	for _, entry := range entries {
++		present[entry.normalizedName] = struct{}{}
++	}
++	for normalizedName, initialChild := range initialChildren {
++		if _, ok := present[normalizedName]; !ok && !w.isHiddenLeaf(initialChild.child, initialChild.name) {
++			w.addRemoved(inputRootChangesChildPath(p, initialChild.name))
++		}
++	}
++
++	for _, entry := range entries {
++		if w.isHiddenLeaf(entry.child, entry.name) {
++			continue
++		}
++		childPath := inputRootChangesChildPath(p, entry.name)
++		initialChild, hadInitialChild := initialChildren[entry.normalizedName]
++		directory, leaf := entry.child.GetPair()
++		if hadInitialChild && initialChild.child == entry.child {
++			// The input root's own child.
++			if directory != nil {
++				if err := w.walkInitialDirectory(directory, childPath); err != nil {
++					return err
++				}
++			} else {
++				getInitialCASFile := ApplyGetInitialCASFile{}
++				if leaf.VirtualApply(&getInitialCASFile) && getInitialCASFile.Modified {
++					if err := w.addLeaf(leaf, childPath); err != nil {
++						return err
++					}
++				}
++			}
++			continue
++		}
++
++		if leaf != nil {
++			// A file or symbolic link replaces whatever was
++			// at this path.
++			if err := w.addLeaf(leaf, childPath); err != nil {
++				return err
++			}
++			continue
++		}
++		if hadInitialChild {
++			// Another directory took the place of what the
++			// input root held at this path.
++			w.addRemoved(childPath)
++		}
++		if err := w.walkNewDirectory(directory, childPath); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++// walkNewDirectory collects the contents of a directory that is not at
++// the place it had in the input root, if any, as changes. The contents
++// of the directory are loaded if they were not.
++func (w *inputRootChangesWalker) walkNewDirectory(d *inMemoryPrepopulatedDirectory, p string) error {
++	d.lock.Lock()
++	contents, err := d.getContents()
++	if err != nil {
++		d.lock.Unlock()
++		return util.StatusWrapf(err, "Failed to load contents of directory %#v", p)
++	}
++	entries := getInputRootChangesEntries(contents)
++	d.lock.Unlock()
++
++	for _, entry := range entries {
++		if w.isHiddenLeaf(entry.child, entry.name) {
++			continue
++		}
++		childPath := inputRootChangesChildPath(p, entry.name)
++		if directory, leaf := entry.child.GetPair(); directory != nil {
++			if err := w.walkNewDirectory(directory, childPath); err != nil {
++				return err
++			}
++		} else if err := w.addLeaf(leaf, childPath); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func (w *inputRootChangesWalker) addRemoved(p string) {
++	w.changes = append(w.changes, &inputrootaccess.Change{
++		Path:   p,
++		Change: &inputrootaccess.Change_Removed{Removed: &emptypb.Empty{}},
++	})
++}
++
++// addLeaf records that a file or symbolic link is at a path. Files are
++// uploaded once the walk has completed.
++func (w *inputRootChangesWalker) addLeaf(leaf LinkableLeaf, p string) error {
++	var attributes Attributes
++	leaf.VirtualGetAttributes(w.context, AttributesMaskFileType|AttributesMaskPermissions|AttributesMaskSymlinkTarget, &attributes)
++	switch attributes.GetFileType() {
++	case filesystem.FileTypeRegularFile:
++		written := &inputrootaccess.Change_Written{}
++		if permissions, ok := attributes.GetPermissions(); ok {
++			written.IsExecutable = permissions&PermissionsExecute != 0
++		}
++		change := &inputrootaccess.Change{
++			Path:   p,
++			Change: &inputrootaccess.Change_Written_{Written: written},
++		}
++		w.changes = append(w.changes, change)
++		w.writtenFiles = append(w.writtenFiles, inputRootChangesWrittenFile{
++			change: change,
++			leaf:   leaf,
++		})
++	case filesystem.FileTypeSymlink:
++		target, ok := attributes.GetSymlinkTarget()
++		if !ok {
++			return status.Errorf(codes.Internal, "Symbolic link %#v has no target", p)
++		}
++		w.changes = append(w.changes, &inputrootaccess.Change{
++			Path: p,
++			Change: &inputrootaccess.Change_Symlink_{
++				Symlink: &inputrootaccess.Change_Symlink{
++					Target: getSymlinkTargetAsReadlinkReturnsIt(target),
++				},
++			},
++		})
++	default:
++		return status.Errorf(codes.FailedPrecondition, "Path %#v is neither a regular file nor a symbolic link, which changes to an input root cannot describe", p)
++	}
++	return nil
++}
+diff --git a/pkg/filesystem/virtual/input_root_changes_recorder_test.go b/pkg/filesystem/virtual/input_root_changes_recorder_test.go
+new file mode 100644
+index 0000000..3d7d3d6
+--- /dev/null
++++ b/pkg/filesystem/virtual/input_root_changes_recorder_test.go
+@@ -0,0 +1,420 @@
++package virtual_test
++
++import (
++	"context"
++	"testing"
++
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/filesystem"
++	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++	"github.com/buildbarn/bb-storage/pkg/testutil"
++	"github.com/stretchr/testify/require"
++
++	"go.uber.org/mock/gomock"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/types/known/emptypb"
++)
++
++// inputRootChangesTestDirectory is the initial contents of a directory
++// of an input root, which are loaded when the directory is first
++// accessed. Loading the contents of a directory that may not be
++// loaded fails the test.
++type inputRootChangesTestDirectory struct {
++	t        *testing.T
++	mayLoad  bool
++	children map[string]virtual.InitialChild
++}
++
++func (d *inputRootChangesTestDirectory) VirtualApply(data any) bool {
++	return false
++}
++
++func (d *inputRootChangesTestDirectory) FetchContents(fileReadMonitorFactory virtual.FileReadMonitorFactory) (map[path.Component]virtual.InitialChild, error) {
++	if !d.mayLoad {
++		d.t.Error("Contents of a directory were loaded, while they may not be")
++	}
++	children := make(map[path.Component]virtual.InitialChild, len(d.children))
++	for name, child := range d.children {
++		children[path.MustNewComponent(name)] = child
++	}
++	return children, nil
++}
++
++// inputRootChangesTest is an input root whose files can be written, as
++// bb_worker provides it to an action whose changes are recorded.
++type inputRootChangesTest struct {
++	*copyOnWriteTest
++	t          *testing.T
++	blobDigest digest.Digest
++	root       virtual.PrepopulatedDirectory
++	recorder   *virtual.InputRootChangesRecorder
++}
++
++func newInputRootChangesTest(t *testing.T, files []string, directories func(e *inputRootChangesTest) map[string]virtual.InitialChild) *inputRootChangesTest {
++	e := &inputRootChangesTest{
++		copyOnWriteTest: newCopyOnWriteTest(t, 100, 100000),
++		t:               t,
++	}
++	e.blobDigest = e.provide(copyOnWriteTestContents)
++	leaves := map[string]virtual.LinkableLeaf{}
++	for _, name := range files {
++		leaves[name] = e.file()
++	}
++	e.root = e.newRoot(t, leaves)
++	if directories != nil {
++		children := map[path.Component]virtual.InitialChild{}
++		for name, child := range directories(e) {
++			children[path.MustNewComponent(name)] = child
++		}
++		require.NoError(t, e.root.CreateChildren(children, false))
++	}
++
++	// Every file that is uploaded must be stored with the contents
++	// its digest names.
++	e.contentAddressableStorage.EXPECT().Put(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
++		func(ctx context.Context, blobDigest digest.Digest, b buffer.Buffer) error {
++			data, err := b.ToByteSlice(1 << 20)
++			require.NoError(t, err)
++			require.Equal(t, e.digestOf(string(data)), blobDigest)
++			return nil
++		}).AnyTimes()
++
++	e.recorder = virtual.NewInputRootChangesRecorder()
++	require.NoError(t, e.root.RecordInputRootChanges(e.recorder))
++	return e
++}
++
++// file returns a file of the input root.
++func (e *inputRootChangesTest) file() virtual.LinkableLeaf {
++	return e.casFileFactory.LookupFile(e.blobDigest, false, nil)
++}
++
++// directory returns a directory of the input root that holds files.
++func (e *inputRootChangesTest) directory(files []string, mayLoad bool) virtual.InitialChild {
++	children := map[string]virtual.InitialChild{}
++	for _, name := range files {
++		children[name] = virtual.InitialChild{}.FromLeaf(e.file())
++	}
++	return e.directoryOf(children, mayLoad)
++}
++
++func (e *inputRootChangesTest) directoryOf(children map[string]virtual.InitialChild, mayLoad bool) virtual.InitialChild {
++	return virtual.InitialChild{}.FromDirectory(&inputRootChangesTestDirectory{t: e.t, mayLoad: mayLoad, children: children})
++}
++
++func (e *inputRootChangesTest) enter(t *testing.T, names ...string) virtual.Directory {
++	var d virtual.Directory = e.root
++	for _, name := range names {
++		d = inputRootAccessRecorderTestEnter(e.ctx, t, d, name)
++	}
++	return d
++}
++
++func (e *inputRootChangesTest) lookup(t *testing.T, d virtual.Directory, name string) virtual.Leaf {
++	_, leaf := inputRootAccessRecorderTestLookup(e.ctx, t, d, name).GetPair()
++	require.NotNil(t, leaf)
++	return leaf
++}
++
++// create a file holding the provided contents, as open(O_CREAT) and
++// write() do.
++func (e *inputRootChangesTest) create(t *testing.T, d virtual.Directory, name, contents string) {
++	leaf, _, _, s := d.VirtualOpenChild(e.ctx, path.MustNewComponent(name), virtual.ShareMaskWrite, (&virtual.Attributes{}).SetPermissions(virtual.PermissionsRead|virtual.PermissionsWrite), nil, 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++	e.write(t, leaf, contents, 0)
++	leaf.VirtualClose(virtual.ShareMaskWrite)
++}
++
++// overwrite a file with the provided contents, as open(O_TRUNC) and
++// write() do.
++func (e *inputRootChangesTest) overwrite(t *testing.T, d virtual.Directory, name, contents string) {
++	leaf := e.lookup(t, d, name)
++	e.open(t, leaf, virtual.ShareMaskWrite, true)
++	e.write(t, leaf, contents, 0)
++	leaf.VirtualClose(virtual.ShareMaskWrite)
++}
++
++func (e *inputRootChangesTest) chmod(t *testing.T, d virtual.Directory, name string, permissions virtual.Permissions) {
++	leaf := e.lookup(t, d, name)
++	require.Equal(t, virtual.StatusOK, leaf.VirtualSetAttributes(e.ctx, (&virtual.Attributes{}).SetPermissions(permissions), 0, &virtual.Attributes{}))
++}
++
++func (e *inputRootChangesTest) remove(t *testing.T, d virtual.Directory, name string) {
++	_, s := d.VirtualRemove(e.ctx, path.MustNewComponent(name), true, true)
++	require.Equal(t, virtual.StatusOK, s)
++}
++
++func (e *inputRootChangesTest) rename(t *testing.T, oldDirectory virtual.Directory, oldName string, newDirectory virtual.Directory, newName string) {
++	_, _, s := oldDirectory.VirtualRename(e.ctx, path.MustNewComponent(oldName), newDirectory, path.MustNewComponent(newName))
++	require.Equal(t, virtual.StatusOK, s)
++}
++
++func (e *inputRootChangesTest) mkdir(t *testing.T, d virtual.Directory, name string) virtual.Directory {
++	directory, _, s := d.VirtualMkdir(e.ctx, path.MustNewComponent(name), &virtual.Attributes{}, 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++	return directory
++}
++
++func (e *inputRootChangesTest) symlink(t *testing.T, d virtual.Directory, name, target string) {
++	var createAttributes virtual.Attributes
++	createAttributes.SetFileType(filesystem.FileTypeSymlink)
++	createAttributes.SetSymlinkTarget(path.UNIXFormat.NewParser(target))
++	_, _, s := d.VirtualMknod(e.ctx, path.MustNewComponent(name), &createAttributes, 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++}
++
++func (e *inputRootChangesTest) finish(t *testing.T) *inputrootaccess.Changes {
++	changes, err := e.recorder.Finish(e.ctx, e.contentAddressableStorage, e.digestFunction, nil)
++	require.NoError(t, err)
++	return changes
++}
++
++func (e *inputRootChangesTest) written(p, contents string, isExecutable bool) *inputrootaccess.Change {
++	return &inputrootaccess.Change{
++		Path: p,
++		Change: &inputrootaccess.Change_Written_{
++			Written: &inputrootaccess.Change_Written{
++				Digest:       e.digestOf(contents).GetProto(),
++				IsExecutable: isExecutable,
++			},
++		},
++	}
++}
++
++func inputRootChangesTestRemoved(p string) *inputrootaccess.Change {
++	return &inputrootaccess.Change{
++		Path:   p,
++		Change: &inputrootaccess.Change_Removed{Removed: &emptypb.Empty{}},
++	}
++}
++
++func inputRootChangesTestSymlink(p, target string) *inputrootaccess.Change {
++	return &inputrootaccess.Change{
++		Path: p,
++		Change: &inputrootaccess.Change_Symlink_{
++			Symlink: &inputrootaccess.Change_Symlink{Target: target},
++		},
++	}
++}
++
++func TestInputRootChangesRecorderNothingChanged(t *testing.T) {
++	// Files that are read, looked up or listed, and directories
++	// that are entered, are no changes. A directory whose contents
++	// are never loaded is not visited.
++	e := newInputRootChangesTest(t, []string{"read", "untouched"}, func(e *inputRootChangesTest) map[string]virtual.InitialChild {
++		return map[string]virtual.InitialChild{
++			"loaded":   e.directory([]string{"file"}, true),
++			"unloaded": e.directory([]string{"file"}, false),
++		}
++	})
++	require.Equal(t, copyOnWriteTestContents, e.read(t, e.lookup(t, e.root, "read")))
++	e.lookup(t, e.enter(t, "loaded"), "file")
++	inputRootAccessRecorderTestLookup(e.ctx, t, e.root, "unloaded")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderWrittenFiles(t *testing.T) {
++	e := newInputRootChangesTest(t, []string{"blind", "different", "opened", "tool", "untouched"}, nil)
++
++	// A file that is written with the contents it already had is
++	// a change all the same.
++	e.overwrite(t, e.root, "blind", copyOnWriteTestContents)
++	e.overwrite(t, e.root, "different", "Something else")
++	// Opening a file for writing may have truncated it.
++	leaf := e.lookup(t, e.root, "opened")
++	e.open(t, leaf, virtual.ShareMaskWrite, false)
++	leaf.VirtualClose(virtual.ShareMaskWrite)
++	// Making a file executable is a change of its own, without
++	// the file being written.
++	e.chmod(t, e.root, "tool", virtual.PermissionsRead|virtual.PermissionsWrite|virtual.PermissionsExecute)
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			e.written("blind", copyOnWriteTestContents, false),
++			e.written("different", "Something else", false),
++			e.written("opened", copyOnWriteTestContents, false),
++			e.written("tool", copyOnWriteTestContents, true),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderCreatedAndRemoved(t *testing.T) {
++	e := newInputRootChangesTest(t, []string{"removed", "replaced-by-link"}, func(e *inputRootChangesTest) map[string]virtual.InitialChild {
++		return map[string]virtual.InitialChild{
++			"rmrf":     e.directory([]string{"a", "b"}, true),
++			"unloaded": e.directory([]string{"a"}, false),
++		}
++	})
++
++	e.create(t, e.root, "created", "New file")
++	e.remove(t, e.root, "removed")
++	e.remove(t, e.root, "replaced-by-link")
++	e.symlink(t, e.root, "replaced-by-link", "../target")
++	e.symlink(t, e.root, "link", "created")
++
++	// A directory that is removed with everything in it, and made
++	// again with something else in it, is removed, after which its
++	// new contents are changes of their own.
++	rmrf := e.enter(t, "rmrf")
++	e.remove(t, rmrf, "a")
++	e.remove(t, rmrf, "b")
++	e.remove(t, e.root, "rmrf")
++	e.create(t, e.mkdir(t, e.root, "rmrf"), "c", "Recreated")
++
++	// A new directory holding nothing is no change. One that holds
++	// files is a change by the files it holds.
++	e.mkdir(t, e.root, "empty")
++	e.create(t, e.mkdir(t, e.mkdir(t, e.root, "new"), "nested"), "file", "Nested")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			e.written("created", "New file", false),
++			inputRootChangesTestSymlink("link", "created"),
++			e.written("new/nested/file", "Nested", false),
++			inputRootChangesTestRemoved("removed"),
++			inputRootChangesTestSymlink("replaced-by-link", "../target"),
++			inputRootChangesTestRemoved("rmrf"),
++			e.written("rmrf/c", "Recreated", false),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderRenamed(t *testing.T) {
++	e := newInputRootChangesTest(t, []string{"and-back", "file", "over", "under"}, func(e *inputRootChangesTest) map[string]virtual.InitialChild {
++		return map[string]virtual.InitialChild{
++			// Moved before its contents were ever loaded,
++			// so that they are loaded to compute the
++			// changes.
++			"moved": e.directoryOf(map[string]virtual.InitialChild{
++				"a":   virtual.InitialChild{}.FromLeaf(e.file()),
++				"sub": e.directory([]string{"b"}, true),
++			}, true),
++			// Removed: its contents are loaded, as it must
++			// be empty.
++			"replaced": e.directory(nil, true),
++		}
++	})
++
++	// A file that is renamed and renamed back is no change.
++	e.rename(t, e.root, "and-back", e.root, "elsewhere")
++	e.rename(t, e.root, "elsewhere", e.root, "and-back")
++
++	// A file of the input root that is renamed is written at its
++	// new path, with the contents it had, and removed at its old
++	// one.
++	e.rename(t, e.root, "file", e.root, "renamed")
++	// A file renamed over another replaces it.
++	e.rename(t, e.root, "over", e.root, "under")
++
++	// A directory that is renamed is removed, and all of its files
++	// are written at its new path.
++	e.rename(t, e.root, "moved", e.root, "moved-to")
++
++	// A directory of the input root that is replaced by another is
++	// removed, after which the other's contents are changes.
++	e.remove(t, e.root, "replaced")
++	e.create(t, e.mkdir(t, e.root, "replaced"), "d", "Replacement")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			inputRootChangesTestRemoved("file"),
++			inputRootChangesTestRemoved("moved"),
++			e.written("moved-to/a", copyOnWriteTestContents, false),
++			e.written("moved-to/sub/b", copyOnWriteTestContents, false),
++			inputRootChangesTestRemoved("over"),
++			e.written("renamed", copyOnWriteTestContents, false),
++			inputRootChangesTestRemoved("replaced"),
++			e.written("replaced/d", "Replacement", false),
++			e.written("under", copyOnWriteTestContents, false),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderRenamedDirectoryIntoNewDirectory(t *testing.T) {
++	// A directory of the input root that ends up at its original
++	// path, beneath a directory that replaced its parent, is
++	// reported whole, as everything beneath its parent's path was
++	// removed.
++	e := newInputRootChangesTest(t, nil, func(e *inputRootChangesTest) map[string]virtual.InitialChild {
++		return map[string]virtual.InitialChild{
++			"x": e.directoryOf(map[string]virtual.InitialChild{
++				"y": e.directory([]string{"file"}, true),
++			}, true),
++		}
++	})
++	e.rename(t, e.root, "x", e.root, "x2")
++	x := e.mkdir(t, e.root, "x")
++	e.rename(t, e.enter(t, "x2"), "y", x, "y")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			inputRootChangesTestRemoved("x"),
++			e.written("x/y/file", copyOnWriteTestContents, false),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderHardLink(t *testing.T) {
++	// A file linked to a new name is written there. Writing it
++	// through that name changes the file of the input root too.
++	e := newInputRootChangesTest(t, []string{"linked", "written-through-link"}, nil)
++	_, s := e.root.VirtualLink(e.ctx, path.MustNewComponent("link"), e.lookup(t, e.root, "linked"), 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++	_, s = e.root.VirtualLink(e.ctx, path.MustNewComponent("other-link"), e.lookup(t, e.root, "written-through-link"), 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++	e.overwrite(t, e.root, "other-link", "Through the link")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			e.written("link", copyOnWriteTestContents, false),
++			e.written("other-link", "Through the link", false),
++			e.written("written-through-link", "Through the link", false),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderWorkerCreatedBeforeStart(t *testing.T) {
++	// What the worker creates before recording starts (parent
++	// directories of outputs) is part of the input root.
++	e := &inputRootChangesTest{copyOnWriteTest: newCopyOnWriteTest(t, 100, 100000), t: t}
++	e.blobDigest = e.provide(copyOnWriteTestContents)
++	e.root = e.newRoot(t, nil)
++	out, err := e.root.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("out"))
++	require.NoError(t, err)
++	_, err = out.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("bin"))
++	require.NoError(t, err)
++	e.contentAddressableStorage.EXPECT().Put(gomock.Any(), e.digestOf("Output"), gomock.Any()).DoAndReturn(
++		func(ctx context.Context, blobDigest digest.Digest, b buffer.Buffer) error {
++			b.Discard()
++			return nil
++		})
++	e.recorder = virtual.NewInputRootChangesRecorder()
++	require.NoError(t, e.root.RecordInputRootChanges(e.recorder))
++	require.Error(t, e.root.RecordInputRootChanges(virtual.NewInputRootChangesRecorder()))
++
++	// Outputs are reported as any other change.
++	e.create(t, e.enter(t, "out", "bin"), "output", "Output")
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++		Changes: []*inputrootaccess.Change{
++			e.written("out/bin/output", "Output", false),
++		},
++	}, e.finish(t))
++}
++
++func TestInputRootChangesRecorderOtherFileTypes(t *testing.T) {
++	// Changes cannot describe files other than regular files and
++	// symbolic links.
++	e := newInputRootChangesTest(t, nil, nil)
++	var createAttributes virtual.Attributes
++	createAttributes.SetFileType(filesystem.FileTypeFIFO)
++	_, _, s := e.root.VirtualMknod(e.ctx, path.MustNewComponent("fifo"), &createAttributes, 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusOK, s)
++	_, err := e.recorder.Finish(e.ctx, e.contentAddressableStorage, e.digestFunction, nil)
++	testutil.RequirePrefixedStatus(t, status.Error(codes.FailedPrecondition, "Path \"fifo\" is neither a regular file nor a symbolic link"), err)
++}
+diff --git a/pkg/filesystem/virtual/prepopulated_directory.go b/pkg/filesystem/virtual/prepopulated_directory.go
+index 3228e03..3d3d134 100644
+--- a/pkg/filesystem/virtual/prepopulated_directory.go
++++ b/pkg/filesystem/virtual/prepopulated_directory.go
+@@ -119,6 +119,13 @@ type PrepopulatedDirectory interface {
+ 	// This function can be used by bb_worker to record which parts
+ 	// of its input root a build action observed.
+ 	RecordInputRootAccesses(recorder *InputRootAccessRecorder) error
++	// RecordInputRootChanges() causes the changes that are made to
++	// this directory hierarchy to be recorded, considering its
++	// current contents to be the initial contents of an input root.
++	//
++	// This function can be used by bb_worker to report which
++	// changes a build action made to its input root.
++	RecordInputRootChanges(recorder *InputRootChangesRecorder) error
+ 
+ 	// Functions inherited from filesystem.Directory.
+ 	ReadDir() ([]filesystem.FileInfo, error)
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.pb.go b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+index be8e7ae..db3ffb9 100644
+--- a/pkg/proto/inputrootaccess/inputrootaccess.pb.go
++++ b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+@@ -1,7 +1,7 @@
+ // Code generated by protoc-gen-go. DO NOT EDIT.
+ // versions:
+ // 	protoc-gen-go v1.36.11-devel
+-// 	protoc        v7.35.0
++// 	protoc        v3.21.12
+ // source: github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess/inputrootaccess.proto
+ 
+ package inputrootaccess
+@@ -413,6 +413,200 @@ func (x *WeakIndex) GetActionDigests() []*v2.Digest {
+ 	return nil
+ }
+ 
++type Changes struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Changes       []*Change              `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Changes) Reset() {
++	*x = Changes{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Changes) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Changes) ProtoMessage() {}
++
++func (x *Changes) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Changes.ProtoReflect.Descriptor instead.
++func (*Changes) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{5}
++}
++
++func (x *Changes) GetChanges() []*Change {
++	if x != nil {
++		return x.Changes
++	}
++	return nil
++}
++
++type Change struct {
++	state protoimpl.MessageState `protogen:"open.v1"`
++	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
++	// Types that are valid to be assigned to Change:
++	//
++	//	*Change_Written_
++	//	*Change_Symlink_
++	//	*Change_Removed
++	Change        isChange_Change `protobuf_oneof:"change"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Change) Reset() {
++	*x = Change{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Change) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Change) ProtoMessage() {}
++
++func (x *Change) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Change.ProtoReflect.Descriptor instead.
++func (*Change) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6}
++}
++
++func (x *Change) GetPath() string {
++	if x != nil {
++		return x.Path
++	}
++	return ""
++}
++
++func (x *Change) GetChange() isChange_Change {
++	if x != nil {
++		return x.Change
++	}
++	return nil
++}
++
++func (x *Change) GetWritten() *Change_Written {
++	if x != nil {
++		if x, ok := x.Change.(*Change_Written_); ok {
++			return x.Written
++		}
++	}
++	return nil
++}
++
++func (x *Change) GetSymlink() *Change_Symlink {
++	if x != nil {
++		if x, ok := x.Change.(*Change_Symlink_); ok {
++			return x.Symlink
++		}
++	}
++	return nil
++}
++
++func (x *Change) GetRemoved() *emptypb.Empty {
++	if x != nil {
++		if x, ok := x.Change.(*Change_Removed); ok {
++			return x.Removed
++		}
++	}
++	return nil
++}
++
++type isChange_Change interface {
++	isChange_Change()
++}
++
++type Change_Written_ struct {
++	Written *Change_Written `protobuf:"bytes,2,opt,name=written,proto3,oneof"`
++}
++
++type Change_Symlink_ struct {
++	Symlink *Change_Symlink `protobuf:"bytes,3,opt,name=symlink,proto3,oneof"`
++}
++
++type Change_Removed struct {
++	Removed *emptypb.Empty `protobuf:"bytes,4,opt,name=removed,proto3,oneof"`
++}
++
++func (*Change_Written_) isChange_Change() {}
++
++func (*Change_Symlink_) isChange_Change() {}
++
++func (*Change_Removed) isChange_Change() {}
++
++type ChangesReference struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	ChangesDigest *v2.Digest             `protobuf:"bytes,1,opt,name=changes_digest,json=changesDigest,proto3" json:"changes_digest,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *ChangesReference) Reset() {
++	*x = ChangesReference{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *ChangesReference) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*ChangesReference) ProtoMessage() {}
++
++func (x *ChangesReference) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use ChangesReference.ProtoReflect.Descriptor instead.
++func (*ChangesReference) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{7}
++}
++
++func (x *ChangesReference) GetChangesDigest() *v2.Digest {
++	if x != nil {
++		return x.ChangesDigest
++	}
++	return nil
++}
++
+ type Lookup_File struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+@@ -423,7 +617,7 @@ type Lookup_File struct {
+ 
+ func (x *Lookup_File) Reset() {
+ 	*x = Lookup_File{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[8]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -435,7 +629,7 @@ func (x *Lookup_File) String() string {
+ func (*Lookup_File) ProtoMessage() {}
+ 
+ func (x *Lookup_File) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[8]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -474,7 +668,7 @@ type Lookup_Symlink struct {
+ 
+ func (x *Lookup_Symlink) Reset() {
+ 	*x = Lookup_Symlink{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[9]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -486,7 +680,7 @@ func (x *Lookup_Symlink) String() string {
+ func (*Lookup_Symlink) ProtoMessage() {}
+ 
+ func (x *Lookup_Symlink) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[9]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -519,7 +713,7 @@ type Listing_Entry struct {
+ 
+ func (x *Listing_Entry) Reset() {
+ 	*x = Listing_Entry{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[10]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -531,7 +725,7 @@ func (x *Listing_Entry) String() string {
+ func (*Listing_Entry) ProtoMessage() {}
+ 
+ func (x *Listing_Entry) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[10]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -561,6 +755,102 @@ func (x *Listing_Entry) GetType() Listing_Type {
+ 	return Listing_FILE
+ }
+ 
++type Change_Written struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
++	IsExecutable  bool                   `protobuf:"varint,2,opt,name=is_executable,json=isExecutable,proto3" json:"is_executable,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Change_Written) Reset() {
++	*x = Change_Written{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[11]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Change_Written) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Change_Written) ProtoMessage() {}
++
++func (x *Change_Written) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[11]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Change_Written.ProtoReflect.Descriptor instead.
++func (*Change_Written) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6, 0}
++}
++
++func (x *Change_Written) GetDigest() *v2.Digest {
++	if x != nil {
++		return x.Digest
++	}
++	return nil
++}
++
++func (x *Change_Written) GetIsExecutable() bool {
++	if x != nil {
++		return x.IsExecutable
++	}
++	return false
++}
++
++type Change_Symlink struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Target        string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Change_Symlink) Reset() {
++	*x = Change_Symlink{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[12]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Change_Symlink) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Change_Symlink) ProtoMessage() {}
++
++func (x *Change_Symlink) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[12]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Change_Symlink.ProtoReflect.Descriptor instead.
++func (*Change_Symlink) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6, 1}
++}
++
++func (x *Change_Symlink) GetTarget() string {
++	if x != nil {
++		return x.Target
++	}
++	return ""
++}
++
+ var File_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto protoreflect.FileDescriptor
+ 
+ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc = "" +
+@@ -597,7 +887,22 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_in
+ 	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigest\x12O\n" +
+ 	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"[\n" +
+ 	"\tWeakIndex\x12N\n" +
+-	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigestsBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
++	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigests\"F\n" +
++	"\aChanges\x12;\n" +
++	"\achanges\x18\x01 \x03(\v2!.buildbarn.inputrootaccess.ChangeR\achanges\"\xfc\x02\n" +
++	"\x06Change\x12\x12\n" +
++	"\x04path\x18\x01 \x01(\tR\x04path\x12E\n" +
++	"\awritten\x18\x02 \x01(\v2).buildbarn.inputrootaccess.Change.WrittenH\x00R\awritten\x12E\n" +
++	"\asymlink\x18\x03 \x01(\v2).buildbarn.inputrootaccess.Change.SymlinkH\x00R\asymlink\x122\n" +
++	"\aremoved\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\aremoved\x1ao\n" +
++	"\aWritten\x12?\n" +
++	"\x06digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\x06digest\x12#\n" +
++	"\ris_executable\x18\x02 \x01(\bR\fisExecutable\x1a!\n" +
++	"\aSymlink\x12\x16\n" +
++	"\x06target\x18\x01 \x01(\tR\x06targetB\b\n" +
++	"\x06change\"b\n" +
++	"\x10ChangesReference\x12N\n" +
++	"\x0echanges_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rchangesDigestBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
+ 
+ var (
+ 	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescOnce sync.Once
+@@ -612,39 +917,50 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+ }
+ 
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+-var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_goTypes = []any{
+-	(Listing_Type)(0),       // 0: buildbarn.inputrootaccess.Listing.Type
+-	(*Record)(nil),          // 1: buildbarn.inputrootaccess.Record
+-	(*Lookup)(nil),          // 2: buildbarn.inputrootaccess.Lookup
+-	(*Listing)(nil),         // 3: buildbarn.inputrootaccess.Listing
+-	(*RecordReference)(nil), // 4: buildbarn.inputrootaccess.RecordReference
+-	(*WeakIndex)(nil),       // 5: buildbarn.inputrootaccess.WeakIndex
+-	(*Lookup_File)(nil),     // 6: buildbarn.inputrootaccess.Lookup.File
+-	(*Lookup_Symlink)(nil),  // 7: buildbarn.inputrootaccess.Lookup.Symlink
+-	(*Listing_Entry)(nil),   // 8: buildbarn.inputrootaccess.Listing.Entry
+-	(*emptypb.Empty)(nil),   // 9: google.protobuf.Empty
+-	(*v2.Digest)(nil),       // 10: build.bazel.remote.execution.v2.Digest
++	(Listing_Type)(0),        // 0: buildbarn.inputrootaccess.Listing.Type
++	(*Record)(nil),           // 1: buildbarn.inputrootaccess.Record
++	(*Lookup)(nil),           // 2: buildbarn.inputrootaccess.Lookup
++	(*Listing)(nil),          // 3: buildbarn.inputrootaccess.Listing
++	(*RecordReference)(nil),  // 4: buildbarn.inputrootaccess.RecordReference
++	(*WeakIndex)(nil),        // 5: buildbarn.inputrootaccess.WeakIndex
++	(*Changes)(nil),          // 6: buildbarn.inputrootaccess.Changes
++	(*Change)(nil),           // 7: buildbarn.inputrootaccess.Change
++	(*ChangesReference)(nil), // 8: buildbarn.inputrootaccess.ChangesReference
++	(*Lookup_File)(nil),      // 9: buildbarn.inputrootaccess.Lookup.File
++	(*Lookup_Symlink)(nil),   // 10: buildbarn.inputrootaccess.Lookup.Symlink
++	(*Listing_Entry)(nil),    // 11: buildbarn.inputrootaccess.Listing.Entry
++	(*Change_Written)(nil),   // 12: buildbarn.inputrootaccess.Change.Written
++	(*Change_Symlink)(nil),   // 13: buildbarn.inputrootaccess.Change.Symlink
++	(*emptypb.Empty)(nil),    // 14: google.protobuf.Empty
++	(*v2.Digest)(nil),        // 15: build.bazel.remote.execution.v2.Digest
+ }
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_depIdxs = []int32{
+ 	2,  // 0: buildbarn.inputrootaccess.Record.lookups:type_name -> buildbarn.inputrootaccess.Lookup
+ 	3,  // 1: buildbarn.inputrootaccess.Record.listings:type_name -> buildbarn.inputrootaccess.Listing
+-	6,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
+-	9,  // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
+-	7,  // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
+-	9,  // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
+-	9,  // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
+-	8,  // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
+-	10, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
+-	10, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
+-	10, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
+-	10, // 11: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
+-	0,  // 12: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
+-	13, // [13:13] is the sub-list for method output_type
+-	13, // [13:13] is the sub-list for method input_type
+-	13, // [13:13] is the sub-list for extension type_name
+-	13, // [13:13] is the sub-list for extension extendee
+-	0,  // [0:13] is the sub-list for field type_name
++	9,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
++	14, // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
++	10, // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
++	14, // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
++	14, // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
++	11, // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
++	15, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
++	15, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
++	15, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
++	7,  // 11: buildbarn.inputrootaccess.Changes.changes:type_name -> buildbarn.inputrootaccess.Change
++	12, // 12: buildbarn.inputrootaccess.Change.written:type_name -> buildbarn.inputrootaccess.Change.Written
++	13, // 13: buildbarn.inputrootaccess.Change.symlink:type_name -> buildbarn.inputrootaccess.Change.Symlink
++	14, // 14: buildbarn.inputrootaccess.Change.removed:type_name -> google.protobuf.Empty
++	15, // 15: buildbarn.inputrootaccess.ChangesReference.changes_digest:type_name -> build.bazel.remote.execution.v2.Digest
++	15, // 16: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
++	0,  // 17: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
++	15, // 18: buildbarn.inputrootaccess.Change.Written.digest:type_name -> build.bazel.remote.execution.v2.Digest
++	19, // [19:19] is the sub-list for method output_type
++	19, // [19:19] is the sub-list for method input_type
++	19, // [19:19] is the sub-list for extension type_name
++	19, // [19:19] is the sub-list for extension extendee
++	0,  // [0:19] is the sub-list for field type_name
+ }
+ 
+ func init() {
+@@ -661,13 +977,18 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+ 		(*Lookup_Absent)(nil),
+ 		(*Lookup_Other)(nil),
+ 	}
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6].OneofWrappers = []any{
++		(*Change_Written_)(nil),
++		(*Change_Symlink_)(nil),
++		(*Change_Removed)(nil),
++	}
+ 	type x struct{}
+ 	out := protoimpl.TypeBuilder{
+ 		File: protoimpl.DescBuilder{
+ 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
+ 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc)),
+ 			NumEnums:      1,
+-			NumMessages:   8,
++			NumMessages:   13,
+ 			NumExtensions: 0,
+ 			NumServices:   0,
+ 		},
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.proto b/pkg/proto/inputrootaccess/inputrootaccess.proto
+index 5dc2f69..e35b815 100644
+--- a/pkg/proto/inputrootaccess/inputrootaccess.proto
++++ b/pkg/proto/inputrootaccess/inputrootaccess.proto
+@@ -139,3 +139,86 @@ message WeakIndex {
+   // digests use the digest function of the weak key.
+   repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
+ }
++
++// The changes an action made to its input root while it ran, as
++// bb_worker computes them once the action has finished, for runners
++// whose build directory has 'input_root_changes' set. Such runners let
++// an action write the files of its input root, without the objects in
++// the Content Addressable Storage they were created from ever being
++// modified.
++//
++// Applying the changes, in order, to the input root as it was when the
++// action started yields the input root as the action left it, except
++// for empty directories, which are not described. The changes are the
++// action's effects, and not a comparison of the input root before and
++// after: a file that the action wrote is a change, even if the action
++// gave it the contents and mode it had before.
++//
++// The message is canonical: changes are sorted by path, compared as
++// byte strings, and each path occurs at most once, so that equal
++// effects yield equal messages. No change names a path beneath that of
++// a change that writes a file or a symbolic link.
++message Changes {
++  // The changes, sorted by path.
++  repeated Change changes = 1;
++}
++
++// A change to one path of the input root.
++message Change {
++  // The path, relative to the input root, with its components
++  // separated by slashes (e.g., "src/gen.go").
++  string path = 1;
++
++  message Written {
++    // The digest of the file's contents. The contents are stored in
++    // the Content Addressable Storage. It uses the digest function of
++    // the action.
++    build.bazel.remote.execution.v2.Digest digest = 1;
++
++    // Whether the file is executable.
++    bool is_executable = 2;
++  }
++
++  message Symlink {
++    // The target of the symbolic link, in the form in which readlink()
++    // returns it to the action.
++    string target = 1;
++  }
++
++  oneof change {
++    // A regular file is at the path now, and it is not the input
++    // root's file there untouched. This is the case for a file of the
++    // input root that the action opened for writing, truncated,
++    // wrote or changed the permissions of, even if its contents and
++    // permissions are as they were; for a file the action created;
++    // and for a file the action renamed or linked to this path. It
++    // replaces whatever the input root held at the path, including a
++    // directory and everything beneath it.
++    Written written = 2;
++
++    // A symbolic link is at the path now, and it is not the input
++    // root's symbolic link there. It replaces whatever the input root
++    // held at the path, including a directory and everything beneath
++    // it.
++    Symlink symlink = 3;
++
++    // What the input root held at the path is gone, and no file or
++    // symbolic link is there now: the path does not exist, or a
++    // directory that is not the input root's directory at the path is
++    // there. Where the input root held a directory at the path,
++    // everything beneath it is gone, except what other changes name
++    // beneath it.
++    google.protobuf.Empty removed = 4;
++  }
++}
++
++// A reference to a Changes message that is stored in the Content
++// Addressable Storage. bb_worker attaches this message to the auxiliary
++// metadata of the ExecutedActionMetadata of every action whose changes
++// to its input root it computed, meaning that it is part of the
++// ActionResult that is stored in the Action Cache.
++message ChangesReference {
++  // The digest of the Changes message. It uses the digest function of
++  // the action.
++  build.bazel.remote.execution.v2.Digest changes_digest = 1;
++}

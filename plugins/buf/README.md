@@ -29,8 +29,10 @@ each writes. Any other is given every tool the repository pins, Buf finding
 it on PATH as it does natively; one nothing pins is not there, and Buf
 says so. Which of its files are its own is the template's `clean: true`,
 which makes its region all of its `out`, or the directory owner's `files`
-(`spec.frontseat.generated`); one neither says is refused
-(`ownership-not-said`). Outputs of one template that are one directory or
+(`spec.frontseat.generated`); where neither says, the template runs in
+place, in the directory it is run in, changing what Buf writes beneath each
+`out` and deleting nothing Buf does not (`Action.changes`), and only
+`frontseat generate` runs it. Outputs of one template that are one directory or
 one within another are one region at the outer directory. Native managed
 mode and generator options are passed to Buf. A workspace's own templates'
 inputs must be local directories; output archives are refused

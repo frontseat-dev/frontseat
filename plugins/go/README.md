@@ -482,6 +482,44 @@ Pass a literal directory separately from glob patterns. `repo.glob(root,
 patterns)` delegates selection to the host snapshot; it also records the scope
 for dependency replay. A name such as `pkg[1]` is not a pattern.
 
+## go generate
+
+Only a build that generates (`frontseat generate`, which the host says
+in `Context.generating`) is planned with any of this: every other build
+of a module with directives is planned exactly as one without, and a
+directive the go command cannot read fails `generate` alone.
+
+In such a build each module is asked once, whatever platforms it ships for, whether it
+has any `//go:generate` directive: the evaluation `evaluate/generate`
+runs `go generate -n -mod=readonly ./...` (with the module's `tags`)
+where the module is, offline, without cgo and with no workspace, over
+the module's Go files, `go.mod` and `go.sum`. The go command prints each
+directive it would run to its standard error and runs none; the plugin
+reads only whether any line there is not one of the go command's own
+messages (`go: ...`). It never reads a command out of that output.
+
+A module with at least one directive gets one action, `generate`, which
+runs `go generate ./...` (with its `tags`) at the module's root, as
+`go generate` runs there: every directive, in file order, each seeing
+what the one before left. Only `frontseat generate` runs it; a build or
+a test never does. It changes files in place (the contract's
+`Action.changes`): anything of the module, `**`, less each Go module
+nested beneath it (`!<dir>/**`), in which the go command generates
+nothing. It is told what the module's compile is told (offline,
+`GOPROXY=off`, no cgo, the `go.work` above the module where there is
+one), and given every file of the module, `testdata` included, what
+the compile reads beside the module (what was fetched, the workspace's
+files and the modules of the workspace it is built with), and every
+module the lock locks, so that `go run` or `go tool` of a module the
+module requires works as it does in a checkout. A directive may run any
+program, so the action is given every tool the repository pins; one
+that is not pinned is not there, and the directive fails in the go
+command's own words. `go run pkg@version` fails offline: add a `tool`
+line to `go.mod`, or pin the program.
+
+A module with no directive gets no such action, and its other actions
+are what they were.
+
 ## Options
 
 | Option | Kind | Default | Set by | What it does |

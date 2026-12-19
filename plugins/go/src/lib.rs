@@ -2,6 +2,7 @@
 mod actions;
 mod duration;
 mod excerpt;
+mod generate;
 mod graph;
 mod inputs;
 mod link;
@@ -18,6 +19,8 @@ frontseat_plugin::serve!(plugin::GoPlugin);
 mod composition_tests;
 #[cfg(test)]
 mod excerpt_tests;
+#[cfg(test)]
+mod generate_tests;
 #[cfg(test)]
 mod go_command_tests;
 #[cfg(test)]

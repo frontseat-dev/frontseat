@@ -73,7 +73,7 @@ func TestAnActionSaysWhatItReadsAndNeverWhatItWaitsFor(t *testing.T) {
         needs: [":go.compile"]
 `)
 
-	spec.Expect(build.says()).To(ContainSubstring("an action takes no key needs; it takes command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"))
+	spec.Expect(build.says()).To(ContainSubstring("an action takes no key needs; it takes changes, command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"))
 }
 
 // An entity's own actions / An action's inputs are patterns beneath the entity, or what another action left.

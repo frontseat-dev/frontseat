@@ -36,6 +36,7 @@ var kinds = map[source.Kind]buildv1.Rewrite_Kind{
 	source.Replace: buildv1.Rewrite_KIND_REPLACE,
 	source.Create:  buildv1.Rewrite_KIND_CREATE,
 	source.Delete:  buildv1.Rewrite_KIND_DELETE,
+	source.Link:    buildv1.Rewrite_KIND_LINK,
 }
 
 // record records what a fix changed, as the run records it: the content
@@ -50,7 +51,11 @@ func record(events Events, action plan.Action, changes []source.Change) []propos
 			Executable: change.Executable,
 			RuleId:     rule,
 		}
-		if change.Kind != source.Delete {
+		switch change.Kind {
+		case source.Delete:
+		case source.Link:
+			recorded.Target = change.Target
+		default:
 			recorded.Content = events.Print(change.Content)
 		}
 		proposals = append(proposals, proposal{change: change, recorded: recorded})

@@ -13,6 +13,8 @@ import (
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -887,4 +889,91 @@ func target(raw string) string {
 		out += "/"
 	}
 	return out
+}
+
+// changesType is the type of a reference to what an action that
+// generates source in place changed, as auxiliary metadata names it.
+var changesType = "type.googleapis.com/" + string((&inputrootaccess.ChangesReference{}).ProtoReflect().Descriptor().FullName())
+
+// changed is what an answer of an action that generates source in place
+// says the action changed of its root, as the worker that ran it kept it
+// (doc/input_root_changes.md, bb-remote-execution at frontseat/changes):
+// a ChangesReference among its auxiliary metadata names, by digest, the
+// Changes the grid's storage holds. False where the answer holds none,
+// the grid no longer holds it or a file it wrote, or it is not believed:
+// a path that leaves the root or is said twice or out of order, a file by
+// no digest, a change that says nothing. The action is then run.
+func (g *Grid) changed(ctx context.Context, done *repb.ActionResult) ([]exec.Change, bool, error) {
+	reference := &inputrootaccess.ChangesReference{}
+	if !auxiliary(done, changesType, reference) {
+		return nil, false, nil
+	}
+	at, sound := digestOf(reference.GetChangesDigest())
+	if !sound || at.Size > recordAtMost {
+		return nil, false, nil
+	}
+	read := &inputrootaccess.Changes{}
+	if _, err := g.client.ReadProto(ctx, at, read); err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	changes, err := Changed(read)
+	if err != nil {
+		return nil, false, nil
+	}
+	var named []*repb.Digest
+	for _, change := range read.GetChanges() {
+		if written := change.GetWritten(); written != nil {
+			named = append(named, written.GetDigest())
+		}
+	}
+	if whole, err := g.holds(ctx, named); err != nil || !whole {
+		return nil, false, err
+	}
+	return changes, true, nil
+}
+
+// Changed is what a worker's record says an action that generates source
+// in place changed, strictly: a path that leaves the root, one said twice
+// or out of order, a file of no digest and a change that says nothing are
+// errors.
+func Changed(read *inputrootaccess.Changes) ([]exec.Change, error) {
+	out := make([]exec.Change, 0, len(read.GetChanges()))
+	// placed are the paths a file or a link was written at.
+	placed := map[string]bool{}
+	for n, change := range read.GetChanges() {
+		at := change.GetPath()
+		if !plainPath(at) || at == "" {
+			return nil, fmt.Errorf("the record's change %d names no plain path of the root", n+1)
+		}
+		if n > 0 && read.GetChanges()[n-1].GetPath() >= at {
+			return nil, fmt.Errorf("the record's change %d is out of order or said twice", n+1)
+		}
+		// What is written or linked at a path is all that is there: no
+		// change is beneath it.
+		for above := path.Dir(at); above != "."; above = path.Dir(above) {
+			if placed[above] {
+				return nil, fmt.Errorf("the record's change %d is beneath what another wrote", n+1)
+			}
+		}
+		switch said := change.GetChange().(type) {
+		case *inputrootaccess.Change_Written_:
+			file, sound := digestOf(said.Written.GetDigest())
+			if !sound {
+				return nil, fmt.Errorf("the record's change %d is of a file of no digest", n+1)
+			}
+			out = append(out, exec.Change{Path: at, Effect: exec.FileWritten, File: exec.Entry{Digest: exec.Digest{Hash: file.Hash, Size: file.Size}, Executable: said.Written.GetIsExecutable()}})
+			placed[at] = true
+		case *inputrootaccess.Change_Symlink_:
+			out = append(out, exec.Change{Path: at, Effect: exec.LinkMade, Target: said.Symlink.GetTarget()})
+			placed[at] = true
+		case *inputrootaccess.Change_Removed:
+			out = append(out, exec.Change{Path: at, Effect: exec.PathRemoved})
+		default:
+			return nil, fmt.Errorf("the record's change %d says nothing of its path", n+1)
+		}
+	}
+	return out, nil
 }

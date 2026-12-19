@@ -169,6 +169,11 @@ type Action struct {
 	// Observed says the action is kept by what the worker saw it touch
 	// (Observation), and is sent only to a worker that sees it.
 	Observed bool
+	// Changes says the action generates source in place: it is given the
+	// files of its root to write, sent only to a worker that does so and
+	// keeps what it changed (ChangesProperty), and answered with that
+	// (Result.Changes).
+	Changes bool
 	// StdoutAtMost is the most of what it prints to standard output that
 	// is brought to where the daemon is, where what it printed is read
 	// whole by its plugin (a result source): more is not brought at all,
@@ -290,4 +295,8 @@ type Result struct {
 	// nil for an action that is not observed, and where the answer holds
 	// no record that can be read and believed.
 	Observation *Observation
+	// Changes are what an action that generates source in place changed
+	// of its root, sorted by path, as the worker that ran it kept them
+	// with the answer; none for any other action.
+	Changes []Change
 }

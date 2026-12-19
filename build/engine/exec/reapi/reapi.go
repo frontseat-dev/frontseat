@@ -372,6 +372,19 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 	// grid's storage holds: one kept whose record cannot be read, or was
 	// let go of, is a miss, and the action is run again.
 	var seen *exec.Observation
+	// What an action that generates source in place changed is its
+	// answer: one kept that says nothing of it that can be believed is
+	// a miss too.
+	var changes []exec.Change
+	if done != nil && action.Changes {
+		var said bool
+		if changes, said, err = g.changed(ctx, done); err != nil {
+			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
+		}
+		if !said {
+			done, cached = nil, false
+		}
+	}
 	if done != nil && action.Observed {
 		if seen = g.observation(ctx, done); seen == nil {
 			done, cached = nil, false
@@ -384,7 +397,16 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 		done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		telemetry.End(ran, err)
 		if err != nil {
-			return exec.Result{}, exec.Observable(action, ungiven(action, err))
+			return exec.Result{}, exec.Changeable(action, exec.Observable(action, ungiven(action, err)))
+		}
+		if action.Changes && done.GetExitCode() == 0 {
+			var said bool
+			if changes, said, err = g.changed(ctx, done); err != nil {
+				return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
+			}
+			if !said {
+				return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, exec.ErrUnchanged)
+			}
 		}
 		if action.Observed {
 			if seen = g.observation(ctx, done); seen == nil {
@@ -432,6 +454,7 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 		return exec.Result{}, fmt.Errorf("reapi: %s: its outputs: %w", action.Label, err)
 	}
 	result.Observation = seen
+	result.Changes = changes
 	result.Duration = time.Since(start)
 	return result, nil
 }

@@ -14,6 +14,14 @@ local egress = std.parseInt(std.extVar('GRID_EGRESS'));
 // test and one for each service, which the services runner makes.
 local services = std.parseInt(std.extVar('GRID_SERVICES'));
 assert egress >= 0 && egress <= concurrency : 'GRID_EGRESS is how many of the slots reach the network, and is no more than GRID_CONCURRENCY';
+// How many of the slots before those record what an action changed of
+// its root (GRID_CHANGES): an action there may write the files of its
+// root, and the worker keeps what it changed beside its result,
+// advertising it (changes=v1), so that only an action that asks for it
+// is sent there. They reach no network, and record what an action
+// touches, as every slot that reaches none does.
+local changes = std.parseInt(std.extVar('GRID_CHANGES'));
+assert changes >= 0 && changes + egress <= concurrency : 'GRID_CHANGES is how many of the slots that reach no network record what an action changed, and is no more than they are';
 
 // What one action may write: enough for the fetch of a toolchain, which
 // unpacks an archive of a few gigabytes, and for Yarn's fetch of a large
@@ -107,6 +115,7 @@ local runner = {
   // makes the pool, at /var/lib/frontseat/worker/<slot>).
   buildDirectories: [
     local egressing = slot > concurrency - egress;
+    local changing = !egressing && slot > concurrency - egress - changes;
     {
       virtual: {
         maximumExecutionTimeoutCompensation: '3600s',
@@ -132,7 +141,13 @@ local runner = {
           platformPropertyName: 'observe',
           maximumWeakIndexSize: 12,
         },
-      }),
+      }) + (if changing then {
+        // The files of an action's root are its to write, each its
+        // own once written, and what it changed of its root is kept
+        // beside its result (changes=v1), which the worker adds to the
+        // runner's platform itself.
+        inputRootChanges: { platformPropertyName: 'changes' },
+      } else {}),
       // A slot runs one action at a time, by one runner. Where it reaches
       // no network, every action runs in its one directory, action, so
       // that it runs at the same path in every slot:

@@ -278,7 +278,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if err != nil {
 				return out, err
 			}
-			d.Context = projectContext(options, configured.Platforms(d.Root), profile, pinnedBy[repository], out.Root)
+			d.Context = projectContext(ctx, options, configured.Platforms(d.Root), profile, pinnedBy[repository], out.Root)
 		}
 		if runtime := configured.TestRuntimes(); len(runtime) > 0 {
 			tests[repository] = runtime
@@ -317,7 +317,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				out.Generated = append(out.Generated, claim)
 			}
 		}
-		if err := generatedFrom(repository, generatorsOf, out.Generated); err != nil {
+		if err := generatedFrom(repository, generatorsOf, out.Generated, out.Actions); err != nil {
 			return out, err
 		}
 		if err := out.selectConfigurations(ctx, view, selected); err != nil {
@@ -486,6 +486,9 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		return err
 	}
 	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
+		return err
+	}
+	if err := inPlace(out); err != nil {
 		return err
 	}
 	if err := handedBeforePlanning(out); err != nil {
@@ -1149,7 +1152,7 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			options[option.Name] = option.Value
 		}
 		requests[n] = &pluginv1.ArrangeRequest{
-			Context: &pluginv1.Context{Profile: profile, Options: options, Tools: pinned[group.project.Repository].tools, Locked: pinned[group.project.Repository].locked, Platforms: group.project.Platforms, Root: out.Root},
+			Context: &pluginv1.Context{Profile: profile, Options: options, Tools: pinned[group.project.Repository].tools, Locked: pinned[group.project.Repository].locked, Platforms: group.project.Platforms, Root: out.Root, Generating: generatingOf(ctx)},
 			Root:    group.project.Root,
 			Handed:  group.handed,
 		}
@@ -1231,6 +1234,10 @@ func custom(repository string, own config.Action) (plan.Action, error) {
 	if err := pluginhost.CheckRewrites(what, own.Rewrites); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
+	// One that says what it changes generates source in place.
+	if own.Changes != nil {
+		action.Declared.Changes = &pluginv1.Changes{Patterns: own.Changes}
+	}
 	if err := pluginhost.CheckFix(what, action.Declared); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
@@ -1264,6 +1271,9 @@ func custom(repository string, own config.Action) (plan.Action, error) {
 	if err := pluginhost.CheckPackage(what, action.Declared); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
+	if err := pluginhost.CheckChanges(what, action.Declared); err != nil {
+		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
+	}
 	return action, nil
 }
 
@@ -1286,12 +1296,12 @@ func mistaken(repository string, err error) error {
 	return &model.Mistake{Message: bound.Error(), Cause: bound}
 }
 
-func projectContext(options []config.Option, platforms []string, profile typev1.Profile, pins pinned, root string) *pluginv1.Context {
+func projectContext(ctx context.Context, options []config.Option, platforms []string, profile typev1.Profile, pins pinned, root string) *pluginv1.Context {
 	held := map[string]*typev1.OptionValue{}
 	for _, option := range options {
 		held[option.Name] = option.Value
 	}
-	return &pluginv1.Context{Profile: profile, Options: held, Platforms: platforms, Tools: pins.tools, Locked: pins.locked, Root: root}
+	return &pluginv1.Context{Profile: profile, Options: held, Platforms: platforms, Tools: pins.tools, Locked: pins.locked, Root: root, Generating: generatingOf(ctx)}
 }
 
 // discover records the catalog provider's answer for each matched root before any project is analyzed.
@@ -1377,7 +1387,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		if err != nil {
 			return err
 		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root], Generators: given[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(ctx, options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root], Generators: given[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
 	again := make([]bool, len(roots))
@@ -1455,6 +1465,10 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		sets[set.GetName()] = set.GetInputs()
 		declaredSets[set.GetName()] = set
 	}
+	// A generator whose files neither its plugin nor the Component that
+	// owns where it writes says, writing into a directory of its project
+	// as it is in the checkout, is run there in place (inPlaceOf).
+	project = out.inPlaceOf(repository, project)
 	for _, generated := range project.GetGeneratedSources() {
 		if !generatesSources {
 			return fmt.Errorf("plugin %s declares generated sources without its capability", name)

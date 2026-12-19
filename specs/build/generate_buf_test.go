@@ -129,7 +129,7 @@ func TestADeclaredTemplateThatCannotBeServedIsRefusedAtItsLine(t *testing.T) {
 	spec.Expect(workspace.build(of("sdk/"), generates()).outcome()).To(Equal("SUCCESS"))
 }
 
-// Code generation / A generator Buf runs that no plugin knows, furnished by a pin of another name, is found and run; its files are its directory's owner's to say.
+// Code generation / A generator Buf runs that no plugin knows, furnished by a pin of another name, is found and run; where nobody says its files, it runs in place.
 func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -144,11 +144,19 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 		return workspace
 	}
 	workspace := documented(true)
-	// Which files it writes is said by no one: refused, by name.
+	// Which files it writes is said by no one: it runs in place, among
+	// what is written by hand there, which it leaves as it is.
 	workspace.sdkDeclares("[buf.gen.docs.yaml]", "")
-	unsaid := workspace.build(of("sdk/"), generates())
-	spec.Expect(unsaid.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(unsaid.says()).To(ContainSubstring("which of its files are generated is said by neither its plugin nor the Component that owns it"))
+	workspace.write("sdk/go/docs/README.md", "written by hand")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("the docs")
+	unsaid := workspace.build(of("sdk/"), generates(), fixing())
+	spec.Expect(unsaid.outcome()).To(Equal("SUCCESS"), unsaid.diagnostics())
+	spec.Expect(unsaid.actions()).To(ContainElement("//sdk/go:buf.generate/docs"))
+	spec.Expect(workspace.file("sdk/go/docs/index.md")).To(ContainSubstring("Hello"))
+	spec.Expect(workspace.file("sdk/go/docs/README.md")).To(Equal("written by hand"))
+	spec.Expect(workspace.build(of("sdk/")).actions()).NotTo(ContainElement("//sdk/go:buf.generate/docs"))
+	workspace.remove("sdk/go/docs/index.md")
 	// Said by the directory's owner, it is run, Buf finding the program
 	// on PATH, where the pin doc-generator furnishes it.
 	workspace.sdkDeclares("[buf.gen.docs.yaml]", "      - directory: docs\n        files: [\"*.md\"]\n        checked-in: true\n")

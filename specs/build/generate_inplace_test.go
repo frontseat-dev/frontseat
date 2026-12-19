@@ -1,0 +1,412 @@
+package build_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	. "github.com/onsi/gomega"
+
+	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+)
+
+// A generator that writes in place, among files people write, where
+// nobody draws the line between the two, says what it may change
+// (changes), and its result is what it changed: every path it wrote,
+// made, linked or removed, a file it wrote with the bytes it held
+// already among them. `frontseat generate` runs it, holds the checkout to
+// what it changed, and with --fix writes what is out of step; a build
+// never runs it. The specs use stamp, a Component whose own action is
+// such a generator:
+//
+//	spec:
+//	  frontseat:
+//	    actions:
+//	      generate:
+//	        command: [sh, -c, "cat source.txt > copied.txt && printf 'correct\n' > blind.txt"]
+//	        inputs: ["**"]
+//	        changes: [copied.txt, blind.txt]
+
+const stamped = "//stamp:custom.generate"
+
+// stamping is a repository of git of the Component stamp, whose own action
+// runs script in its directory, changing what changes says, committed
+// with what files hold; source.txt holds what is the spec's own, so that
+// nothing another run kept answers it.
+func (spec *scenario) stamping(script, changes string, files map[string]string) *Workspace {
+	spec.Helper()
+	workspace := spec.goWorkspace()
+	workspace.stampedBy(script, changes)
+	workspace.write("stamp/source.txt", nonce(spec))
+	for at, content := range files {
+		workspace.write(at, content)
+	}
+	spec.git(workspace.directory, "init", "--quiet")
+	return workspace.committed("the stamp")
+}
+
+// stampedBy writes stamp's catalog file, its action running script and
+// changing what changes says.
+func (w *Workspace) stampedBy(script, changes string) *Workspace {
+	w.scenario.Helper()
+	return w.write("stamp/catalog-info.yaml", testforge.ConsentingComponent("stamp", `    actions:
+      generate:
+        command: [sh, -c, "`+script+`"]
+        inputs: ["**"]
+        changes: `+changes+`
+`))
+}
+
+// copying is the generator that copies source.txt to copied.txt and
+// writes blind.txt without reading it.
+const copying = `cat source.txt > copied.txt && printf 'correct\\n' > blind.txt`
+
+// Code generation / A file a generator wrote without reading it is held to what it wrote, from a result kept, and fixed as a fresh run leaves it.
+func TestAFileWrittenWithoutReadingItIsHeldToWhatItWroteFromAResultKept(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// The checkout holds what the generator writes already: blind.txt
+	// "correct", and copied.txt a copy of source.txt.
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", map[string]string{"stamp/blind.txt": "correct", "stamp/other.txt": "written by hand"})
+	workspace.write("stamp/copied.txt", workspace.file("stamp/source.txt")).committed("the copy")
+	first := workspace.build(of("stamp/"), generates())
+	spec.Expect(first.outcome()).To(Equal("SUCCESS"), first.diagnostics())
+	spec.Expect(first.cameFrom(stamped)).To(Equal("executed"))
+	spec.Expect(first.rewritesOf(stamped)).To(BeEmpty())
+
+	// blind.txt edited to something else: out of step, though the
+	// generator never read it. (The worker records the name it looked up
+	// before it wrote it, so the result kept is not used here, and it
+	// runs again: either way, what it wrote is what the file should say.)
+	workspace.write("stamp/blind.txt", "stale")
+	stale := workspace.build(of("stamp/"), generates())
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(stale.outcomeOf(stamped)).To(Equal("rewritten"))
+	spec.Expect(stale.saysOf(stamped)).To(SatisfyAll(ContainSubstring("stamp/blind.txt"), Not(ContainSubstring("copied.txt")), ContainSubstring("generate --fix")))
+	fixed := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(fixed.patched()).To(ConsistOf("stamp/blind.txt"))
+	spec.Expect(workspace.file("stamp/blind.txt")).To(Equal("correct"))
+
+	// What a run forced fresh leaves, byte for byte: the same generator
+	// told something of its own, over the stale file.
+	workspace.write("stamp/blind.txt", "stale")
+	workspace.stampedBy(copying+" && true "+nonce(spec), "[copied.txt, blind.txt]")
+	fresh := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fresh.outcome()).To(Equal("SUCCESS"), fresh.diagnostics())
+	spec.Expect(fresh.cameFrom(stamped)).To(Equal("executed"))
+	spec.Expect(workspace.file("stamp/blind.txt")).To(Equal("correct"))
+
+	// The control: the same edit to a file the generator neither read nor
+	// wrote is in step, and untouched by --fix, from the result kept of
+	// the tree before it.
+	settled := workspace.build(of("stamp/"), generates())
+	spec.Expect(settled.outcome()).To(Equal("SUCCESS"), settled.diagnostics())
+	workspace.write("stamp/other.txt", "stale")
+	untouched := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(untouched.outcome()).To(Equal("SUCCESS"), untouched.diagnostics())
+	spec.Expect(untouched.cameFrom(stamped)).To(Equal("grid_cache"))
+	spec.Expect(untouched.patched()).To(BeEmpty())
+	spec.Expect(workspace.file("stamp/other.txt")).To(Equal("stale"))
+}
+
+// Code generation / A file a generator read, edited, runs it again; a stale tree fixed is in step.
+func TestAnEditedFileAGeneratorReadRunsItAgainAndAStaleTreeFixedIsInStep(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// copied.txt is stale: generate is out of step, and --fix writes it.
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", map[string]string{"stamp/blind.txt": "correct", "stamp/copied.txt": "stale"})
+	stale := workspace.build(of("stamp/"), generates())
+	spec.Expect(stale.outcomeOf(stamped)).To(Equal("rewritten"))
+	spec.Expect(stale.saysOf(stamped)).To(ContainSubstring("stamp/copied.txt"))
+	fixed := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(workspace.file("stamp/copied.txt")).To(Equal(workspace.file("stamp/source.txt")))
+	// On the fixed tree it finds nothing to do, and a build of it again
+	// runs nothing.
+	inStep := workspace.build(of("stamp/"), generates())
+	spec.Expect(inStep.outcome()).To(Equal("SUCCESS"), inStep.diagnostics())
+	spec.Expect(inStep.rewritesOf(stamped)).To(BeEmpty())
+	kept := workspace.build(of("stamp/"), generates())
+	spec.Expect(kept.cameFrom(stamped)).To(Equal("grid_cache"))
+
+	// The control: source.txt, which it read, edited, it runs again, and
+	// copied.txt is out of step.
+	workspace.write("stamp/source.txt", nonce(spec)+" edited")
+	edited := workspace.build(of("stamp/"), generates())
+	spec.Expect(edited.cameFrom(stamped)).To(Equal("executed"))
+	spec.Expect(edited.outcomeOf(stamped)).To(Equal("rewritten"))
+	spec.Expect(edited.saysOf(stamped)).To(ContainSubstring("stamp/copied.txt"))
+}
+
+// Code generation / What a generator removes, makes executable and links is recorded, compared and written.
+func TestARemovalAModeAndALinkAreRecordedComparedAndWritten(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const making = `rm -f old.txt && cp source.txt run.sh && chmod +x run.sh && ln -sfn run.sh latest`
+	workspace := spec.stamping(making, "[old.txt, run.sh, latest]", map[string]string{"stamp/old.txt": "no longer generated"})
+	checked := workspace.build(of("stamp/"), generates())
+	spec.Expect(checked.outcomeOf(stamped)).To(Equal("rewritten"), checked.diagnostics())
+	spec.Expect(checked.saysOf(stamped)).To(SatisfyAll(ContainSubstring("stamp/old.txt"), ContainSubstring("stamp/run.sh"), ContainSubstring("stamp/latest")))
+	fixed := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(workspace.has("stamp/old.txt")).To(BeFalse())
+	info, err := os.Stat(filepath.Join(workspace.directory, "stamp/run.sh"))
+	spec.Expect(err).NotTo(HaveOccurred())
+	spec.Expect(info.Mode() & 0o111).NotTo(BeZero())
+	spec.Expect(os.Readlink(filepath.Join(workspace.directory, "stamp/latest"))).To(Equal("run.sh"))
+	// In step once written.
+	again := workspace.build(of("stamp/"), generates())
+	spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
+	spec.Expect(again.rewritesOf(stamped)).To(BeEmpty())
+
+	// The control: the mode taken away by hand is out of step again.
+	spec.Expect(os.Chmod(filepath.Join(workspace.directory, "stamp/run.sh"), 0o644)).To(Succeed())
+	moded := workspace.build(of("stamp/"), generates())
+	spec.Expect(moded.outcomeOf(stamped)).To(Equal("rewritten"))
+	spec.Expect(moded.saysOf(stamped)).To(ContainSubstring("stamp/run.sh"))
+}
+
+// Code generation / A tracked file an ignore pattern matches is compared and written; an ignored byproduct is neither a failure nor written.
+func TestATrackedFileAnIgnorePatternMatchesIsComparedAndAnIgnoredByproductIsNot(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const writing = `printf 'generated\\n' > kept.out && printf 'built\\n' > scratch.out`
+	workspace := spec.stamping(writing, "[\"*.out\"]", map[string]string{".gitignore": "*.out"})
+	// kept.out is tracked though *.out is ignored: the repository's.
+	workspace.write("stamp/kept.out", "stale")
+	spec.git(workspace.directory, "add", "--force", "stamp/kept.out")
+	workspace.committed("the kept output")
+	checked := workspace.build(of("stamp/"), generates())
+	spec.Expect(checked.outcomeOf(stamped)).To(Equal("rewritten"), checked.diagnostics())
+	spec.Expect(checked.saysOf(stamped)).To(SatisfyAll(ContainSubstring("stamp/kept.out"), Not(ContainSubstring("scratch.out"))))
+	fixed := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(workspace.file("stamp/kept.out")).To(Equal("generated"))
+	// The control: scratch.out, ignored and untracked, a byproduct, is
+	// neither compared nor written.
+	spec.Expect(workspace.has("stamp/scratch.out")).To(BeFalse())
+	spec.Expect(fixed.patched()).To(ConsistOf("stamp/kept.out"))
+}
+
+// Code generation / A change a generator may not make fails it, naming the path.
+func TestAChangeAGeneratorMayNotMakeFailsItNamingThePath(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.stamping(`printf 'x\\n' > outside.txt`, "[inside.txt]", nil)
+	outside := workspace.build(of("stamp/"), generates())
+	spec.Expect(outside.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(outside.outcomeOf(stamped)).To(Equal("errored"))
+	spec.Expect(outside.saysOf(stamped)).To(SatisfyAll(ContainSubstring("stamp/outside.txt"), ContainSubstring("none of the patterns")))
+	spec.Expect(workspace.has("stamp/outside.txt")).To(BeFalse())
+	// In .git, which is the repository's: refused before anything runs.
+	workspace.stampedBy(`true`, "[\".git/**\"]")
+	inGit := workspace.build(of("stamp/"), generates())
+	spec.Expect(inGit.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(inGit.says()).To(ContainSubstring(".git or .frontseat"))
+
+	// The control: the same write, which its patterns select, is made.
+	workspace.stampedBy(`printf 'x\\n' > outside.txt`, "[outside.txt]")
+	inside := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(inside.outcome()).To(Equal("SUCCESS"), inside.diagnostics())
+	spec.Expect(workspace.file("stamp/outside.txt")).To(Equal("x"))
+}
+
+// Code generation / Two generators that could change one path are refused by generate, and no build is.
+func TestTwoGeneratorsThatCouldChangeOnePathAreRefusedByGenerateAndNoBuildIs(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", nil)
+	workspace.write("stamp/catalog-info.yaml", testforge.ConsentingComponent("stamp", `    actions:
+      generate:
+        command: [sh, -c, "`+copying+`"]
+        inputs: ["**"]
+        changes: ["*.txt"]
+      other:
+        command: [sh, -c, "printf 'x\\n' > blind.txt"]
+        inputs: ["**"]
+        changes: [blind.txt]
+`))
+	refused := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refused.outcomeOf(stamped)).To(Equal("failed"))
+	spec.Expect(refused.saysOf(stamped)).To(SatisfyAll(ContainSubstring("//stamp:custom.other"), ContainSubstring("stamp/blind.txt")))
+	spec.Expect(workspace.has("stamp/copied.txt")).To(BeFalse())
+	// The control: a build of the same, which runs neither, passes.
+	built := workspace.build(of("stamp/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+
+	// And one that leaves the other's path out has both run.
+	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), `changes: ["*.txt"]`, `changes: [copied.txt]`, 1))
+	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), copying, `cat source.txt > copied.txt`, 1))
+	both := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(both.outcome()).To(Equal("SUCCESS"), both.diagnostics())
+	spec.Expect(both.actions()).To(ContainElements(stamped, "//stamp:custom.other"))
+}
+
+// Code generation / An edit made while generate runs is not written over.
+func TestAnEditMadeWhileGenerateRunsIsNotWrittenOver(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.stamping(`sleep 15 && cat source.txt > copied.txt`, "[copied.txt]", map[string]string{"stamp/copied.txt": "stale"})
+	running := workspace.start(of("stamp/"), generates(), fixing())
+	running.started(stamped)
+	workspace.write("stamp/copied.txt", "edited while it ran")
+	held := running.ended()
+	spec.Expect(held.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(held.saysOf(stamped)).To(ContainSubstring("stamp/copied.txt"))
+	spec.Expect(workspace.file("stamp/copied.txt")).To(Equal("edited while it ran"))
+	// The control: run again, it writes what is out of step now.
+	fixed := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(workspace.file("stamp/copied.txt")).To(Equal(workspace.file("stamp/source.txt")))
+}
+
+// Code generation / A build runs no generator that writes in place; generate does.
+func TestABuildRunsNoGeneratorThatWritesInPlace(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", nil)
+	built := workspace.build(of("stamp/"))
+	spec.Expect(built.actions()).NotTo(ContainElement(stamped))
+	spec.Expect(workspace.has("stamp/copied.txt")).To(BeFalse())
+	// The control: generate runs it.
+	generated := workspace.build(of("stamp/"), generates(), fixing())
+	spec.Expect(generated.outcome()).To(Equal("SUCCESS"), generated.diagnostics())
+	spec.Expect(generated.actions()).To(ContainElement(stamped))
+	spec.Expect(workspace.has("stamp/copied.txt")).To(BeTrue())
+}
+
+// directives is a Go module of a repository of git whose directives run
+// as go generate runs them: a program of the module, run by go run with
+// a quoted argument; one built into a path with a space and run by the
+// next directive; a write into a sibling package; a directive reading
+// what an earlier one wrote; a -command alias with $GOFILE; and a
+// directive in a test file.
+func (spec *scenario) directives() *Workspace {
+	spec.Helper()
+	workspace := spec.goWorkspace()
+	workspace.write("gen/go.mod", "module example.com/gen\n\ngo 1.27")
+	workspace.write("gen/catalog-info.yaml", testforge.ConsentingComponent("gen", ""))
+	workspace.write("gen/cmd/stamp/main.go", `package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// stamp writes a Go file declaring a constant of each argument after
+// the first, the file's name, each named for the file.
+func main() {
+	name := strings.TrimSuffix(strings.TrimPrefix(os.Args[1], "zz_"), ".go")
+	var b strings.Builder
+	fmt.Fprintf(&b, "// Code generated by stamp. DO NOT EDIT.\n\npackage %s\n\n", os.Getenv("GOPACKAGE"))
+	for i, word := range os.Args[2:] {
+		fmt.Fprintf(&b, "const %s%d = %q\n", strings.ToUpper(name[:1])+name[1:], i, word)
+	}
+	if err := os.WriteFile(os.Args[1], []byte(b.String()), 0o644); err != nil {
+		panic(err)
+	}
+}`)
+	workspace.write("gen/a/a.go", "package a\n\n//go:generate go run example.com/gen/cmd/stamp zz_one.go One \"two words\"\n//go:generate go build -o \"../tools dir/stamp\" example.com/gen/cmd/stamp\n//go:generate \"../tools dir/stamp\" zz_two.go Two built\n//go:generate -command stamping go run example.com/gen/cmd/stamp\n//go:generate stamping zz_$GOFILE three")
+	workspace.write("gen/a/a_test.go", "package a\n\n//go:generate go run example.com/gen/cmd/stamp zz_test.go test")
+	workspace.write("gen/b/b.go", "package b\n\n//go:generate sh -c \"cd ../a && GOPACKAGE=a go run example.com/gen/cmd/stamp zz_from_b.go b\"")
+	workspace.write(".gitignore", "tools dir/")
+	spec.git(workspace.directory, "init", "--quiet")
+	return workspace.committed("the directives")
+}
+
+// Code generation / A module's directives are run by the go command in place, as go generate runs them.
+func TestAModulesDirectivesAreRunByTheGoCommandInPlace(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.directives()
+	const producer = "//gen:go.generate"
+	checked := workspace.build(of("gen/"), generates())
+	spec.Expect(checked.outcomeOf(producer)).To(Equal("rewritten"), checked.diagnostics())
+	fixed := workspace.build(of("gen/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(workspace.file("gen/a/zz_one.go")).To(ContainSubstring(`"two words"`))
+	spec.Expect(workspace.file("gen/a/zz_two.go")).To(ContainSubstring(`"built"`))
+	spec.Expect(workspace.file("gen/a/zz_a.go")).To(ContainSubstring(`"three"`))
+	spec.Expect(workspace.file("gen/a/zz_test.go")).To(ContainSubstring(`"test"`))
+	spec.Expect(workspace.file("gen/a/zz_from_b.go")).To(ContainSubstring(`"b"`))
+	// What a directive built, ignored and untracked, is a byproduct.
+	spec.Expect(workspace.has("gen/tools dir/stamp")).To(BeFalse())
+	// Committed, it is in step; and a build of the module, which never
+	// runs it, compiles what it wrote.
+	workspace.committed("the generated files")
+	again := workspace.build(of("gen/"), generates())
+	spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
+	spec.Expect(again.rewritesOf(producer)).To(BeEmpty())
+	built := workspace.build(of("gen/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	// A build is planned as if there were no directive: nothing asks of
+	// them, and nothing a producer needs is fetched or gathered.
+	spec.Expect(built.actions()).NotTo(ContainElements(producer))
+	for _, label := range built.actions() {
+		spec.Expect(label).NotTo(SatisfyAny(HaveSuffix("go.evaluate/generate"), ContainSubstring("gather-modules/whole")), "a build of a module with directives ran %s", label)
+	}
+
+	// The control: a module with no directive has no producer, and
+	// generate of it finds nothing.
+	workspace.write("plain/go.mod", "module example.com/plain\n\ngo 1.27").write("plain/main.go", "package main\n\nfunc main() {}")
+	none := workspace.build(of("plain/"), generates())
+	spec.Expect(none.outcome()).To(Equal("NO_GENERATORS_FOUND"))
+}
+
+// Code generation / controller-gen, pinned, run by a directive, writes its deep copies in place.
+func TestControllerGenRunByADirectiveWritesItsDeepCopiesInPlace(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace()
+	testpins.ControllerGen(spec.TB, workspace.directory)
+	workspace.write("operator/go.mod", "module example.com/operator\n\ngo 1.27")
+	workspace.write("operator/catalog-info.yaml", testforge.ConsentingComponent("operator", ""))
+	workspace.write("operator/api/v1/doc.go", "// Package v1 is the operator's API.\n// +kubebuilder:object:generate=true\npackage v1\n\n//go:generate controller-gen object paths=./...")
+	workspace.write("operator/api/v1/types.go", "package v1\n\n// Widget is a thing the operator keeps.\ntype Widget struct {\n\tName  string\n\tParts []string\n}")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("the operator")
+	fixed := workspace.build(of("operator/"), generates(), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	deepCopy := workspace.file("operator/api/v1/zz_generated.deepcopy.go")
+	spec.Expect(deepCopy).To(SatisfyAll(ContainSubstring("func (in *Widget) DeepCopyInto(out *Widget)"), ContainSubstring("copy(*out, *in)")))
+	// The control: the deep copy edited by hand is out of step.
+	workspace.committed("the deep copies").write("operator/api/v1/zz_generated.deepcopy.go", deepCopy+"\n// edited\n")
+	edited := workspace.build(of("operator/"), generates())
+	spec.Expect(edited.outcomeOf("//operator:go.generate")).To(Equal("rewritten"))
+	spec.Expect(edited.saysOf("//operator:go.generate")).To(ContainSubstring("zz_generated.deepcopy.go"))
+}
+
+// Code generation / A directive the go command cannot read fails generate, naming its file and line, and no build.
+func TestADirectiveTheGoCommandCannotReadFailsGenerateAndNoBuild(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace()
+	workspace.write("broken/go.mod", "module example.com/broken\n\ngo 1.27")
+	workspace.write("broken/main.go", "package main\n\n//go:generate echo \"never closed\n\nfunc main() {}")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a malformed directive")
+	built := workspace.build(of("broken/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	tested := workspace.build(of("broken/"), testsOnly())
+	spec.Expect(tested.outcome()).NotTo(Equal("BUILD_FAILURE"), tested.diagnostics())
+	// The control: generate asks the go command, which says where.
+	generated := workspace.build(of("broken/"), generates())
+	spec.Expect(generated.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(generated.says() + generated.diagnostics()).To(ContainSubstring("main.go:3"))
+}

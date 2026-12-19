@@ -57,6 +57,9 @@ func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	var cleared []string
 	for _, source := range sources {
 		file := source.GetFile()
+		if source.GetStderr() != nil {
+			continue
+		}
 		if file == "" {
 			staged.StdoutAtMost = plan.ReportAtMost
 			continue
@@ -95,6 +98,9 @@ func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 // file there.
 func Reported(action plan.Action, source *pluginv1.ResultSource, done exec.Result) (held exec.Held, printed []byte, size int64, there bool, err error) {
 	file := source.GetFile()
+	if source.GetStderr() != nil {
+		return exec.Held{}, done.Stderr, int64(len(done.Stderr)), true, nil
+	}
 	if file == "" {
 		if done.StdoutNotBrought > 0 {
 			return exec.Held{}, nil, done.StdoutNotBrought, true, nil
@@ -539,6 +545,16 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	if atRoot {
 		platform = provisioner.Recorded()
 	}
+	// An action that generates source in place is sent to the workers
+	// that give it its root to write and keep what it changed, which run
+	// at the grid's root and record what it touches.
+	changes := action.Declared.GetChanges() != nil
+	if changes {
+		if !observed {
+			return exec.Action{}, fmt.Errorf("%s generates source in place, and runs where what it touches is not recorded: it reaches no network and runs at the grid's root, or not at all", action.Label)
+		}
+		platform = exec.Changing(platform)
+	}
 	staged, err = provisioner.Use(ctx, exec.Action{
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
@@ -558,6 +574,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		Platform:         platform,
 		Fresh:            action.Fresh,
 		Observed:         observed,
+		Changes:          changes,
 	}, own, action.Declared.GetTools(), network, within)
 	// The confiner is told the root where the action reaches no network
 	// (tools.Provisioner.Use), to run it nowhere else.

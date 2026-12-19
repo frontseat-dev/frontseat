@@ -318,6 +318,13 @@ pub struct Context {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// Generating says the build generates source (`frontseat generate`):
+    /// what generates source in place (Action.changes), and what only that
+    /// needs, an evaluation of whether there is any among it, is declared
+    /// then and never otherwise, so that no other build is changed, slowed
+    /// or failed by it. Unset for every other build.
+    #[prost(bool, tag = "7")]
+    pub generating: bool,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set
@@ -1090,6 +1097,9 @@ pub struct Action {
     /// workers, and one that says a platform is refused when it is run.
     #[prost(string, tag = "20")]
     pub platform: ::prost::alloc::string::String,
+    /// Changes says the action generates source in place (Changes).
+    #[prost(message, optional, tag = "21")]
+    pub changes: ::core::option::Option<Changes>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
@@ -1138,6 +1148,51 @@ pub mod action {
         #[prost(message, tag = "18")]
         SharedBuild(super::SharedBuild),
     }
+}
+/// Changes says an action generates source in place, among the files of
+/// its project's directory as the checkout has it: a generator whose
+/// files are mixed with what people write, where nobody draws the line
+/// between the two (go generate, a Buf template whose files nobody says).
+/// Its result is what it changed.
+///
+/// Only a build has changes, and then it says no outputs, exports or
+/// platform, and is not versioned: what it leaves is its changes and nothing else, which no
+/// other action reads, so a build or a test never runs it, and only
+/// `frontseat generate` does. It reaches no network, as any build. The
+/// worker gives it the files of its root as private copies it may write,
+/// of what was staged (the platform property changes=v1, which the host
+/// sends it with); a grid whose workers cannot refuses it by name, and it
+/// is never run otherwise.
+///
+/// Its result is its effects: every path it wrote, made, linked or
+/// removed, a file written with the bytes it already held among them.
+/// Each is beneath the project, selected by patterns, reached through no
+/// link and no part of .git or .frontseat, or the action fails, naming
+/// it. It is held to the checkout as the checkout is: a file written that
+/// holds those bytes and that mode, and a path removed that is not there,
+/// are in step; a path version control ignores and does not track is a
+/// byproduct, neither compared nor written; anything else is out of
+/// step, and `frontseat generate --fix` writes it, each change over the
+/// file the build read, so that one edited since is refused and never
+/// overwritten. It is kept by what it was seen to read, as every action
+/// that reaches no network is: a file it wrote without reading is held to
+/// what it wrote, whatever the checkout holds there now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Changes {
+    /// Patterns are the paths, relative to the project, it may create,
+    /// change or remove, as an input's patterns are written, beneath the
+    /// project and never above; at least one. One whose directory is .git
+    /// or .frontseat is refused, and so are two actions whose patterns
+    /// could name one path, naming both. A path of a generated directory
+    /// (GeneratedSource) or of another Component that they would select is
+    /// none of them: changed, it fails the action.
+    #[prost(string, repeated, tag = "1")]
+    pub patterns: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Configuration is the generator configuration it generates from,
+    /// relative to the repository, where one of the plugin's
+    /// generator_configurations selects it, as GeneratedSource's is.
+    #[prost(string, tag = "2")]
+    pub configuration: ::prost::alloc::string::String,
 }
 /// Build is the kind of an ordinary step of a build. It says nothing more.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1584,7 +1639,7 @@ pub struct Coverage {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ResultSource {
     /// Source is the one place.
-    #[prost(oneof = "result_source::Source", tags = "1, 2")]
+    #[prost(oneof = "result_source::Source", tags = "1, 2, 3")]
     pub source: ::core::option::Option<result_source::Source>,
 }
 /// Nested message and enum types in `ResultSource`.
@@ -1607,12 +1662,22 @@ pub mod result_source {
         /// error, and nothing of the confiner's own.
         #[prost(message, tag = "2")]
         Stdout(super::StandardOutput),
+        /// Stderr is what the command printed to its standard error, byte for
+        /// byte, as the grid keeps it, for a tool that says what its plugin
+        /// reads there alone, as go generate -n prints what it would run. Only
+        /// an evaluation's result is read there.
+        #[prost(message, tag = "3")]
+        Stderr(super::StandardError),
     }
 }
 /// StandardOutput selects a command's standard output (ResultSource). It
 /// says nothing more.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StandardOutput {}
+/// StandardError selects a command's standard error (ResultSource). It
+/// says nothing more.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StandardError {}
 /// Input is one selection of files an action reads. A kind must be set.
 /// Input sets may contain only source patterns (source, source_all) and
 /// other input sets.
