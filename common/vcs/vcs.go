@@ -175,6 +175,12 @@ type Index interface {
 	// checkout's rules leave out of its working tree; none where the
 	// checkout is not sparse.
 	LeftOut(ctx context.Context, directory string, paths []string) ([]string, error)
+	// IgnoredOf returns those of paths of a repository that its ignore
+	// rules leave out of version control and that its index does not
+	// track: what is no one's to keep there, by the repository's own
+	// word. A file the index tracks is the repository's, whatever an
+	// ignore rule says of it.
+	IgnoredOf(ctx context.Context, directory string, paths []string) ([]string, error)
 	// IndexFile is the file the index is kept in, whoever would know when
 	// it changes looks at.
 	IndexFile(ctx context.Context, directory string) (string, error)

@@ -13,10 +13,10 @@
 use crate::{
     wire::{
         export::Contents, result_source::Source, Coverage, Evaluate, Export, ExportRef,
-        ReportedExport, ResultSource, StandardOutput, TestReport,
+        ReportedExport, ResultSource, StandardError, StandardOutput, TestReport,
     },
-    Action, ActionKind, Build, Check, Command, Download, Fetch, File, Input, Output, Package,
-    Program, Publish, SharedBuild, SharedFetch, Test,
+    Action, ActionKind, Build, Changes, Check, Command, Download, Fetch, File, Input, Output,
+    Package, Program, Publish, SharedBuild, SharedFetch, Test,
 };
 
 impl ResultSource {
@@ -33,6 +33,15 @@ impl ResultSource {
     pub fn stdout() -> Self {
         Self {
             source: Some(Source::Stdout(StandardOutput {})),
+        }
+    }
+
+    /// What the command prints to its standard error, byte for byte: an
+    /// evaluation's result alone, for a tool that says what its plugin
+    /// reads there, as `go generate -n` does.
+    pub fn stderr() -> Self {
+        Self {
+            source: Some(Source::Stderr(StandardError {})),
         }
     }
 }
@@ -412,6 +421,31 @@ impl Action {
     #[must_use]
     pub fn on(mut self, platform: impl Into<String>) -> Self {
         self.platform = platform.into();
+        self
+    }
+
+    /// The same build, generating source in place ([`Changes`]): it may
+    /// create, change or remove the paths of its project that `patterns`
+    /// select, its result is what it changed, and only `frontseat
+    /// generate` runs it. `configuration` is the generator configuration
+    /// it generates from, relative to the repository, or empty.
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let generate = Action::new("generate", Command::new(["go", "generate", "./..."]))
+    ///     .changes(["**", "!sub/**"], "");
+    /// assert_eq!(generate.changes.unwrap().patterns, ["**", "!sub/**"]);
+    /// ```
+    #[must_use]
+    pub fn changes<P: Into<String>>(
+        mut self,
+        patterns: impl IntoIterator<Item = P>,
+        configuration: impl Into<String>,
+    ) -> Self {
+        self.changes = Some(Changes {
+            patterns: patterns.into_iter().map(Into::into).collect(),
+            configuration: configuration.into(),
+        });
         self
     }
 

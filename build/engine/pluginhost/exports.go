@@ -16,10 +16,16 @@ import (
 // reads to a file written plainly beneath the project, never in its home,
 // never in its .frontseat and none of the action's outputs, which it
 // leaves and which are no one's to read but what reads them, or the
-// command's standard output: one of them.
+// command's standard output: one of them; or, for an evaluation's result
+// alone, its standard error.
 func checkResultSource(what func() string, action *pluginv1.Action, source *pluginv1.ResultSource) error {
 	switch kind := source.GetSource().(type) {
 	case *pluginv1.ResultSource_Stdout:
+		return nil
+	case *pluginv1.ResultSource_Stderr:
+		if action.GetEvaluate().GetResult() != source {
+			return fmt.Errorf("%s says its standard error, which only an evaluation's result is read from", what())
+		}
 		return nil
 	case *pluginv1.ResultSource_File:
 		if strings.HasPrefix(kind.File, "~/") || strings.HasSuffix(kind.File, "/") || !plainOutput(kind.File) {

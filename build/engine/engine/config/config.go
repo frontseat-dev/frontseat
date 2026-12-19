@@ -156,6 +156,10 @@ type Action struct {
 	// Generates are the directories of its outputs that go into the
 	// source (generates): what it generates.
 	Generates []Generates
+	// Changes are patterns, relative to Directory, of what it changes in
+	// place (changes): an action that generates source among the files
+	// of its directory, whose result is what it changed.
+	Changes []string
 }
 
 // Generates is a directory an action leaves that goes into the source,
@@ -212,6 +216,7 @@ var onlyOf = map[string][]string{
 	"inherit-environment": {KindPublish},
 	"versioned":           {KindBuild, KindPackage},
 	"generates":           {KindBuild},
+	"changes":             {KindBuild},
 }
 
 // scope holds the settings and membership of one catalog entity.
@@ -497,6 +502,8 @@ func actions(file place, directory string, node *yaml.Node) ([]Action, error) {
 				list = &action.Outputs
 			case "rewrites":
 				list = &action.Rewrites
+			case "changes":
+				list = &action.Changes
 			case "fix":
 				list = &action.Fix
 			case "inherit-environment":
@@ -521,7 +528,7 @@ func actions(file place, directory string, node *yaml.Node) ([]Action, error) {
 				action.Generates = read
 				continue
 			default:
-				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an action takes no key " + key.Value, Help: "it takes command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"}
+				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an action takes no key " + key.Value, Help: "it takes changes, command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned"}
 			}
 			read, wrong := textList(value)
 			switch {

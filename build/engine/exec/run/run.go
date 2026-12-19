@@ -686,9 +686,17 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// step now, and is still what it wrote (fixed).
 	drifted, _ := wrote.of(action, byDrift)
 	var unwritten []string
-	if err == nil && missing == "" && len(action.GeneratedSources) > 0 {
+	// What an action that generates source in place changed is what the
+	// checkout should say, as what a producer generated is.
+	inPlace := action.InPlace() && answered && done.ExitCode == 0
+	if err == nil && missing == "" && (len(action.GeneratedSources) > 0 || inPlace) {
 		var changes []source.Change
-		if changes, unwritten, err = runner.drift(ctx, snapshot, action, left); err == nil && len(changes) > 0 {
+		if inPlace {
+			changes, err = runner.inPlace(ctx, snapshot, action, done)
+		} else {
+			changes, unwritten, err = runner.drift(ctx, snapshot, action, left)
+		}
+		if err == nil && len(changes) > 0 {
 			now := record(events, action, changes)
 			if runner.Fix {
 				var patched []string

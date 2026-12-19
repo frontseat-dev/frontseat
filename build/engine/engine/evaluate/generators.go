@@ -68,11 +68,13 @@ func declaredGenerators(ctx context.Context, view repositoryView, configured *co
 // project of the directory it is run in, names it. One that none names
 // the plugin did not serve, and it is refused at its line: a declared
 // configuration is never passed over.
-func generatedFrom(repository string, declared map[string][]config.Generator, claims []plan.GeneratedSource) error {
+func generatedFrom(repository string, declared map[string][]config.Generator, claims []plan.GeneratedSource, actions []plan.Action) error {
 	for _, plugin := range sortedKeys(declared) {
 		for _, generator := range declared[plugin] {
 			named := slices.ContainsFunc(claims, func(claim plan.GeneratedSource) bool {
 				return claim.Repository == repository && claim.Producer.Plugin == plugin && claim.Configuration == generator.File && claim.Producer.Path == path.Join(repository, generator.Directory)
+			}) || slices.ContainsFunc(actions, func(action plan.Action) bool {
+				return action.Repository == repository && action.Label.Plugin == plugin && action.Declared.GetChanges().GetConfiguration() == generator.File && action.Label.Path == path.Join(repository, generator.Directory)
 			})
 			if named {
 				continue
@@ -213,6 +215,12 @@ func (out *Evaluation) found() {
 		for _, claim := range out.Generated {
 			if claim.Repository == selected.repository && claim.Configuration == selected.file && !slices.Contains(found.Producers, claim.Producer) {
 				found.Producers = append(found.Producers, claim.Producer)
+			}
+		}
+		// One that generates in place names its configuration itself.
+		for _, action := range out.Actions {
+			if action.Repository == selected.repository && action.InPlace() && action.Declared.GetChanges().GetConfiguration() == selected.file && !slices.Contains(found.Producers, action.Label) {
+				found.Producers = append(found.Producers, action.Label)
 			}
 		}
 		if len(found.Producers) == 0 {

@@ -194,6 +194,7 @@ var namedElsewhere = map[string][]string{
 	"stack/image/buildbarn/0003-Let-bb_worker-attach-input-root-access-records-to-ac.patch": {"cmd/bb_worker/main.go"},
 	"stack/image/buildbarn/0004-Index-recorded-actions-by-a-weak-key-in-the-Action-C.patch": {"cmd/bb_worker/main.go"},
 	"stack/image/buildbarn/0005-Let-build-directories-run-every-action-in-a-director.patch": {"cmd/bb_worker/main.go", "build/action"},
+	"stack/image/buildbarn/0010-Let-bb_worker-give-actions-writable-input-roots-and-.patch": {"cmd/bb_worker/main.go"},
 }
 
 // N3: every path of this repository that a file names is there: a doc, a

@@ -239,8 +239,10 @@ generator writes into a directory outside its own project only where
 that Component says so (`by`). Where a generator's plugin does not know
 which of the files it writes there are the generator's, the Component
 says (`files`): only those are hidden from other actions, compared,
-written and deleted, and a generated directory whose files neither says
-is refused (`ownership-not-said`). Whether the checkout keeps a copy is
+written and deleted. A generated directory of the generator's own project
+whose files neither says, which the generator writes as it is in the
+checkout, is generated in place instead, among what is written by hand
+there (`frontseat generate`); any other is refused (`ownership-not-said`). Whether the checkout keeps a copy is
 read of its version control ([What `generate` runs](command-line.md));
 `checked-in` says it where version control cannot. A list, never empty,
 of:
@@ -328,6 +330,7 @@ the name written is the name printed.
 | `versioned` | switch | `false` | It is given the version of the release it is built for, where its command names it. Only of kind `build` or `package`. |
 | `inherit-environment` | list of text | `[]` | Names of variables of where the daemon runs that the action is given, their values as the daemon has them. Only of kind `publish`. |
 | `generates` | list of maps | | What of its outputs goes into the source: each a directory output (`output`), where it goes (`into`, `.` or a directory beneath the catalog file) and which files there are the generator's (`files`, required). What it leaves there is given to whatever reads that directory, in place of the checkout's copy, which is held to it as a plugin's generated source is (`frontseat generate`). Only of kind `build`. |
+| `changes` | list of text | | Patterns, relative to the directory, of what it changes in place: it generates source among the files written by hand there, and its result is what it changed. It says no `outputs`; no build runs it, `frontseat generate` does, and holds the checkout to what it changed. Two actions whose patterns could name one path, and patterns that name `.git` or `.frontseat`, are refused; what they select of a generated directory or another Component's is not theirs, and changing it fails the action. Only of kind `build`. |
 
 | Kind | What it is |
 |---|---|

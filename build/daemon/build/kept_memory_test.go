@@ -214,9 +214,9 @@ func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
 	t.Parallel()
 	workspace := twoModules(t)
 	built := askedOfEachBuild(t, workspace)
-	// Each module's two evaluations and its six actions, and the
+	// Each module's three evaluations and its six actions, and the
 	// standard library's two compiles, which both modules read.
-	if first := built(); len(first) != 18 {
+	if first := built(); len(first) != 20 {
 		t.Fatalf("the first run asked the grid about %v", first)
 	}
 	// An entity sets a tag for one module: the five of its actions that
@@ -224,13 +224,13 @@ func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
 	// module with them, and it reads the standard library compiled with
 	// the tag; format takes none, and is not asked again.
 	write(t, workspace, "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    plugins:\n      go:\n        tags: [integration]\n")
-	if second := built(); fmt.Sprint(second) != "[//:go.compile/std+integration //:go.compile/std-unoptimized+integration //hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint //hello:go.list-dependencies]" {
+	if second := built(); fmt.Sprint(second) != "[//:go.compile/std+integration //:go.compile/std-unoptimized+integration //hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/generate //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint //hello:go.list-dependencies]" {
 		t.Errorf("with a tag set for hello, the grid was asked about %v; want hello's evaluations, the five of its actions that build with tags and the standard library with its tag", second)
 	}
 	// The repository sets another tag: the module no entity sets one
 	// for changes, and hello keeps what its entity set.
 	write(t, workspace, "frontseat.yaml", "plugins:\n  go:\n    tags: [slow]\n")
-	if third := built(); fmt.Sprint(third) != "[//:go.compile/std+slow //:go.compile/std-unoptimized+slow //other:go.compile //other:go.compile-dependencies //other:go.compile-dependencies-unoptimized //other:go.evaluate/graph/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint //other:go.list-dependencies]" {
+	if third := built(); fmt.Sprint(third) != "[//:go.compile/std+slow //:go.compile/std-unoptimized+slow //other:go.compile //other:go.compile-dependencies //other:go.compile-dependencies-unoptimized //other:go.evaluate/generate //other:go.evaluate/graph/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint //other:go.list-dependencies]" {
 		t.Errorf("with a tag set for the repository, the grid was asked about %v; want other's evaluations, the five of its actions that build with tags and the standard library with its tag", third)
 	}
 	// Both taken away: every action is what it was in the first run, and
@@ -362,7 +362,7 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 	// and what compiles it is asked about.
 	write(t, workspace, "hello/main.go", "package main\n\nimport \"os\"\n\nfunc main() { println(len(os.Args)) }\n")
 	second, asked := built()
-	if over, _ := startedOver(t, c, second.GetId()); len(over) != 0 || fmt.Sprint(asked) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
+	if over, _ := startedOver(t, c, second.GetId()); len(over) != 0 || fmt.Sprint(asked) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/generate //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
 		t.Fatalf("the control: started over %d times and asked %v", len(over), asked)
 	}
 

@@ -233,6 +233,12 @@ func DocGenerator(t testing.TB, dir string) {
 	add(t, dir, "doc-generator", "[tools.doc-generator")
 }
 
+// ControllerGen pins controller-gen, Kubernetes' generator of deep
+// copies, for the spec of a directive that runs a pinned tool in place.
+func ControllerGen(t testing.TB, dir string) {
+	add(t, dir, "controller-gen", "[tools.controller-gen")
+}
+
 // Protobuf makes a directory a repository of protobuf that Buf generates
 // Go and Connect from, pinned as this repository pins buf, protoc-gen-go
 // and protoc-gen-connect-go, and nothing else: each tool's section of

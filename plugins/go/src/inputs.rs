@@ -33,6 +33,10 @@ pub(super) const FORMATTED: &str = "formatted";
 /// file's imports lists nothing again.
 pub(super) const LISTED: &str = "listed";
 pub(super) const IMPORTED: &str = "imported";
+/// What a module's directives are run over (`crate::generate`): all of
+/// it, each file whole, a fixture's too, since a directive may read
+/// anything of the module.
+pub(super) const GENERATING: &str = "generating";
 
 /// The Go files of a module the go command reads only as far as their
 /// imports where it lists packages (`crate::excerpt`): each but a test,
@@ -68,13 +72,19 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
     // embed pattern takes it ("all:static", ".c*/a.json"), since which of
     // its files are built and embedded is the go command's to say; and
     // what a generator writes into it with it.
-    let listed = std::iter::once(Input::source_all("**")).chain(nested().map(Input::source));
+    let listed = || std::iter::once(Input::source_all("**")).chain(nested().map(Input::source));
     vec![
         InputSet {
             name: LISTED.into(),
-            inputs: listed.collect(),
+            inputs: listed().collect(),
             accepts_generated: true,
             excerpted: excerpted(),
+        },
+        InputSet {
+            name: GENERATING.into(),
+            inputs: listed().collect(),
+            accepts_generated: true,
+            excerpted: Vec::new(),
         },
         InputSet {
             name: IMPORTED.into(),

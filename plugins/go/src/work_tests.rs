@@ -630,7 +630,8 @@ fn an_evaluation_is_given_every_archive_its_workspace_locks() {
 }
 
 /// The evaluations Analyze declares for the module at app of a
-/// repository of files, with the Go it pins: at least one.
+/// repository of files, with the Go it pins, that list its packages: at
+/// least one.
 pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> Vec<Action> {
     let plugin = TestPlugin::new(crate::served());
     let context = plugin.context(Profile::Development).tool("go", go);
@@ -645,6 +646,10 @@ pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> V
         .actions
         .iter()
         .filter(|action| action.as_evaluation().is_some())
+        // But the one that asks for directives, which loads no package
+        // a file imports and is given nothing of the module cache
+        // (`crate::generate`).
+        .filter(|action| action.name != crate::generate::evaluation())
         .cloned()
         .collect();
     assert!(!evaluations.is_empty());

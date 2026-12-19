@@ -44,7 +44,7 @@ func Read(root string) (Files, error) {
 // services it runs beside them.
 func Workers() (int, error) {
 	said := map[string]int{}
-	for name, file := range map[string][]byte{"slots": image.Slots, "services": image.Services, "egress": image.Egress} {
+	for name, file := range map[string][]byte{"slots": image.Slots, "services": image.Services, "egress": image.Egress, "changes": image.Changes} {
 		count, err := strconv.Atoi(strings.TrimSpace(string(file)))
 		if err != nil || count < 0 {
 			return 0, fmt.Errorf("the stack's image says %q for its %s, which is no count", strings.TrimSpace(string(file)), name)
@@ -53,6 +53,9 @@ func Workers() (int, error) {
 	}
 	if said["egress"] > said["slots"] {
 		return 0, fmt.Errorf("the stack's image says %d of its %d slots reach the network", said["egress"], said["slots"])
+	}
+	if said["changes"]+said["egress"] > said["slots"] {
+		return 0, fmt.Errorf("the stack's image says %d of its %d slots that reach no network keep what an action changed", said["changes"], said["slots"]-said["egress"])
 	}
 	return said["slots"] + said["services"], nil
 }

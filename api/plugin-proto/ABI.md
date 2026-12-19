@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 45. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 46. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -356,6 +356,24 @@ name. Every producer names the file it generates from
 refused at the line that declares it; every other file the patterns select,
 beneath no `testdata` directory, is listed as found and not generated, with
 the line that would enable it, and nothing of it runs or fails.
+
+A generator that writes in place, among files people write, where nobody
+draws the line between the two, says so by its action's `changes` (ABI 46):
+patterns, relative to its project, of what it may create, change or remove,
+and the configuration it generates from. Such an action is a build with no
+outputs, exports or platform; no build or test runs it, `frontseat generate`
+does. The host sends it to workers that give it its root as private copies it
+may write (`changes=v1`), refusing it by name where the grid has none, and its
+result is its effects: every path it wrote, made, linked or removed, a write
+of the bytes a file already held among them. An effect outside the project or
+its patterns, through a link, or in `.git`, `.frontseat`, a generated
+directory or another Component fails the action, naming the path. Each is
+held to the checkout as it is, a path version control ignores and does not
+track being a byproduct, and `generate --fix` writes what is out of step over
+the file the build read. Patterns whose directory is `.git` or `.frontseat`,
+and two actions whose patterns could name one path, are refused, naming both;
+what they select of a generated directory or another Component is none of
+theirs.
 
 An evaluation is given generated source as any action is: where an input set it
 reads accepts it, the producer runs before the workspace is planned, and the

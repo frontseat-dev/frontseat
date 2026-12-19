@@ -98,6 +98,11 @@ type Action struct {
 	// a release's action, of a unit it moves, that carries its version or
 	// packages it.
 	Fresh bool
+	// Unchangeable are the directories, relative to its repository and
+	// beneath its project, that an action that generates source in place
+	// changes nothing of though its patterns select them: each generated
+	// directory (GeneratedSource) and each other Component's.
+	Unchangeable []string
 }
 
 // Beside is a test's services, as the grid's runner is told them and
@@ -225,6 +230,18 @@ func (a Action) IsCheck() bool { return a.Declared.GetCheck() != nil }
 // IsPackage reports whether the action makes what its project ships:
 // each file it leaves is an artifact of a release.
 func (a Action) IsPackage() bool { return a.Declared.GetPackage() != nil }
+
+// InPlace reports whether the action generates source in place
+// (Action.changes): its result is what it changed of its project, and
+// only a run that generates runs it.
+func (a Action) InPlace() bool { return a.Declared.GetChanges() != nil }
+
+// Changes reports whether an action that generates source in place may
+// change a path of its repository: one its patterns select beneath its
+// project (Action.changes).
+func (a Action) Changes(file string) bool {
+	return pattern.Within(path.Clean(a.ProjectRoot), file, a.Declared.GetChanges().GetPatterns())
+}
 
 // IsProgram reports whether the action is a program to run: no step of
 // a build, which no build runs.

@@ -99,7 +99,7 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 	// with, which is told the order to list in, that of what compiles
 	// it, which is told of no workspace, and that of what compiles the
 	// standard library, which is told only what its key holds.
-	if got, want := countSpans(spans), "BUILD build |, POST |, action ||||||||||, environment |||||||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage ||||||||||, tool |"; got != want {
+	if got, want := countSpans(spans), "BUILD build |, POST |, action |||||||||||, environment ||||||||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage |||||||||||, tool |"; got != want {
 		t.Errorf("the run's spans are %s, want %s", got, want)
 	}
 	byID := map[string]sdktrace.ReadOnlySpan{}
@@ -133,8 +133,8 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 			t.Errorf("%s is beneath nothing, want %q", span.Name(), want)
 		}
 	}
-	if evaluations != 2 {
-		t.Errorf("%d actions ran as the workspace was evaluated, want its two evaluations", evaluations)
+	if evaluations != 3 {
+		t.Errorf("%d actions ran as the workspace was evaluated, want its three evaluations", evaluations)
 	}
 }
 

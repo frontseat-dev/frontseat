@@ -139,3 +139,86 @@ message WeakIndex {
   // digests use the digest function of the weak key.
   repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
 }
+
+// The changes an action made to its input root while it ran, as
+// bb_worker computes them once the action has finished, for runners
+// whose build directory has 'input_root_changes' set. Such runners let
+// an action write the files of its input root, without the objects in
+// the Content Addressable Storage they were created from ever being
+// modified.
+//
+// Applying the changes, in order, to the input root as it was when the
+// action started yields the input root as the action left it, except
+// for empty directories, which are not described. The changes are the
+// action's effects, and not a comparison of the input root before and
+// after: a file that the action wrote is a change, even if the action
+// gave it the contents and mode it had before.
+//
+// The message is canonical: changes are sorted by path, compared as
+// byte strings, and each path occurs at most once, so that equal
+// effects yield equal messages. No change names a path beneath that of
+// a change that writes a file or a symbolic link.
+message Changes {
+  // The changes, sorted by path.
+  repeated Change changes = 1;
+}
+
+// A change to one path of the input root.
+message Change {
+  // The path, relative to the input root, with its components
+  // separated by slashes (e.g., "src/gen.go").
+  string path = 1;
+
+  message Written {
+    // The digest of the file's contents. The contents are stored in
+    // the Content Addressable Storage. It uses the digest function of
+    // the action.
+    build.bazel.remote.execution.v2.Digest digest = 1;
+
+    // Whether the file is executable.
+    bool is_executable = 2;
+  }
+
+  message Symlink {
+    // The target of the symbolic link, in the form in which readlink()
+    // returns it to the action.
+    string target = 1;
+  }
+
+  oneof change {
+    // A regular file is at the path now, and it is not the input
+    // root's file there untouched. This is the case for a file of the
+    // input root that the action opened for writing, truncated,
+    // wrote or changed the permissions of, even if its contents and
+    // permissions are as they were; for a file the action created;
+    // and for a file the action renamed or linked to this path. It
+    // replaces whatever the input root held at the path, including a
+    // directory and everything beneath it.
+    Written written = 2;
+
+    // A symbolic link is at the path now, and it is not the input
+    // root's symbolic link there. It replaces whatever the input root
+    // held at the path, including a directory and everything beneath
+    // it.
+    Symlink symlink = 3;
+
+    // What the input root held at the path is gone, and no file or
+    // symbolic link is there now: the path does not exist, or a
+    // directory that is not the input root's directory at the path is
+    // there. Where the input root held a directory at the path,
+    // everything beneath it is gone, except what other changes name
+    // beneath it.
+    google.protobuf.Empty removed = 4;
+  }
+}
+
+// A reference to a Changes message that is stored in the Content
+// Addressable Storage. bb_worker attaches this message to the auxiliary
+// metadata of the ExecutedActionMetadata of every action whose changes
+// to its input root it computed, meaning that it is part of the
+// ActionResult that is stored in the Action Cache.
+message ChangesReference {
+  // The digest of the Changes message. It uses the digest function of
+  // the action.
+  build.bazel.remote.execution.v2.Digest changes_digest = 1;
+}

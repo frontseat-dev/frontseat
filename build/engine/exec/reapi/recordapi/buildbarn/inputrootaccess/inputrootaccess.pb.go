@@ -476,6 +476,247 @@ func (x *WeakIndex) GetActionDigests() []*v2.Digest {
 	return nil
 }
 
+// The changes an action made to its input root while it ran, as
+// bb_worker computes them once the action has finished, for runners
+// whose build directory has 'input_root_changes' set. Such runners let
+// an action write the files of its input root, without the objects in
+// the Content Addressable Storage they were created from ever being
+// modified.
+//
+// Applying the changes, in order, to the input root as it was when the
+// action started yields the input root as the action left it, except
+// for empty directories, which are not described. The changes are the
+// action's effects, and not a comparison of the input root before and
+// after: a file that the action wrote is a change, even if the action
+// gave it the contents and mode it had before.
+//
+// The message is canonical: changes are sorted by path, compared as
+// byte strings, and each path occurs at most once, so that equal
+// effects yield equal messages. No change names a path beneath that of
+// a change that writes a file or a symbolic link.
+type Changes struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The changes, sorted by path.
+	Changes       []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Changes) Reset() {
+	*x = Changes{}
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Changes) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Changes) ProtoMessage() {}
+
+func (x *Changes) ProtoReflect() protoreflect.Message {
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Changes.ProtoReflect.Descriptor instead.
+func (*Changes) Descriptor() ([]byte, []int) {
+	return file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Changes) GetChanges() []*Change {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+// A change to one path of the input root.
+type Change struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The path, relative to the input root, with its components
+	// separated by slashes (e.g., "src/gen.go").
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Types that are valid to be assigned to Change:
+	//
+	//	*Change_Written_
+	//	*Change_Symlink_
+	//	*Change_Removed
+	Change        isChange_Change `protobuf_oneof:"change"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Change) Reset() {
+	*x = Change{}
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Change) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Change) ProtoMessage() {}
+
+func (x *Change) ProtoReflect() protoreflect.Message {
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Change.ProtoReflect.Descriptor instead.
+func (*Change) Descriptor() ([]byte, []int) {
+	return file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Change) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Change) GetChange() isChange_Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+func (x *Change) GetWritten() *Change_Written {
+	if x != nil {
+		if x, ok := x.Change.(*Change_Written_); ok {
+			return x.Written
+		}
+	}
+	return nil
+}
+
+func (x *Change) GetSymlink() *Change_Symlink {
+	if x != nil {
+		if x, ok := x.Change.(*Change_Symlink_); ok {
+			return x.Symlink
+		}
+	}
+	return nil
+}
+
+func (x *Change) GetRemoved() *emptypb.Empty {
+	if x != nil {
+		if x, ok := x.Change.(*Change_Removed); ok {
+			return x.Removed
+		}
+	}
+	return nil
+}
+
+type isChange_Change interface {
+	isChange_Change()
+}
+
+type Change_Written_ struct {
+	// A regular file is at the path now, and it is not the input
+	// root's file there untouched. This is the case for a file of the
+	// input root that the action opened for writing, truncated,
+	// wrote or changed the permissions of, even if its contents and
+	// permissions are as they were; for a file the action created;
+	// and for a file the action renamed or linked to this path. It
+	// replaces whatever the input root held at the path, including a
+	// directory and everything beneath it.
+	Written *Change_Written `protobuf:"bytes,2,opt,name=written,proto3,oneof"`
+}
+
+type Change_Symlink_ struct {
+	// A symbolic link is at the path now, and it is not the input
+	// root's symbolic link there. It replaces whatever the input root
+	// held at the path, including a directory and everything beneath
+	// it.
+	Symlink *Change_Symlink `protobuf:"bytes,3,opt,name=symlink,proto3,oneof"`
+}
+
+type Change_Removed struct {
+	// What the input root held at the path is gone, and no file or
+	// symbolic link is there now: the path does not exist, or a
+	// directory that is not the input root's directory at the path is
+	// there. Where the input root held a directory at the path,
+	// everything beneath it is gone, except what other changes name
+	// beneath it.
+	Removed *emptypb.Empty `protobuf:"bytes,4,opt,name=removed,proto3,oneof"`
+}
+
+func (*Change_Written_) isChange_Change() {}
+
+func (*Change_Symlink_) isChange_Change() {}
+
+func (*Change_Removed) isChange_Change() {}
+
+// A reference to a Changes message that is stored in the Content
+// Addressable Storage. bb_worker attaches this message to the auxiliary
+// metadata of the ExecutedActionMetadata of every action whose changes
+// to its input root it computed, meaning that it is part of the
+// ActionResult that is stored in the Action Cache.
+type ChangesReference struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The digest of the Changes message. It uses the digest function of
+	// the action.
+	ChangesDigest *v2.Digest `protobuf:"bytes,1,opt,name=changes_digest,json=changesDigest,proto3" json:"changes_digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangesReference) Reset() {
+	*x = ChangesReference{}
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangesReference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangesReference) ProtoMessage() {}
+
+func (x *ChangesReference) ProtoReflect() protoreflect.Message {
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangesReference.ProtoReflect.Descriptor instead.
+func (*ChangesReference) Descriptor() ([]byte, []int) {
+	return file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ChangesReference) GetChangesDigest() *v2.Digest {
+	if x != nil {
+		return x.ChangesDigest
+	}
+	return nil
+}
+
 type Lookup_File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The digest of the file's contents.
@@ -488,7 +729,7 @@ type Lookup_File struct {
 
 func (x *Lookup_File) Reset() {
 	*x = Lookup_File{}
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -500,7 +741,7 @@ func (x *Lookup_File) String() string {
 func (*Lookup_File) ProtoMessage() {}
 
 func (x *Lookup_File) ProtoReflect() protoreflect.Message {
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -541,7 +782,7 @@ type Lookup_Symlink struct {
 
 func (x *Lookup_Symlink) Reset() {
 	*x = Lookup_Symlink{}
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -553,7 +794,7 @@ func (x *Lookup_Symlink) String() string {
 func (*Lookup_Symlink) ProtoMessage() {}
 
 func (x *Lookup_Symlink) ProtoReflect() protoreflect.Message {
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -588,7 +829,7 @@ type Listing_Entry struct {
 
 func (x *Listing_Entry) Reset() {
 	*x = Listing_Entry{}
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -600,7 +841,7 @@ func (x *Listing_Entry) String() string {
 func (*Listing_Entry) ProtoMessage() {}
 
 func (x *Listing_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -628,6 +869,108 @@ func (x *Listing_Entry) GetType() Listing_Type {
 		return x.Type
 	}
 	return Listing_FILE
+}
+
+type Change_Written struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The digest of the file's contents. The contents are stored in
+	// the Content Addressable Storage. It uses the digest function of
+	// the action.
+	Digest *v2.Digest `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	// Whether the file is executable.
+	IsExecutable  bool `protobuf:"varint,2,opt,name=is_executable,json=isExecutable,proto3" json:"is_executable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Change_Written) Reset() {
+	*x = Change_Written{}
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Change_Written) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Change_Written) ProtoMessage() {}
+
+func (x *Change_Written) ProtoReflect() protoreflect.Message {
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Change_Written.ProtoReflect.Descriptor instead.
+func (*Change_Written) Descriptor() ([]byte, []int) {
+	return file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6, 0}
+}
+
+func (x *Change_Written) GetDigest() *v2.Digest {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+func (x *Change_Written) GetIsExecutable() bool {
+	if x != nil {
+		return x.IsExecutable
+	}
+	return false
+}
+
+type Change_Symlink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The target of the symbolic link, in the form in which readlink()
+	// returns it to the action.
+	Target        string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Change_Symlink) Reset() {
+	*x = Change_Symlink{}
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Change_Symlink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Change_Symlink) ProtoMessage() {}
+
+func (x *Change_Symlink) ProtoReflect() protoreflect.Message {
+	mi := &file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Change_Symlink.ProtoReflect.Descriptor instead.
+func (*Change_Symlink) Descriptor() ([]byte, []int) {
+	return file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{6, 1}
+}
+
+func (x *Change_Symlink) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
 }
 
 var File_buildbarn_inputrootaccess_inputrootaccess_proto protoreflect.FileDescriptor
@@ -666,7 +1009,22 @@ const file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDesc = "" +
 	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigest\x12O\n" +
 	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"[\n" +
 	"\tWeakIndex\x12N\n" +
-	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigestsB\x9a\x02\n" +
+	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigests\"F\n" +
+	"\aChanges\x12;\n" +
+	"\achanges\x18\x01 \x03(\v2!.buildbarn.inputrootaccess.ChangeR\achanges\"\xfc\x02\n" +
+	"\x06Change\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12E\n" +
+	"\awritten\x18\x02 \x01(\v2).buildbarn.inputrootaccess.Change.WrittenH\x00R\awritten\x12E\n" +
+	"\asymlink\x18\x03 \x01(\v2).buildbarn.inputrootaccess.Change.SymlinkH\x00R\asymlink\x122\n" +
+	"\aremoved\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\aremoved\x1ao\n" +
+	"\aWritten\x12?\n" +
+	"\x06digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\x06digest\x12#\n" +
+	"\ris_executable\x18\x02 \x01(\bR\fisExecutable\x1a!\n" +
+	"\aSymlink\x12\x16\n" +
+	"\x06target\x18\x01 \x01(\tR\x06targetB\b\n" +
+	"\x06change\"b\n" +
+	"\x10ChangesReference\x12N\n" +
+	"\x0echanges_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rchangesDigestB\x9a\x02\n" +
 	"\x1dcom.buildbarn.inputrootaccessB\x14InputrootaccessProtoP\x01Z^github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess\xa2\x02\x03BIX\xaa\x02\x19Buildbarn.Inputrootaccess\xca\x02\x19Buildbarn\\Inputrootaccess\xe2\x02%Buildbarn\\Inputrootaccess\\GPBMetadata\xea\x02\x1aBuildbarn::Inputrootaccessb\x06proto3"
 
 var (
@@ -682,39 +1040,50 @@ func file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDescGZIP() []byte {
 }
 
 var file_buildbarn_inputrootaccess_inputrootaccess_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_buildbarn_inputrootaccess_inputrootaccess_proto_goTypes = []any{
-	(Listing_Type)(0),       // 0: buildbarn.inputrootaccess.Listing.Type
-	(*Record)(nil),          // 1: buildbarn.inputrootaccess.Record
-	(*Lookup)(nil),          // 2: buildbarn.inputrootaccess.Lookup
-	(*Listing)(nil),         // 3: buildbarn.inputrootaccess.Listing
-	(*RecordReference)(nil), // 4: buildbarn.inputrootaccess.RecordReference
-	(*WeakIndex)(nil),       // 5: buildbarn.inputrootaccess.WeakIndex
-	(*Lookup_File)(nil),     // 6: buildbarn.inputrootaccess.Lookup.File
-	(*Lookup_Symlink)(nil),  // 7: buildbarn.inputrootaccess.Lookup.Symlink
-	(*Listing_Entry)(nil),   // 8: buildbarn.inputrootaccess.Listing.Entry
-	(*emptypb.Empty)(nil),   // 9: google.protobuf.Empty
-	(*v2.Digest)(nil),       // 10: build.bazel.remote.execution.v2.Digest
+	(Listing_Type)(0),        // 0: buildbarn.inputrootaccess.Listing.Type
+	(*Record)(nil),           // 1: buildbarn.inputrootaccess.Record
+	(*Lookup)(nil),           // 2: buildbarn.inputrootaccess.Lookup
+	(*Listing)(nil),          // 3: buildbarn.inputrootaccess.Listing
+	(*RecordReference)(nil),  // 4: buildbarn.inputrootaccess.RecordReference
+	(*WeakIndex)(nil),        // 5: buildbarn.inputrootaccess.WeakIndex
+	(*Changes)(nil),          // 6: buildbarn.inputrootaccess.Changes
+	(*Change)(nil),           // 7: buildbarn.inputrootaccess.Change
+	(*ChangesReference)(nil), // 8: buildbarn.inputrootaccess.ChangesReference
+	(*Lookup_File)(nil),      // 9: buildbarn.inputrootaccess.Lookup.File
+	(*Lookup_Symlink)(nil),   // 10: buildbarn.inputrootaccess.Lookup.Symlink
+	(*Listing_Entry)(nil),    // 11: buildbarn.inputrootaccess.Listing.Entry
+	(*Change_Written)(nil),   // 12: buildbarn.inputrootaccess.Change.Written
+	(*Change_Symlink)(nil),   // 13: buildbarn.inputrootaccess.Change.Symlink
+	(*emptypb.Empty)(nil),    // 14: google.protobuf.Empty
+	(*v2.Digest)(nil),        // 15: build.bazel.remote.execution.v2.Digest
 }
 var file_buildbarn_inputrootaccess_inputrootaccess_proto_depIdxs = []int32{
 	2,  // 0: buildbarn.inputrootaccess.Record.lookups:type_name -> buildbarn.inputrootaccess.Lookup
 	3,  // 1: buildbarn.inputrootaccess.Record.listings:type_name -> buildbarn.inputrootaccess.Listing
-	6,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
-	9,  // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
-	7,  // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
-	9,  // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
-	9,  // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
-	8,  // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
-	10, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
-	10, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
-	10, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
-	10, // 11: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
-	0,  // 12: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	9,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
+	14, // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
+	10, // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
+	14, // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
+	14, // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
+	11, // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
+	15, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	15, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	15, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
+	7,  // 11: buildbarn.inputrootaccess.Changes.changes:type_name -> buildbarn.inputrootaccess.Change
+	12, // 12: buildbarn.inputrootaccess.Change.written:type_name -> buildbarn.inputrootaccess.Change.Written
+	13, // 13: buildbarn.inputrootaccess.Change.symlink:type_name -> buildbarn.inputrootaccess.Change.Symlink
+	14, // 14: buildbarn.inputrootaccess.Change.removed:type_name -> google.protobuf.Empty
+	15, // 15: buildbarn.inputrootaccess.ChangesReference.changes_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	15, // 16: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
+	0,  // 17: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
+	15, // 18: buildbarn.inputrootaccess.Change.Written.digest:type_name -> build.bazel.remote.execution.v2.Digest
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_buildbarn_inputrootaccess_inputrootaccess_proto_init() }
@@ -729,13 +1098,18 @@ func file_buildbarn_inputrootaccess_inputrootaccess_proto_init() {
 		(*Lookup_Absent)(nil),
 		(*Lookup_Other)(nil),
 	}
+	file_buildbarn_inputrootaccess_inputrootaccess_proto_msgTypes[6].OneofWrappers = []any{
+		(*Change_Written_)(nil),
+		(*Change_Symlink_)(nil),
+		(*Change_Removed)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -252,6 +252,10 @@ const (
 	Rewrite_KIND_CREATE Rewrite_Kind = 2
 	// KIND_DELETE: the file was removed.
 	Rewrite_KIND_DELETE Rewrite_Kind = 3
+	// KIND_LINK: a link that leads to the target is at the path, in
+	// place of what was there, which an action that generates source in
+	// place made.
+	Rewrite_KIND_LINK Rewrite_Kind = 4
 )
 
 // Enum value maps for Rewrite_Kind.
@@ -261,12 +265,14 @@ var (
 		1: "KIND_REPLACE",
 		2: "KIND_CREATE",
 		3: "KIND_DELETE",
+		4: "KIND_LINK",
 	}
 	Rewrite_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_REPLACE":     1,
 		"KIND_CREATE":      2,
 		"KIND_DELETE":      3,
+		"KIND_LINK":        4,
 	}
 )
 
@@ -918,7 +924,10 @@ type Rewrite struct {
 	// `rule_id` is the rule the change satisfies.
 	RuleId string `protobuf:"bytes,5,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
 	// Applied is whether the build wrote it to the daemon's checkout.
-	Applied       bool `protobuf:"varint,6,opt,name=applied,proto3" json:"applied,omitempty"`
+	Applied bool `protobuf:"varint,6,opt,name=applied,proto3" json:"applied,omitempty"`
+	// Target is where a link leads, relative to where it is, for a link;
+	// empty for any other change.
+	Target        string `protobuf:"bytes,7,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -993,6 +1002,13 @@ func (x *Rewrite) GetApplied() bool {
 		return x.Applied
 	}
 	return false
+}
+
+func (x *Rewrite) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
 }
 
 // CreateBuildRequest starts a build.
@@ -2751,7 +2767,7 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\n" +
 	"KeptResult\x12 \n" +
 	"\binstance\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\binstance\x12K\n" +
-	"\raction_digest\x18\x02 \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\factionDigest\"\x8f\x03\n" +
+	"\raction_digest\x18\x02 \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\factionDigest\"\xbc\x03\n" +
 	"\aRewrite\x12I\n" +
 	"\blocation\x18\x01 \x01(\v2'.frontseat.type.v1alpha1.SourceLocationB\x04\xe2A\x01\x03R\blocation\x12@\n" +
 	"\x04kind\x18\x02 \x01(\x0e2&.frontseat.build.v1alpha1.Rewrite.KindB\x04\xe2A\x01\x03R\x04kind\x12@\n" +
@@ -2760,12 +2776,14 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"executable\x18\x04 \x01(\bB\x04\xe2A\x01\x03R\n" +
 	"executable\x12\x1d\n" +
 	"\arule_id\x18\x05 \x01(\tB\x04\xe2A\x01\x03R\x06ruleId\x12\x1e\n" +
-	"\aapplied\x18\x06 \x01(\bB\x04\xe2A\x01\x03R\aapplied\"P\n" +
+	"\aapplied\x18\x06 \x01(\bB\x04\xe2A\x01\x03R\aapplied\x12\x1c\n" +
+	"\x06target\x18\a \x01(\tB\x04\xe2A\x01\x03R\x06target\"_\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fKIND_REPLACE\x10\x01\x12\x0f\n" +
 	"\vKIND_CREATE\x10\x02\x12\x0f\n" +
-	"\vKIND_DELETE\x10\x03\"\xe3\x01\n" +
+	"\vKIND_DELETE\x10\x03\x12\r\n" +
+	"\tKIND_LINK\x10\x04\"\xe3\x01\n" +
 	"\x12CreateBuildRequest\x12\x18\n" +
 	"\atargets\x18\x01 \x03(\tR\atargets\x12\x10\n" +
 	"\x03fix\x18\x02 \x01(\bR\x03fix\x12:\n" +

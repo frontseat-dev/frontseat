@@ -65,9 +65,9 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 			dependents[need.String()] = append(dependents[need.String()], action.Label.String())
 		}
 	}
-	// testOnly is whether only tests and checks need an action: a test or
-	// a check, or one that something needs and everything that needs it
-	// is test only.
+	// testOnly is whether only tests and checks need an action: a test, a
+	// check or what generates source in place, which no build runs, or one
+	// that something needs and everything that needs it is test only.
 	testOnly := map[string]bool{}
 	var only func(label string, seen map[string]bool) bool
 	only = func(label string, seen map[string]bool) bool {
@@ -79,7 +79,7 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 		}
 		seen[label] = true
 		action := byLabel[label]
-		answer := action.IsTest() || action.IsCheck()
+		answer := action.IsTest() || action.IsCheck() || action.InPlace()
 		if !answer && len(dependents[label]) > 0 {
 			answer = true
 			for _, by := range dependents[label] {

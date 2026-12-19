@@ -1,0 +1,1399 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 16:01:14 +0100
+Subject: [PATCH 10/10] Let bb_worker give actions writable input roots and
+ report their changes
+
+Add 'input_root_changes' to VirtualBuildDirectoryConfiguration. Where
+it is set, every runner of the build directory:
+
+- adds the configured platform property to its platform, with the
+  version of what computes the changes as its value (e.g., changes=v1),
+  kept sorted, so that clients direct the actions that may write their
+  input root there, and only those;
+- lets actions write the files of their input root, which are created
+  by NewCopyOnWriteCASFileFactory() instead of being immutable;
+- computes the changes the action made to its input root once the
+  runner reports that the command has finished, uploads every file
+  they say was written, stores them in the Content Addressable Storage
+  as a buildbarn.inputrootaccess.Changes message, and attaches a
+  buildbarn.inputrootaccess.ChangesReference pointing to it to the
+  auxiliary metadata of the ExecutedActionMetadata.
+
+Recording starts once everything the worker adds to the input root has
+been added (character devices, parent directories of outputs), so that
+only what the action did is a change.
+
+Where it is not set, nothing changes: files of the input root are
+immutable, no property is added and no changes are computed. Actions
+that do not ask for the property keep their platform, and so their keys.
+The input root access recorder keeps its version, as actions run where
+their input root can be written have a platform of their own.
+
+See doc/input_root_changes.md.
+---
+ cmd/bb_worker/main.go                         |  10 +
+ doc/input_root_access_recording.md            |   7 +-
+ doc/input_root_changes.md                     | 131 ++++++++++++
+ pkg/builder/BUILD.bazel                       |   4 +
+ pkg/builder/build_directory.go                |   6 +
+ pkg/builder/local_build_executor.go           |  44 +++-
+ pkg/builder/local_build_executor_test.go      | 166 +++++++++++++++
+ pkg/builder/naive_build_directory.go          |   4 +
+ pkg/builder/platform_test.go                  |  18 ++
+ pkg/builder/virtual_build_directory.go        |  67 ++++--
+ pkg/builder/virtual_build_directory_test.go   | 156 ++++++++++++++
+ .../configuration/bb_worker/bb_worker.pb.go   | 195 +++++++++++-------
+ .../configuration/bb_worker/bb_worker.proto   |  29 +++
+ 13 files changed, 751 insertions(+), 86 deletions(-)
+ create mode 100644 doc/input_root_changes.md
+ create mode 100644 pkg/builder/virtual_build_directory_test.go
+
+diff --git a/cmd/bb_worker/main.go b/cmd/bb_worker/main.go
+index 13f0cc5..27411f7 100644
+--- a/cmd/bb_worker/main.go
++++ b/cmd/bb_worker/main.go
+@@ -198,6 +198,7 @@ func main() {
+ 			var maximumExecutionTimeoutCompensation time.Duration
+ 			var maximumWritableFileUploadDelay time.Duration
+ 			var inputRootAccessRecording *bb_worker.InputRootAccessRecordingConfiguration
++			var inputRootChanges *bb_worker.InputRootChangesConfiguration
+ 			switch backend := buildDirectoryConfiguration.Backend.(type) {
+ 			case *bb_worker.BuildDirectoryConfiguration_Virtual:
+ 				var mount virtual_configuration.Mount
+@@ -280,6 +281,7 @@ func main() {
+ 				}
+ 				maximumWritableFileUploadDelay = backend.Virtual.MaximumWritableFileUploadDelay.AsDuration()
+ 				inputRootAccessRecording = backend.Virtual.InputRootAccessRecording
++				inputRootChanges = backend.Virtual.InputRootChanges
+ 			case *bb_worker.BuildDirectoryConfiguration_Native:
+ 				// Directory where actual builds take place.
+ 				nativeConfiguration := backend.Native
+@@ -363,6 +365,12 @@ func main() {
+ 						return util.StatusWrap(err, "Failed to add input root access recorder version to runner platform")
+ 					}
+ 				}
++				if inputRootChanges != nil {
++					platform, err = builder.AddPlatformProperty(platform, inputRootChanges.PlatformPropertyName, virtual.InputRootChangesRecorderVersion)
++					if err != nil {
++						return util.StatusWrap(err, "Failed to add input root changes recorder version to runner platform")
++					}
++				}
+ 
+ 				// Obtain raw device numbers of character
+ 				// devices that need to be available within the
+@@ -456,6 +464,7 @@ func main() {
+ 							handleAllocator,
+ 							defaultAttributesSetter,
+ 							clock.SystemClock,
++							inputRootChanges != nil,
+ 						)
+ 					} else {
+ 						buildDirectory = builder.NewNaiveBuildDirectory(
+@@ -509,6 +518,7 @@ func main() {
+ 						runnerConfiguration.EnvironmentVariables,
+ 						configuration.ForceUploadTreesAndDirectories,
+ 						runnerConfiguration.RecordInputRootAccesses,
++						inputRootChanges != nil,
+ 					)
+ 
+ 					if prefetchingConfiguration != nil {
+diff --git a/doc/input_root_access_recording.md b/doc/input_root_access_recording.md
+index e8f9c1c..dd89205 100644
+--- a/doc/input_root_access_recording.md
++++ b/doc/input_root_access_recording.md
+@@ -69,7 +69,12 @@ The record is a `buildbarn.inputrootaccess.Record` message
+ Only the input root as it was when the action started is recorded. A
+ name the action created, replaced or removed is not recorded once that
+ happened, nor is anything the worker created in the input root before
+-the action started (parent directories of outputs, `dev`). Paths are
++the action started (parent directories of outputs, `dev`). Where the
++input root can be written (see [input root changes](input_root_changes.md)),
++a file of the input root that the action writes in place is still that
++name's initial file: it is recorded with the digest and executable bit
++the input root provided, whether the name is resolved before or after
++the write, and never with what the action made of it. Paths are
+ relative to the input root. Lookups and listings are sorted by path, and
+ the entries of a listing by name, so that equal observations yield
+ equal records.
+diff --git a/doc/input_root_changes.md b/doc/input_root_changes.md
+new file mode 100644
+index 0000000..4bc94dc
+--- /dev/null
++++ b/doc/input_root_changes.md
+@@ -0,0 +1,131 @@
++# Input root changes
++
++bb_worker can let an action write the files of its input root, and
++report what the action changed: every path at which it wrote, created,
++linked, renamed or removed a file, a symbolic link or a directory. A
++client can use this to run a tool that writes into the tree it is given
++(a code generator writing next to its sources, a formatter fixing files
++in place) and apply what the tool did to a checkout.
++
++## Configuration
++
++Changes require a virtual (FUSE or NFSv4) build directory, and are
++configured for all runners of a build directory at once:
++
++```jsonnet
++buildDirectories: [{
++  virtual: {
++    mount: { ... },
++    inputRootChanges: {
++      platformPropertyName: 'changes',
++    },
++    ...
++  },
++  runners: [{
++    // Runs actions whose platform says changes=v1.
++    platform: { properties: [{ name: 'OSFamily', value: 'linux' }] },
++    ...
++  }],
++}],
++```
++
++Every runner of such a build directory adds the configured property to
++its platform, with the version of what computes the changes as its value
++(`changes=v1` above), kept sorted as REv2 requires. As bb_scheduler only
++sends an action to workers whose platform equals the action's, a client
++places that property in the platform of the actions whose input root
++may be written, and leaves it out of all others: those keep their
++platform, and so their keys, and run where the files of an input root
++are immutable, as in a build directory without `inputRootChanges`,
++where nothing described here happens. The property may be combined with
++input root access recording (`observe=v1`); a runner then advertises
++both.
++
++## Writable input roots
++
++Files of an input root are backed by objects in the Content Addressable
++Storage. In a build directory with `inputRootChanges`, such a file turns
++into a file of the action's file pool when it is first opened for
++writing, truncated or written. Nothing is copied: what the action does
++not write is read from the CAS, and the object in the CAS is never
++modified. Such files show as writable from the start. Each file of the
++input root is a file of its own, even where two have the same contents.
++They count against the file pool's quota once written.
++
++The input root access recorder records a file the action wrote as the
++input root provided it, whether its name is resolved before or after
++the write, and never with what the action made of it.
++
++## The changes
++
++Once the runner reports that the command has finished, bb_worker
++computes the changes, uploads every file they say was written to the
++CAS, and stores a `buildbarn.inputrootaccess.Changes` message
++(`pkg/proto/inputrootaccess/inputrootaccess.proto`) in the CAS. A
++`buildbarn.inputrootaccess.ChangesReference` holding its digest is
++attached to the auxiliary metadata of the action's
++`ExecutedActionMetadata`, and so is part of the ActionResult the worker
++stores in the Action Cache.
++
++Each change names one path, relative to the input root, with its
++components separated by slashes, and says one of:
++
++- `written`: a regular file is at the path now, with this digest and
++  executable bit, and it is not the input root's file there untouched;
++- `symlink`: a symbolic link is at the path now, with this target in the
++  form `readlink()` returns it, and it is not the input root's own link
++  there;
++- `removed`: what the input root held at the path is gone, and no file
++  or symbolic link is there. Where it was a directory, everything
++  beneath it is gone, except what other changes name beneath it.
++
++A `written` or `symlink` change replaces whatever the input root held
++at its path, a directory and everything beneath it included. No change
++names a path beneath that of a `written` or `symlink` change.
++
++The changes are the action's effects, not a comparison of the input root
++before and after:
++
++- A file of the input root that the action opened for writing,
++  truncated, wrote or set the permissions of is `written` with its
++  current contents and mode, even if those are what it held before. A
++  tool that writes a file blindly has written it, whatever the file
++  held.
++- A file the action did none of this to, at its original path, is no
++  change, whatever the action read of it.
++- A file or symbolic link the action created is `written` or `symlink`.
++  A file renamed or linked to a new path is `written` there; the old
++  path, where it no longer holds its original file, is `removed`. A
++  file renamed away and back, untouched, is no change. A file of the
++  input root that is linked to another path and then written is
++  `written` at both.
++- A directory is no change of its own: a new directory is reported by
++  the files and symbolic links within it, every one of them, including
++  files of the input root moved into it. An empty new directory is not
++  reported. A directory of the input root that was removed, or replaced
++  by another directory, is `removed` at its path, after which what is
++  now there is reported as new. A directory of the input root moved
++  elsewhere is `removed` at its old path, and all of its files and
++  symbolic links are reported at the new one.
++- Files other than regular files and symbolic links (a FIFO, a socket)
++  left in the input root cannot be described: the action fails, naming
++  the path.
++
++The input root is what the worker gave the action: its contents from
++the CAS, and anything the worker created in it before the action
++started (parent directories of outputs, `dev`). The latter are no
++changes. Outputs the command declares are not set apart: a file the
++action writes at an output path is a change like any other.
++
++Changes are sorted by path, compared as byte strings, and name each path
++at most once, so that equal effects yield equal messages.
++
++Computing the changes costs what the action touched, not the size of
++the input root: a directory whose contents the action never loaded, and
++that is still at its place, is not visited. A directory of the input
++root that was moved elsewhere is loaded, as all of its files are
++changes.
++
++As with input root access recording, the runner must end everything the
++action started before it reports back; anything still running may
++change the input root after the changes were computed.
+diff --git a/pkg/builder/BUILD.bazel b/pkg/builder/BUILD.bazel
+index 2a46c19..475b823 100644
+--- a/pkg/builder/BUILD.bazel
++++ b/pkg/builder/BUILD.bazel
+@@ -108,6 +108,7 @@ go_test(
+         "test_infrastructure_failure_detecting_build_executor_test.go",
+         "timestamped_build_executor_test.go",
+         "tracing_build_executor_test.go",
++        "virtual_build_directory_test.go",
+     ],
+     deps = [
+         ":builder",
+@@ -116,6 +117,7 @@ go_test(
+         "//pkg/clock",
+         "//pkg/filesystem/access",
+         "//pkg/filesystem/pool",
++        "//pkg/filesystem/virtual",
+         "//pkg/proto/cas",
+         "//pkg/proto/completedactionlogger",
+         "//pkg/proto/inputrootaccess",
+@@ -124,10 +126,12 @@ go_test(
+         "//pkg/proto/runner",
+         "@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_go_proto",
+         "@com_github_buildbarn_bb_storage//pkg/blobstore/buffer",
++        "@com_github_buildbarn_bb_storage//pkg/clock",
+         "@com_github_buildbarn_bb_storage//pkg/digest",
+         "@com_github_buildbarn_bb_storage//pkg/filesystem",
+         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
+         "@com_github_buildbarn_bb_storage//pkg/proto/fsac",
++        "@com_github_buildbarn_bb_storage//pkg/random",
+         "@com_github_buildbarn_bb_storage//pkg/testutil",
+         "@com_github_buildbarn_bb_storage//pkg/util",
+         "@com_github_google_uuid//:uuid",
+diff --git a/pkg/builder/build_directory.go b/pkg/builder/build_directory.go
+index 72a688d..dc9d0e6 100644
+--- a/pkg/builder/build_directory.go
++++ b/pkg/builder/build_directory.go
+@@ -51,4 +51,10 @@ type BuildDirectory interface {
+ 	// directory to be the root of an input root. Implementations
+ 	// that cannot observe accesses return an error.
+ 	RecordInputRootAccesses(recorder *virtual.InputRootAccessRecorder) error
++
++	// Records which changes are made to the current contents of
++	// the directory, considering the directory to be the root of
++	// an input root. Implementations that cannot record changes
++	// return an error.
++	RecordInputRootChanges(recorder *virtual.InputRootChangesRecorder) error
+ }
+diff --git a/pkg/builder/local_build_executor.go b/pkg/builder/local_build_executor.go
+index 253c3d9..e881725 100644
+--- a/pkg/builder/local_build_executor.go
++++ b/pkg/builder/local_build_executor.go
+@@ -79,6 +79,7 @@ type localBuildExecutor struct {
+ 	environmentVariables           map[string]string
+ 	forceUploadTreesAndDirectories bool
+ 	recordInputRootAccesses        bool
++	recordInputRootChanges         bool
+ }
+ 
+ // NewLocalBuildExecutor returns a BuildExecutor that executes build
+@@ -92,7 +93,17 @@ type localBuildExecutor struct {
+ // inputrootaccess.RecordReference message. This requires the build
+ // directory to support recording, which is only the case for virtual
+ // build directories.
+-func NewLocalBuildExecutor(contentAddressableStorage blobstore.BlobAccess, commandReader cas.MessageReader[*remoteexecution.Command], buildDirectoryCreator BuildDirectoryCreator, runner runner_pb.RunnerClient, clock clock.Clock, maximumWritableFileUploadDelay time.Duration, inputRootCharacterDevices map[path.Component]filesystem.DeviceNumber, environmentVariables map[string]string, forceUploadTreesAndDirectories, recordInputRootAccesses bool) BuildExecutor {
++//
++// If recordInputRootChanges is set, the changes the build action made
++// to its input root are computed once the action has finished. They
++// are stored in the Content Addressable Storage, along with every file
++// they say was written, and a reference to them is attached to the
++// ExecutedActionMetadata's auxiliary metadata as an
++// inputrootaccess.ChangesReference message. This requires the build
++// directory to let actions write the files of their input root, which
++// is only the case for virtual build directories that are configured
++// to do so.
++func NewLocalBuildExecutor(contentAddressableStorage blobstore.BlobAccess, commandReader cas.MessageReader[*remoteexecution.Command], buildDirectoryCreator BuildDirectoryCreator, runner runner_pb.RunnerClient, clock clock.Clock, maximumWritableFileUploadDelay time.Duration, inputRootCharacterDevices map[path.Component]filesystem.DeviceNumber, environmentVariables map[string]string, forceUploadTreesAndDirectories, recordInputRootAccesses, recordInputRootChanges bool) BuildExecutor {
+ 	return &localBuildExecutor{
+ 		contentAddressableStorage:      contentAddressableStorage,
+ 		commandReader:                  commandReader,
+@@ -104,6 +115,7 @@ func NewLocalBuildExecutor(contentAddressableStorage blobstore.BlobAccess, comma
+ 		environmentVariables:           environmentVariables,
+ 		forceUploadTreesAndDirectories: forceUploadTreesAndDirectories,
+ 		recordInputRootAccesses:        recordInputRootAccesses,
++		recordInputRootChanges:         recordInputRootChanges,
+ 	}
+ }
+ 
+@@ -272,6 +284,18 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
+ 		return response
+ 	}
+ 
++	var inputRootChangesRecorder *virtual.InputRootChangesRecorder
++	if be.recordInputRootChanges {
++		// Start recording once everything the worker adds to
++		// the input root has been added, so that only what the
++		// action does is a change.
++		inputRootChangesRecorder = virtual.NewInputRootChangesRecorder()
++		if err := inputRootDirectory.RecordInputRootChanges(inputRootChangesRecorder); err != nil {
++			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to record input root changes"))
++			return response
++		}
++	}
++
+ 	// Create a directory inside the build directory that build
+ 	// actions may use to store temporary files. This ensures that
+ 	// temporary files are automatically removed when the build
+@@ -376,6 +400,24 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
+ 	defer writableFileUploadDelayCancel()
+ 	writableFileUploadDelayChan := writableFileUploadDelayCtx.Done()
+ 
++	// Compute the changes the action made to its input root, now
++	// that the runner has reported that the command has finished.
++	// As with recording accesses, the runner is responsible for
++	// ensuring that nothing the command started is still running.
++	if inputRootChangesRecorder != nil {
++		if changes, err := inputRootChangesRecorder.Finish(ctx, be.contentAddressableStorage, digestFunction, writableFileUploadDelayChan); err != nil {
++			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to compute input root changes"))
++		} else if changesDigest, err := blobstore.CASPutProto(ctx, be.contentAddressableStorage, changes, digestFunction); err != nil {
++			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to store input root changes"))
++		} else if changesReference, err := anypb.New(&inputrootaccess.ChangesReference{
++			ChangesDigest: changesDigest.GetProto(),
++		}); err != nil {
++			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to create input root changes reference"))
++		} else {
++			response.Result.ExecutionMetadata.AuxiliaryMetadata = append(response.Result.ExecutionMetadata.AuxiliaryMetadata, changesReference)
++		}
++	}
++
+ 	// Upload command output. In the common case, the stdout and
+ 	// stderr files are empty. If that's the case, don't bother
+ 	// setting the digest to keep the ActionResult small.
+diff --git a/pkg/builder/local_build_executor_test.go b/pkg/builder/local_build_executor_test.go
+index 999e2fd..577fb1f 100644
+--- a/pkg/builder/local_build_executor_test.go
++++ b/pkg/builder/local_build_executor_test.go
+@@ -3,6 +3,7 @@ package builder_test
+ import (
+ 	"context"
+ 	"os"
++	"sort"
+ 	"testing"
+ 	"time"
+ 
+@@ -11,13 +12,16 @@ import (
+ 	"github.com/buildbarn/bb-remote-execution/pkg/builder"
+ 	re_clock "github.com/buildbarn/bb-remote-execution/pkg/clock"
+ 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
+ 	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
+ 	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
+ 	runner_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
+ 	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
++	bb_clock "github.com/buildbarn/bb-storage/pkg/clock"
+ 	"github.com/buildbarn/bb-storage/pkg/digest"
+ 	"github.com/buildbarn/bb-storage/pkg/filesystem"
+ 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++	"github.com/buildbarn/bb-storage/pkg/random"
+ 	"github.com/buildbarn/bb-storage/pkg/testutil"
+ 	"github.com/buildbarn/bb-storage/pkg/util"
+ 	"github.com/stretchr/testify/require"
+@@ -51,6 +55,7 @@ func TestLocalBuildExecutorInvalidActionDigest(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	filePool := mock.NewMockFilePool(ctrl)
+@@ -103,6 +108,7 @@ func TestLocalBuildExecutorMissingAction(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	filePool := mock.NewMockFilePool(ctrl)
+@@ -151,6 +157,7 @@ func TestLocalBuildExecutorBuildDirectoryCreatorFailedFailed(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	filePool := mock.NewMockFilePool(ctrl)
+@@ -221,6 +228,7 @@ func TestLocalBuildExecutorInputRootPopulationFailed(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -300,6 +308,7 @@ func TestLocalBuildExecutorOutputDirectoryCreationFailure(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -372,6 +381,7 @@ func TestLocalBuildExecutorMissingCommand(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -504,6 +514,7 @@ func TestLocalBuildExecutorOutputSymlinkReadingFailure(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -744,6 +755,7 @@ func TestLocalBuildExecutorSuccess(t *testing.T) {
+ 		},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	requestMetadata, err := anypb.New(&remoteexecution.RequestMetadata{
+@@ -830,6 +842,7 @@ func TestLocalBuildExecutorCachingInvalidTimeout(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	// Execution should fail, as the number of nanoseconds in the
+@@ -954,6 +967,7 @@ func TestLocalBuildExecutorInputRootIOFailureDuringExecution(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -1092,6 +1106,7 @@ func TestLocalBuildExecutorTimeoutDuringExecution(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -1196,6 +1211,7 @@ func TestLocalBuildExecutorCharacterDeviceNodeCreationFailed(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -1305,6 +1321,7 @@ func TestLocalBuildExecutorInputRootAccessRecording(t *testing.T) {
+ 		/* environmentVariables = */ map[string]string{},
+ 		/* forceUploadTreesAndDirectories = */ false,
+ 		/* recordInputRootAccesses = */ true,
++		/* recordInputRootChanges = */ false,
+ 	)
+ 
+ 	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
+@@ -1351,3 +1368,152 @@ func TestLocalBuildExecutorInputRootAccessRecording(t *testing.T) {
+ 		},
+ 	}, executeResponse)
+ }
++
++// TestLocalBuildExecutorInputRootChanges tests that the changes an
++// action makes to its input root are recorded once everything the
++// worker adds to the input root has been added, that they are stored
++// once the runner reports that the command has finished, and that they
++// are referenced by the ActionResult.
++func TestLocalBuildExecutorInputRootChanges(t *testing.T) {
++	ctrl, ctx := gomock.WithContext(context.Background(), t)
++
++	contentAddressableStorage := mock.NewMockBlobAccess(ctrl)
++	commandReader := mock.NewMockMessageReader[*remoteexecution.Command](ctrl)
++	commandReader.EXPECT().ReadMessage(
++		gomock.Any(),
++		digest.MustNewDigest("nintendo64", remoteexecution.DigestFunction_SHA256, "6666666666666666666666666666666666666666666666666666666666666666", 234),
++	).Return(&remoteexecution.Command{
++		Arguments: []string{"ln", "-s", "target", "link"},
++	}, nil)
++	buildDirectory := mock.NewMockBuildDirectory(ctrl)
++	buildDirectory.EXPECT().UploadFile(ctx, path.MustNewComponent("stdout"), gomock.Any(), gomock.Any()).Return(digest.MustNewDigest("nintendo64", remoteexecution.DigestFunction_SHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0), nil)
++	buildDirectory.EXPECT().UploadFile(ctx, path.MustNewComponent("stderr"), gomock.Any(), gomock.Any()).Return(digest.MustNewDigest("nintendo64", remoteexecution.DigestFunction_SHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0), nil)
++
++	buildDirectoryCreator := mock.NewMockBuildDirectoryCreator(ctrl)
++	actionDigest := digest.MustNewDigest("nintendo64", remoteexecution.DigestFunction_SHA256, "5555555555555555555555555555555555555555555555555555555555555555", 7)
++	buildDirectoryCreator.EXPECT().GetBuildDirectory(ctx, &actionDigest).Return(buildDirectory, nil, nil)
++	filePool := mock.NewMockFilePool(ctrl)
++	buildDirectory.EXPECT().InstallHooks(filePool, gomock.Any())
++	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("root"), os.FileMode(0o777))
++	inputRootDirectory := mock.NewMockBuildDirectory(ctrl)
++	buildDirectory.EXPECT().EnterBuildDirectory(path.MustNewComponent("root")).Return(inputRootDirectory, nil)
++	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("tmp"), os.FileMode(0o777))
++	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("server_logs"), os.FileMode(0o777))
++	runner := mock.NewMockRunnerClient(ctrl)
++
++	// The input root in which the action runs.
++	handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
++	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
++	inputRoot := virtual.NewInMemoryPrepopulatedDirectory(
++		mock.NewMockFileAllocator(ctrl),
++		virtual.NewHandleAllocatingSymlinkFactory(
++			virtual.NewBaseSymlinkFactory(defaultAttributesSetter),
++			handleAllocator.New(),
++			path.UNIXFormat,
++		),
++		mock.NewMockErrorLogger(ctrl),
++		handleAllocator,
++		sort.Sort,
++		func(string) bool { return false },
++		bb_clock.SystemClock,
++		virtual.CaseSensitiveComponentNormalizer,
++		defaultAttributesSetter,
++		virtual.NoNamedAttributesFactory,
++	)
++
++	var changesDigest digest.Digest
++	gomock.InOrder(
++		inputRootDirectory.EXPECT().MergeDirectoryContents(
++			ctx,
++			gomock.Any(),
++			digest.MustNewDigest("nintendo64", remoteexecution.DigestFunction_SHA256, "7777777777777777777777777777777777777777777777777777777777777777", 42),
++			nil,
++		).Return(nil),
++		inputRootDirectory.EXPECT().RecordInputRootChanges(gomock.Not(gomock.Nil())).DoAndReturn(inputRoot.RecordInputRootChanges),
++		runner.EXPECT().Run(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request *runner_pb.RunRequest, opts ...grpc.CallOption) (*runner_pb.RunResponse, error) {
++			var createAttributes virtual.Attributes
++			createAttributes.SetFileType(filesystem.FileTypeSymlink)
++			createAttributes.SetSymlinkTarget(path.UNIXFormat.NewParser("target"))
++			_, _, s := inputRoot.VirtualMknod(ctx, path.MustNewComponent("link"), &createAttributes, 0, &virtual.Attributes{})
++			require.Equal(t, virtual.StatusOK, s)
++			return &runner_pb.RunResponse{ExitCode: 0}, nil
++		}),
++		contentAddressableStorage.EXPECT().Put(ctx, gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, blobDigest digest.Digest, b buffer.Buffer) error {
++			m, err := b.ToProto(&inputrootaccess.Changes{}, 10000)
++			require.NoError(t, err)
++			testutil.RequireEqualProto(t, &inputrootaccess.Changes{
++				Changes: []*inputrootaccess.Change{{
++					Path: "link",
++					Change: &inputrootaccess.Change_Symlink_{
++						Symlink: &inputrootaccess.Change_Symlink{Target: "target"},
++					},
++				}},
++			}, m)
++			changesDigest = blobDigest
++			return nil
++		}),
++	)
++	inputRootDirectory.EXPECT().Close()
++	serverLogsDirectory := mock.NewMockUploadableDirectory(ctrl)
++	buildDirectory.EXPECT().EnterUploadableDirectory(path.MustNewComponent("server_logs")).Return(serverLogsDirectory, nil)
++	serverLogsDirectory.EXPECT().ReadDir()
++	serverLogsDirectory.EXPECT().Close()
++	buildDirectory.EXPECT().Close()
++	clock := mock.NewMockClock(ctrl)
++	clock.EXPECT().NewContextWithTimeout(gomock.Any(), time.Hour).DoAndReturn(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
++		return context.WithCancel(parent)
++	})
++	clock.EXPECT().NewContextWithTimeout(gomock.Any(), 10*time.Second).DoAndReturn(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
++		return parent, func() {}
++	})
++	localBuildExecutor := builder.NewLocalBuildExecutor(
++		contentAddressableStorage,
++		commandReader,
++		buildDirectoryCreator,
++		runner,
++		clock,
++		/* maximumWritableFileUploadDelay = */ 10*time.Second,
++		/* inputRootCharacterDevices = */ nil,
++		/* environmentVariables = */ map[string]string{},
++		/* forceUploadTreesAndDirectories = */ false,
++		/* recordInputRootAccesses = */ false,
++		/* recordInputRootChanges = */ true,
++	)
++
++	metadata := make(chan *remoteworker.CurrentState_Executing, 10)
++	executeResponse := localBuildExecutor.Execute(
++		ctx,
++		filePool,
++		nil,
++		digest.MustNewFunction("nintendo64", remoteexecution.DigestFunction_SHA256),
++		&remoteworker.DesiredState_Executing{
++			ActionDigest: &remoteexecution.Digest{
++				Hash:      "5555555555555555555555555555555555555555555555555555555555555555",
++				SizeBytes: 7,
++			},
++			Action: &remoteexecution.Action{
++				CommandDigest: &remoteexecution.Digest{
++					Hash:      "6666666666666666666666666666666666666666666666666666666666666666",
++					SizeBytes: 234,
++				},
++				InputRootDigest: &remoteexecution.Digest{
++					Hash:      "7777777777777777777777777777777777777777777777777777777777777777",
++					SizeBytes: 42,
++				},
++				Timeout: &durationpb.Duration{Seconds: 3600},
++			},
++		},
++		metadata,
++	)
++	changesReference, err := anypb.New(&inputrootaccess.ChangesReference{
++		ChangesDigest: changesDigest.GetProto(),
++	})
++	require.NoError(t, err)
++	testutil.RequireEqualProto(t, &remoteexecution.ExecuteResponse{
++		Result: &remoteexecution.ActionResult{
++			ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
++				AuxiliaryMetadata: []*anypb.Any{changesReference},
++			},
++		},
++	}, executeResponse)
++}
+diff --git a/pkg/builder/naive_build_directory.go b/pkg/builder/naive_build_directory.go
+index 5e54aa6..f72c5a6 100644
+--- a/pkg/builder/naive_build_directory.go
++++ b/pkg/builder/naive_build_directory.go
+@@ -171,6 +171,10 @@ func (d *naiveBuildDirectory) RecordInputRootAccesses(recorder *virtual.InputRoo
+ 	return status.Error(codes.Unimplemented, "Recording input root accesses requires a virtual build directory")
+ }
+ 
++func (d *naiveBuildDirectory) RecordInputRootChanges(recorder *virtual.InputRootChangesRecorder) error {
++	return status.Error(codes.Unimplemented, "Recording input root changes requires a virtual build directory")
++}
++
+ func (d *naiveBuildDirectory) UploadFile(ctx context.Context, name path.Component, digestFunction digest.Function, writableFileUploadDelay <-chan struct{}) (digest.Digest, error) {
+ 	file, err := d.OpenRead(name)
+ 	if err != nil {
+diff --git a/pkg/builder/platform_test.go b/pkg/builder/platform_test.go
+index 20163f6..d39d342 100644
+--- a/pkg/builder/platform_test.go
++++ b/pkg/builder/platform_test.go
+@@ -42,6 +42,24 @@ func TestAddPlatformProperty(t *testing.T) {
+ 		require.Equal(t, "Root", newPlatform.Properties[2].Name)
+ 	})
+ 
++	t.Run("ChangesBesideObserve", func(t *testing.T) {
++		// A runner of a build directory that records both its
++		// accesses and its changes advertises both, sorted.
++		newPlatform, err := builder.AddPlatformProperty(platform, "observe", "v1")
++		require.NoError(t, err)
++		newPlatform, err = builder.AddPlatformProperty(newPlatform, "changes", "v1")
++		require.NoError(t, err)
++		testutil.RequireEqualProto(t, &remoteexecution.Platform{
++			Properties: []*remoteexecution.Platform_Property{
++				{Name: "ISA", Value: "aarch64"},
++				{Name: "OSFamily", Value: "linux"},
++				{Name: "changes", Value: "v1"},
++				{Name: "container-image", Value: "docker://example"},
++				{Name: "observe", Value: "v1"},
++			},
++		}, newPlatform)
++	})
++
+ 	t.Run("Empty", func(t *testing.T) {
+ 		newPlatform, err := builder.AddPlatformProperty(nil, "observe", "v1")
+ 		require.NoError(t, err)
+diff --git a/pkg/builder/virtual_build_directory.go b/pkg/builder/virtual_build_directory.go
+index 8d3ef7d..197f106 100644
+--- a/pkg/builder/virtual_build_directory.go
++++ b/pkg/builder/virtual_build_directory.go
+@@ -28,11 +28,17 @@ type virtualBuildDirectoryOptions struct {
+ 	handleAllocator           virtual.StatefulHandleAllocator
+ 	defaultAttributesSetter   virtual.DefaultAttributesSetter
+ 	clock                     clock.Clock
++	inputRootFilesWritable    bool
+ }
+ 
+ type virtualBuildDirectory struct {
+ 	virtual.PrepopulatedDirectory
+ 	options *virtualBuildDirectoryOptions
++
++	// The allocator of the files of the action that is run in this
++	// directory, as installed through InstallHooks(). It is used to
++	// let the action write the files of its input root.
++	fileAllocator virtual.FileAllocator
+ }
+ 
+ // NewVirtualBuildDirectory creates a BuildDirectory that is backed by a
+@@ -40,7 +46,14 @@ type virtualBuildDirectory struct {
+ // input root explicitly, it calls PrepopulatedDirectory.CreateChildren
+ // to add special file and directory nodes whose contents are read on
+ // demand.
+-func NewVirtualBuildDirectory(directory virtual.PrepopulatedDirectory, directoryFetcher cas.DirectoryFetcher, contentAddressableStorage blobstore.BlobAccess, symlinkFactory virtual.SymlinkFactory, characterDeviceFactory virtual.CharacterDeviceFactory, handleAllocator virtual.StatefulHandleAllocator, defaultAttributesSetter virtual.DefaultAttributesSetter, clock clock.Clock) BuildDirectory {
++//
++// If inputRootFilesWritable is set, the files of input roots that are
++// merged into the directory can be written by the action, as if they
++// were its own: a file becomes a file of the action's file pool when
++// it is first written, while the object in the Content Addressable
++// Storage it was created from remains unmodified. Otherwise, these
++// files are immutable.
++func NewVirtualBuildDirectory(directory virtual.PrepopulatedDirectory, directoryFetcher cas.DirectoryFetcher, contentAddressableStorage blobstore.BlobAccess, symlinkFactory virtual.SymlinkFactory, characterDeviceFactory virtual.CharacterDeviceFactory, handleAllocator virtual.StatefulHandleAllocator, defaultAttributesSetter virtual.DefaultAttributesSetter, clock clock.Clock, inputRootFilesWritable bool) BuildDirectory {
+ 	return &virtualBuildDirectory{
+ 		PrepopulatedDirectory: directory,
+ 		options: &virtualBuildDirectoryOptions{
+@@ -51,6 +64,7 @@ func NewVirtualBuildDirectory(directory virtual.PrepopulatedDirectory, directory
+ 			handleAllocator:           handleAllocator,
+ 			defaultAttributesSetter:   defaultAttributesSetter,
+ 			clock:                     clock,
++			inputRootFilesWritable:    inputRootFilesWritable,
+ 		},
+ 	}
+ }
+@@ -67,6 +81,7 @@ func (d *virtualBuildDirectory) EnterBuildDirectory(name path.Component) (BuildD
+ 	return &virtualBuildDirectory{
+ 		PrepopulatedDirectory: directory,
+ 		options:               d.options,
++		fileAllocator:         d.fileAllocator,
+ 	}, nil
+ }
+ 
+@@ -100,14 +115,15 @@ func (d *virtualBuildDirectory) InstallHooks(filePool pool.FilePool, errorLogger
+ 		do.handleAllocator,
+ 		do.clock,
+ 	)
++	d.fileAllocator = virtual.NewPoolBackedFileAllocator(
++		filePool,
++		errorLogger,
++		do.defaultAttributesSetter,
++		namedAttributesFactory,
++	)
+ 	d.PrepopulatedDirectory.InstallHooks(
+ 		virtual.NewHandleAllocatingFileAllocator(
+-			virtual.NewPoolBackedFileAllocator(
+-				filePool,
+-				errorLogger,
+-				do.defaultAttributesSetter,
+-				namedAttributesFactory,
+-			),
++			d.fileAllocator,
+ 			do.handleAllocator,
+ 		),
+ 		do.symlinkFactory,
+@@ -118,17 +134,38 @@ func (d *virtualBuildDirectory) InstallHooks(filePool pool.FilePool, errorLogger
+ }
+ 
+ func (d *virtualBuildDirectory) MergeDirectoryContents(ctx context.Context, errorLogger util.ErrorLogger, digest digest.Digest, monitor access.UnreadDirectoryMonitor) error {
++	casFileFactory := virtual.NewBlobAccessCASFileFactory(
++		ctx,
++		d.options.contentAddressableStorage,
++		errorLogger,
++	)
++	if d.options.inputRootFilesWritable {
++		// Let the action write the files of its input root, by
++		// turning the ones it writes into files of its own.
++		// Such files have an identity of their own.
++		if d.fileAllocator == nil {
++			return status.Error(codes.FailedPrecondition, "Files of the input root can only be made writable once hooks are installed")
++		}
++		casFileFactory = virtual.NewCopyOnWriteCASFileFactory(
++			ctx,
++			casFileFactory,
++			d.options.contentAddressableStorage,
++			d.fileAllocator,
++			d.options.handleAllocator,
++			errorLogger,
++		)
++	} else {
++		// Files are immutable, and identical files are
++		// deduplicated.
++		casFileFactory = virtual.NewStatelessHandleAllocatingCASFileFactory(
++			casFileFactory,
++			d.options.handleAllocator.New(),
++		)
++	}
+ 	initialContentsFetcher := virtual.NewCASInitialContentsFetcher(
+ 		ctx,
+ 		cas.NewDecomposedDirectoryWalker(d.options.directoryFetcher, digest),
+-		virtual.NewStatelessHandleAllocatingCASFileFactory(
+-			virtual.NewBlobAccessCASFileFactory(
+-				ctx,
+-				d.options.contentAddressableStorage,
+-				errorLogger,
+-			),
+-			d.options.handleAllocator.New(),
+-		),
++		casFileFactory,
+ 		d.options.symlinkFactory,
+ 		digest.GetDigestFunction(),
+ 	)
+diff --git a/pkg/builder/virtual_build_directory_test.go b/pkg/builder/virtual_build_directory_test.go
+new file mode 100644
+index 0000000..8cacf45
+--- /dev/null
++++ b/pkg/builder/virtual_build_directory_test.go
+@@ -0,0 +1,156 @@
++package builder_test
++
++import (
++	"context"
++	"sort"
++	"testing"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/internal/mock"
++	"github.com/buildbarn/bb-remote-execution/pkg/builder"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
++	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
++	"github.com/buildbarn/bb-storage/pkg/clock"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++	"github.com/buildbarn/bb-storage/pkg/random"
++	"github.com/stretchr/testify/require"
++
++	"go.uber.org/mock/gomock"
++)
++
++// The files of an input root can be written by the action where the
++// build directory is told so. A file that is written is uploaded with
++// the contents the action gave it, while its sibling with the same
++// digest remains the object in the Content Addressable Storage.
++// Otherwise, files of the input root are immutable.
++func TestVirtualBuildDirectoryInputRootFilesWritable(t *testing.T) {
++	ctrl, ctx := gomock.WithContext(context.Background(), t)
++
++	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
++	contentAddressableStorage := mock.NewMockBlobAccess(ctrl)
++	errorLogger := mock.NewMockErrorLogger(ctrl)
++	handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
++	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
++	symlinkFactory := virtual.NewHandleAllocatingSymlinkFactory(
++		virtual.NewBaseSymlinkFactory(defaultAttributesSetter),
++		handleAllocator.New(),
++		path.UNIXFormat,
++	)
++	newBuildDirectory := func(inputRootFilesWritable bool) (virtual.PrepopulatedDirectory, builder.BuildDirectory) {
++		directory := virtual.NewInMemoryPrepopulatedDirectory(
++			mock.NewMockFileAllocator(ctrl),
++			symlinkFactory,
++			errorLogger,
++			handleAllocator,
++			sort.Sort,
++			func(string) bool { return false },
++			clock.SystemClock,
++			virtual.CaseSensitiveComponentNormalizer,
++			defaultAttributesSetter,
++			virtual.NoNamedAttributesFactory,
++		)
++		return directory, builder.NewVirtualBuildDirectory(
++			directory,
++			directoryFetcher,
++			contentAddressableStorage,
++			symlinkFactory,
++			mock.NewMockCharacterDeviceFactory(ctrl),
++			handleAllocator,
++			defaultAttributesSetter,
++			clock.SystemClock,
++			inputRootFilesWritable,
++		)
++	}
++
++	digestFunction := digest.MustNewFunction("example", remoteexecution.DigestFunction_SHA256)
++	digestOf := func(contents string) digest.Digest {
++		generator := digestFunction.NewGenerator(int64(len(contents)))
++		generator.Write([]byte(contents))
++		return generator.Sum()
++	}
++	fileDigest := digestOf("Hello")
++	inputRootDigest := digest.MustNewDigest("example", remoteexecution.DigestFunction_SHA256, "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", 123)
++	directoryFetcher.EXPECT().GetDirectory(gomock.Any(), inputRootDigest).Return(&remoteexecution.Directory{
++		Files: []*remoteexecution.FileNode{
++			{Name: "a", Digest: fileDigest.GetProto()},
++			{Name: "b", Digest: fileDigest.GetProto()},
++		},
++	}, nil).AnyTimes()
++	contentAddressableStorage.EXPECT().Get(gomock.Any(), fileDigest).DoAndReturn(
++		func(ctx context.Context, blobDigest digest.Digest) buffer.Buffer {
++			return buffer.NewValidatedBufferFromByteSlice([]byte("Hello"))
++		}).AnyTimes()
++
++	lookup := func(d virtual.PrepopulatedDirectory, name string) virtual.LinkableLeaf {
++		child, err := d.LookupChild(path.MustNewComponent(name))
++		require.NoError(t, err)
++		_, leaf := child.GetPair()
++		require.NotNil(t, leaf)
++		return leaf
++	}
++
++	t.Run("Writable", func(t *testing.T) {
++		directory, buildDirectory := newBuildDirectory(true)
++		buildDirectory.InstallHooks(
++			pool.NewBlockDeviceBackedFilePool(mock.NewMockBlockDevice(ctrl), pool.NewBitmapSectorAllocator(16), 16),
++			errorLogger,
++		)
++		// As bb_worker does: the input root is a directory
++		// inside the build directory the hooks are installed on.
++		require.NoError(t, buildDirectory.Mkdir(path.MustNewComponent("root"), 0o777))
++		inputRootDirectory, err := buildDirectory.EnterBuildDirectory(path.MustNewComponent("root"))
++		require.NoError(t, err)
++		require.NoError(t, inputRootDirectory.MergeDirectoryContents(ctx, errorLogger, inputRootDigest, nil))
++
++		child, err := directory.LookupChild(path.MustNewComponent("root"))
++		require.NoError(t, err)
++		inputRoot, _ := child.GetPair()
++		require.NotNil(t, inputRoot)
++		a := lookup(inputRoot, "a")
++		require.Equal(t, virtual.StatusOK, a.VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{Truncate: true}, 0, &virtual.Attributes{}))
++		a.VirtualClose(virtual.ShareMaskWrite)
++
++		contentAddressableStorage.EXPECT().Put(gomock.Any(), digestOf(""), gomock.Any()).DoAndReturn(
++			func(ctx context.Context, blobDigest digest.Digest, b buffer.Buffer) error {
++				b.Discard()
++				return nil
++			})
++		uploadedDigest, err := inputRootDirectory.UploadFile(ctx, path.MustNewComponent("a"), digestFunction, nil)
++		require.NoError(t, err)
++		require.Equal(t, digestOf(""), uploadedDigest)
++
++		uploadedDigest, err = inputRootDirectory.UploadFile(ctx, path.MustNewComponent("b"), digestFunction, nil)
++		require.NoError(t, err)
++		require.Equal(t, fileDigest, uploadedDigest)
++	})
++
++	t.Run("Immutable", func(t *testing.T) {
++		// Without the option, files of the input root remain
++		// immutable, even though the action's files are
++		// allocated from a file pool.
++		directory, buildDirectory := newBuildDirectory(false)
++		buildDirectory.InstallHooks(
++			pool.NewBlockDeviceBackedFilePool(mock.NewMockBlockDevice(ctrl), pool.NewBitmapSectorAllocator(16), 16),
++			errorLogger,
++		)
++		require.NoError(t, buildDirectory.Mkdir(path.MustNewComponent("root"), 0o777))
++		inputRootDirectory, err := buildDirectory.EnterBuildDirectory(path.MustNewComponent("root"))
++		require.NoError(t, err)
++		require.NoError(t, inputRootDirectory.MergeDirectoryContents(ctx, errorLogger, inputRootDigest, nil))
++		child, err := directory.LookupChild(path.MustNewComponent("root"))
++		require.NoError(t, err)
++		inputRoot, _ := child.GetPair()
++		require.NotNil(t, inputRoot)
++		a := lookup(inputRoot, "a")
++		require.Equal(t, virtual.StatusErrAccess, a.VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, 0, &virtual.Attributes{}))
++	})
++
++	t.Run("WritableWithoutHooks", func(t *testing.T) {
++		// Files can only be made writable if there is a file
++		// pool to allocate them from.
++		_, inputRootDirectory := newBuildDirectory(true)
++		require.Error(t, inputRootDirectory.MergeDirectoryContents(ctx, errorLogger, inputRootDigest, nil))
++	})
++}
+diff --git a/pkg/proto/configuration/bb_worker/bb_worker.pb.go b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
+index 0e4f8df..1bb032f 100644
+--- a/pkg/proto/configuration/bb_worker/bb_worker.pb.go
++++ b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
+@@ -416,6 +416,7 @@ type VirtualBuildDirectoryConfiguration struct {
+ 	MaximumWritableFileUploadDelay      *durationpb.Duration                   `protobuf:"bytes,5,opt,name=maximum_writable_file_upload_delay,json=maximumWritableFileUploadDelay,proto3" json:"maximum_writable_file_upload_delay,omitempty"`
+ 	CaseInsensitive                     bool                                   `protobuf:"varint,6,opt,name=case_insensitive,json=caseInsensitive,proto3" json:"case_insensitive,omitempty"`
+ 	InputRootAccessRecording            *InputRootAccessRecordingConfiguration `protobuf:"bytes,7,opt,name=input_root_access_recording,json=inputRootAccessRecording,proto3" json:"input_root_access_recording,omitempty"`
++	InputRootChanges                    *InputRootChangesConfiguration         `protobuf:"bytes,8,opt,name=input_root_changes,json=inputRootChanges,proto3" json:"input_root_changes,omitempty"`
+ 	unknownFields                       protoimpl.UnknownFields
+ 	sizeCache                           protoimpl.SizeCache
+ }
+@@ -499,6 +500,57 @@ func (x *VirtualBuildDirectoryConfiguration) GetInputRootAccessRecording() *Inpu
+ 	return nil
+ }
+ 
++func (x *VirtualBuildDirectoryConfiguration) GetInputRootChanges() *InputRootChangesConfiguration {
++	if x != nil {
++		return x.InputRootChanges
++	}
++	return nil
++}
++
++type InputRootChangesConfiguration struct {
++	state                protoimpl.MessageState `protogen:"open.v1"`
++	PlatformPropertyName string                 `protobuf:"bytes,1,opt,name=platform_property_name,json=platformPropertyName,proto3" json:"platform_property_name,omitempty"`
++	unknownFields        protoimpl.UnknownFields
++	sizeCache            protoimpl.SizeCache
++}
++
++func (x *InputRootChangesConfiguration) Reset() {
++	*x = InputRootChangesConfiguration{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[5]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *InputRootChangesConfiguration) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*InputRootChangesConfiguration) ProtoMessage() {}
++
++func (x *InputRootChangesConfiguration) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[5]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use InputRootChangesConfiguration.ProtoReflect.Descriptor instead.
++func (*InputRootChangesConfiguration) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{5}
++}
++
++func (x *InputRootChangesConfiguration) GetPlatformPropertyName() string {
++	if x != nil {
++		return x.PlatformPropertyName
++	}
++	return ""
++}
++
+ type InputRootAccessRecordingConfiguration struct {
+ 	state                protoimpl.MessageState `protogen:"open.v1"`
+ 	PlatformPropertyName string                 `protobuf:"bytes,1,opt,name=platform_property_name,json=platformPropertyName,proto3" json:"platform_property_name,omitempty"`
+@@ -509,7 +561,7 @@ type InputRootAccessRecordingConfiguration struct {
+ 
+ func (x *InputRootAccessRecordingConfiguration) Reset() {
+ 	*x = InputRootAccessRecordingConfiguration{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[6]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -521,7 +573,7 @@ func (x *InputRootAccessRecordingConfiguration) String() string {
+ func (*InputRootAccessRecordingConfiguration) ProtoMessage() {}
+ 
+ func (x *InputRootAccessRecordingConfiguration) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[6]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -534,7 +586,7 @@ func (x *InputRootAccessRecordingConfiguration) ProtoReflect() protoreflect.Mess
+ 
+ // Deprecated: Use InputRootAccessRecordingConfiguration.ProtoReflect.Descriptor instead.
+ func (*InputRootAccessRecordingConfiguration) Descriptor() ([]byte, []int) {
+-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{5}
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{6}
+ }
+ 
+ func (x *InputRootAccessRecordingConfiguration) GetPlatformPropertyName() string {
+@@ -574,7 +626,7 @@ type RunnerConfiguration struct {
+ 
+ func (x *RunnerConfiguration) Reset() {
+ 	*x = RunnerConfiguration{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[7]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -586,7 +638,7 @@ func (x *RunnerConfiguration) String() string {
+ func (*RunnerConfiguration) ProtoMessage() {}
+ 
+ func (x *RunnerConfiguration) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[7]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -599,7 +651,7 @@ func (x *RunnerConfiguration) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use RunnerConfiguration.ProtoReflect.Descriptor instead.
+ func (*RunnerConfiguration) Descriptor() ([]byte, []int) {
+-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{6}
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{7}
+ }
+ 
+ func (x *RunnerConfiguration) GetEndpoint() *grpc.ClientConfiguration {
+@@ -718,7 +770,7 @@ type CompletedActionLoggingConfiguration struct {
+ 
+ func (x *CompletedActionLoggingConfiguration) Reset() {
+ 	*x = CompletedActionLoggingConfiguration{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[7]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[8]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -730,7 +782,7 @@ func (x *CompletedActionLoggingConfiguration) String() string {
+ func (*CompletedActionLoggingConfiguration) ProtoMessage() {}
+ 
+ func (x *CompletedActionLoggingConfiguration) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[7]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[8]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -743,7 +795,7 @@ func (x *CompletedActionLoggingConfiguration) ProtoReflect() protoreflect.Messag
+ 
+ // Deprecated: Use CompletedActionLoggingConfiguration.ProtoReflect.Descriptor instead.
+ func (*CompletedActionLoggingConfiguration) Descriptor() ([]byte, []int) {
+-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{7}
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{8}
+ }
+ 
+ func (x *CompletedActionLoggingConfiguration) GetClient() *grpc.ClientConfiguration {
+@@ -779,7 +831,7 @@ type PrefetchingConfiguration struct {
+ 
+ func (x *PrefetchingConfiguration) Reset() {
+ 	*x = PrefetchingConfiguration{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[8]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[9]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -791,7 +843,7 @@ func (x *PrefetchingConfiguration) String() string {
+ func (*PrefetchingConfiguration) ProtoMessage() {}
+ 
+ func (x *PrefetchingConfiguration) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[8]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[9]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -804,7 +856,7 @@ func (x *PrefetchingConfiguration) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use PrefetchingConfiguration.ProtoReflect.Descriptor instead.
+ func (*PrefetchingConfiguration) Descriptor() ([]byte, []int) {
+-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{8}
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{9}
+ }
+ 
+ func (x *PrefetchingConfiguration) GetFileSystemAccessCache() *blobstore.BlobAccessConfiguration {
+@@ -846,7 +898,7 @@ type HttpExecutionTimeoutCompensator struct {
+ 
+ func (x *HttpExecutionTimeoutCompensator) Reset() {
+ 	*x = HttpExecutionTimeoutCompensator{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[9]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[10]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -858,7 +910,7 @@ func (x *HttpExecutionTimeoutCompensator) String() string {
+ func (*HttpExecutionTimeoutCompensator) ProtoMessage() {}
+ 
+ func (x *HttpExecutionTimeoutCompensator) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[9]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes[10]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -871,7 +923,7 @@ func (x *HttpExecutionTimeoutCompensator) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use HttpExecutionTimeoutCompensator.ProtoReflect.Descriptor instead.
+ func (*HttpExecutionTimeoutCompensator) Descriptor() ([]byte, []int) {
+-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{9}
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescGZIP(), []int{10}
+ }
+ 
+ func (x *HttpExecutionTimeoutCompensator) GetHttpClient() *client.Configuration {
+@@ -932,7 +984,7 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
+ 	"\x14cache_directory_path\x18\x02 \x01(\tR\x12cacheDirectoryPath\x127\n" +
+ 	"\x18maximum_cache_file_count\x18\x03 \x01(\x04R\x15maximumCacheFileCount\x127\n" +
+ 	"\x18maximum_cache_size_bytes\x18\x04 \x01(\x03R\x15maximumCacheSizeBytes\x12r\n" +
+-	"\x18cache_replacement_policy\x18\x05 \x01(\x0e28.buildbarn.configuration.eviction.CacheReplacementPolicyR\x16cacheReplacementPolicy\"\xf6\x04\n" +
++	"\x18cache_replacement_policy\x18\x05 \x01(\x0e28.buildbarn.configuration.eviction.CacheReplacementPolicyR\x16cacheReplacementPolicy\"\xe6\x05\n" +
+ 	"\"VirtualBuildDirectoryConfiguration\x12T\n" +
+ 	"\x05mount\x18\x01 \x01(\v2>.buildbarn.configuration.filesystem.virtual.MountConfigurationR\x05mount\x12n\n" +
+ 	"&maximum_execution_timeout_compensation\x18\x02 \x01(\v2\x19.google.protobuf.DurationR#maximumExecutionTimeoutCompensation\x12<\n" +
+@@ -940,7 +992,10 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
+ 	"\x14hidden_files_pattern\x18\x04 \x01(\tR\x12hiddenFilesPattern\x12e\n" +
+ 	"\"maximum_writable_file_upload_delay\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x1emaximumWritableFileUploadDelay\x12)\n" +
+ 	"\x10case_insensitive\x18\x06 \x01(\bR\x0fcaseInsensitive\x12\x87\x01\n" +
+-	"\x1binput_root_access_recording\x18\a \x01(\v2H.buildbarn.configuration.bb_worker.InputRootAccessRecordingConfigurationR\x18inputRootAccessRecording\"\x94\x01\n" +
++	"\x1binput_root_access_recording\x18\a \x01(\v2H.buildbarn.configuration.bb_worker.InputRootAccessRecordingConfigurationR\x18inputRootAccessRecording\x12n\n" +
++	"\x12input_root_changes\x18\b \x01(\v2@.buildbarn.configuration.bb_worker.InputRootChangesConfigurationR\x10inputRootChanges\"U\n" +
++	"\x1dInputRootChangesConfiguration\x124\n" +
++	"\x16platform_property_name\x18\x01 \x01(\tR\x14platformPropertyName\"\x94\x01\n" +
+ 	"%InputRootAccessRecordingConfiguration\x124\n" +
+ 	"\x16platform_property_name\x18\x01 \x01(\tR\x14platformPropertyName\x125\n" +
+ 	"\x17maximum_weak_index_size\x18\x02 \x01(\rR\x14maximumWeakIndexSize\"\x81\v\n" +
+@@ -1000,69 +1055,71 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
+ 	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescData
+ }
+ 
+-var file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_goTypes = []any{
+ 	(*ApplicationConfiguration)(nil),                    // 0: buildbarn.configuration.bb_worker.ApplicationConfiguration
+ 	(*BuildDirectoryConfiguration)(nil),                 // 1: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration
+ 	(*FixedActionDirectoryConfiguration)(nil),           // 2: buildbarn.configuration.bb_worker.FixedActionDirectoryConfiguration
+ 	(*NativeBuildDirectoryConfiguration)(nil),           // 3: buildbarn.configuration.bb_worker.NativeBuildDirectoryConfiguration
+ 	(*VirtualBuildDirectoryConfiguration)(nil),          // 4: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration
+-	(*InputRootAccessRecordingConfiguration)(nil),       // 5: buildbarn.configuration.bb_worker.InputRootAccessRecordingConfiguration
+-	(*RunnerConfiguration)(nil),                         // 6: buildbarn.configuration.bb_worker.RunnerConfiguration
+-	(*CompletedActionLoggingConfiguration)(nil),         // 7: buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration
+-	(*PrefetchingConfiguration)(nil),                    // 8: buildbarn.configuration.bb_worker.PrefetchingConfiguration
+-	(*HttpExecutionTimeoutCompensator)(nil),             // 9: buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator
+-	nil,                                                 // 10: buildbarn.configuration.bb_worker.RunnerConfiguration.WorkerIdEntry
+-	nil,                                                 // 11: buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry
+-	nil,                                                 // 12: buildbarn.configuration.bb_worker.RunnerConfiguration.EnvironmentVariablesEntry
+-	(*blobstore.BlobstoreConfiguration)(nil),            // 13: buildbarn.configuration.blobstore.BlobstoreConfiguration
+-	(*grpc.ClientConfiguration)(nil),                    // 14: buildbarn.configuration.grpc.ClientConfiguration
+-	(*global.Configuration)(nil),                        // 15: buildbarn.configuration.global.Configuration
+-	(*filesystem.FilePoolConfiguration)(nil),            // 16: buildbarn.configuration.filesystem.FilePoolConfiguration
+-	(*cas.CachingDirectoryFetcherConfiguration)(nil),    // 17: buildbarn.configuration.cas.CachingDirectoryFetcherConfiguration
+-	(*zstd.PoolConfiguration)(nil),                      // 18: buildbarn.configuration.zstd.PoolConfiguration
+-	(eviction.CacheReplacementPolicy)(0),                // 19: buildbarn.configuration.eviction.CacheReplacementPolicy
+-	(*virtual.MountConfiguration)(nil),                  // 20: buildbarn.configuration.filesystem.virtual.MountConfiguration
+-	(*durationpb.Duration)(nil),                         // 21: google.protobuf.Duration
+-	(*v2.Platform)(nil),                                 // 22: build.bazel.remote.execution.v2.Platform
+-	(*blobstore.BlobAccessConfiguration)(nil),           // 23: buildbarn.configuration.blobstore.BlobAccessConfiguration
+-	(*client.Configuration)(nil),                        // 24: buildbarn.configuration.http.client.Configuration
+-	(*resourceusage.MonetaryResourceUsage_Expense)(nil), // 25: buildbarn.resourceusage.MonetaryResourceUsage.Expense
++	(*InputRootChangesConfiguration)(nil),               // 5: buildbarn.configuration.bb_worker.InputRootChangesConfiguration
++	(*InputRootAccessRecordingConfiguration)(nil),       // 6: buildbarn.configuration.bb_worker.InputRootAccessRecordingConfiguration
++	(*RunnerConfiguration)(nil),                         // 7: buildbarn.configuration.bb_worker.RunnerConfiguration
++	(*CompletedActionLoggingConfiguration)(nil),         // 8: buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration
++	(*PrefetchingConfiguration)(nil),                    // 9: buildbarn.configuration.bb_worker.PrefetchingConfiguration
++	(*HttpExecutionTimeoutCompensator)(nil),             // 10: buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator
++	nil,                                                 // 11: buildbarn.configuration.bb_worker.RunnerConfiguration.WorkerIdEntry
++	nil,                                                 // 12: buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry
++	nil,                                                 // 13: buildbarn.configuration.bb_worker.RunnerConfiguration.EnvironmentVariablesEntry
++	(*blobstore.BlobstoreConfiguration)(nil),            // 14: buildbarn.configuration.blobstore.BlobstoreConfiguration
++	(*grpc.ClientConfiguration)(nil),                    // 15: buildbarn.configuration.grpc.ClientConfiguration
++	(*global.Configuration)(nil),                        // 16: buildbarn.configuration.global.Configuration
++	(*filesystem.FilePoolConfiguration)(nil),            // 17: buildbarn.configuration.filesystem.FilePoolConfiguration
++	(*cas.CachingDirectoryFetcherConfiguration)(nil),    // 18: buildbarn.configuration.cas.CachingDirectoryFetcherConfiguration
++	(*zstd.PoolConfiguration)(nil),                      // 19: buildbarn.configuration.zstd.PoolConfiguration
++	(eviction.CacheReplacementPolicy)(0),                // 20: buildbarn.configuration.eviction.CacheReplacementPolicy
++	(*virtual.MountConfiguration)(nil),                  // 21: buildbarn.configuration.filesystem.virtual.MountConfiguration
++	(*durationpb.Duration)(nil),                         // 22: google.protobuf.Duration
++	(*v2.Platform)(nil),                                 // 23: build.bazel.remote.execution.v2.Platform
++	(*blobstore.BlobAccessConfiguration)(nil),           // 24: buildbarn.configuration.blobstore.BlobAccessConfiguration
++	(*client.Configuration)(nil),                        // 25: buildbarn.configuration.http.client.Configuration
++	(*resourceusage.MonetaryResourceUsage_Expense)(nil), // 26: buildbarn.resourceusage.MonetaryResourceUsage.Expense
+ }
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_depIdxs = []int32{
+-	13, // 0: buildbarn.configuration.bb_worker.ApplicationConfiguration.blobstore:type_name -> buildbarn.configuration.blobstore.BlobstoreConfiguration
+-	14, // 1: buildbarn.configuration.bb_worker.ApplicationConfiguration.scheduler:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+-	15, // 2: buildbarn.configuration.bb_worker.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
++	14, // 0: buildbarn.configuration.bb_worker.ApplicationConfiguration.blobstore:type_name -> buildbarn.configuration.blobstore.BlobstoreConfiguration
++	15, // 1: buildbarn.configuration.bb_worker.ApplicationConfiguration.scheduler:type_name -> buildbarn.configuration.grpc.ClientConfiguration
++	16, // 2: buildbarn.configuration.bb_worker.ApplicationConfiguration.global:type_name -> buildbarn.configuration.global.Configuration
+ 	1,  // 3: buildbarn.configuration.bb_worker.ApplicationConfiguration.build_directories:type_name -> buildbarn.configuration.bb_worker.BuildDirectoryConfiguration
+-	16, // 4: buildbarn.configuration.bb_worker.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
+-	7,  // 5: buildbarn.configuration.bb_worker.ApplicationConfiguration.completed_action_loggers:type_name -> buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration
+-	17, // 6: buildbarn.configuration.bb_worker.ApplicationConfiguration.directory_cache:type_name -> buildbarn.configuration.cas.CachingDirectoryFetcherConfiguration
+-	8,  // 7: buildbarn.configuration.bb_worker.ApplicationConfiguration.prefetching:type_name -> buildbarn.configuration.bb_worker.PrefetchingConfiguration
+-	9,  // 8: buildbarn.configuration.bb_worker.ApplicationConfiguration.http_execution_timeout_compensators:type_name -> buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator
+-	18, // 9: buildbarn.configuration.bb_worker.ApplicationConfiguration.zstd_pool:type_name -> buildbarn.configuration.zstd.PoolConfiguration
++	17, // 4: buildbarn.configuration.bb_worker.ApplicationConfiguration.file_pool:type_name -> buildbarn.configuration.filesystem.FilePoolConfiguration
++	8,  // 5: buildbarn.configuration.bb_worker.ApplicationConfiguration.completed_action_loggers:type_name -> buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration
++	18, // 6: buildbarn.configuration.bb_worker.ApplicationConfiguration.directory_cache:type_name -> buildbarn.configuration.cas.CachingDirectoryFetcherConfiguration
++	9,  // 7: buildbarn.configuration.bb_worker.ApplicationConfiguration.prefetching:type_name -> buildbarn.configuration.bb_worker.PrefetchingConfiguration
++	10, // 8: buildbarn.configuration.bb_worker.ApplicationConfiguration.http_execution_timeout_compensators:type_name -> buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator
++	19, // 9: buildbarn.configuration.bb_worker.ApplicationConfiguration.zstd_pool:type_name -> buildbarn.configuration.zstd.PoolConfiguration
+ 	3,  // 10: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration.native:type_name -> buildbarn.configuration.bb_worker.NativeBuildDirectoryConfiguration
+ 	4,  // 11: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration.virtual:type_name -> buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration
+-	6,  // 12: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration.runners:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration
++	7,  // 12: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration.runners:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration
+ 	2,  // 13: buildbarn.configuration.bb_worker.BuildDirectoryConfiguration.fixed_action_directory:type_name -> buildbarn.configuration.bb_worker.FixedActionDirectoryConfiguration
+-	19, // 14: buildbarn.configuration.bb_worker.NativeBuildDirectoryConfiguration.cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
+-	20, // 15: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.mount:type_name -> buildbarn.configuration.filesystem.virtual.MountConfiguration
+-	21, // 16: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.maximum_execution_timeout_compensation:type_name -> google.protobuf.Duration
+-	21, // 17: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.maximum_writable_file_upload_delay:type_name -> google.protobuf.Duration
+-	5,  // 18: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.input_root_access_recording:type_name -> buildbarn.configuration.bb_worker.InputRootAccessRecordingConfiguration
+-	14, // 19: buildbarn.configuration.bb_worker.RunnerConfiguration.endpoint:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+-	22, // 20: buildbarn.configuration.bb_worker.RunnerConfiguration.platform:type_name -> build.bazel.remote.execution.v2.Platform
+-	10, // 21: buildbarn.configuration.bb_worker.RunnerConfiguration.worker_id:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.WorkerIdEntry
+-	11, // 22: buildbarn.configuration.bb_worker.RunnerConfiguration.costs_per_second:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry
+-	12, // 23: buildbarn.configuration.bb_worker.RunnerConfiguration.environment_variables:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.EnvironmentVariablesEntry
+-	14, // 24: buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration.client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
+-	23, // 25: buildbarn.configuration.bb_worker.PrefetchingConfiguration.file_system_access_cache:type_name -> buildbarn.configuration.blobstore.BlobAccessConfiguration
+-	24, // 26: buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator.http_client:type_name -> buildbarn.configuration.http.client.Configuration
+-	25, // 27: buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry.value:type_name -> buildbarn.resourceusage.MonetaryResourceUsage.Expense
+-	28, // [28:28] is the sub-list for method output_type
+-	28, // [28:28] is the sub-list for method input_type
+-	28, // [28:28] is the sub-list for extension type_name
+-	28, // [28:28] is the sub-list for extension extendee
+-	0,  // [0:28] is the sub-list for field type_name
++	20, // 14: buildbarn.configuration.bb_worker.NativeBuildDirectoryConfiguration.cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
++	21, // 15: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.mount:type_name -> buildbarn.configuration.filesystem.virtual.MountConfiguration
++	22, // 16: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.maximum_execution_timeout_compensation:type_name -> google.protobuf.Duration
++	22, // 17: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.maximum_writable_file_upload_delay:type_name -> google.protobuf.Duration
++	6,  // 18: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.input_root_access_recording:type_name -> buildbarn.configuration.bb_worker.InputRootAccessRecordingConfiguration
++	5,  // 19: buildbarn.configuration.bb_worker.VirtualBuildDirectoryConfiguration.input_root_changes:type_name -> buildbarn.configuration.bb_worker.InputRootChangesConfiguration
++	15, // 20: buildbarn.configuration.bb_worker.RunnerConfiguration.endpoint:type_name -> buildbarn.configuration.grpc.ClientConfiguration
++	23, // 21: buildbarn.configuration.bb_worker.RunnerConfiguration.platform:type_name -> build.bazel.remote.execution.v2.Platform
++	11, // 22: buildbarn.configuration.bb_worker.RunnerConfiguration.worker_id:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.WorkerIdEntry
++	12, // 23: buildbarn.configuration.bb_worker.RunnerConfiguration.costs_per_second:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry
++	13, // 24: buildbarn.configuration.bb_worker.RunnerConfiguration.environment_variables:type_name -> buildbarn.configuration.bb_worker.RunnerConfiguration.EnvironmentVariablesEntry
++	15, // 25: buildbarn.configuration.bb_worker.CompletedActionLoggingConfiguration.client:type_name -> buildbarn.configuration.grpc.ClientConfiguration
++	24, // 26: buildbarn.configuration.bb_worker.PrefetchingConfiguration.file_system_access_cache:type_name -> buildbarn.configuration.blobstore.BlobAccessConfiguration
++	25, // 27: buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensator.http_client:type_name -> buildbarn.configuration.http.client.Configuration
++	26, // 28: buildbarn.configuration.bb_worker.RunnerConfiguration.CostsPerSecondEntry.value:type_name -> buildbarn.resourceusage.MonetaryResourceUsage.Expense
++	29, // [29:29] is the sub-list for method output_type
++	29, // [29:29] is the sub-list for method input_type
++	29, // [29:29] is the sub-list for extension type_name
++	29, // [29:29] is the sub-list for extension extendee
++	0,  // [0:29] is the sub-list for field type_name
+ }
+ 
+ func init() {
+@@ -1082,7 +1139,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
+ 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
+ 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDesc)),
+ 			NumEnums:      0,
+-			NumMessages:   13,
++			NumMessages:   14,
+ 			NumExtensions: 0,
+ 			NumServices:   0,
+ 		},
+diff --git a/pkg/proto/configuration/bb_worker/bb_worker.proto b/pkg/proto/configuration/bb_worker/bb_worker.proto
+index 91b9b8d..67f7237 100644
+--- a/pkg/proto/configuration/bb_worker/bb_worker.proto
++++ b/pkg/proto/configuration/bb_worker/bb_worker.proto
+@@ -333,6 +333,35 @@ message VirtualBuildDirectoryConfiguration {
+   // 'record_input_root_accesses' set record which parts of the input
+   // root build actions observe through the virtual file system.
+   InputRootAccessRecordingConfiguration input_root_access_recording = 7;
++
++  // When set, every runner of this build directory lets build actions
++  // write the files of their input root, and computes the changes they
++  // made to it once they have finished. The changes are stored in the
++  // Content Addressable Storage as a buildbarn.inputrootaccess.Changes
++  // message, and a buildbarn.inputrootaccess.ChangesReference pointing
++  // to it is attached to the auxiliary metadata of the
++  // ExecutedActionMetadata. Every file the changes say was written is
++  // stored in the Content Addressable Storage as well.
++  //
++  // Where this is not set, files of the input root are immutable, as
++  // they are backed by objects in the Content Addressable Storage.
++  //
++  // As with input root access recording, it is strongly recommended to
++  // use a runner that ensures that nothing of an action outlives it.
++  // See doc/input_root_changes.md.
++  InputRootChangesConfiguration input_root_changes = 8;
++}
++
++message InputRootChangesConfiguration {
++  // The name of the platform property that every runner of the build
++  // directory adds to its platform, with the version of what computes
++  // the changes as its value (e.g., "v1"). Clients that want the files
++  // of an input root to be writable, and depend on the changes, place
++  // this property in the platform of their actions, so that those
++  // actions are only executed by runners that provide them. Actions
++  // whose platform does not have it keep their platform, and so their
++  // keys, and run where files of the input root are immutable.
++  string platform_property_name = 1;
+ }
+ 
+ message InputRootAccessRecordingConfiguration {
