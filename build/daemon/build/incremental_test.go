@@ -118,7 +118,7 @@ func succeeded(t *testing.T, c clients, created *buildv1.Build) *buildv1.Build {
 // read begins with files that are past that moment. Their times are set
 // to a minute ago, off the whole second, and the moment in which that
 // setting itself shows is waited out.
-func settled(t *testing.T, workspace string) {
+func settled(t testing.TB, workspace string) {
 	t.Helper()
 	old := time.Now().Add(-time.Minute).Truncate(time.Second).Add(123456789)
 	err := filepath.WalkDir(workspace, func(path string, entry fs.DirEntry, err error) error {

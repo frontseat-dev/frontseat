@@ -31,3 +31,15 @@ type Hinting interface {
 	// from what it held.
 	MayHaveChanged(repository, path string) bool
 }
+
+// Unchanging is a Source that can say what it holds now, and later,
+// whether a source of the same files holds the same, by the evidence it
+// reads a file by without reading it: what a kept plan's evaluations are
+// held to before they are run again (keptPlanning.holds).
+type Unchanging interface {
+	// Holding is what the source holds now, of every file it listed and
+	// read; nil where it cannot say.
+	Holding() any
+	// Holds says whether the source holds what an earlier one held.
+	Holds(ctx context.Context, held any) bool
+}

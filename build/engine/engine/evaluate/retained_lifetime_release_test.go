@@ -80,8 +80,8 @@ func TestRetainedLifetimeAdmissionPreservesOversizedResults(t *testing.T) {
 		keep   bool
 	}{
 		{"at limits", RetentionLimits{usage.Records, usage.WireBytes}, true},
-		{"one record over", RetentionLimits{usage.Records - 1, usage.WireBytes}, false},
-		{"one byte over", RetentionLimits{usage.Records, usage.WireBytes - 1}, false},
+		{"one record over", RetentionLimits{usage.Records - 1, usage.WireBytes}, true},
+		{"one byte over", RetentionLimits{usage.Records, usage.WireBytes - 1}, true},
 		{"disabled", RetentionLimits{}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

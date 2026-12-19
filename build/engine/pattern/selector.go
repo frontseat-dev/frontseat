@@ -3,8 +3,6 @@ package pattern
 import (
 	"strings"
 	"unicode/utf8"
-
-	"github.com/bmatcuk/doublestar/v4"
 )
 
 // Selector is patterns made ready to be asked of many paths: it selects
@@ -26,14 +24,13 @@ type Selector struct {
 // paths up, and not matching each pattern.
 const looksUp = 8
 
-// step is one pattern doublestar matches (glob), checked once where it
-// is valid, or a run of patterns that each name a path (exact) or a path
+// step is one pattern doublestar matches (glob), checked once
+// (Matches), or a run of patterns that each name a path (exact) or a path
 // and everything beneath it (under), which select, or exclude where
 // negated.
 type step struct {
 	negated      bool
 	glob         string
-	valid        bool
 	looked       bool
 	exact, under map[string]bool
 }
@@ -58,7 +55,7 @@ func NewSelector(patterns []string) Selector {
 		pattern = strings.TrimPrefix(pattern, "!")
 		at, beneath, named := names(pattern)
 		if !named {
-			s.steps = append(s.steps, step{negated: negated, glob: pattern, valid: doublestar.ValidatePattern(pattern)})
+			s.steps = append(s.steps, step{negated: negated, glob: pattern})
 			continue
 		}
 		if n := len(s.steps); n == 0 || !s.steps[n-1].looked || s.steps[n-1].negated != negated {
@@ -109,11 +106,7 @@ func (s Selector) Select(p string) bool {
 // matches reports whether a step matches a path.
 func (st *step) matches(p string) bool {
 	if !st.looked {
-		if st.valid {
-			return doublestar.MatchUnvalidated(st.glob, p)
-		}
-		matched, err := doublestar.Match(st.glob, p)
-		return err == nil && matched
+		return Matches(st.glob, p)
 	}
 	if st.exact[p] || st.under[p] {
 		return true

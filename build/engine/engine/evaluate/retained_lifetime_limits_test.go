@@ -42,9 +42,13 @@ func TestRetainedLifetimeUsageCountsAliasesAndExpiredPinnedValues(t *testing.T) 
 	if got := p.retainedUsage(); got != (retentionUsage{Records: 4, WireBytes: 17}) {
 		t.Fatalf("trace-pinned answers disappeared from accounting: %+v", got)
 	}
+	// Over the limits by what the evaluation rests on alone: nothing is
+	// let go of, the evaluation least of all.
 	p.retention = RetentionLimits{Records: 4, WireBytes: 16}
 	p.enforceRetention()
-	assertEvaluationDropped(t, p)
+	if p.trace == nil || p.retainedUsage() != (retentionUsage{Records: 4, WireBytes: 17}) {
+		t.Fatalf("what the evaluation rests on was let go of at a limit: %+v", p.retainedUsage())
+	}
 	if p.evictions != 1 || string(a.response.own) != "same" || string(b.response.own) != "same" || string(c.response.own) != "pinned" || string(request.own) != "rq" {
 		t.Fatal("release failed or mutated externally held wire values")
 	}
@@ -87,7 +91,10 @@ func TestRetainedLifetimeLimitsCoverEveryProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 			files := &source.Keeper{}
-			keep := limits.Records == usage.Records && limits.WireBytes == usage.WireBytes
+			// Zero keeps nothing; over the limits, the evaluation a
+			// request rests on is kept all the same.
+			keep := limits.Records != 0 && limits.WireBytes != 0
+			over := limits.Records < usage.Records || limits.WireBytes < usage.WireBytes
 			for range 2 {
 				projectionMatches(t, p, retainedTake(t, files, root), profile, targets, kind, want)
 				if p.valid != keep {
@@ -97,8 +104,15 @@ func TestRetainedLifetimeLimitsCoverEveryProjection(t *testing.T) {
 					assertEvaluationDropped(t, p)
 				}
 			}
-			if keep && (p.evaluations != 1 || p.evictions != 0) || !keep && (p.evaluations != 2 || p.evictions != 2) {
-				t.Fatal("retention control did not exercise its expected path")
+			evaluations, evictions := 1, 0
+			if !keep {
+				evaluations = 2
+			}
+			if over {
+				evictions = 2
+			}
+			if p.evaluations != evaluations || p.evictions != evictions {
+				t.Fatalf("limits %+v of %+v: evaluated %d times and passed a limit %d; want %d and %d", limits, usage, p.evaluations, p.evictions, evaluations, evictions)
 			}
 		}
 	}
@@ -142,7 +156,11 @@ func TestRetainedLifetimeRefusalAndCancellationEnforceLimits(t *testing.T) {
 	if gotErr == nil || gotErr.Error() != wantErr.Error() {
 		t.Fatalf("refusal changed: %v versus %v", gotErr, wantErr)
 	}
-	assertEvaluationDropped(t, p)
+	// A request refused rests on the evaluation it made, which is kept
+	// over the limits too.
+	if !p.valid || p.trace == nil {
+		t.Fatal("the evaluation a refused request rested on was let go of at a limit")
+	}
 	if p.evictions != 1 {
 		t.Fatal("error cleanup did not apply policy to accumulated answers")
 	}
