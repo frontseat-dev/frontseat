@@ -466,11 +466,13 @@ func (j *judging) AsReleased(ctx context.Context, last release.Last) (release.Ve
 			unowned = fmt.Sprintf("%s, which no entity owns, is not what its release %s was built with", at, last.Tag)
 		}
 	}
+	// A requirement that differs is said first: what a unit is handed of
+	// it is among its own inputs too, and differs with it.
 	switch {
-	case own != "":
-		verdict.Differs = own
 	case required != "":
 		verdict.Differs, verdict.Requirement = required, requirement
+	case own != "":
+		verdict.Differs = own
 	default:
 		verdict.Differs = unowned
 	}

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/frontseat-dev/frontseat/core/refusal"
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
+	"github.com/frontseat-dev/frontseat/testsupport/commits"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
@@ -514,5 +517,94 @@ func TestAnEntitysOwnPublishIsToldItsFlavouredVersion(t *testing.T) {
 	releasedAlone(t, c, "greet")
 	if got := strings.Split(readAt(t, into, "greet_v1.0.0"), "\n"); len(got) < 2 || got[0] != "greet/v1.0.0" || got[1] != "1.0.0-jre" {
 		t.Errorf("the publish was run as %q, want the tag greet/v1.0.0 and the version 1.0.0-jre", got)
+	}
+}
+
+// recordingGH is a grid that brings files as bringing does, and brings
+// every tool's tree as one holding a gh that does what `gh release
+// create --verify-tag` asks of the forge: that the tag is there, at the
+// remote it is told (--repo), or it creates nothing and fails. It writes
+// down what it was asked and what the remote answered.
+type recordingGH struct {
+	bringing
+	record string
+}
+
+func (g recordingGH) Materialize(ctx context.Context, held exec.Held, into string) error {
+	if !held.Directory {
+		return g.bringing.Materialize(ctx, held, into)
+	}
+	if err := os.MkdirAll(filepath.Join(into, "bin"), 0o755); err != nil {
+		return err
+	}
+	gh := `#!/bin/sh
+tag=$3; repo=; verify=no; prev=
+for each in "$@"; do [ "$prev" = --repo ] && repo=$each; [ "$each" = --verify-tag ] && verify=yes; prev=$each; done
+echo "$1 $2 $tag verify=$verify" >> ` + g.record + `
+if [ "$verify" = yes ]; then git ls-remote --exit-code "$repo" "refs/tags/$tag" "refs/tags/$tag^{}" >> ` + g.record + ` || { echo "tag $tag was not found on the remote" >&2; exit 1; }; fi
+`
+	return os.WriteFile(filepath.Join(into, "bin", "gh"), []byte(gh), 0o755)
+}
+
+// The GitHub plugin's publish, `gh release create --verify-tag`, is
+// given the annotated tag a release writes, record and all: once it is
+// pushed the forge has it, as the tag it is, and gh, told the plugin's
+// own arguments, finds it there. Where the daemon runs here, on another
+// platform than the test grid's workers, the release refuses to run gh
+// itself, after its tag is pushed, so the recording gh is run with what
+// the plugin declares. The control is the same gh asked of a tag the
+// remote has not, which it refuses.
+func TestTheGitHubPluginsPublishVerifiesTheAnnotatedTagAReleaseWrites(t *testing.T) {
+	t.Parallel()
+	record := filepath.Join(t.TempDir(), "gh")
+	grid := recordingGH{record: record}
+	c, checkout, remote := givenACheckoutWith(t, grid, "release/1.0", func(remote string) {
+		testpins.Own(t, remote)
+		write(t, remote, "frontseat.yaml", "plugins:\n  go: {}\n  backstage: {}\n  release: {}\n  github: {}\n")
+	}, 4)
+	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
+	if len(release.GetUnits()) != 1 || len(release.GetUnits()[0].GetPublishes()) != 1 {
+		t.Fatalf("the release ended %v (%s) with %v", release.GetState(), release.GetFailure(), release.GetUnits())
+	}
+	head := commits.Git(t, checkout, "rev-parse", "HEAD")
+	object := commits.Git(t, remote, "rev-parse", "refs/tags/greet/v1.0.0")
+	if commits.Git(t, remote, "cat-file", "-t", "greet/v1.0.0") != "tag" || object == head {
+		t.Fatalf("the remote holds greet/v1.0.0 as no annotated tag")
+	}
+	evaluated, err := c.daemon.releases.graph.evaluated(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	for _, action := range evaluated.Actions {
+		if action.Label.String() == "//:github.publish" {
+			declared = action.Declared.GetCommand().GetArguments()
+		}
+	}
+	if len(declared) < 3 || declared[0] != "gh" || !slices.Contains(declared, "--verify-tag") {
+		t.Fatalf("the GitHub plugin publishes with %q", declared)
+	}
+	filled := strings.NewReplacer("{frontseat.tag}", "greet/v1.0.0", "{frontseat.remote}", "file://"+remote, "{frontseat.notes}", "/dev/null", "{frontseat.prerelease}", "false")
+	var args []string
+	for _, each := range declared[1:] {
+		if each != "{frontseat.artifacts}" {
+			args = append(args, filled.Replace(each))
+		}
+	}
+	gh := filepath.Join(t.TempDir(), "tree")
+	if err := grid.Materialize(context.Background(), exec.Held{Directory: true}, gh); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := osexec.Command(filepath.Join(gh, "bin", "gh"), args...).CombinedOutput(); err != nil {
+		t.Fatalf("gh, told the plugin's arguments, failed: %v: %s", err, out)
+	}
+	asked := readAt(t, filepath.Dir(record), filepath.Base(record))
+	if !strings.Contains(asked, "release create greet/v1.0.0 verify=yes") || !strings.Contains(asked, object+"\trefs/tags/greet/v1.0.0\n") || !strings.Contains(asked, head+"\trefs/tags/greet/v1.0.0^{}") {
+		t.Errorf("gh was asked and answered:\n%s", asked)
+	}
+	// The control: asked of a tag the remote has not, it refuses.
+	if out, err := osexec.Command(filepath.Join(gh, "bin", "gh"), "release", "create", "greet/v9.0.0", "--repo", "file://"+remote, "--verify-tag").CombinedOutput(); err == nil {
+		t.Errorf("gh verified a tag the remote has not: %s", out)
 	}
 }
