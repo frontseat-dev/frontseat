@@ -965,7 +965,7 @@ message Action {
 // Its result is what it changed.
 //
 // Only a build has changes, and then it says no outputs, exports or
-// platform: what it leaves is its changes and nothing else, which no
+// platform, and is not versioned: what it leaves is its changes and nothing else, which no
 // other action reads, so a build or a test never runs it, and only
 // `frontseat generate` does. It reaches no network, as any build. The
 // worker gives it the files of its root as private copies it may write,

@@ -9,7 +9,6 @@
 use crate::go_command_tests::named;
 use crate::vet_tests::go_version;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::Evaluation;
 use frontseat_plugin_test::{TestContext, TestPlugin, Written};
 
 /// The evaluation that asks whether a module has a directive.

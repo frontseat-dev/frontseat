@@ -743,6 +743,11 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.wrote = true
+	// A link removed is removed as a link: where it still leads where the
+	// change says.
+	if to, isLink := strings.CutPrefix(change.From, "link:"); isLink && change.Kind == Delete {
+		return s.unlink(t, repository, key, to)
+	}
 	switch change.Kind {
 	case Replace, Delete:
 		known, read := t.held[key]
@@ -826,6 +831,37 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	}
 }
 
+// unlink removes a link of a repository that leads to target, and no
+// other, never what it leads to. Held by the snapshot's lock.
+func (s *Snapshot) unlink(t *taken, repository, key, target string) error {
+	root, err := t.reachedPlainly(key)
+	if err != nil {
+		return fmt.Errorf("%s is removed %w", path.Join(repository, key), err)
+	}
+	defer root.Close()
+	if to, err := root.Readlink(filepath.FromSlash(key)); err != nil || to != target {
+		return &Changed{Repository: repository, Path: key}
+	}
+	return s.remove(t, repository, key, filepath.Join(t.directory, filepath.FromSlash(key)))
+}
+
+// reachedPlainly opens a repository's directory for a path of it that no
+// link on the way leads elsewhere: an error, "through a link", where one
+// does.
+func (t *taken) reachedPlainly(key string) (*os.Root, error) {
+	root, err := os.OpenRoot(t.directory)
+	if err != nil {
+		return nil, err
+	}
+	for above := path.Dir(key); above != "."; above = path.Dir(above) {
+		if info, err := root.Lstat(filepath.FromSlash(above)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			root.Close()
+			return nil, errors.New("through a link")
+		}
+	}
+	return root, nil
+}
+
 // link writes a link at a path of a repository, where what is there is
 // what the change was worked out from: nothing, a link that leads where
 // it says, or a file it read holding what it says. It is made beside and
@@ -837,16 +873,11 @@ func (s *Snapshot) link(t *taken, repository, key string, change Change) error {
 	if change.Target == "" || path.IsAbs(change.Target) || !filepath.IsLocal(filepath.FromSlash(led)) {
 		return fmt.Errorf("%s would lead out of the repository, to %s", shown, change.Target)
 	}
-	root, err := os.OpenRoot(t.directory)
+	root, err := t.reachedPlainly(key)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s is written %w", shown, err)
 	}
 	defer root.Close()
-	for above := path.Dir(key); above != "."; above = path.Dir(above) {
-		if info, err := root.Lstat(filepath.FromSlash(above)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("%s is written through a link", shown)
-		}
-	}
 	info, err := root.Lstat(filepath.FromSlash(key))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -878,10 +909,18 @@ func (s *Snapshot) link(t *taken, repository, key string, change Change) error {
 		return fmt.Errorf("%s is neither a file nor a link, and is not written over", shown)
 	}
 	file := filepath.Join(t.directory, filepath.FromSlash(key))
-	beside := file + ".frontseat-link"
-	_ = os.Remove(beside)
-	if err := os.Symlink(change.Target, beside); err != nil {
-		return fmt.Errorf("%s: %w", shown, err)
+	// Made beside, by a name of its own no one else has, and moved into
+	// place: the path is the old thing or the link, never neither.
+	var beside string
+	for n := 0; ; n++ {
+		beside = filepath.Join(filepath.Dir(file), fmt.Sprintf(".%s.frontseat-link-%d-%d", filepath.Base(file), os.Getpid(), n))
+		err := os.Symlink(change.Target, beside)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) || n > 100 {
+			return fmt.Errorf("%s: %w", shown, err)
+		}
 	}
 	if err := os.Rename(beside, file); err != nil {
 		_ = os.Remove(beside)
@@ -889,6 +928,7 @@ func (s *Snapshot) link(t *taken, repository, key string, change Change) error {
 	}
 	// What the run knew of the path is of what was there: it asks again.
 	delete(t.held, key)
+	delete(t.listed, key)
 	delete(t.absent, key)
 	s.keeper.forget(file)
 	return nil

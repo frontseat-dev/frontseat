@@ -616,6 +616,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 				return wrong("%v", err)
 			}
 		}
+		if err := CheckChanges(what, action); err != nil {
+			return wrong("%v", err)
+		}
 		for _, output := range action.GetOutputs() {
 			if !plainOutput(output.GetPath()) {
 				return wrong("the action %q writes %q, which is not a plain path beneath the project or the action's home", action.GetName(), output.GetPath())

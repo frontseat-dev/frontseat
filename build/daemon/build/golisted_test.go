@@ -57,16 +57,23 @@ func goListed(action exec.Action) (exec.Result, bool, error) {
 	if !listing(action) {
 		return exec.Result{}, false, nil
 	}
-	module := strings.TrimSuffix(action.WorkingDirectory, "/")
-	observation := &exec.Observation{Files: make(map[string]exec.Entry)}
-	files, err := given(action, module, observation, func(input string) bool {
-		return path.Ext(input) == ".go" || path.Base(input) == "go.mod"
-	})
+	module, files, observation, err := moduleGiven(action)
 	if err != nil {
 		return exec.Result{}, true, err
 	}
 	said := pluginhosttest.GoAnswered(action.Arguments, files, path.Join(exec.HeldRoot, module))
 	return exec.Result{Stdout: said, Observation: observation}, true, nil
+}
+
+// moduleGiven is the module an evaluation of the Go plugin runs in, the
+// Go files and go.mod it was given there, and that it read each of them.
+func moduleGiven(action exec.Action) (string, map[string]string, *exec.Observation, error) {
+	module := strings.TrimSuffix(action.WorkingDirectory, "/")
+	observation := &exec.Observation{Files: make(map[string]exec.Entry)}
+	files, err := given(action, module, observation, func(input string) bool {
+		return path.Ext(input) == ".go" || path.Base(input) == "go.mod"
+	})
+	return module, files, observation, err
 }
 
 // goGenerated answers an evaluation of the Go plugin, `go generate -n`
@@ -77,9 +84,7 @@ func goGenerated(action exec.Action) (exec.Result, bool, error) {
 	if !generating(action) {
 		return exec.Result{}, false, nil
 	}
-	module := strings.TrimSuffix(action.WorkingDirectory, "/")
-	observation := &exec.Observation{Files: make(map[string]exec.Entry)}
-	files, err := given(action, module, observation, func(input string) bool { return path.Ext(input) == ".go" })
+	_, files, observation, err := moduleGiven(action)
 	if err != nil {
 		return exec.Result{}, true, err
 	}
