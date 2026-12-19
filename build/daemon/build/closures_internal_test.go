@@ -135,3 +135,38 @@ func TestASharedActionIsRequiredOfNoOne(t *testing.T) {
 		t.Error("what the shared action lib needs is given changed, and what lib is built from did not")
 	}
 }
+
+// What differs is said by its cause: a requirement whose own inputs
+// differ is named, though the unit is handed them too; a requirement the
+// unit gained, as itself, is the unit's own change, and names none.
+func TestWhatDiffersIsSaidByItsCause(t *testing.T) {
+	entities := []record.Located{{Ref: releasable("b"), Repository: "services", Root: "b"}, {Ref: releasable("d"), Repository: "services", Root: "d"}}
+	handed := func(needs bool) evaluate.Evaluation {
+		b := declaredIn("b", "compile", nil)
+		if needs {
+			b.Needs = []model.Label{{Path: "services/d", Plugin: "go", Name: "compile"}}
+			b.Handed = []plan.Handed{{Repository: "services", Root: "d", Patterns: []string{"**/*.go"}}}
+		}
+		return evaluate.Evaluation{Entities: entities, Actions: []plan.Action{b, declaredIn("d", "compile", nil)}}
+	}
+	files := func(d string) func(string) []vcs.File {
+		return func(string) []vcs.File {
+			return []vcs.File{{Path: "b/b.go", Mode: "100644", Object: "b"}, {Path: "d/d.go", Mode: "100644", Object: d}}
+		}
+	}
+	b := []entity.Ref{releasable("b")}
+	then, now := productionOf(handed(true)), productionOf(handed(true))
+	said, on, err := compared(then, now, then.closure(b), now.closure(b), b, files("1"), files("2"), "b/v1.0.0")
+	if err != nil || on != releasable("d") {
+		t.Errorf("d changed, and b is said to differ by %q, on %v, %v", said, on, err)
+	}
+	if said, _, _ := compared(then, now, then.closure(b), now.closure(b), b, files("1"), files("1"), "b/v1.0.0"); said != "" {
+		t.Errorf("nothing changed, and b is said to differ by %q", said)
+	}
+	// d is there on both sides unchanged; b now requires it.
+	before := productionOf(handed(false))
+	said, on, err = compared(before, now, before.closure(b), now.closure(b), b, files("1"), files("1"), "b/v1.0.0")
+	if err != nil || said == "" || on != (entity.Ref{}) {
+		t.Errorf("b gained d, and is said to differ by %q, on %v, %v", said, on, err)
+	}
+}

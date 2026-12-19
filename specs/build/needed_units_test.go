@@ -189,7 +189,7 @@ func TestWhatNeedsAnotherRepositoryIsHeldAsItsRecordSaysAndMovesWhereThatMovedOn
 
 	spec.Expect(moved.unit("greet").why()).To(Equal([]string{"unchanged"}))
 	spec.Expect(moved.unit("gateway").next()).To(Equal("1.0.1"))
-	spec.Expect(moved.unit("gateway").why()).To(HaveExactElements("needed: by log", HavePrefix("not as released: ")))
+	spec.Expect(moved.unit("gateway").why()).To(Equal([]string{"needed: by log", "not as released: what gateway is built from at platform/gateway is not what its release gateway/v1.0.0 was built from"}))
 
 	// And where greet moved on, gateway moves with it, on greet.
 	workspace.commits("chore: tidy the greeting", "services/greet/greet.go")
@@ -249,10 +249,14 @@ func TestARecordedCommitTheWorkspaceLacksIsFetchedAloneFromWhereItWasBrought(t *
 		return asked.Run() == nil
 	}
 	spec.Expect(holds(lacking)).To(BeFalse(), "the workspace holds the recorded commit already, so this proves nothing")
+	refs := func() string {
+		return spec.git(filepath.Join(lacking.directory, "platform"), "for-each-ref", "--format=%(refname) %(objectname)")
+	}
+	before := refs()
 
 	spec.Expect(lacking.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"unchanged"}))
 	spec.Expect(holds(lacking)).To(BeTrue(), "the recorded commit was not fetched")
-	spec.Expect(spec.git(filepath.Join(lacking.directory, "platform"), "for-each-ref", "--format=%(refname)", "refs/kept")).To(BeEmpty(), "more than the commit was fetched")
+	spec.Expect(refs()).To(Equal(before), "more than the commit was fetched")
 
 	// The control: where the remote has it no more, greet moves.
 	spec.git(platform, "update-ref", "-d", "refs/kept/recorded")
