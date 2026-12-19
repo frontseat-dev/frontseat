@@ -309,7 +309,9 @@ message ReleaseReason {
     // was built with, its own inputs differ, or its last release cannot be
     // known (its tag records no workspace, the workspace recorded cannot
     // be had or does not hold it). So it moves, at the bump its commits
-    // give, else at its scheme's least.
+    // give, else at its scheme's least; from the default branch, held to
+    // no line, after a maintenance line's release its history does not
+    // hold, by a minor at least, as its scheme takes one.
     KIND_NOT_AS_RELEASED = 7;
   }
 }

@@ -228,6 +228,24 @@ func move(from value, by typev1.Bump, scheme string, committed int64) (value, er
 	return next(2)
 }
 
+// beyondItsLine is the least version after a release that is past the
+// line that release is on, as a scheme writes a line: semver's and
+// major-minor's next minor, number's next number, and under calendar the
+// next train of the year (its second number), or the first of a later
+// year the commit was made in.
+func beyondItsLine(from value, scheme string, committed int64) (value, error) {
+	if scheme == config.SchemeCalendar {
+		if year := yearOf(committed); year > 0 && uint64(year) > from.numbers[0] {
+			return value{numbers: [3]uint64{uint64(year)}}, nil
+		}
+		if from.numbers[1] == math.MaxUint64 {
+			return value{}, errUnfit
+		}
+		return value{numbers: [3]uint64{from.numbers[0], from.numbers[1] + 1}}, nil
+	}
+	return move(from, typev1.Bump_BUMP_MINOR, scheme, committed)
+}
+
 // line is what every version a branch releases begins with: one number
 // or two, as many as its unit's scheme takes.
 type line struct {
