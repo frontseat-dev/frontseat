@@ -118,6 +118,16 @@ func (c *checkout) LeftOut(ctx context.Context, directory string, paths []string
 	return c.index.LeftOut(ctx, directory, paths)
 }
 
+// IgnoredOf asks which of paths the repository's ignore rules leave out of
+// version control and its index does not track. A repository with no
+// version control of its own ignores nothing.
+func (c *checkout) IgnoredOf(ctx context.Context, directory string, paths []string) ([]string, error) {
+	if _, err := os.Lstat(filepath.Join(directory, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return c.index.IgnoredOf(ctx, directory, paths)
+}
+
 // read is what a repository's index tracks, read once a build, its file
 // looked at before: what the first producer of the build asks is what
 // every other is judged by, and a change to the index after is the next

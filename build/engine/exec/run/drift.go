@@ -30,6 +30,10 @@ type Checkout interface {
 	// directory, that a sparse checkout's rules leave out of its working
 	// tree; none where it is not sparse.
 	LeftOut(ctx context.Context, directory string, paths []string) ([]string, error)
+	// IgnoredOf returns those of paths, relative to the repository at
+	// directory, that its version control's ignore rules leave out and
+	// its index does not track; none where it keeps no index.
+	IgnoredOf(ctx context.Context, directory string, paths []string) ([]string, error)
 }
 
 // Tracked is a file a repository's index tracks.

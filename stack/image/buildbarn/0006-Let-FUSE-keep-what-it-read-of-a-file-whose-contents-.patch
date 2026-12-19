@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jbadeau <152763+jbadeau@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:14:51 +0100
-Subject: [PATCH 6/6] Let FUSE keep what it read of a file whose contents
+Subject: [PATCH 06/10] Let FUSE keep what it read of a file whose contents
  cannot change
 
 A file backed by the Content Addressable Storage holds the object its

@@ -61,7 +61,7 @@ pub use frontseat::r#type::v1alpha1::{
 pub use prost_types::Duration;
 pub use wire::action::Kind as ActionKind;
 pub use wire::{
-    Action, Analysis, BranchRequest, BranchResponse, Command, Coordinate, DependencyInput,
+    Action, Analysis, BranchRequest, BranchResponse, Changes, Command, Coordinate, DependencyInput,
     Download, Edit, Entity, EntityDependencies, EntityRelation, Export, ExportRef, File,
     GeneratedSource, HandedFiles, Handoff, Input, InputSet, Origin, Output, OutputRef, Part,
     Project, Provision, ReleaseCommit, ReleaseUnitFacts, ReportedExport, Requirement, ResultSource,
@@ -83,7 +83,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 45;
+pub const ABI: u32 = 46;
 
 mod actions;
 mod contract;

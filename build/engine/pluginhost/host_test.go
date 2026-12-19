@@ -107,8 +107,8 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
-	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 4 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
+	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 5 {
+		t.Errorf("project %q with %d actions, want example.com/hello with 5: the standard library, plain and unoptimized, the go command asked of it on each worker's platform, and asked whether it has directives; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
 	}
 	// The go.mod first, found, with its digest; then the go.work the
 	// go command would find above the module, within the repository,

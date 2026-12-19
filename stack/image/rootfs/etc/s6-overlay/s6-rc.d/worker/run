@@ -6,6 +6,7 @@ backtick -E isa { cat /etc/frontseat/isa }
 backtick -E runner { cat /etc/frontseat/runner-image }
 backtick -E slots { cat /etc/frontseat/slots }
 backtick -E egress { cat /etc/frontseat/egress }
+backtick -E changes { cat /etc/frontseat/changes }
 backtick -E services { cat /etc/frontseat/services }
 # What its runners give an action, as they advertise it: the record they
 # were built with, on this kernel's Landlock (frontseat-runner given).
@@ -14,6 +15,7 @@ export GRID_ISA $isa
 export RUNNER_IMAGE $runner
 export GRID_CONCURRENCY $slots
 export GRID_EGRESS $egress
+export GRID_CHANGES $changes
 export GRID_SERVICES $services
 export GRID_GIVEN $given
 # Each slot's directory is its sandbox's alone to write, where its

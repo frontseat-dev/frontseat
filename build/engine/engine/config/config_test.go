@@ -151,7 +151,7 @@ func TestAnActionRefusesAKeyItDoesNotTake(t *testing.T) {
 			"catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  frontseat:\n    actions:\n      serve:\n        " + key + ": true\n        tools: [caddy]\n        command: [caddy, run]\n",
 		})
 	}
-	if _, err := read("serves"); err == nil || !strings.Contains(err.Error(), ":8: an action takes no key serves; it takes command,") {
+	if _, err := read("serves"); err == nil || !strings.Contains(err.Error(), ":8: an action takes no key serves; it takes changes, command,") {
 		t.Errorf("an action with a key it does not take: %v", err)
 	}
 	if got, err := read("versioned"); err != nil || len(got.Actions()) != 1 || !got.Actions()[0].Versioned {
@@ -186,7 +186,7 @@ func TestAnActionIsOfOneKind(t *testing.T) {
 	for keys, says := range map[string]string{
 		"        kind: test\n":                             ":9: kind is one of build, check, program, package and publish",
 		"        kind: [check]\n":                          ":9: kind is one of build, check, program, package and publish",
-		"        check: true\n":                            ":9: an action takes no key check; it takes command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned",
+		"        check: true\n":                            ":9: an action takes no key check; it takes changes, command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned",
 		"        program: true\n":                          "an action takes no key program",
 		"        publish: true\n":                          "an action takes no key publish",
 		"        package: true\n":                          "an action takes no key package",

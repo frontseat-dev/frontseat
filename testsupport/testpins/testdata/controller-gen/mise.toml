@@ -1,0 +1,10 @@
+# A pin for tests alone: controller-gen, Kubernetes' generator of deep
+# copies, run by a //go:generate directive of a module, for the spec of
+# a directive that runs a pinned tool in place
+# (specs/build/generate_inplace_test.go). It is the project's own release
+# binary, held to the checksum mise's registry keeps of it.
+[tool_alias.controller-gen]
+backend = "github:kubernetes-sigs/controller-tools"
+
+[tools.controller-gen]
+version = "0.23.0"

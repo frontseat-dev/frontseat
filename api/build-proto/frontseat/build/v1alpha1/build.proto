@@ -385,6 +385,9 @@ message Rewrite {
   string rule_id = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Applied is whether the build wrote it to the daemon's checkout.
   bool applied = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Target is where a link leads, relative to where it is, for a link;
+  // empty for any other change.
+  string target = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Kind is what the change is.
   enum Kind {
@@ -397,6 +400,10 @@ message Rewrite {
     KIND_CREATE = 2;
     // KIND_DELETE: the file was removed.
     KIND_DELETE = 3;
+    // KIND_LINK: a link that leads to the target is at the path, in
+    // place of what was there, which an action that generates source in
+    // place made.
+    KIND_LINK = 4;
   }
 }
 

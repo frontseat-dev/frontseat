@@ -1,0 +1,100 @@
+package evaluate
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+)
+
+// inPlaceAction is an action of a Component's own that generates
+// source in place, changing what changes selects.
+func inPlaceAction(name, changes string) string {
+	return "      " + name + ":\n        command: [sh, -c, \"true\"]\n        inputs: [\"**\"]\n        changes: " + changes + "\n"
+}
+
+// withActions is what evaluating the fixture says where api's catalog
+// file declares actions of its own.
+func (r *readiness) withActions(actions string) error {
+	retainedWrite(r.t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    actions:\n"+actions))
+	_, err := r.evaluated()
+	return err
+}
+
+// labelled is the evaluated action of a label.
+func labelled(t *testing.T, evaluated Evaluation, label string) plan.Action {
+	t.Helper()
+	for _, action := range evaluated.Actions {
+		if action.Label.String() == label {
+			return action
+		}
+	}
+	t.Fatalf("no action %s among %d", label, len(evaluated.Actions))
+	return plan.Action{}
+}
+
+// Two actions that generate source in place whose patterns could name
+// one path are refused, naming both. The controls: one that leaves the
+// other's directory out (!dir/**) is taken, and one whose patterns select
+// within a generated directory beneath its project, even one that names
+// it, is taken and changes nothing there (Unchangeable).
+func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *testing.T) {
+	r := templated(t)
+	for _, c := range []struct{ name, actions, says string }{
+		{"one path twice", inPlaceAction("one", "[\"*.txt\"]") + inPlaceAction("two", "[notes.txt]"), "//api:custom.one and //api:custom.two could each change api/notes.txt in place"},
+		{"one directory twice", inPlaceAction("one", "[\"**\"]") + inPlaceAction("two", "[\"docs/*.md\"]"), "could each change api/docs in place"},
+		{"an output too", "      one:\n        command: [sh, -c, \"true\"]\n        outputs: [out/]\n        changes: [\"**\"]\n", "says what it changes in place and leaves \"out/\""},
+		{"git", inPlaceAction("one", "[\".git/**\"]"), "which is in .git or .frontseat"},
+	} {
+		if err := r.withActions(c.actions); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v; want it refused saying %q", c.name, err, c.says)
+		}
+	}
+	retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    actions:\n"+inPlaceAction("one", "[\"**\", \"!docs/**\", \"!gen/go/x/**\"]")+inPlaceAction("two", "[\"docs/*.md\"]")+inPlaceAction("three", "[\"gen/go/x/**\"]")))
+	evaluated, err := r.evaluated()
+	if err != nil {
+		t.Fatalf("one that leaves the other's directory out: %v", err)
+	}
+	if one := labelled(t, evaluated, "//api:custom.one"); !one.InPlace() || !slices.Equal(one.Unchangeable, []string{"api/gen/go"}) {
+		t.Errorf("api's own action: in place %t, unchangeable %v; want api/gen/go, which buf generates", one.InPlace(), one.Unchangeable)
+	}
+	if three := labelled(t, evaluated, "//api:custom.three"); !slices.Equal(three.Unchangeable, []string{"api/gen/go"}) {
+		t.Errorf("an action whose patterns name a generated directory: unchangeable %v; want api/gen/go", three.Unchangeable)
+	}
+}
+
+// A generator whose files neither its plugin nor the Component that owns
+// where it writes says is run in place: a Buf template of a generator the
+// plugin does not know, whose template does not say clean. The control:
+// the owner saying which files of it are generated makes it a generated
+// directory, as it was.
+func TestAGeneratorWhoseFilesNobodySaysIsRunInPlace(t *testing.T) {
+	r := templated(t)
+	retainedWrite(t, r.root, "api/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-docs\n    out: docs\n")
+	evaluated, err := r.evaluated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generate := labelled(t, evaluated, "//api:buf.generate")
+	if !generate.InPlace() || !slices.Equal(generate.Declared.GetChanges().GetPatterns(), []string{"docs/**"}) || generate.Declared.GetChanges().GetConfiguration() != "api/buf.gen.yaml" || len(generate.Declared.GetOutputs()) != 0 {
+		t.Errorf("a generator nobody says the files of: changes %v, outputs %v; want docs/** in place, from api/buf.gen.yaml", generate.Declared.GetChanges(), generate.Declared.GetOutputs())
+	}
+	if slices.ContainsFunc(evaluated.Generated, func(claim plan.GeneratedSource) bool { return claim.Directory == "api/docs" }) {
+		t.Errorf("generated %+v; want api/docs no generated directory", evaluated.Generated)
+	}
+	if !slices.ContainsFunc(evaluated.Found, func(found plan.Found) bool {
+		return found.File == "api/buf.gen.yaml" && slices.Contains(found.Producers, generate.Label)
+	}) {
+		t.Errorf("found %+v; want api's template generated from in place", evaluated.Found)
+	}
+	retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    generated:\n      - directory: docs\n        files: [\"*.md\"]\n"))
+	said, err := r.evaluated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labelled(t, said, "//api:buf.generate").InPlace() || !slices.ContainsFunc(said.Generated, func(claim plan.GeneratedSource) bool { return claim.Directory == "api/docs" }) {
+		t.Errorf("a generator whose files its owner says: generated %+v; want api/docs generated, not in place", said.Generated)
+	}
+}

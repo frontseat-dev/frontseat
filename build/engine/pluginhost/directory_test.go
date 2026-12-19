@@ -74,8 +74,9 @@ func TestAnEvaluationIsGivenItsProjectsDirectoryByItsName(t *testing.T) {
 			for _, action := range project.GetActions() {
 				// What a module is built of, whole, and the graph of
 				// modules it is built with, are listed over the whole
-				// repository, under its workspace.
-				if action.GetEvaluate() == nil || strings.HasPrefix(action.GetName(), "evaluate/graph/") || action.GetName() == "evaluate/modules" {
+				// repository, under its workspace; whether it has
+				// directives is asked of its Go files alone.
+				if action.GetEvaluate() == nil || strings.HasPrefix(action.GetName(), "evaluate/graph/") || action.GetName() == "evaluate/modules" || action.GetName() == "evaluate/generate" {
 					continue
 				}
 				evaluations++

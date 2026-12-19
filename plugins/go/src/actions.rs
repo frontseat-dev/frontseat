@@ -753,7 +753,7 @@ fn made_for(mut action: Action, os: &str, arch: &str) -> Action {
 
 /// A go command that reaches nothing, and is told so, so that a module
 /// that was not fetched is said to be missing.
-fn offline(arguments: Vec<String>) -> Command {
+pub(super) fn offline(arguments: Vec<String>) -> Command {
     // Pure Go: with cgo, the go command reaches for whatever C compiler
     // the worker has, which is no input of the action.
     Command::new(arguments)

@@ -22,8 +22,11 @@ const workerFile = "stack/image/rootfs/etc/frontseat/bb/worker.jsonnet"
 // network runs each action in one directory of a fixed name, the one
 // the grid's root is in (exec.HeldRoot, the slot's build directory
 // being /slot/build in its sandbox), and records what it touches, its
-// recorder adding the property staging adds (exec.ObserveProperty); a
-// slot that reaches the network does neither; and no runner says its
+// recorder adding the property staging adds (exec.ObserveProperty), and
+// one of them gives an action its root to write and keeps what it
+// changed, adding the property staging adds of an action that generates
+// in place (exec.ChangesProperty); a slot that reaches the network does
+// neither; and no runner says its
 // root by a property, which the worker no longer reads.
 func routedOtherwise(worker string) []string {
 	said := func(key string) []string {
@@ -34,8 +37,8 @@ func routedOtherwise(worker string) []string {
 		return out
 	}
 	var out []string
-	if got := said("platformPropertyName"); !slices.Equal(got, []string{exec.ObserveProperty}) {
-		out = append(out, fmt.Sprintf("the recording runners add %v, not %s", got, exec.ObserveProperty))
+	if got := said("platformPropertyName"); !slices.Equal(got, []string{exec.ObserveProperty, exec.ChangesProperty}) {
+		out = append(out, fmt.Sprintf("the recording runners add %v, not %s and %s", got, exec.ObserveProperty, exec.ChangesProperty))
 	}
 	if got := said(`fixedActionDirectory:\s*\{\s*name`); len(got) != 1 || path.Join("/slot/build", got[0], "root") != exec.HeldRoot {
 		out = append(out, fmt.Sprintf("the slots run at a root of %v, not %s", got, exec.HeldRoot))
@@ -76,6 +79,7 @@ func TestTheStacksWorkerRunsWhatReachesNoNetworkAtTheRootRecorded(t *testing.T) 
 	for from, to := range map[string]string{
 		"name: 'action'":                                    "name: 'elsewhere'",
 		"platformPropertyName: 'observe'":                   "platformPropertyName: 'observed'",
+		"platformPropertyName: 'changes'":                   "platformPropertyName: 'changed'",
 		"recordInputRootAccesses: !egressing":               "recordInputRootAccesses: true",
 		"if egressing then {} else { fixedActionDirectory:": "{ fixedActionDirectory:",
 		"maximumWeakIndexSize: 12,":                         "maximumWeakIndexSize: 12, inputRootPlatformPropertyName: 'root',",

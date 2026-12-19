@@ -32,3 +32,12 @@ var Services []byte
 //
 //go:embed rootfs/etc/frontseat/egress
 var Egress []byte
+
+// Changes is the file that says how many of the slots that reach no
+// network let an action write the files of its root and keep what it
+// changed of it (rootfs/etc/frontseat/changes), each advertising it
+// (changes=v1) beside what it records (bb/worker.jsonnet): the slots
+// right before those that reach the network.
+//
+//go:embed rootfs/etc/frontseat/changes
+var Changes []byte

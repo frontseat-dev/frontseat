@@ -317,7 +317,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				out.Generated = append(out.Generated, claim)
 			}
 		}
-		if err := generatedFrom(repository, generatorsOf, out.Generated); err != nil {
+		if err := generatedFrom(repository, generatorsOf, out.Generated, out.Actions); err != nil {
 			return out, err
 		}
 		if err := out.selectConfigurations(ctx, view, selected); err != nil {
@@ -486,6 +486,9 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		return err
 	}
 	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
+		return err
+	}
+	if err := inPlace(out); err != nil {
 		return err
 	}
 	if err := handedBeforePlanning(out); err != nil {
@@ -1231,6 +1234,10 @@ func custom(repository string, own config.Action) (plan.Action, error) {
 	if err := pluginhost.CheckRewrites(what, own.Rewrites); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
+	// One that says what it changes generates source in place.
+	if own.Changes != nil {
+		action.Declared.Changes = &pluginv1.Changes{Patterns: own.Changes}
+	}
 	if err := pluginhost.CheckFix(what, action.Declared); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
@@ -1262,6 +1269,9 @@ func custom(repository string, own config.Action) (plan.Action, error) {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
 	if err := pluginhost.CheckPackage(what, action.Declared); err != nil {
+		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
+	}
+	if err := pluginhost.CheckChanges(what, action.Declared); err != nil {
 		return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 	}
 	return action, nil
@@ -1455,6 +1465,10 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		sets[set.GetName()] = set.GetInputs()
 		declaredSets[set.GetName()] = set
 	}
+	// A generator whose files neither its plugin nor the Component that
+	// owns where it writes says, writing into a directory of its project
+	// as it is in the checkout, is run there in place (inPlaceOf).
+	project = out.inPlaceOf(repository, project)
 	for _, generated := range project.GetGeneratedSources() {
 		if !generatesSources {
 			return fmt.Errorf("plugin %s declares generated sources without its capability", name)

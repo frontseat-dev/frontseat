@@ -12,8 +12,8 @@
 
 pub use crate::diagnostics::{Finding, Located, Unformatted};
 pub use crate::{
-    service_ready, Action, ActionKind, Analysis, BranchRequest, BranchResponse, Bump, Code,
-    Command, Coordinate, Description, Diagnostic, Download, Duration, Edit, Entity,
+    service_ready, Action, ActionKind, Analysis, BranchRequest, BranchResponse, Bump, Changes,
+    Code, Command, Coordinate, Description, Diagnostic, Download, Duration, Edit, Entity,
     EntityDependencies, EntityRef, EntityRelation, Error, ExportRef, File, GeneratedSource,
     HandedFiles, Handoff, Input, InputSet, Origin, Output, OutputRef, Part, Plugin, PluginOption,
     Printed, Profile, Project, Provision, ReleaseCommit, ReleaseUnitFacts, Repository, Requirement,

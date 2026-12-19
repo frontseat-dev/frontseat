@@ -220,9 +220,10 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 	// what is built apart is built for (go.evaluate/graph/linux-amd64),
 	// and for the other worker's (go.evaluate/linux-arm64), and then its
 	// six actions run, over the standard library's two compiles, which
-	// both read.
-	if first := asked.since(); len(first) != 18 {
-		t.Fatalf("the first run asked the grid about %v; want the two evaluations and six actions of each of the two modules, and the standard library's two compiles", first)
+	// both read; and whether it has directives is asked (go.evaluate/
+	// generate).
+	if first := asked.since(); len(first) != 20 {
+		t.Fatalf("the first run asked the grid about %v; want the three evaluations and six actions of each of the two modules, and the standard library's two compiles", first)
 	}
 
 	second := built()
@@ -240,11 +241,12 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println() }\n")
 	built()
-	// What reads the file whole is asked about. What lists the module,
-	// and what lists what it is built with, are given the file as far
-	// as its imports (Excerpt), which are as they were: they are not
-	// asked about, nor is what compiles what was listed.
-	want := []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint"}
+	// What reads the file whole is asked about, whether the module has
+	// directives among it. What lists the module, and what lists what it
+	// is built with, are given the file as far as its imports (Excerpt),
+	// which are as they were: they are not asked about, nor is what
+	// compiles what was listed.
+	want := []string{"//hello:go.compile", "//hello:go.evaluate/generate", "//hello:go.format", "//hello:go.lint"}
 	if third := asked.since(); !reflect.DeepEqual(third, want) {
 		t.Errorf("with a file of one module changed a run asked the grid about %v; want %v", third, want)
 	}

@@ -229,7 +229,9 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
-        let whole = (!planned.tested.is_empty())
+        // Where it has a directive, the one action that runs them all.
+        let generating = crate::generate::directed(evaluations, root);
+        let whole = (!planned.tested.is_empty() || generating)
             .then(|| crate::work::gathered_whole(&locked))
             .flatten();
         let fetched_whole: Vec<Input> = whole
@@ -258,6 +260,24 @@ impl Plugin for GoPlugin {
                 linked: linked.as_ref(),
             },
         )?);
+        if generating {
+            let command = crate::actions::offline(crate::listed::of_every_package(
+                &["go", "generate"],
+                options.tags,
+            ));
+            let beside: Vec<Input> = [&fetched, &work, &handing.inputs]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
+            actions.push(crate::generate::producer(
+                repo,
+                &nested,
+                command,
+                &beside,
+                &fetched_whole,
+            ));
+        }
         actions.extend(whole);
         actions.extend(match &linked {
             Some(linked) => crate::programs::linked(&planned.programs, linked),
@@ -455,6 +475,12 @@ impl Plugin for GoPlugin {
                 &fetched,
             ));
         }
+        // And whether it has a directive, once whatever it is built for:
+        // what `go generate` runs is run where the worker is.
+        actions.push(crate::generate::evaluate(
+            options.tags,
+            module.unpruned_replacing(root).is_some(),
+        ));
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,

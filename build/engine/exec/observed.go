@@ -289,7 +289,7 @@ var ErrNoWorkers = errors.New("the grid has no worker for the action's platform"
 // name, never running it unobserved. Any other refusal, and any refusal
 // of an action that is not observed, is as it was.
 func Observable(action Action, refused error) error {
-	if !action.Observed || !errors.Is(refused, ErrNoWorkers) {
+	if !action.Observed || action.Changes || !errors.Is(refused, ErrNoWorkers) {
 		return refused
 	}
 	return fmt.Errorf("%s reaches no network, so it is kept by what it is seen to read, and the grid has no worker that sees what an action touches (%s=%s) for its platform: it is not run unobserved: %w", action.Label, ObserveProperty, ObserveVersion, refused)

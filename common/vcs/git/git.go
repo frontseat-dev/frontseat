@@ -833,6 +833,35 @@ func (System) LeftOut(ctx context.Context, directory string, paths []string) ([]
 	return out, nil
 }
 
+// IgnoredOf asks git which of paths its ignore rules leave out and its
+// index does not track, as it reads its own rules (check-ignore, which
+// says nothing of a file the index tracks). git says it found none by its
+// status of 1.
+func (System) IgnoredOf(ctx context.Context, directory string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	said, err := in(ctx, directory).Given(ctx, []byte(strings.Join(paths, "\x00")+"\x00"), "check-ignore", "-z", "--stdin")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for _, file := range strings.Split(said, "\x00") {
+		ignored[file] = true
+	}
+	var out []string
+	for _, file := range paths {
+		if ignored[file] {
+			out = append(out, file)
+		}
+	}
+	return out, nil
+}
+
 // SparseFile asks git where a repository's sparse checkout rules are
 // kept, which a worktree keeps apart from the repository it is of.
 func (System) SparseFile(ctx context.Context, directory string) (string, error) {

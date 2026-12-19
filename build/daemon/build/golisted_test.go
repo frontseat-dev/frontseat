@@ -1,9 +1,11 @@
 package build
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -15,7 +17,18 @@ import (
 // test's grid answers as the go command would (goListed), before the
 // actions of a build are planned.
 func listing(action exec.Action) bool {
-	return asks(action, "go", "list")
+	return asks(action, "go", "list") || generating(action)
+}
+
+// generating is whether an action is the Go plugin's evaluation of
+// whether a module has directives, `go generate -n`.
+func generating(action exec.Action) bool {
+	for i := 0; i+2 < len(action.Arguments); i++ {
+		if action.Arguments[i] == "go" && action.Arguments[i+1] == "generate" && action.Arguments[i+2] == "-n" {
+			return true
+		}
+	}
+	return false
 }
 
 // asks is whether an action is an evaluation whose command runs a tool
@@ -38,6 +51,9 @@ func asks(action exec.Action, tool, subcommand string) bool {
 // test, where no go command runs. It is no such evaluation where it
 // says so.
 func goListed(action exec.Action) (exec.Result, bool, error) {
+	if generated, said, err := goGenerated(action); said {
+		return generated, said, err
+	}
 	if !listing(action) {
 		return exec.Result{}, false, nil
 	}
@@ -51,6 +67,31 @@ func goListed(action exec.Action) (exec.Result, bool, error) {
 	}
 	said := pluginhosttest.GoAnswered(action.Arguments, files, path.Join(exec.HeldRoot, module))
 	return exec.Result{Stdout: said, Observation: observation}, true, nil
+}
+
+// goGenerated answers an evaluation of the Go plugin, `go generate -n`
+// of a module, as the go command would: each directive of the Go files
+// it was given, on standard error, and says it read each of them. It is
+// no such evaluation where it says so.
+func goGenerated(action exec.Action) (exec.Result, bool, error) {
+	if !generating(action) {
+		return exec.Result{}, false, nil
+	}
+	module := strings.TrimSuffix(action.WorkingDirectory, "/")
+	observation := &exec.Observation{Files: make(map[string]exec.Entry)}
+	files, err := given(action, module, observation, func(input string) bool { return path.Ext(input) == ".go" })
+	if err != nil {
+		return exec.Result{}, true, err
+	}
+	var said strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		for _, line := range strings.Split(files[name], "\n") {
+			if directive, is := strings.CutPrefix(line, "//go:generate "); is {
+				said.WriteString(directive + "\n")
+			}
+		}
+	}
+	return exec.Result{Stderr: []byte(said.String()), Observation: observation}, true, nil
 }
 
 // cargoMetadata answers an evaluation of the Cargo plugin, `cargo
