@@ -31,10 +31,30 @@ type Holding struct {
 // listing passed over, by the path.
 type heldIn struct {
 	at, directory string
-	listed        [sha256.Size]byte
+	listed        heldListing
 	named         map[string]held
 	absent        []string
-	listings      map[string][sha256.Size]byte
+	listings      map[string]heldListing
+}
+
+// heldListing is a listing by a digest of its files' names and looks,
+// and of its links, where it was watched (links).
+type heldListing struct {
+	files [sha256.Size]byte
+	links *[sha256.Size]byte
+}
+
+// listedAs is what a listing is held by.
+func listedAs(names []string, listed, links map[string]looked) heldListing {
+	return heldListing{files: digestOfListing(names, listed), links: digestOfLinks(links)}
+}
+
+// holds says whether a listing is held to be what one was. The links it
+// followed are held where both were watched: where either was not, the
+// files a link leads to are listed by how they look, which a link led
+// elsewhere changes, and the run reads by those.
+func (h heldListing) holds(now heldListing) bool {
+	return h.files == now.files && (h.links == nil || now.links == nil || *h.links == *now.links)
 }
 
 // Holding is what the snapshot holds now, a *Holding, to be asked of a
@@ -60,7 +80,7 @@ func (s *Snapshot) holding() *Holding {
 		if len(t.unread) > 0 {
 			return nil
 		}
-		in := heldIn{at: t.at, directory: t.directory, listed: digestOfListing(t.names, t.listed, t.links), named: map[string]held{}}
+		in := heldIn{at: t.at, directory: t.directory, listed: listedAs(t.names, t.listed, t.links), named: map[string]held{}}
 		for name, known := range t.held {
 			if !known.settled {
 				return nil
@@ -74,9 +94,9 @@ func (s *Snapshot) holding() *Holding {
 		}
 		slices.Sort(in.absent)
 		if len(t.listings) > 0 {
-			in.listings = make(map[string][sha256.Size]byte, len(t.listings))
+			in.listings = make(map[string]heldListing, len(t.listings))
 			for at, o := range t.listings {
-				in.listings[at] = digestOfListing(o.names, o.listed, o.links)
+				in.listings[at] = listedAs(o.names, o.listed, o.links)
 			}
 		}
 		h.repositories[repository] = in
@@ -107,9 +127,9 @@ func (s *Snapshot) Holds(ctx context.Context, held any) bool {
 			return false
 		}
 		s.mu.Lock()
-		listed := digestOfListing(t.names, t.listed, t.links)
+		listed := listedAs(t.names, t.listed, t.links)
 		s.mu.Unlock()
-		if listed != in.listed {
+		if !in.listed.holds(listed) {
 			return false
 		}
 		for name, known := range in.named {
@@ -123,9 +143,9 @@ func (s *Snapshot) Holds(ctx context.Context, held any) bool {
 				return false
 			}
 		}
-		for at, digest := range in.listings {
+		for at, was := range in.listings {
 			o, err := s.listAt(ctx, t, at)
-			if err != nil || digestOfListing(o.names, o.listed, o.links) != digest {
+			if err != nil || !was.holds(listedAs(o.names, o.listed, o.links)) {
 				return false
 			}
 		}
@@ -136,36 +156,44 @@ func (s *Snapshot) Holds(ctx context.Context, held any) bool {
 }
 
 // digestOfListing is a digest of a listing's names, sorted, and how each
-// looked, and of each link it followed and how that looked itself.
-func digestOfListing(names []string, listed, links map[string]looked) [sha256.Size]byte {
+// looked.
+func digestOfListing(names []string, listed map[string]looked) [sha256.Size]byte {
 	hash := sha256.New()
-	var buffer []byte
-	add := func(name string, as looked) {
-		buffer = binary.AppendUvarint(buffer[:0], uint64(len(name)))
-		buffer = append(buffer, name...)
-		buffer = binary.AppendVarint(buffer, as.size)
-		buffer = binary.AppendVarint(buffer, as.written)
-		buffer = binary.AppendVarint(buffer, as.changed)
-		buffer = binary.AppendUvarint(buffer, as.file)
-		buffer = binary.AppendUvarint(buffer, uint64(as.mode))
-		hash.Write(buffer)
-	}
-	buffer = binary.AppendUvarint(buffer, uint64(len(names)))
+	buffer := binary.AppendUvarint(nil, uint64(len(names)))
 	hash.Write(buffer)
 	for _, name := range names {
-		add(name, listed[name])
-	}
-	// Links are said apart from files, by a separator no name holds.
-	hash.Write([]byte{0})
-	if links == nil {
-		hash.Write([]byte{0})
-	} else {
-		hash.Write([]byte{1})
-		for _, name := range slices.Sorted(maps.Keys(links)) {
-			add(name, links[name])
-		}
+		buffer = appendLook(buffer[:0], name, listed[name])
+		hash.Write(buffer)
 	}
 	var out [sha256.Size]byte
 	hash.Sum(out[:0])
 	return out
+}
+
+// digestOfLinks is a digest of each link a listing followed and how it
+// looked itself; nil where the listing was not watched.
+func digestOfLinks(links map[string]looked) *[sha256.Size]byte {
+	if links == nil {
+		return nil
+	}
+	hash := sha256.New()
+	var buffer []byte
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		buffer = appendLook(buffer[:0], name, links[name])
+		hash.Write(buffer)
+	}
+	var out [sha256.Size]byte
+	hash.Sum(out[:0])
+	return &out
+}
+
+// appendLook appends a name and how it looked.
+func appendLook(buffer []byte, name string, as looked) []byte {
+	buffer = binary.AppendUvarint(buffer, uint64(len(name)))
+	buffer = append(buffer, name...)
+	buffer = binary.AppendVarint(buffer, as.size)
+	buffer = binary.AppendVarint(buffer, as.written)
+	buffer = binary.AppendVarint(buffer, as.changed)
+	buffer = binary.AppendUvarint(buffer, as.file)
+	return binary.AppendUvarint(buffer, uint64(as.mode))
 }

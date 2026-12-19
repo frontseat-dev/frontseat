@@ -45,7 +45,8 @@ type Session struct {
 	once        sync.Once
 }
 
-// NewSession makes a session that keeps what its limits allow and admits
+// NewSession makes a session that keeps its evaluation, and beside it what
+// its limits allow (RetentionLimits), and admits
 // so many graph requests at once (admitted): each owns source from taking
 // it through the projection it returns, and the rest wait holding none.
 // How many is the daemon's to say, with what it keeps; fewer than one
@@ -54,7 +55,8 @@ type Session struct {
 // What plugins answered is kept in answers, which is the daemon's one
 // record of it: whatever else evaluates beside the session, a run or
 // a release plan, and what reports on a check, asks the same, so nothing
-// is asked or kept twice, and all of it is under the session's limits.
+// is asked or kept twice, and all of it beside what the evaluation rests
+// on is under the session's limits.
 func NewSession(plugins []*pluginhost.Plugin, limits RetentionLimits, admitted int, answers *Answers, source SourceProvider) (*Session, error) {
 	if err := validateLimits(limits); err != nil {
 		return nil, err

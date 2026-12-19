@@ -122,10 +122,10 @@ func (p *retainedEngine) enforceRetention() {
 }
 
 // keepWhatIsRestedOn lets go of every answer the evaluation kept does not
-// rest on. With no evaluation kept, nothing says which answers the
-// workspace rests on, and none is let go: a request that failed where the
-// evaluation before had gone over a limit leaves them for the next, and
-// the clock lets go of what nothing asks for.
+// rest on, nor a plan kept of it. With no evaluation kept, before the
+// first request that evaluated, nothing says which answers the workspace
+// rests on, and none is let go: the clock lets go of what nothing asks
+// for.
 func (p *retainedEngine) keepWhatIsRestedOn() {
 	if p.trace == nil {
 		return
