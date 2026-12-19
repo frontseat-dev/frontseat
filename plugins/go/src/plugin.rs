@@ -229,8 +229,9 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
-        // Where it has a directive, the one action that runs them all.
-        let generating = crate::generate::directed(evaluations, root);
+        // Where it has a directive, the one action that runs them all, of
+        // a build that generates alone.
+        let generating = repo.generating() && crate::generate::directed(evaluations, root);
         let whole = (!planned.tested.is_empty() || generating)
             .then(|| crate::work::gathered_whole(&locked))
             .flatten();
@@ -475,12 +476,15 @@ impl Plugin for GoPlugin {
                 &fetched,
             ));
         }
-        // And whether it has a directive, once whatever it is built for:
-        // what `go generate` runs is run where the worker is.
-        actions.push(crate::generate::evaluate(
-            options.tags,
-            module.unpruned_replacing(root).is_some(),
-        ));
+        // And, of a build that generates alone, whether it has a
+        // directive, once whatever it is built for: what `go generate`
+        // runs is run where the worker is. No other build asks it.
+        if repo.generating() {
+            actions.push(crate::generate::evaluate(
+                options.tags,
+                module.unpruned_replacing(root).is_some(),
+            ));
+        }
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
@@ -492,7 +496,7 @@ impl Plugin for GoPlugin {
                 !module.replacements.is_empty(),
             )?);
         }
-        let input_sets = input_sets(&nested);
+        let input_sets = input_sets(&nested, repo.generating());
         let name = module.path.clone();
         let (provides, requires) = interface(module, &manifest);
         let project = Project {

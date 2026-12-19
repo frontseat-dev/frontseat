@@ -53,7 +53,7 @@ fn excerpted() -> Vec<String> {
 
 /// The inputs of a module, by name, less each module nested in it, which
 /// is a module of its own: the go command stops at its go.mod.
-pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
+pub(super) fn input_sets(nested: &[String], generating: bool) -> Vec<InputSet> {
     // A directory's name is a name, and is written as one.
     let nested = || {
         nested
@@ -73,18 +73,12 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
     // its files are built and embedded is the go command's to say; and
     // what a generator writes into it with it.
     let listed = || std::iter::once(Input::source_all("**")).chain(nested().map(Input::source));
-    vec![
+    let mut sets = vec![
         InputSet {
             name: LISTED.into(),
             inputs: listed().collect(),
             accepts_generated: true,
             excerpted: excerpted(),
-        },
-        InputSet {
-            name: GENERATING.into(),
-            inputs: listed().collect(),
-            accepts_generated: true,
-            excerpted: Vec::new(),
         },
         InputSet {
             name: IMPORTED.into(),
@@ -118,5 +112,16 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
             accepts_generated: true,
             excerpted: Vec::new(),
         },
-    ]
+    ];
+    // What a module's directives are run over, of a build that generates
+    // alone: no other declares it.
+    if generating {
+        sets.push(InputSet {
+            name: GENERATING.into(),
+            inputs: listed().collect(),
+            accepts_generated: true,
+            excerpted: Vec::new(),
+        });
+    }
+    sets
 }

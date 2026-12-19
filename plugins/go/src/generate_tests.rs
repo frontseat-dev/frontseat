@@ -48,6 +48,7 @@ fn context(plugin: &TestPlugin<impl Plugin>, written: &Written) -> TestContext {
         .tool("buf", "1.75.0")
         .platform("linux/amd64")
         .platform("darwin/arm64")
+        .generating()
 }
 
 /// The module at `root` analyzed and planned as the host plans it, each
@@ -248,4 +249,76 @@ fn a_module_of_a_workspace_runs_its_directives_as_its_compile_is_built() {
             generate.inputs
         );
     }
+}
+
+/// A build that does not generate is planned as it was before there was
+/// any of this: a module with directives and no tests is given no
+/// evaluation of them, no producer, no set of what a producer reads, and
+/// nothing it needs (gather-modules/whole), whatever its directives say,
+/// a malformed one among them. The control is the same module, of a
+/// build that generates, which has each.
+#[test]
+fn a_build_that_does_not_generate_is_planned_as_if_there_were_no_directives() {
+    let malformed = &[
+        ("app/go.mod", "module example.com/app\n\ngo 1.24\n"),
+        (
+            "app/lib/lib.go",
+            "package lib\n\n//go:generate echo \"never closed\n\nconst A = 1\n",
+        ),
+    ];
+    let plain = &[
+        ("app/go.mod", "module example.com/app\n\ngo 1.24\n"),
+        ("app/lib/lib.go", "package lib\n\nconst A = 1\n"),
+    ];
+    let plugin = TestPlugin::new(crate::served());
+    let of = |files: &[(&str, &str)], generating: bool| {
+        let written = crate::programs::written(
+            if generating {
+                "generate-not-plain"
+            } else {
+                "generate-plain"
+            },
+            files,
+        );
+        let mut context = plugin
+            .context(Profile::Production)
+            .tool("go", &go_version(&written))
+            .platform("linux/amd64");
+        if generating {
+            context = context.generating();
+        }
+        let (project, actions) = written.planned(&plugin, &context, "app");
+        let mut names: Vec<String> = project
+            .actions
+            .iter()
+            .chain(&actions)
+            .map(|action| action.name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        let sets: Vec<String> = project
+            .input_sets
+            .iter()
+            .map(|set| set.name.clone())
+            .collect();
+        (names, sets)
+    };
+    let (directed, directed_sets) = of(malformed, false);
+    let (undirected, undirected_sets) = of(plain, false);
+    assert_eq!(directed, undirected);
+    assert_eq!(directed_sets, undirected_sets);
+    assert!(
+        !directed
+            .iter()
+            .any(|name| name.starts_with("gather-modules/whole")),
+        "{directed:?}"
+    );
+    // The control: generating, it asks, and declares the producer.
+    let (generating, sets) = of(&DIRECTED[..3], true);
+    assert!(generating.contains(&ASKED.to_string()), "{generating:?}");
+    assert!(
+        generating.contains(&"generate".to_string()),
+        "{generating:?}"
+    );
+    assert!(sets.contains(&"generating".to_string()), "{sets:?}");
 }

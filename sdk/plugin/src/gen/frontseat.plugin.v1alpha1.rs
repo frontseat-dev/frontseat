@@ -318,6 +318,13 @@ pub struct Context {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// Generating says the build generates source (`frontseat generate`):
+    /// what generates source in place (Action.changes), and what only that
+    /// needs, an evaluation of whether there is any among it, is declared
+    /// then and never otherwise, so that no other build is changed, slowed
+    /// or failed by it. Unset for every other build.
+    #[prost(bool, tag = "7")]
+    pub generating: bool,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set

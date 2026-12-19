@@ -36,18 +36,34 @@ func labelled(t *testing.T, evaluated Evaluation, label string) plan.Action {
 }
 
 // Two actions that generate source in place whose patterns could name
-// one path are refused, naming both. The controls: one that leaves the
-// other's directory out (!dir/**) is taken, and one whose patterns select
-// within a generated directory beneath its project, even one that names
-// it, is taken and changes nothing there (Unchangeable).
+// one path are each refused, naming the other, and nothing else is: a
+// refused action fails generate, which alone runs them, and no other
+// build. What changes in place and anything else, or in .git, is refused
+// where it is written. The controls: one that leaves the other's
+// directory out (!dir/**) is taken, and one whose patterns select within
+// a generated directory beneath its project, even one that names it, is
+// taken and changes nothing there (Unchangeable).
 func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *testing.T) {
 	r := templated(t)
 	for _, c := range []struct{ name, actions, says string }{
 		{"one path twice", inPlaceAction("one", "[\"*.txt\"]") + inPlaceAction("two", "[notes.txt]"), "//api:custom.one and //api:custom.two could each change api/notes.txt in place"},
 		{"one directory twice", inPlaceAction("one", "[\"**\"]") + inPlaceAction("two", "[\"docs/*.md\"]"), "could each change api/docs in place"},
+		{"left out and selected again", inPlaceAction("one", "[\"**\", \"!docs/**\", \"docs/*/x.md\"]") + inPlaceAction("two", "[\"docs/a/**\"]"), "could each change api/docs"},
+	} {
+		retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    actions:\n"+c.actions))
+		evaluated, err := r.evaluated()
+		if err != nil {
+			t.Fatalf("%s: %v; want the workspace evaluated, and the two refused", c.name, err)
+		}
+		for _, label := range []string{"//api:custom.one", "//api:custom.two"} {
+			if action := labelled(t, evaluated, label); !action.IsRefused() || !strings.Contains(action.Declared.GetRefusal().GetMessage(), c.says) {
+				t.Errorf("%s: %s refused %v; want it refused saying %q", c.name, label, action.Declared.GetRefusal(), c.says)
+			}
+		}
+	}
+	for _, c := range []struct{ name, actions, says string }{
 		{"an output too", "      one:\n        command: [sh, -c, \"true\"]\n        outputs: [out/]\n        changes: [\"**\"]\n", "says what it changes in place and leaves \"out/\""},
 		{"git", inPlaceAction("one", "[\".git/**\"]"), "which is in .git or .frontseat"},
-		{"left out and selected again", inPlaceAction("one", "[\"**\", \"!docs/**\", \"docs/*/x.md\"]") + inPlaceAction("two", "[\"docs/a/**\"]"), "could each change api/docs"},
 	} {
 		if err := r.withActions(c.actions); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v; want it refused saying %q", c.name, err, c.says)
@@ -58,7 +74,7 @@ func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *test
 	if err != nil {
 		t.Fatalf("one that leaves the other's directory out: %v", err)
 	}
-	if one := labelled(t, evaluated, "//api:custom.one"); !one.InPlace() || !slices.Equal(one.Unchangeable, []string{"api/gen/go"}) {
+	if one := labelled(t, evaluated, "//api:custom.one"); !one.InPlace() || one.IsRefused() || !slices.Equal(one.Unchangeable, []string{"api/gen/go"}) {
 		t.Errorf("api's own action: in place %t, unchangeable %v; want api/gen/go, which buf generates", one.InPlace(), one.Unchangeable)
 	}
 	if three := labelled(t, evaluated, "//api:custom.three"); !slices.Equal(three.Unchangeable, []string{"api/gen/go"}) {

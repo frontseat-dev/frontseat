@@ -484,7 +484,12 @@ for dependency replay. A name such as `pkg[1]` is not a pattern.
 
 ## go generate
 
-Each module is asked once, whatever platforms it ships for, whether it
+Only a build that generates (`frontseat generate`, which the host says
+in `Context.generating`) is planned with any of this: every other build
+of a module with directives is planned exactly as one without, and a
+directive the go command cannot read fails `generate` alone.
+
+In such a build each module is asked once, whatever platforms it ships for, whether it
 has any `//go:generate` directive: the evaluation `evaluate/generate`
 runs `go generate -n -mod=readonly ./...` (with the module's `tags`)
 where the module is, offline, without cgo and with no workspace, over

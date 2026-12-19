@@ -219,8 +219,8 @@ func TestAChangeAGeneratorMayNotMakeFailsItNamingThePath(t *testing.T) {
 	spec.Expect(workspace.file("stamp/outside.txt")).To(Equal("x"))
 }
 
-// Code generation / Two generators that could change one path are refused before either runs.
-func TestTwoGeneratorsThatCouldChangeOnePathAreRefusedBeforeEitherRuns(t *testing.T) {
+// Code generation / Two generators that could change one path are refused by generate, and no build is.
+func TestTwoGeneratorsThatCouldChangeOnePathAreRefusedByGenerateAndNoBuildIs(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
@@ -235,12 +235,16 @@ func TestTwoGeneratorsThatCouldChangeOnePathAreRefusedBeforeEitherRuns(t *testin
         inputs: ["**"]
         changes: [blind.txt]
 `))
-	refused := workspace.build(of("stamp/"), generates())
+	refused := workspace.build(of("stamp/"), generates(), fixing())
 	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring(stamped), ContainSubstring("//stamp:custom.other"), ContainSubstring("stamp/blind.txt")))
-	spec.Expect(refused.actions()).To(BeEmpty())
+	spec.Expect(refused.outcomeOf(stamped)).To(Equal("failed"))
+	spec.Expect(refused.saysOf(stamped)).To(SatisfyAll(ContainSubstring("//stamp:custom.other"), ContainSubstring("stamp/blind.txt")))
+	spec.Expect(workspace.has("stamp/copied.txt")).To(BeFalse())
+	// The control: a build of the same, which runs neither, passes.
+	built := workspace.build(of("stamp/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 
-	// The control: one leaves the other's path out, and both run.
+	// And one that leaves the other's path out has both run.
 	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), `changes: ["*.txt"]`, `changes: [copied.txt]`, 1))
 	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), copying, `cat source.txt > copied.txt`, 1))
 	both := workspace.build(of("stamp/"), generates(), fixing())
@@ -349,7 +353,12 @@ func TestAModulesDirectivesAreRunByTheGoCommandInPlace(t *testing.T) {
 	spec.Expect(again.rewritesOf(producer)).To(BeEmpty())
 	built := workspace.build(of("gen/"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	spec.Expect(built.actions()).NotTo(ContainElement(producer))
+	// A build is planned as if there were no directive: nothing asks of
+	// them, and nothing a producer needs is fetched or gathered.
+	spec.Expect(built.actions()).NotTo(ContainElements(producer))
+	for _, label := range built.actions() {
+		spec.Expect(label).NotTo(SatisfyAny(HaveSuffix("go.evaluate/generate"), ContainSubstring("gather-modules/whole")), "a build of a module with directives ran %s", label)
+	}
 
 	// The control: a module with no directive has no producer, and
 	// generate of it finds nothing.
@@ -380,4 +389,24 @@ func TestControllerGenRunByADirectiveWritesItsDeepCopiesInPlace(t *testing.T) {
 	edited := workspace.build(of("operator/"), generates())
 	spec.Expect(edited.outcomeOf("//operator:go.generate")).To(Equal("rewritten"))
 	spec.Expect(edited.saysOf("//operator:go.generate")).To(ContainSubstring("zz_generated.deepcopy.go"))
+}
+
+// Code generation / A directive the go command cannot read fails generate, naming its file and line, and no build.
+func TestADirectiveTheGoCommandCannotReadFailsGenerateAndNoBuild(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace()
+	workspace.write("broken/go.mod", "module example.com/broken\n\ngo 1.27")
+	workspace.write("broken/main.go", "package main\n\n//go:generate echo \"never closed\n\nfunc main() {}")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a malformed directive")
+	built := workspace.build(of("broken/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	tested := workspace.build(of("broken/"), testsOnly())
+	spec.Expect(tested.outcome()).NotTo(Equal("BUILD_FAILURE"), tested.diagnostics())
+	// The control: generate asks the go command, which says where.
+	generated := workspace.build(of("broken/"), generates())
+	spec.Expect(generated.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(generated.says() + generated.diagnostics()).To(ContainSubstring("main.go:3"))
 }

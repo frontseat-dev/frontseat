@@ -92,7 +92,10 @@ leads there and a path removed that is not there are in step; a path
 version control ignores and does not track is a byproduct, neither
 compared nor written; `--fix` writes the rest, each over the file the
 build read. A grid whose workers cannot give an action its root to write
-and keep what it changed (`changes=v1`) refuses it by name.
+and keep what it changed (`changes=v1`) refuses it by name. Nothing of
+this changes another build: plugins are told a build generates, and
+declare it then alone; a directive the go command cannot read, or two
+generators that could change one path, fail `generate` and no build.
 
 The checkout keeps a copy of a generated directory where its version
 control's index tracks a file of it, or the working tree holds one, or
