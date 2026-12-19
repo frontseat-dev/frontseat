@@ -46,38 +46,27 @@ macro_rules! searched {
     };
 }
 
-/// Each file a module's first listing said holds a directive line, as it
-/// said it, first of all, before the first package it says (`P` of a graph, `D` of a
-/// plain listing), in the order said. A name that is not UTF-8 is read
-/// with what it cannot say replaced: it is a name still, and is taken as
-/// one `go generate ./...` may reach.
-pub(super) fn named(content: &[u8]) -> Vec<String> {
-    content
-        .split(|byte| *byte == 0)
-        .map(|item| item.strip_prefix(b"\n").unwrap_or(item))
-        .take_while(|item| !item.starts_with(b"P") && !item.starts_with(b"D"))
-        .filter_map(|item| item.strip_prefix(b"W"))
-        .map(|name| String::from_utf8_lossy(name).into_owned())
-        .collect()
-}
-
-/// What a first listing printed after the files it said hold a directive
-/// line, which begin it: the rest, read as its shell and the go command
-/// wrote it,
-/// whatever bytes a name said before them holds.
-pub(super) fn listed(content: &[u8]) -> &[u8] {
+/// What a module's first listing printed, read: each file it said holds a
+/// directive line, which it says first of all, as it said it, in the
+/// order said; and the rest, as its shell and the go command wrote it,
+/// whatever bytes a name held. A name that is not UTF-8 is read with what
+/// it cannot say replaced: it is a name still, and is taken as one `go
+/// generate ./...` may reach.
+pub(super) fn said(content: &[u8]) -> (Vec<String>, &[u8]) {
+    let mut named = Vec::new();
     let mut rest = content;
     while let Some(after) = rest.strip_prefix(b"W") {
-        match after.iter().position(|byte| *byte == 0) {
-            Some(end) => rest = &after[end + 1..],
-            None => return &[],
-        }
+        let Some(end) = after.iter().position(|byte| *byte == 0) else {
+            return (named, &[]);
+        };
+        named.push(String::from_utf8_lossy(&after[..end]).into_owned());
+        rest = &after[end + 1..];
     }
-    rest
+    (named, rest)
 }
 
 /// Whether `go generate ./...`, run where the module is, may reach any of
-/// the files its listing named (`named`): one beneath the module, as the
+/// the files its listing named (`said`): one beneath the module, as the
 /// go command's pattern walks it (`go help packages`; `matchPackages` of
 /// its modload package, go1.27.1), and so not beneath a
 /// module nested in it (`nested`, each a directory of the module), nor

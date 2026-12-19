@@ -180,7 +180,7 @@ pub(super) struct Listed {
     /// Whether every further evaluation has run.
     pub(super) complete: bool,
     /// Each Go file beneath the module that its first listings said holds
-    /// a directive line (`crate::generate::named`), each once, sorted.
+    /// a directive line (`crate::generate::said`), each once, sorted.
     pub(super) directed: Vec<String>,
 }
 
@@ -258,8 +258,8 @@ pub(super) fn letters<'a>(
 fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Written<'a>>, Error> {
     let mut packages: Vec<Written> = Vec::new();
     // Each file that holds a directive line, which a first listing says
-    // before its packages (`crate::generate::named`), is passed by.
-    let content = crate::generate::listed(content);
+    // before its packages (`crate::generate::said`), is passed by.
+    let (_, content) = crate::generate::said(content);
     for (what, value) in letters(manifest, name, content)? {
         if what == 'D' {
             packages.push(Written {
@@ -400,7 +400,7 @@ pub(super) fn read(
         };
         // What a first listing says of the files that hold a directive
         // line, whatever becomes of the rest of it.
-        directed.extend(crate::generate::named(&evaluation.content));
+        directed.extend(crate::generate::said(&evaluation.content).0);
         let graph;
         let printed = match whole {
             None => written(&manifest, &evaluation.action, &evaluation.content)?,

@@ -325,8 +325,8 @@ impl Graph {
 pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
     let mut graph = Graph::default();
     // Each file that holds a directive line, which it says first
-    // (`crate::generate::named`), is passed by, whatever bytes it names.
-    let content = crate::generate::listed(content);
+    // (`crate::generate::said`), is passed by, whatever bytes it names.
+    let (_, content) = crate::generate::said(content);
     for (what, value) in crate::listed::letters(manifest, name, content)? {
         let value = value.to_string();
         if what == 'O' {

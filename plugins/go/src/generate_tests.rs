@@ -432,11 +432,12 @@ fn a_module_with_a_directive_is_planned_as_without_it_but_for_its_producer() {
 #[test]
 fn a_name_that_is_not_utf8_is_a_name_and_the_packages_after_it_are_read() {
     let printed = b"W./a\xff.go\0W./b.go\0D/root/app\0Nmain\0\n";
-    let named = crate::generate::named(printed);
+    let (named, rest) = crate::generate::said(printed);
     assert_eq!(named.len(), 2);
     assert!(crate::generate::reached(&named, &[]));
-    assert_eq!(crate::generate::listed(printed), b"D/root/app\0Nmain\0\n");
+    assert_eq!(rest, b"D/root/app\0Nmain\0\n");
     let plain = b"D/root/app\0Nmain\0\n";
-    assert!(crate::generate::named(plain).is_empty());
-    assert_eq!(crate::generate::listed(plain), plain);
+    let (none, rest) = crate::generate::said(plain);
+    assert!(none.is_empty());
+    assert_eq!(rest, plain);
 }
