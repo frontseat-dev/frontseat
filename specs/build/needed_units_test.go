@@ -147,14 +147,17 @@ func TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas(t *testing.T) {
 }
 
 // acrossRepositories is the source made to release where log, in
-// platform, requires gateway, in platform too, which requires greet, in
-// services; gateway is released alone, and both repositories stand on a
-// release branch.
+// platform, requires gateway, in platform too, which requires greet and
+// shared, in services: shared a module no entity owns. gateway is
+// released alone, and both repositories stand on a release branch.
 func (spec *scenario) acrossRepositories() *Workspace {
 	spec.Helper()
 	source := spec.releasable()
 	source.required["log"] = []string{"gateway"}
 	source.releases("log").releases("gateway", "grouping: independent")
+	source.says("services", "shared/go.mod", "module example.com/shared\n\ngo 1.27\n")
+	source.says("services", "shared/shared.go", "package shared\n")
+	source.says("platform", "gateway/go.mod", "module example.com/gateway\n\ngo 1.27\n\nrequire (\n\texample.com/greet v0.0.0\n\texample.com/shared v0.0.0\n)\n")
 	return source.releaseWorkspace().onBranch("services", "release/1.0").onBranch("platform", "release/1.0")
 }
 
@@ -177,13 +180,20 @@ func TestWhatNeedsAnotherRepositoryIsHeldAsItsRecordSaysAndMovesWhereThatMovedOn
 	// services stands where greet was released.
 	spec.Expect(held.unit("greet").why()).To(Equal([]string{"released"}))
 
-	// The control: services moved on in what gateway is built from.
-	workspace.commits("chore: tidy the greeting", "services/greet/greet.go")
+	// The control: services moved on in what gateway is built from, in
+	// a module no unit owns, which only what gateway's release recorded
+	// of services tells.
+	workspace.commits("chore: tidy what is shared", "services/shared/shared.go")
 
 	moved := workspace.plan(spec.releaseOf("log"))
 
+	spec.Expect(moved.unit("greet").why()).To(Equal([]string{"unchanged"}))
 	spec.Expect(moved.unit("gateway").next()).To(Equal("1.0.1"))
-	spec.Expect(moved.unit("gateway").why()).To(HaveExactElements("needed: by log", "not as released: on greet"))
+	spec.Expect(moved.unit("gateway").why()).To(HaveExactElements("needed: by log", HavePrefix("not as released: ")))
+
+	// And where greet moved on, gateway moves with it, on greet.
+	workspace.commits("chore: tidy the greeting", "services/greet/greet.go")
+	spec.Expect(workspace.plan(spec.releaseOf("log")).unit("gateway").why()).To(HaveExactElements("needed: by log", "not as released: on greet"))
 }
 
 // Releases / What is released / A unit whose record names a repository the workspace does not hold moves once where it is needed.

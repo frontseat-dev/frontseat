@@ -1337,7 +1337,13 @@ the change that fixes it.
   `TestWhatAUnitThatMovesNeedsHoldsAsItWasReleasedAndMovesWhereItIsNot`,
   `TestAUnitWhoseTagRecordsNoWorkspaceMovesOnceWhereWhatMovesNeedsIt`,
   `TestEveryTagAReleaseWritesRecordsTheWorkspaceItWasPlannedIn`,
-  `TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas`, the
+  `TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas`,
+  `TestWhatNeedsAnotherRepositoryIsHeldAsItsRecordSaysAndMovesWhereThatMovedOn`,
+  `TestAUnitWhoseRecordNamesARepositoryTheWorkspaceDoesNotHoldMovesOnce`,
+  `TestARecordedCommitTheWorkspaceLacksIsFetchedAloneFromWhereItWasBrought`,
+  the daemon's
+  `TestAReleaseFromACheckoutIsJudgedInAWorkspaceOfItsRepositoryAsItWas`
+  and `TestTheGitHubPluginsPublishVerifiesTheAnnotatedTagAReleaseWrites`, the
   engine's `TestAUnitThatMovesReleasesWhatItNeedsThatIsNotAsReleased`,
   `TestAUnitReleasedWithWhatItNeedsBeforeThatWasReleasedSinceMoves`,
   `TestASyncedGroupNeededThroughOneMemberMovesWholeAndWhatItsOtherMembersNeed`,
@@ -1371,10 +1377,17 @@ the change that fixes it.
   it is said to differ rather than to be missing; a recorded
   repository's files are held in memory as they are brought; a held
   Maven unit is built
-  from source and not read from a repository; no spec runs a recorded
-  workspace across repositories, a record naming a repository the
-  workspace lacks, a fetch of a recorded commit, nor `gh release create
-  --verify-tag` over an annotated tag; and what a planning brings and
+  from source and not read from a repository; no spec runs a
+  requirement that a repository of the workspace answered at a release
+  and none answers now, or the other way (a former provider, a provider
+  gained), since a Go requirement no repository answers is fetched from
+  outside, which the specs do not reach: what holds them is that a
+  record naming a repository the workspace lacks moves its unit, and
+  that a checkout's record is judged as its repository in a workspace;
+  the GitHub plugin's `gh release create --verify-tag` is run by a
+  release with a recording gh only where the daemon's platform is the
+  workers', so its test runs that gh with the plugin's arguments after
+  the release; and what a planning brings and
   evaluates is kept for it alone, which cost the specs' workspace of two
   repositories about 0.4 s a planning (0.59 to 0.69 s against 0.20 s
   for one that judged nothing) and a larger one more, not measured.
