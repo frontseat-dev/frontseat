@@ -10,11 +10,11 @@ how it ends.
 |---|---|
 | 0 | done |
 | 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`ship`), `query --why` that found no path, a program that was not run (`run`) |
-| 2 | the command line was written wrongly (an unknown flag, an argument missing, flags that do not go together), what this machine keeps cannot be read, or the command line refused it of itself, asking no server: `build`, `test`, `run`, `query` or `ship` run outside a sandbox while a workspace is selected, which says to run it in the workspace (`frontseat workspace ssh`) or to forget the selection (`frontseat workspace close`) |
-| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `build events`): 3 a test failed (`test`, or a `build` that reads what a test left), 4 no tests were found (`NO_TESTS_FOUND`), 8 interrupted |
+| 2 | the command line was written wrongly (an unknown flag, an argument missing, flags that do not go together), what this machine keeps cannot be read, or the command line refused it of itself, asking no server: `build`, `test`, `generate`, `run`, `query` or `ship` run outside a sandbox while a workspace is selected, which says to run it in the workspace (`frontseat workspace ssh`) or to forget the selection (`frontseat workspace close`) |
+| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `generate`, `build events`): 3 a test failed (`test`, or a `build` that reads what a test left), 4 no tests were found (`NO_TESTS_FOUND`), or nothing that generates source was (`generate`, `NO_GENERATORS_FOUND`), 8 interrupted |
 | 36 | the server refused who asked: no token, or a token it does not take (`UNAUTHENTICATED`, `PERMISSION_DENIED`) |
 | 37 | the server did not answer (`UNAVAILABLE`, `DEADLINE_EXCEEDED`), or stopped answering before what was followed ended |
-| 130 | interrupted (Ctrl-C, `SIGTERM`); nothing more is printed. `workspace forward` serves until it is interrupted, and so ends this way; so do `build --watch` and `test --watch`, which build until they are |
+| 130 | interrupted (Ctrl-C, `SIGTERM`); nothing more is printed. `workspace forward` serves until it is interrupted, and so ends this way; so do `build --watch`, `test --watch` and `generate --watch`, which build until they are |
 | 255 | `workspace ssh`: the SSH client could not get in |
 
 `frontseat run` exits with its program's own exit code, so 1, 2, 36, 37
@@ -27,8 +27,8 @@ command line knows.
 
 ## What a command that builds asks
 
-`build`, `test`, `run`, `query` and `ship` work on what is where they
-are run, and ask a build daemon `frontseat` starts for itself (this
+`build`, `test`, `generate`, `run`, `query` and `ship` work on what is
+where they are run, and ask a build daemon `frontseat` starts for itself (this
 program again, `frontseat daemon`), on the loopback, with that daemon's
 own token; no control plane is asked. A daemon serves one directory,
 and ends itself once it has had nothing to do for long enough.
@@ -65,6 +65,48 @@ in one Maven, compiling them again. Cargo's tests are compiled by `test`: plain 
 cannot run over a target directory another action left, whose files are
 kept read-only, and cargo-nextest's archive, opted into, is the known
 way to compile them in a build.
+
+## What `generate` runs
+
+`frontseat generate` runs what generates source, and holds the
+checkout's copy of what each generated to it; `--fix` writes what is
+out of step, and deletes what is no longer generated, naming each file.
+What generates source is an action that leaves source: one a plugin
+declares from a generator's own configuration (a Buf template beside its
+`buf.yaml`, or one a Component declares in `spec.frontseat.generators`,
+[Configuring builds](configuration.md)), or an entity's own action that
+says what it generates (`generates`), whatever either is named, of what
+it is pointed at, and, pointed at a path, the producer of what is
+generated beneath it wherever that is. It is built as any build builds it, with what it needs, and nothing else is
+built or checked. `build` runs the same actions where what it builds
+reads what they generate, and holds the copies the same way.
+
+The checkout keeps a copy of a generated directory where its version
+control's index tracks a file of it, or the working tree holds one, or
+where the Component that owns it says `checked-in: true`; one it says
+`checked-in: false` of is not compared. Of a copy kept, a file the
+working tree holds is compared; one it lacks that the index tracks is
+missing, as after `rm -r gen`, unless it is marked skip-worktree; and
+one it lacks that the index does not track is missing unless a sparse
+checkout's rules leave it out. What the checkout leaves out on purpose
+is neither compared nor written, and is said. A directory removed with
+`git rm -r` is no longer kept. A build reads the index of each
+repository a producer it runs generates into once, before it runs
+anything, and a watch builds again when what the build read of it
+changes: the entries of the regions it judged (`git add`, `git rm`),
+and not the index written again with the same entries. A file
+the repository's ignore file names is none of it, whatever the index
+tracks.
+
+A generator configuration a plugin's patterns select (`buf.gen.yaml`,
+`buf.gen.*.yaml`) that takes no part runs nothing and fails nothing:
+`generate` says it, as `found, not generated`, with the line that would
+enable it, and so does `query`. Where what `generate` is pointed at
+holds nothing that generates source, the build ends
+`NO_GENERATORS_FOUND`, exit 4, and says what was found there. A project
+whose evaluation failed fails `generate` only where a producer it keeps,
+or what one needs, reaches it. `generate
+--fix --watch` is refused, exit 2, as `build --fix --watch` is.
 
 ## Building again as files change
 

@@ -139,13 +139,28 @@ func (s *Session) Planned(ctx context.Context) (Evaluation, error) {
 // to use after this method returns. Source acquisition belongs to run lifetime.
 // No mutable retained value or snapshot escapes from the engine.
 func (s *Session) Build(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan)
+}
+
+// Generating plans as Build does, for a build that keeps what generates
+// source: what the targets point at is not refused for reaching a project
+// that could not be planned, and the caller holds the producers it keeps,
+// and what they need, to that (BuildPlan.Unplanned), so that an
+// evaluation that failed fails it only where a producer reaches it.
+func (s *Session) Generating(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectGenerating)
+}
+
+// selectedPlan is the plan of a projection kind, the request admitted as
+// one of the session's.
+func (s *Session) selectedPlan(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string, kind projectionKind) (BuildPlan, error) {
 	ctx, finish, err := s.start(ctx)
 	if err != nil {
 		return BuildPlan{}, err
 	}
 	defer finish()
-	out, err := s.core.operationSelected(ctx, src, profile, targets, only, projectPlan, entities)
-	return BuildPlan{Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Work: out.work}, err
+	out, err := s.core.operationSelected(ctx, src, profile, targets, only, kind, entities)
+	return BuildPlan{Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Work: out.work}, err
 }
 
 // Evaluating has the session run a workspace's evaluations (Evaluate)

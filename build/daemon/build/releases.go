@@ -274,7 +274,7 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	// with.
 	var built *build
 	if len(targets) > 0 {
-		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, nil, versionsOf(planned)); err != nil {
+		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, false, nil, versionsOf(planned)); err != nil {
 			return nil, err
 		}
 		m.state.BuildId = built.snapshot().GetId()

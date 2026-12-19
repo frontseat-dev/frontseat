@@ -209,8 +209,10 @@ var exits = map[buildv1.ExitCode]int{
 	buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE:  1,
 	buildv1.ExitCode_EXIT_CODE_TESTS_FAILED:   3,
 	buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND: 4,
-	buildv1.ExitCode_EXIT_CODE_INTERRUPTED:    8,
-	buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR: 37,
+	// Bazel has none of what generates; it is said as no tests is.
+	buildv1.ExitCode_EXIT_CODE_NO_GENERATORS_FOUND: 4,
+	buildv1.ExitCode_EXIT_CODE_INTERRUPTED:         8,
+	buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR:      37,
 }
 
 // exitOf is the number the command line exits with for how a build

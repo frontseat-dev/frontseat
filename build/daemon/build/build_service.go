@@ -31,6 +31,9 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "PROFILE_UNKNOWN", err.Error())
 	}
+	if req.GetTests() && req.GetGenerates() {
+		return nil, refuse(connect.CodeInvalidArgument, "SELECTION_INVALID", "a build keeps the actions that run tests, or those that generate source, and not both")
+	}
 	find := func(id string) (*build, bool) {
 		r, err := s.builds.get(id)
 		return r, err == nil
@@ -41,7 +44,7 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 		if _, _, err := sourceOf(s.builds.workspace, nil); err != nil {
 			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
 		}
-		r, err := s.builds.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), req.GetTests(), nil, nil)
+		r, err := s.builds.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), req.GetTests(), req.GetGenerates(), nil, nil)
 		switch {
 		case errors.Is(err, errStopped):
 			return nil, "", refuse(connect.CodeUnavailable, "DAEMON_ENDING", err.Error())

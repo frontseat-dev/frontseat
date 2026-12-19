@@ -15,8 +15,11 @@ pointed at alone), `buf.gen.<name>.yaml` by `generate/<name>`
 lower-case letters, digits and dashes, and any other is refused.
 Native managed mode and generator options are passed to Buf. Generation inputs
 must be local directories; output archives and built-ins are refused
-(`invalid-manifest`). Valid and not built yet, and refused `UNIMPLEMENTED` by
-name: external Buf module dependencies (`dependencies-not-served`), workspace
+(`invalid-manifest`). The plugin's patterns of generator configurations are
+`**/buf.gen.yaml` and `**/buf.gen.*.yaml`: a template no Buf workspace
+holds is listed by `frontseat generate` and `frontseat query` as found
+and not generated, and runs nothing. Valid and not built yet, and
+refused `UNIMPLEMENTED` by name: external Buf module dependencies (`dependencies-not-served`), workspace
 check plugins (`check-plugins-not-served`) and remote generators
 (`remote-generators-not-served`).
 Tools come from the repository's checksum-locked mise pins. Generation runs
@@ -52,9 +55,11 @@ A copy of generated source the checkout holds is kept in step with what
 the worker generated: the host compares each produced file within the
 declared patterns with the checkout's copy by digest, and a copy that
 differs, one that is missing or one the generator no longer produces is a
-rewrite; a checkout that holds no copy at all keeps none. The build fails as a rewrite and says which files; `frontseat
-build --fix` writes the worker's output over them, through the snapshot.
-Nothing asks the checkout's history. `buf lint` is a check: each line it
+rewrite. Whether the checkout keeps a copy is read of its version control's
+index, file by file (`frontseat generate`, docs/command-line.md). The build
+fails as a rewrite and says which files; `frontseat generate --fix` (or
+`build --fix`) writes the worker's output over them, through the snapshot.
+`buf lint` is a check: each line it
 prints as `path:line:column:message` is a finding (`buf/lint`) at its file
 and line, a compile error among them. `buf format -d --exit-code` is a
 check whose findings (`buf/format`) name each file; its fix, `buf format
@@ -84,4 +89,5 @@ plugins:
 
 | Key | Read by | What it does |
 |---|---|---|
-| `spec.frontseat.generated` | the host | A Component's consent that another generates into a directory of its own, each entry a `directory`, from the catalog file, and `by`, the Component of the Buf workspace. It is needed where a template's `out` is in another Component, as said above, and nowhere else. |
+| `spec.frontseat.generated` | the host | What a Component says of a generated directory of its own, each entry a `directory`, from the catalog file, and `by`, the Component of the Buf workspace, needed where a template's `out` is in another Component, as said above; `files`, which of its files are generated beside what the plugin knows; and `checked-in`, whether the checkout keeps a copy (docs/configuration.md). |
+| `spec.frontseat.generators` | the host | The templates of a Component that take part; one the plugin does not serve is refused at its line (docs/configuration.md). |

@@ -32,6 +32,12 @@ type BuildRequest struct {
 	// runs none of them, but one whose result an action the build keeps
 	// reads, and builds what they need.
 	Tests bool
+	// Generates keeps the actions that generate source, whatever they
+	// are named, and what they need, each held to the checkout's copy of
+	// what it generates, as any build holds it: what `frontseat
+	// generate` asks for. A build of targets that hold none ends
+	// EXIT_CODE_NO_GENERATORS_FOUND. It does not go with Tests.
+	Generates bool
 	// RequestID makes the request safe to send again: one sent again
 	// with the same id, where the first was lost on the way back, is
 	// the build the first made, not another. At most 128 bytes; empty,
@@ -55,7 +61,7 @@ func (w *Workspace) Build(ctx context.Context, request BuildRequest) (*Build, er
 	if err != nil {
 		return nil, err
 	}
-	created, err := api.CreateBuild(ctx, &buildv1.CreateBuildRequest{Targets: request.Targets, Only: request.Only, Profile: request.Profile, Fix: request.Fix, Tests: request.Tests, RequestId: request.RequestID})
+	created, err := api.CreateBuild(ctx, &buildv1.CreateBuildRequest{Targets: request.Targets, Only: request.Only, Profile: request.Profile, Fix: request.Fix, Tests: request.Tests, Generates: request.Generates, RequestId: request.RequestID})
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +73,15 @@ func (w *Workspace) Build(ctx context.Context, request BuildRequest) (*Build, er
 // tests runs. It is Build with request.Tests.
 func (w *Workspace) Test(ctx context.Context, request BuildRequest) (*Build, error) {
 	request.Tests = true
+	return w.Build(ctx, request)
+}
+
+// Generate starts a build of what generates source of what the targets
+// point at, as Build does: each producer runs, and is held to the
+// checkout's copy of what it generates, which request.Fix writes. It is
+// Build with request.Generates.
+func (w *Workspace) Generate(ctx context.Context, request BuildRequest) (*Build, error) {
+	request.Generates = true
 	return w.Build(ctx, request)
 }
 

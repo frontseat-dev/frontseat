@@ -132,3 +132,26 @@ func (s *graphService) ListEntities(ctx context.Context, req *buildv1.ListEntiti
 	}
 	return out, nil
 }
+
+// ListGeneratorConfigurations returns the files the plugins' patterns of
+// generator configurations select, each with the actions that generate
+// from it, or the line that would enable one that takes no part.
+func (s *graphService) ListGeneratorConfigurations(ctx context.Context, req *buildv1.ListGeneratorConfigurationsRequest) (*buildv1.ListGeneratorConfigurationsResponse, error) {
+	evaluated, err := s.session.Facts(ctx)
+	if err != nil {
+		return nil, graphFailure(err)
+	}
+	listed := make([]*buildv1.GeneratorConfiguration, 0, len(evaluated.Found))
+	for _, found := range evaluated.Found {
+		each := &buildv1.GeneratorConfiguration{Repository: found.Repository, Path: found.File, Plugin: found.Plugin, Enable: found.Enable}
+		for _, producer := range found.Producers {
+			each.Producers = append(each.Producers, producer.String())
+		}
+		listed = append(listed, each)
+	}
+	out := &buildv1.ListGeneratorConfigurationsResponse{}
+	if out.GeneratorConfigurations, out.NextPageToken, err = paged(listed, req.GetPageSize(), req.GetPageToken()); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

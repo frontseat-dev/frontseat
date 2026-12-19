@@ -761,3 +761,95 @@ func trimmed(ctx context.Context, g rungit.Git, args ...string) (string, error) 
 	out, err := g.Run(ctx, args...)
 	return strings.TrimSpace(out), err
 }
+
+// Tracked asks the index which files beneath a directory it tracks, and
+// what it says of each: skip-worktree, and a conflict a merge left (a
+// stage of its own for each side). Git reads the path as written, never
+// as a pattern.
+func (System) Tracked(ctx context.Context, directory, beneath string) ([]vcs.Tracked, error) {
+	args := []string{"ls-files", "-v", "--stage", "-z", "--"}
+	if beneath != "" {
+		args = append(args, ":(top,literal)"+beneath)
+	}
+	// Each entry is "T MODE OBJECT STAGE\tpath".
+	indexed, err := in(ctx, directory).Run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	byPath := map[string]vcs.Tracked{}
+	for _, entry := range strings.Split(indexed, "\x00") {
+		if entry == "" {
+			continue
+		}
+		described, file, found := strings.Cut(entry, "\t")
+		fields := strings.Fields(described)
+		if !found || len(fields) != 4 || len(fields[0]) != 1 {
+			return nil, fmt.Errorf("git ls-files: a file was listed as %q", entry)
+		}
+		tag, stage := fields[0][0], fields[3]
+		at := byPath[file]
+		at.Path = file
+		at.Skipped = at.Skipped || tag == 'S' || tag == 's'
+		at.Unmerged = at.Unmerged || stage != "0"
+		byPath[file] = at
+	}
+	out := make([]vcs.Tracked, 0, len(byPath))
+	for _, each := range byPath {
+		out = append(out, each)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// LeftOut asks git which of paths a sparse checkout's rules leave out,
+// as it reads its own rules (sparse-checkout check-rules); none where the
+// checkout is not sparse.
+func (System) LeftOut(ctx context.Context, directory string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	g := in(ctx, directory)
+	sparse, err := g.Run(ctx, "config", "--type=bool", "--default=false", "core.sparseCheckout")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(sparse) != "true" {
+		return nil, nil
+	}
+	kept, err := g.Given(ctx, []byte(strings.Join(paths, "\x00")+"\x00"), "sparse-checkout", "check-rules", "-z")
+	if err != nil {
+		return nil, err
+	}
+	in := map[string]bool{}
+	for _, file := range strings.Split(kept, "\x00") {
+		in[file] = true
+	}
+	var out []string
+	for _, file := range paths {
+		if !in[file] {
+			out = append(out, file)
+		}
+	}
+	return out, nil
+}
+
+// SparseFile asks git where a repository's sparse checkout rules are
+// kept, which a worktree keeps apart from the repository it is of.
+func (System) SparseFile(ctx context.Context, directory string) (string, error) {
+	return gitPath(ctx, directory, "info/sparse-checkout")
+}
+
+// gitPath asks git where a file of a repository's own is kept.
+func gitPath(ctx context.Context, directory, file string) (string, error) {
+	at, err := in(ctx, directory).Run(ctx, "rev-parse", "--path-format=absolute", "--git-path", file)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(at), nil
+}
+
+// IndexFile asks git where a repository's index is kept, which a
+// worktree keeps apart from the repository it is of.
+func (System) IndexFile(ctx context.Context, directory string) (string, error) {
+	return gitPath(ctx, directory, "index")
+}

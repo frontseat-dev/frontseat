@@ -37,6 +37,16 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 			return fmt.Errorf("plugin %s has an interest that is not a pattern of files beneath the repository", d.GetName())
 		}
 	}
+	// What it generates source from is said as its interests are, and
+	// only by a plugin that generates source.
+	for _, configuration := range d.GetGeneratorConfigurations() {
+		if !pattern.Valid(configuration) {
+			return fmt.Errorf("plugin %s has a pattern of generator configurations that is not a pattern of files beneath the repository", d.GetName())
+		}
+	}
+	if len(d.GetGeneratorConfigurations()) > 0 && !d.GetGeneratesSources() {
+		return fmt.Errorf("plugin %s says what it generates source from, and does not generate sources", d.GetName())
+	}
 	// A plugin says which branching and versioning strategies it serves,
 	// each by a name of its own.
 	if roles := d.GetRelease(); roles != nil {

@@ -13,11 +13,36 @@ import (
 
 // GeneratedSource is authoritative source contributed by a producing action.
 // Directory is repository-relative; Output is relative to ProjectRoot.
+// Configuration is the generator configuration it is generated from,
+// relative to the repository; empty where it is generated from none.
 type GeneratedSource struct {
 	Repository, ProjectRoot, Directory, Output string
 	Producer                                   model.Label
 	Patterns                                   []string
+	Configuration                              string
+	// Kept is whether the checkout keeps a copy of it, as its owner said
+	// (checked-in); unsaid, its version control says.
+	Kept Kept
 }
+
+// Kept is what the Component that owns a generated directory says of
+// whether the checkout keeps a copy of it (spec.frontseat.generated,
+// checked-in).
+type Kept uint8
+
+const (
+	// KeptAsTracked: nothing is said, and the checkout keeps a copy where
+	// its version control tracks a file of the directory or the working
+	// tree holds one.
+	KeptAsTracked Kept = iota
+	// KeptAlways: the copy is always compared, whatever is tracked or
+	// there (checked-in: true): the first copy, or a checkout with no
+	// version control.
+	KeptAlways
+	// KeptNever: what the checkout holds there is not held to what is
+	// generated (checked-in: false).
+	KeptNever
+)
 
 // Covers reports whether a checkout file belongs to generated authority.
 func (g GeneratedSource) Covers(repository, file string) bool {

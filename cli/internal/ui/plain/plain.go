@@ -148,6 +148,16 @@ func (p Printer) finished(build *buildv1.Build) {
 		fmt.Fprintln(p.Out, shown(build.GetFailure()))
 	}
 	p.found(build.GetDiagnostics(), build.GetFailure())
+	p.Ungenerated(build.GetUngenerated())
+}
+
+// Ungenerated writes each generator configuration found that takes no
+// part, with the line that would enable it.
+func (p Printer) Ungenerated(found []*buildv1.GeneratorConfiguration) {
+	for _, each := range found {
+		fmt.Fprintf(p.Out, "found, not generated  %s  (%s)\n", shown(path.Join(each.GetRepository(), each.GetPath())), shown(each.GetPlugin()))
+		fmt.Fprintf(p.Out, "        to generate it: %s\n", shown(each.GetEnable()))
+	}
 }
 
 // Printed writes what an action that failed printed, beneath the line

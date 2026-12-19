@@ -71,6 +71,27 @@ service GraphService {
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // ListGeneratorConfigurations returns the files the plugins' patterns
+  // of generator configurations select (a Buf template), each with the
+  // actions that generate from it, or, for one that takes no part,
+  // the line that would enable it. Nothing is run of one that takes no
+  // part. A fixture beneath a testdata directory, and what
+  // .frontseatignore names, is none. It returns them a page at a time,
+  // in the order of their repositories and paths. A page token names a
+  // position in that order: where the workspace's source changes
+  // between two pages, the next page may repeat one or leave one out.
+  //
+  // ### Errors
+  // - INVALID_ARGUMENT: the page token is not one this call gave
+  //   (PAGE_TOKEN_INVALID).
+  // - FAILED_PRECONDITION: as for ListEntities.
+  // - A plugin's refusal of what a repository says: as for
+  //   ListEntities.
+  // - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+  rpc ListGeneratorConfigurations(ListGeneratorConfigurationsRequest) returns (ListGeneratorConfigurationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // Entity is an entity of the catalog, as the workspace holds it.
@@ -305,6 +326,26 @@ message ListProjectsRequest {
 message ListProjectsResponse {
   // Projects are the projects.
   repeated Project projects = 1;
+  // `next_page_token` asks for the page after this one; empty on the last.
+  string next_page_token = 2;
+}
+
+// ListGeneratorConfigurationsRequest asks for a page of the workspace's
+// generator configurations.
+message ListGeneratorConfigurationsRequest {
+  // `page_size` is the most configurations to return; zero is a hundred,
+  // and more than a thousand is a thousand.
+  int32 page_size = 1;
+  // `page_token` is the next_page_token of the page before; empty for the
+  // first page.
+  string page_token = 2;
+}
+
+// ListGeneratorConfigurationsResponse is a page of the workspace's
+// generator configurations.
+message ListGeneratorConfigurationsResponse {
+  // `generator_configurations` are the configurations.
+  repeated GeneratorConfiguration generator_configurations = 1;
   // `next_page_token` asks for the page after this one; empty on the last.
   string next_page_token = 2;
 }

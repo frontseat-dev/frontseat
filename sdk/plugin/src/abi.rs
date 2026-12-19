@@ -99,6 +99,7 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
         catalog_interests: interests(d.catalog_interests),
         options,
         generates_sources: d.generates_sources,
+        generator_configurations: d.generator_configurations,
         release: (!d.branchings.is_empty() || !d.versionings.is_empty()).then_some(
             wire::ReleaseRoles {
                 branchings: d.branchings,
@@ -124,7 +125,9 @@ fn analyze(
     request: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let req = wire::AnalyzeRequest::decode(request).map_err(invalid_request)?;
-    let repo = Repository::new(host, req.context).matching(req.matched);
+    let repo = Repository::new(host, req.context)
+        .matching(req.matched)
+        .declaring(req.generators);
     repo.validate_context(&described.options)?;
     let roots = if req.roots.is_empty() {
         vec![String::new()]

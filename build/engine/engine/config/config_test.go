@@ -186,7 +186,7 @@ func TestAnActionIsOfOneKind(t *testing.T) {
 	for keys, says := range map[string]string{
 		"        kind: test\n":                             ":9: kind is one of build, check, program, package and publish",
 		"        kind: [check]\n":                          ":9: kind is one of build, check, program, package and publish",
-		"        check: true\n":                            ":9: an action takes no key check; it takes command, description, fix, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned",
+		"        check: true\n":                            ":9: an action takes no key check; it takes command, description, fix, generates, inherit-environment, inputs, kind, outputs, rewrites, tools, versioned",
 		"        program: true\n":                          "an action takes no key program",
 		"        publish: true\n":                          "an action takes no key publish",
 		"        package: true\n":                          "an action takes no key package",

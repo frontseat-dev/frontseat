@@ -503,7 +503,7 @@ func TestAWatchIsRefusedWhereItMakesNoSense(t *testing.T) {
 		asked++
 		return machine.Builder{}, fmt.Errorf("a daemon was asked for")
 	}
-	for _, args := range [][]string{{"build", "--watch", "--fix"}, {"build", "list", "--watch"}, {"build", "--watch", "cancel", "build_1"}, {"run", "--watch", "greet"}, {"query", "--watch"}} {
+	for _, args := range [][]string{{"build", "--watch", "--fix"}, {"generate", "--watch", "--fix"}, {"build", "list", "--watch"}, {"build", "--watch", "cancel", "build_1"}, {"run", "--watch", "greet"}, {"query", "--watch"}} {
 		_, code, err := runAt(t, context.Background(), "", args...)
 		if code != ExitUsage || err == nil || !strings.Contains(err.Error(), "--watch") || asked != 0 {
 			t.Errorf("%v ended %d (%v), after %d daemons were asked for; want it refused as written wrongly, by the flag's name", args, code, err, asked)

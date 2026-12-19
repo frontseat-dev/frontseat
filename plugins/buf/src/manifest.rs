@@ -117,6 +117,8 @@ pub(super) struct Template {
 }
 
 pub(super) struct Manifest {
+    /// The Buf workspace's directory, relative to the repository.
+    pub root: String,
     pub templates: Vec<Template>,
 }
 
@@ -214,7 +216,10 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Er
             }
         }
     }
-    Ok(Some(Manifest { templates }))
+    Ok(Some(Manifest {
+        root: root.into(),
+        templates,
+    }))
 }
 
 fn template(

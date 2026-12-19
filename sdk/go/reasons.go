@@ -125,6 +125,9 @@ const (
 	ReasonRunsExhausted = "RUNS_EXHAUSTED"
 	// ReasonRunNotFound: no run has the id.
 	ReasonRunNotFound = "RUN_NOT_FOUND"
+	// ReasonSelectionInvalid: a build asks for the actions that run tests
+	// and for those that generate source at once.
+	ReasonSelectionInvalid = "SELECTION_INVALID"
 	// ReasonSequenceOutOfRange: the build has ended, and the sequence is
 	// beyond its last event.
 	ReasonSequenceOutOfRange = "SEQUENCE_OUT_OF_RANGE"

@@ -11,33 +11,45 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Generated is a Component's consent that another Component generates one
-// of its directories: spec.frontseat.generated in its catalog file, one
-// entry of the list.
+// Generated is what a Component says of one of its directories that is
+// generated: spec.frontseat.generated in its catalog file, one entry of
+// the list.
 //
 //	spec:
 //	  frontseat:
 //	    generated:
 //	      - directory: gen        # relative to this catalog file
 //	        by: component:api     # the Component whose project generates it
+//	        files: ["**/*.pb.validate.go"]  # which of its files are generated
+//	        checked-in: true      # whether the checkout keeps a copy
 //
 // A generator writes into a directory outside its own project only where
 // the Component that owns the directory says so: the generator's own
-// template says where it writes, and this says the Component it writes
+// template says where it writes, and by says the Component it writes
 // into lets it. Only a Component says it, and only of a Component.
+// Files says which of the directory's files are generated, where the
+// generator's plugin does not know; checked-in, whether the checkout
+// keeps a copy, where its version control cannot say. An entry says one
+// of them at least.
 type Generated struct {
 	// Repository is the repository it is written in; File the catalog
-	// file, relative to it.
+	// file, relative to it; Line the entry's line.
 	Repository, File string
+	Line             int
 	// Directory is the directory, relative to the repository.
 	Directory string
 	// Entity is the Component that says it; By the Component it says
-	// generates the directory.
+	// generates the directory, none where it says none.
 	Entity, By entity.Ref
+	// Files are patterns, relative to Directory, of the files there that
+	// are generated; none where it says none.
+	Files []string
+	// CheckedIn is whether the checkout keeps a copy, where it says.
+	CheckedIn *bool
 }
 
-// Generated returns what the repository's Components say other Components
-// generate of their directories, in the order their files give it.
+// Generated returns what the repository's Components say of their
+// generated directories, in the order their files give it.
 func (r *Repository) Generated() []Generated { return r.generated }
 
 // readGenerated reads spec.frontseat.generated of one catalog document.
@@ -50,47 +62,196 @@ func readGenerated(file place, directory string, component entity.Ref, node *yam
 	}
 	var err error
 	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
-		return wrong(node.Line, "spec.frontseat.generated is a list, each entry a directory and the Component that generates it (by)")
+		return wrong(node.Line, "spec.frontseat.generated is a list, each entry a directory and what is said of it: the Component that generates it (by), which of its files are generated (files), whether the checkout keeps a copy (checked-in)")
 	}
 	out := make([]Generated, 0, len(node.Content))
 	for _, entry := range node.Content {
 		if entry.Kind != yaml.MappingNode {
-			return wrong(entry.Line, "an entry of spec.frontseat.generated is a map of directory and by")
+			return wrong(entry.Line, "an entry of spec.frontseat.generated is a map of directory, by, files and checked-in")
 		}
-		said := Generated{Repository: file.repository, File: file.file, Entity: component}
-		var by, at *yaml.Node
+		said := Generated{Repository: file.repository, File: file.file, Line: entry.Line, Entity: component}
+		var by, at, files, kept *yaml.Node
 		for i := 0; i+1 < len(entry.Content); i += 2 {
 			key, value := entry.Content[i], entry.Content[i+1]
-			if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" {
-				return wrong(value.Line, "generated %s is text", key.Value)
-			}
 			switch key.Value {
 			case "directory":
 				at = value
 			case "by":
 				by = value
+			case "files":
+				files = value
+				continue
+			case "checked-in":
+				kept = value
+				continue
 			default:
-				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an entry of spec.frontseat.generated takes no key " + key.Value, Help: "it takes directory and by"}
+				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an entry of spec.frontseat.generated takes no key " + key.Value, Help: "it takes directory, by, files and checked-in"}
+			}
+			if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" {
+				return wrong(value.Line, "generated %s is text", key.Value)
 			}
 		}
-		if at == nil || by == nil {
-			return wrong(entry.Line, "an entry of spec.frontseat.generated says both the directory and the Component that generates it (by)")
+		if at == nil {
+			return wrong(entry.Line, "an entry of spec.frontseat.generated says the directory it is of")
+		}
+		if by == nil && files == nil && kept == nil {
+			return wrong(entry.Line, "an entry of spec.frontseat.generated says something of its directory: the Component that generates it (by), which of its files are generated (files), or whether the checkout keeps a copy (checked-in)")
 		}
 		// A directory of the Component's own, written plainly beneath its
 		// catalog file: whether no other Component owns it is the
 		// evaluation's to hold, which knows where each is.
-		written := at.Value
-		if written == "" || strings.HasPrefix(written, "/") || !filepath.IsLocal(filepath.FromSlash(written)) || written == "." || path.Clean(written) != written || strings.ContainsAny(written, "\\\x00") || slices.Contains(strings.Split(written, "/"), ".frontseat") {
+		if !plainBeneath(at.Value) {
 			return wrong(at.Line, "generated directory is not a directory beneath this catalog file, written plainly")
 		}
-		said.Directory = path.Join(directory, written)
-		if said.By, err = entity.ParseIn(by.Value, component.Namespace); err != nil {
-			return wrong(by.Line, "generated by names no entity: a reference is a name, kind:name or kind:namespace/name, each of letters and digits, with dashes, dots or underscores between them")
+		said.Directory = path.Join(directory, at.Value)
+		if by != nil {
+			if said.By, err = entity.ParseIn(by.Value, component.Namespace); err != nil {
+				return wrong(by.Line, "generated by names no entity: a reference is a name, kind:name or kind:namespace/name, each of letters and digits, with dashes, dots or underscores between them")
+			}
+			if said.By.Kind != entity.KindComponent {
+				return wrong(by.Line, "generated by names what is no Component: only a Component is said to generate a directory, the one whose project generates it")
+			}
 		}
-		if said.By.Kind != entity.KindComponent {
-			return wrong(by.Line, "generated by names what is no Component: only a Component is said to generate a directory, the one whose project generates it")
+		if files != nil {
+			read, bad := textList(files)
+			if bad != nil || len(read) == 0 {
+				return wrong(files.Line, "generated files is a list of patterns, relative to the directory, of the files there that are generated")
+			}
+			said.Files = read
+		}
+		if kept != nil {
+			var keeps bool
+			if kept.Kind != yaml.ScalarNode || kept.ShortTag() != "!!bool" || kept.Decode(&keeps) != nil {
+				return wrong(kept.Line, "generated checked-in is true or false")
+			}
+			said.CheckedIn = &keeps
 		}
 		out = append(out, said)
 	}
 	return out, nil
+}
+
+// plainBeneath reports whether a path is written plainly beneath a
+// directory it is relative to: no "." or ".." part, no slash at either
+// end, no .frontseat part, and not the directory itself.
+func plainBeneath(written string) bool {
+	return written != "" && !strings.HasPrefix(written, "/") && filepath.IsLocal(filepath.FromSlash(written)) && written != "." && path.Clean(written) == written && !strings.ContainsAny(written, "\\\x00") && !slices.Contains(strings.Split(written, "/"), ".frontseat")
+}
+
+// Generator is a generator configuration a Component declares takes part
+// (spec.frontseat.generators in its catalog file), one entry of the list:
+//
+//	spec:
+//	  frontseat:
+//	    generators:
+//	      - buf.gen.yaml                 # run in the directory that holds it
+//	      - file: templates/buf.gen.ts.yaml
+//	        from: .                      # run in another directory
+//
+// It is the Component's alone: nothing beneath it inherits it. The host
+// gives it to the plugin whose patterns of generator configurations
+// select it, to generate from.
+type Generator struct {
+	// Repository is the repository it is written in; Catalog the catalog
+	// file, relative to it; Line the entry's line.
+	Repository, Catalog string
+	Line                int
+	// Entity is the Component that declares it.
+	Entity entity.Ref
+	// File is the configuration, relative to the repository; Directory
+	// the directory its generator is run in, relative to the repository,
+	// empty for its root.
+	File, Directory string
+}
+
+// Generators returns the generator configurations the repository's
+// Components declare, in the order their files give them.
+func (r *Repository) Generators() []Generator { return r.generators }
+
+// readGenerators reads spec.frontseat.generators of one catalog document.
+func readGenerators(file place, directory string, component entity.Ref, node *yaml.Node) ([]Generator, error) {
+	wrong := func(line int, format string, args ...any) ([]Generator, error) {
+		return nil, file.at(line, format, args...)
+	}
+	if err := componentOnly(component, node, "spec.frontseat.generators"); err != nil {
+		return nil, file.in(err)
+	}
+	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
+		return wrong(node.Line, "spec.frontseat.generators is a list of generator configurations, each a file relative to this catalog file, or a map of file and the directory it is run from (from)")
+	}
+	out := make([]Generator, 0, len(node.Content))
+	for _, entry := range node.Content {
+		var named, from *yaml.Node
+		switch entry.Kind {
+		case yaml.ScalarNode:
+			named = entry
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(entry.Content); i += 2 {
+				key, value := entry.Content[i], entry.Content[i+1]
+				switch key.Value {
+				case "file":
+					named = value
+				case "from":
+					from = value
+				default:
+					return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "an entry of spec.frontseat.generators takes no key " + key.Value, Help: "it takes file and from"}
+				}
+			}
+			if named == nil {
+				return wrong(entry.Line, "an entry of spec.frontseat.generators says its file")
+			}
+		default:
+			return wrong(entry.Line, "an entry of spec.frontseat.generators is a file, or a map of file and from")
+		}
+		written, ok := text(named)
+		if !ok || !plainBeneath(written) {
+			return wrong(named.Line, "a generator configuration is a file beneath this catalog file, written plainly")
+		}
+		said := Generator{Repository: file.repository, Catalog: file.file, Line: named.Line, Entity: component, File: path.Join(directory, written)}
+		said.Directory = path.Dir(said.File)
+		if from != nil {
+			at, ok := text(from)
+			if !ok {
+				return wrong(from.Line, "generators from is text: a directory relative to this catalog file, or from the repository's root as /…")
+			}
+			resolved, ok := fromDirectory(directory, at)
+			if !ok {
+				return wrong(from.Line, "generators from is not a directory of the repository written plainly: relative to this catalog file, or from the repository's root as /…")
+			}
+			said.Directory = resolved
+		}
+		if said.Directory == "." {
+			said.Directory = ""
+		}
+		for _, before := range out {
+			if before.File == said.File && before.Directory == said.Directory {
+				return wrong(named.Line, "a generator configuration is declared twice to be run in one directory")
+			}
+		}
+		out = append(out, said)
+	}
+	return out, nil
+}
+
+// fromDirectory is a directory written relative to a catalog file's
+// directory, or from the repository's root as "/…", as the repository
+// names it, "." for its root; false where it is written otherwise than
+// plainly or leaves the repository.
+func fromDirectory(directory, written string) (string, bool) {
+	if written == "" || strings.ContainsAny(written, "\\\x00") || slices.Contains(strings.Split(written, "/"), ".frontseat") {
+		return "", false
+	}
+	if rooted, ok := strings.CutPrefix(written, "/"); ok {
+		if rooted == "" {
+			return ".", true
+		}
+		if path.Clean(rooted) != rooted || !filepath.IsLocal(filepath.FromSlash(rooted)) {
+			return "", false
+		}
+		return rooted, true
+	}
+	if written != "." && (path.Clean(written) != written || !filepath.IsLocal(filepath.FromSlash(written))) {
+		return "", false
+	}
+	return path.Join(directory, written), true
 }

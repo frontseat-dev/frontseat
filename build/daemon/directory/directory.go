@@ -55,6 +55,14 @@ func Open(root string, alone bool, system System) (*Directory, error) {
 // Root is the directory.
 func (d *Directory) Root() string { return d.root }
 
+// Index is what the directory's version control says of the files its
+// repositories keep; nil where the system it was opened with keeps no
+// index.
+func (d *Directory) Index() vcs.Index {
+	index, _ := d.system.(vcs.Index)
+	return index
+}
+
 // Alone is whether the directory is itself one repository the build was
 // given, which holds no other.
 func (d *Directory) Alone() bool { return d.alone }

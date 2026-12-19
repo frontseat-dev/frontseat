@@ -134,6 +134,11 @@ type Runner struct {
 	// Excerpts says what of a file an action is given as its excerpt its
 	// tool reads (stage.Of). Nil, every file is given whole.
 	Excerpts plan.Excerpter
+	// Checkout is what the checkout's version control says of its files:
+	// whether it keeps a copy of what is generated (drift). Nil, a
+	// checkout of no version control: a copy is kept where the working
+	// tree holds one, or where its owner says.
+	Checkout Checkout
 }
 
 // Run executes the plan, retrying once if the grid has discarded inputs.
@@ -680,9 +685,10 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// What the run wrote of them before it started over is not out of
 	// step now, and is still what it wrote (fixed).
 	drifted, _ := wrote.of(action, byDrift)
+	var unwritten []string
 	if err == nil && missing == "" && len(action.GeneratedSources) > 0 {
 		var changes []source.Change
-		if changes, err = runner.drift(ctx, snapshot, action, left); err == nil && len(changes) > 0 {
+		if changes, unwritten, err = runner.drift(ctx, snapshot, action, left); err == nil && len(changes) > 0 {
 			now := record(events, action, changes)
 			if runner.Fix {
 				var patched []string
@@ -771,13 +777,18 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	case unexported != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, unexported
 	case len(drifted) > 0 && !runner.Fix:
-		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_REWRITTEN, changed(action, drifted)+": not what it generated, which the checkout's copy should say: frontseat build --fix writes it"
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_REWRITTEN, outOfStep(action, drifted)
 	case len(drifted) > 0:
-		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_PASSED, "wrote "+changed(action, drifted)
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_PASSED, wroteGenerated(action, drifted)
 	case len(proposals) > 0:
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_PASSED, "wrote "+changed(action, proposals)
 	default:
 		result.Outcome = buildv1.Outcome_OUTCOME_PASSED
+	}
+	// What the checkout leaves out on purpose was neither compared nor
+	// written, and is said.
+	if len(unwritten) > 0 && (result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED || result.GetOutcome() == buildv1.Outcome_OUTCOME_REWRITTEN) {
+		result.Message = strings.TrimPrefix(result.GetMessage()+"; ", "; ") + leftOutOf(action, unwritten)
 	}
 	span.SetAttributes(attribute.Bool("frontseat.action.cached", done.Cached))
 	telemetry.Output(ctx, "stdout", done.Stdout, done.Cached)

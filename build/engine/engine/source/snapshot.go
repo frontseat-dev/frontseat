@@ -1030,6 +1030,27 @@ func (s *Snapshot) keep(t *taken, key string, when knew, found *kept) bool {
 // The run may rewrite the file while it is asked about. What was found
 // is then of a file that is no longer the run's, and it is asked about
 // again.
+// Ignores reports whether a run is told nothing of a path of a
+// repository whatever is there: what the repository's ignore file names,
+// itself or a directory above it, and what is closed. What version
+// control keeps there is none of the run's.
+func (s *Snapshot) Ignores(repository, name string) bool {
+	t := s.repositories[repository]
+	if t == nil {
+		return true
+	}
+	key := path.Clean(filepath.ToSlash(name))
+	if pattern.Closed(key) || t.ignores.ignored(key, false) {
+		return true
+	}
+	for above := path.Dir(key); above != "." && above != "/"; above = path.Dir(above) {
+		if t.ignores.ignored(above, true) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Snapshot) ask(repository, name string, read func(*os.File) (hash string, size int64, err error)) (held, bool, error) {
 	t := s.repositories[repository]
 	if t == nil {

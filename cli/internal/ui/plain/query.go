@@ -16,6 +16,9 @@ type Answer struct {
 	Entities []Entity  `json:"entities,omitempty"`
 	Projects []Project `json:"projects,omitempty"`
 	Why      *Why      `json:"why,omitempty"`
+	// Ungenerated are the generator configurations found, of the whole
+	// workspace or beneath the path asked about, that take no part.
+	Ungenerated []Ungenerated `json:"ungenerated,omitempty"`
 	// Held are the entities of the workspace, among which a line says
 	// each as briefly as it is found again (entity.Ref.Among).
 	Held []entity.Ref `json:"-"`
@@ -45,6 +48,16 @@ type Project struct {
 	// Failure is why its evaluation failed, where a query of the whole
 	// graph evaluated it: it could not be planned.
 	Failure string `json:"failure,omitempty"`
+}
+
+// Ungenerated is a generator configuration found that takes no part:
+// where it is, the plugin whose patterns select it, and the line that
+// would enable it.
+type Ungenerated struct {
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Plugin     string `json:"plugin"`
+	Enable     string `json:"enable"`
 }
 
 // Requirement is one thing a project requires: what, where its
@@ -95,6 +108,10 @@ func (p Printer) Answer(a Answer) {
 	}
 	for _, project := range a.Projects {
 		p.project(a, project, true)
+	}
+	for _, found := range a.Ungenerated {
+		fmt.Fprintf(p.Out, "found, not generated  %s  (%s)\n", shown(path.Join(found.Repository, found.Path)), shown(found.Plugin))
+		fmt.Fprintf(p.Out, "  to generate it: %s\n", shown(found.Enable))
 	}
 	if a.Why == nil {
 		return

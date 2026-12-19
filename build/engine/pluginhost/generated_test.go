@@ -15,6 +15,15 @@ func TestGeneratedSourcesNameRequiredDeclaredOutputs(t *testing.T) {
 	if err := pluginhost.CheckAnalysis("fixture", []string{"services"}, valid()); err != nil {
 		t.Fatalf("valid contribution control: %v", err)
 	}
+	// One whose files its plugin does not know says none, and names what
+	// it is generated from: the owner of where it goes says its files, or
+	// the evaluation refuses it (TestWhatTheOwnerSaysOfAGeneratedDirectoryIsTheClaims).
+	unknown := valid()
+	unknown.Analyses[0].Projects[0].GeneratedSources[0].Patterns = nil
+	unknown.Analyses[0].Projects[0].GeneratedSources[0].Configuration = "services/buf.gen.yaml"
+	if err := pluginhost.CheckAnalysis("fixture", []string{"services"}, unknown); err != nil {
+		t.Fatalf("a contribution of files its plugin does not know: %v", err)
+	}
 	for name, change := range map[string]func(*pluginv1.Project){
 		"unknown action":    func(p *pluginv1.Project) { p.GeneratedSources[0].Action = "unknown" },
 		"undeclared output": func(p *pluginv1.Project) { p.GeneratedSources[0].Output = "other/" },
@@ -27,7 +36,8 @@ func TestGeneratedSourcesNameRequiredDeclaredOutputs(t *testing.T) {
 		"escaped directory":       func(p *pluginv1.Project) { p.GeneratedSources[0].Directory = "../outside" },
 		"directory alias":         func(p *pluginv1.Project) { p.GeneratedSources[0].Directory = "gen/../other" },
 		"backslash":               func(p *pluginv1.Project) { p.GeneratedSources[0].Directory = `gen\go` },
-		"no patterns":             func(p *pluginv1.Project) { p.GeneratedSources[0].Patterns = nil },
+		"no included files":       func(p *pluginv1.Project) { p.GeneratedSources[0].Patterns = []string{"!*.go"} },
+		"unplain configuration":   func(p *pluginv1.Project) { p.GeneratedSources[0].Configuration = "../buf.gen.yaml" },
 		"escaped pattern":         func(p *pluginv1.Project) { p.GeneratedSources[0].Patterns = []string{"../*.go"} },
 		"invalid pattern":         func(p *pluginv1.Project) { p.GeneratedSources[0].Patterns = []string{"[invalid"} },
 		"input set reference":     func(p *pluginv1.Project) { p.GeneratedSources[0].Patterns = []string{"=sources"} },

@@ -162,6 +162,9 @@ func consented(out Evaluation, said map[string][]config.Generated) error {
 				if found {
 					whose = owner.Ref.String() + "'s"
 				}
+				if consent.By.Name == "" {
+					return &model.Mistake{Repository: consent.Repository, File: consent.File, Line: consent.Line, Message: fmt.Sprintf("%s says what is generated of %s, which is not its own directory but %s", consent.Entity, path.Join(repository, consent.Directory), whose)}
+				}
 				return &model.Mistake{Repository: consent.Repository, File: consent.File, Message: fmt.Sprintf("%s says that %s generates %s, which is not its own directory but %s", consent.Entity, consent.By, path.Join(repository, consent.Directory), whose)}
 			}
 		}

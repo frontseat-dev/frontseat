@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 44. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 45. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -328,8 +328,34 @@ output files outside them are errors, while handwritten checkout files outside
 them remain visible. Nested accepting input selections retain each enclosing
 scope. The host adds producer edges and transfers selected CAS files to both
 the owning module and downstream source consumers. A copy of generated files
-the checkout already holds is kept in step with what the worker generated, and
-`build --fix` writes it there; a checkout that holds no copy is never given one.
+the checkout keeps is kept in step with what the worker generated, and
+`build --fix` and `generate --fix` write it there. Whether the checkout keeps
+one is the host's to read, of the checkout's version control, file by file: a
+region of which the index tracks a file or the working tree holds one is
+kept, a file the index tracks and the working tree lacks is missing, one the
+checkout leaves out on purpose (skip-worktree, a sparse checkout's rules) is
+neither compared nor written, and the region's owner may say `checked-in:
+true` or `false` on its `generated` entry. A region of which nothing is
+tracked or there is never given a copy.
+
+Where a generator's files are not the plugin's to know, it says no patterns,
+and the Component that owns the place says which of its files are generated
+(`files` on its `generated` entry, which `by` may then leave out); the
+owner's patterns are added to a plugin's wherever it says them. A region
+whose patterns neither says is refused (`ownership-not-said`).
+
+A plugin says which files it generates source from by patterns of them
+(`Describe.generator_configurations`, ABI 45). A file they select takes part
+where the plugin's own way of finding a project finds it, or where the
+Component that owns its directory declares it (`spec.frontseat.generators`):
+then the host gives it to the plugin, asking about the directory it is run
+in for it (`AnalyzeRequest.generators`), and the plugin declares the producer
+that generates from it in the project of that directory, or refuses it by
+name. Every producer names the file it generates from
+(`GeneratedSource.configuration`). A declared file no producer names is
+refused at the line that declares it; every other file the patterns select,
+beneath no `testdata` directory, is listed as found and not generated, with
+the line that would enable it, and nothing of it runs or fails.
 
 An evaluation is given generated source as any action is: where an input set it
 reads accepts it, the producer runs before the workspace is planned, and the

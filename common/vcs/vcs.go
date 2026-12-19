@@ -162,3 +162,35 @@ type Change struct {
 	// Time is when it was made, in seconds since the epoch.
 	Time int64
 }
+
+// Index is what a checkout's version control says of the files it
+// keeps: what a build reads to know whether the checkout keeps a copy
+// of what is generated. A system that keeps no index is no Index.
+type Index interface {
+	// Tracked returns the files of a repository, beneath one of its
+	// directories (empty for all of it), that its index tracks, each with
+	// what the index says of it, in the order of their paths.
+	Tracked(ctx context.Context, directory, beneath string) ([]Tracked, error)
+	// LeftOut returns those of paths of a repository that a sparse
+	// checkout's rules leave out of its working tree; none where the
+	// checkout is not sparse.
+	LeftOut(ctx context.Context, directory string, paths []string) ([]string, error)
+	// IndexFile is the file the index is kept in, whoever would know when
+	// it changes looks at.
+	IndexFile(ctx context.Context, directory string) (string, error)
+	// SparseFile is the file a sparse checkout's rules are kept in,
+	// whether or not it is there.
+	SparseFile(ctx context.Context, directory string) (string, error)
+}
+
+// Tracked is a file a repository's index tracks.
+type Tracked struct {
+	// Path is the file, relative to the repository.
+	Path string
+	// Skipped says the checkout leaves it out of its working tree on
+	// purpose (skip-worktree, as a sparse checkout marks it).
+	Skipped bool
+	// Unmerged says a merge left it in conflict: the index holds its
+	// sides, and the working tree what was made of them.
+	Unmerged bool
+}

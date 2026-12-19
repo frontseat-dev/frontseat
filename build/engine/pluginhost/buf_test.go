@@ -14,7 +14,7 @@ import (
 func bufFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "buf", ABI: 44, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "!**/testdata/**"}, GeneratesSources: true},
+		Name: "buf", ABI: 45, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "!**/testdata/**"}, GeneratesSources: true, GeneratorConfigurations: []string{"**/buf.gen.yaml", "**/buf.gen.*.yaml"}},
 		Source: fixtureSource(t, "buf", "valid"), Absent: files{}, Malformed: fixtureSource(t, "buf", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "buf-workspace", Manifest: "app/buf.yaml",
@@ -28,8 +28,8 @@ func bufFixture(t *testing.T) conformance.Fixture {
 				{Name: "generate/buf.gen.yaml", Command: &pluginv1.Command{Arguments: []string{"buf", "generate"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("buf.yaml"), pluginhost.SourceInput("buf.lock"), pluginhost.SourceInput("**/*.proto"), pluginhost.SourceInput("buf.gen.yaml")}, Tools: []string{"buf", "protoc-gen-go", "protoc-gen-connect-go"}, Outputs: []*pluginv1.Output{{Path: "gen/go/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 			},
 			GeneratedSources: []*pluginv1.GeneratedSource{
-				{Action: "generate/lib", Output: ".gen-lib/lib/gen/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta"}},
-				{Action: "generate/buf.gen.yaml", Output: "gen/go/", Directory: "gen/go", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta", "**/*.connect.go"}},
+				{Action: "generate/lib", Output: ".gen-lib/lib/gen/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta"}, Configuration: "app/buf.gen.lib.yaml"},
+				{Action: "generate/buf.gen.yaml", Output: "gen/go/", Directory: "gen/go", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta", "**/*.connect.go"}, Configuration: "app/buf.gen.yaml"},
 			},
 		}},
 		Reads:    []conformance.Observation{{Import: "read", Argument: "app/buf.yaml", Found: true}, {Import: "glob", Argument: "buf.gen.yaml\x00buf.gen.*.yaml", Directory: "app", Found: true}, {Import: "read", Argument: "app/buf.gen.lib.yaml", Found: true}, {Import: "read", Argument: "app/buf.gen.yaml", Found: true}},

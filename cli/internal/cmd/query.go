@@ -31,7 +31,9 @@ With nothing named, every entity: where it is, and what it depends on.
 Named an entity, that entity: what it depends on, what depends on it,
 and each of its projects with what it requires, the line that says so,
 and the entity that provides it. Named a path, the projects at or
-beneath it.
+beneath it. With nothing named, or a path, each generator configuration
+found there that takes no part (found, not generated), with the line
+that would enable it.
 
 With --why, why the entity named depends on another: the shortest chain
 from the one to the other, every step with what is required, the line
@@ -102,9 +104,15 @@ program to read.`,
 			for _, e := range entities {
 				answer.Entities = append(answer.Entities, g.entity(e, false))
 			}
+			if answer.Ungenerated, err = ungenerated(cmd, w, ""); err != nil {
+				return err
+			}
 		case target == "." || strings.Contains(target, "/") && !strings.Contains(target, ":"):
 			answer.Projects = g.beneath(target)
-			if len(answer.Projects) == 0 {
+			if answer.Ungenerated, err = ungenerated(cmd, w, target); err != nil {
+				return err
+			}
+			if len(answer.Projects) == 0 && len(answer.Ungenerated) == 0 {
 				return fmt.Errorf("there is no project at or beneath %s", target)
 			}
 		default:
@@ -132,6 +140,24 @@ func init() {
 	worksWhereItIsRun(queryCmd)
 	queryCmd.Flags().StringVar(&queryWhy, "why", "", "say why the entity named depends on this entity, or on this requirement from outside the workspace")
 	queryCmd.Flags().BoolVar(&queryJSON, "json", false, "write the answer as one line of JSON, for a program to read")
+}
+
+// ungenerated are the generator configurations found that take no part,
+// at or beneath a path of the workspace, "" or "." for all of it.
+func ungenerated(cmd *cobra.Command, w *frontseat.Workspace, beneath string) ([]plain.Ungenerated, error) {
+	beneath = strings.Trim(path.Clean(beneath), "/")
+	var out []plain.Ungenerated
+	for found, err := range w.GeneratorConfigurations(cmd.Context()) {
+		if err != nil {
+			return nil, err
+		}
+		at := path.Join(found.GetRepository(), found.GetPath())
+		if len(found.GetProducers()) > 0 || beneath != "." && at != beneath && !strings.HasPrefix(at, beneath+"/") {
+			continue
+		}
+		out = append(out, plain.Ungenerated{Repository: found.GetRepository(), Path: found.GetPath(), Plugin: found.GetPlugin(), Enable: found.GetEnable()})
+	}
+	return out, nil
 }
 
 // graph is the workspace's entities and projects, as query reads them.
