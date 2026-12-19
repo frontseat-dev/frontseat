@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 )
 
 // heldTree is a repository of a listed file, a file beneath a directory
@@ -18,13 +19,7 @@ func heldTree(t *testing.T) (write func(name, content string), take func() *sour
 	dir = t.TempDir()
 	write = func(name, content string) {
 		t.Helper()
-		at := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(at, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testfiles.Tree(t, dir, map[string]string{name: content})
 		// Past the moment a file's times are told in, so that what is
 		// read of it holds (Keeper).
 		time.Sleep(50 * time.Millisecond)
@@ -121,10 +116,12 @@ func TestASnapshotHoldsWhatAnEarlierHeldUntilAnythingItReadChanges(t *testing.T)
 
 // What a snapshot read before it had settled, and a snapshot that has
 // written, holds nothing a later one could be held to; and a snapshot
-// that has written holds nothing an earlier one held. The control: the
-// same file read settled is held.
+// that has written holds nothing an earlier one held, though it lists
+// and reads what that one did: what it wrote is a file beneath a dot
+// directory that one never asked for. The controls: the same files read
+// settled are held, and held by a snapshot that wrote nothing.
 func TestASnapshotThatReadWhatHadNotSettledOrWroteHoldsNothing(t *testing.T) {
-	_, take, dir := heldTree(t)
+	write, take, dir := heldTree(t)
 	settled := take()
 	readAll(t, settled)
 	held := settled.Holding()
@@ -139,14 +136,17 @@ func TestASnapshotThatReadWhatHadNotSettledOrWroteHoldsNothing(t *testing.T) {
 	if unsettled.Holding() != nil {
 		t.Error("a file read before it had settled is held")
 	}
-	time.Sleep(50 * time.Millisecond)
-	wrote := take()
-	readAll(t, wrote)
-	content, _, err := wrote.Read(t.Context(), "r", "a.txt")
-	if err != nil {
-		t.Fatal(err)
+	write("a.txt", "a")
+	now := take()
+	readAll(t, now)
+	if held = now.Holding(); held == nil {
+		t.Fatal("the control: settled files are held")
 	}
-	if err := wrote.Apply("r", source.Change{Path: "a.txt", Kind: source.Replace, From: hashed(string(content)), Content: []byte("d")}); err != nil {
+	if !take().Holds(t.Context(), held) {
+		t.Fatal("the control: a snapshot that wrote nothing holds what one held of the same files")
+	}
+	wrote := take()
+	if err := wrote.Apply("r", source.Change{Path: ".cfg/new", Kind: source.Create, Content: []byte("d")}); err != nil {
 		t.Fatal(err)
 	}
 	if wrote.Holding() != nil {

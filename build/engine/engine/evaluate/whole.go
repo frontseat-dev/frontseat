@@ -106,7 +106,8 @@ func givenWhole(repository string, out *Evaluation) {
 
 // hold holds an evaluation given the whole repository as an action given
 // it is held (leftOut), of what the workspace's actions leave (left),
-// where what it is given leaves the checkout out: what its own source and what it says it reads of the repository select
+// where what it is given leaves the checkout out: what its own source
+// and what it says it reads of the repository select
 // (WholeRepository.reads) is refused before it runs at each place an
 // action Analyze declared leaves, and in each generated region not bound
 // into it (stage). It is given the checkout at a place only a Plan's
