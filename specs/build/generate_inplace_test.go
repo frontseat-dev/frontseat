@@ -300,8 +300,9 @@ func TestABuildHoldsAnInPlaceGeneratorsCopyAndWritesNothing(t *testing.T) {
 	spec.Expect(stale.saysOf(producer)).To(SatisfyAll(ContainSubstring("gen/zz.go"), ContainSubstring("generate --fix")))
 	spec.Expect(workspace.file("gen/zz.go")).To(ContainSubstring(`"stale"`))
 
-	// The control: --fix writes it, and in step the build passes.
-	fixed := workspace.build(of("gen/"), fixing())
+	// The control: build --fix of it writes it, and in step the build
+	// passes.
+	fixed := workspace.build(of(producer), fixing())
 	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
 	spec.Expect(fixed.patched()).To(ContainElement("gen/zz.go"))
 	spec.Expect(workspace.file("gen/zz.go")).To(ContainSubstring(`"fresh"`))
@@ -386,7 +387,7 @@ func TestAGeneratorThatCannotRunFailsTheBuildAsNotRun(t *testing.T) {
 	// The control: pinned, it runs, and with its copy written and
 	// committed the build passes.
 	pinned := operator(true)
-	pinned.build(of("operator/"), fixing()).succeeded()
+	pinned.build(of(producer), fixing()).succeeded()
 	pinned.committed("the deep copies")
 	built := pinned.build(of("operator/"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
@@ -455,6 +456,7 @@ func (spec *scenario) directives() *Workspace {
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 // stamp writes a Go file declaring a constant of each argument after

@@ -181,7 +181,10 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 	// Its evaluations, and the Plan asked of what they left, are of
 	// evaluating it, and what they read is counted so; what is then
 	// selected of what was planned is planning.
-	if selects && len(result.evaluation.missingParents) > 0 {
+	// What reaches a project that could not be planned, or holds what a
+	// refused generator claimed, is refused with why.
+	unplanned := len(result.evaluation.missingParents) > 0 || len(result.evaluation.Unplanned) > 0
+	if selects && unplanned {
 		if err := result.evaluation.ReachesUnplanned(targets); err != nil {
 			return out, err
 		}
@@ -227,7 +230,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 			return out, err
 		}
 	}
-	if selects && len(result.evaluation.missingParents) > 0 {
+	if selects && unplanned {
 		if err := result.evaluation.NeedsUnplanned(result.actions); err != nil {
 			return out, err
 		}
