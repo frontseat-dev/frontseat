@@ -79,22 +79,35 @@ func readsProject(action Action, repository, root string) bool {
 	return false
 }
 
-// ReadsWithin says whether an action reads files at or beneath a
-// directory of a repository, of what it selects or is handed: a
-// selection beneath the directory, or one holding it that does not leave
-// it out.
-func ReadsWithin(action Action, repository, directory string) bool {
-	directory = path.Clean(directory)
+// ReadsWithin says whether an action reads what a claim covers, of what
+// it selects or is handed: a selection beneath the claim's directory, or
+// one holding it that does not leave it out. A selection that names its
+// files one by one reads only those, and of a claim that says its files
+// only those are its.
+func ReadsWithin(action Action, claim GeneratedSource) bool {
+	directory := path.Clean(claim.Directory)
 	reads := func(of, at string, patterns []string) bool {
-		if of != repository {
+		if of != claim.Repository {
 			return false
 		}
 		at = path.Clean(at)
-		if Beneath(at, directory) {
+		if within, beneath := holds(at, directory); !Beneath(at, directory) && (!beneath || within != "" && pattern.Excludes(patterns, within)) {
+			return false
+		}
+		if len(claim.Patterns) == 0 {
 			return true
 		}
-		within, beneath := holds(at, directory)
-		return beneath && (within == "" || !pattern.Excludes(patterns, within))
+		var named []string
+		for _, selection := range patterns {
+			if strings.HasPrefix(selection, "!") {
+				continue
+			}
+			if !namesOne(selection) {
+				return true
+			}
+			named = append(named, selection)
+		}
+		return slices.ContainsFunc(named, func(file string) bool { return claim.Covers(of, path.Join(at, file)) })
 	}
 	for _, group := range action.Sources {
 		if reads(action.Repository, group.Directory, group.Patterns) {

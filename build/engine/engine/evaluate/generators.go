@@ -235,7 +235,7 @@ func (out *Evaluation) refuseWithheld() {
 			}
 			// One that reads the checkout's files there, its claim gone, is
 			// refused itself, whatever project it is of or none.
-			if plan.ReadsWithin(action, each.claim.Repository, directory) {
+			if plan.ReadsWithin(action, each.claim) {
 				if out.readersWithheld == nil {
 					out.readersWithheld = map[model.Label]string{}
 				}
