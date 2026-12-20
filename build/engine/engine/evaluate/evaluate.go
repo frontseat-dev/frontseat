@@ -57,6 +57,9 @@ type Evaluation struct {
 	reaching          map[model.ProjectRef]string
 	reaches           map[model.Label]string
 	servicesUnplanned map[model.Label]string
+	// readersWithheld are the actions that read a region whose generator
+	// is refused for what it claims, each with why (refuseWithheld).
+	readersWithheld map[model.Label]string
 	// Projects are its projects, each with the options it is built with.
 	Projects []graph.Project
 	// Generated sources are discovered before consumer analysis.

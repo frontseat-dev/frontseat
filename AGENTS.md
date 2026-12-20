@@ -206,6 +206,7 @@ the change that fixes it.
   `TestATemplateIsRunInTheDirectoryThatHoldsIt`,
   `TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse`,
   `TestAGenerateOfTheWholeSaysAGeneratorRefusedForWhatItClaims`,
+  `TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo`,
   `TestATemplateItsPluginRefusesWhoseComponentSaysWhatItWouldGenerateFailsOnlyWhatReachesIt` and the
   specs of `specs/build/generate_inplace_test.go` and
   `specs/build/generate_buf_test.go`; not held: the worker records the
