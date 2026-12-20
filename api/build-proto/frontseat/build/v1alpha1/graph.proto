@@ -36,10 +36,8 @@ service GraphService {
   //   ready to build (WORKSPACE_NOT_READY), or what a repository or an
   //   entity says of how it is built is mistaken; the message says what.
   //   A mistake of the catalog is refused by its own reason: two entities
-  //   own one directory (CONFLICTING_OWNERSHIP), an entity is described
-  //   twice (DUPLICATE_ENTITY), or what is generated is beyond what its
-  //   Component may write (GENERATED_WITHOUT_CONSENT); any other by
-  //   SOURCE_MISTAKEN.
+  //   own one directory (CONFLICTING_OWNERSHIP), or an entity is described
+  //   twice (DUPLICATE_ENTITY); any other by SOURCE_MISTAKEN.
   // - A plugin's refusal of what a repository says, with the code it
   //   gave: ErrorInfo in the plugin's own domain,
   //   `<plugin>.plugins.frontseat.dev`, by the plugin's own reason

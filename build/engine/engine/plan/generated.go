@@ -109,7 +109,7 @@ func BindGenerated(actions []Action, generated []GeneratedSource) error {
 	}
 	for i, claim := range generated {
 		for _, before := range generated[:i] {
-			if claim.Repository == before.Repository && (path.Clean(claim.Directory) == "." || path.Clean(before.Directory) == "." || claim.Directory == before.Directory || strings.HasPrefix(claim.Directory+"/", before.Directory+"/") || strings.HasPrefix(before.Directory+"/", claim.Directory+"/")) {
+			if claim.Repository == before.Repository && Meet(claim.Directory, before.Directory) {
 				return &model.Mistake{Message: fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)}
 			}
 		}
@@ -121,6 +121,13 @@ func BindGenerated(actions []Action, generated []GeneratedSource) error {
 		actions[i].GeneratedSources = generated
 	}
 	return Check(actions)
+}
+
+// Meet says whether two generated directories of one repository meet:
+// one is the other, or within it, the repository's root holding every
+// other.
+func Meet(one, other string) bool {
+	return path.Clean(one) == "." || path.Clean(other) == "." || one == other || strings.HasPrefix(one+"/", other+"/") || strings.HasPrefix(other+"/", one+"/")
 }
 
 // bindClaim binds a claim into each action that reads a root that takes

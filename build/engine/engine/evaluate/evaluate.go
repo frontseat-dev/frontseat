@@ -60,7 +60,11 @@ type Evaluation struct {
 	// Projects are its projects, each with the options it is built with.
 	Projects []graph.Project
 	// Generated sources are discovered before consumer analysis.
-	Generated     []plan.GeneratedSource
+	Generated []plan.GeneratedSource
+	// withheld are the claims of the generators the host refused for a
+	// mistake in what they claim, each with why (withhold): none of them
+	// is in Generated.
+	withheld      []withheld
 	producerReads []observedGeneration
 	// said is what each repository's Components say of their generated
 	// directories (spec.frontseat.generated): which of its files are
@@ -68,8 +72,8 @@ type Evaluation struct {
 	// of the directory is given as it is admitted (ownedBy).
 	said map[string][]config.Generated
 	// Found are the generator configurations the plugins' patterns
-	// select, each with the actions that generate from it, or the line
-	// that would enable it, in the order of their repositories and files.
+	// select, each with the actions that generate from it, in the order
+	// of their repositories and files.
 	Found []plan.Found
 	// configurations are the files the plugins' patterns of generator
 	// configurations selected, by repository, for Found.
@@ -307,16 +311,15 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				return out, err
 			}
 			for _, claim := range claims {
-				if err := out.ownedBy(&claim); err != nil {
+				if err := out.claim(claim); err != nil {
 					return out, err
 				}
-				out.Generated = append(out.Generated, claim)
 			}
 		}
 		if err := out.selectConfigurations(ctx, view, selected); err != nil {
 			return out, err
 		}
-		if err := checkGenerationDiscovery(ctx, src, out); err != nil {
+		if err := checkGenerationDiscovery(ctx, src, &out); err != nil {
 			return out, err
 		}
 		consumer := repositoryView{source: generatedView{Source: src, generated: out.Generated}, repository: repository}
@@ -395,7 +398,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	}
 	// A generator writes outside its project only where the Component
 	// there says it may, and before anything is handed or bound.
-	if err := consented(out, consents); err != nil {
+	if err := consented(&out, consents); err != nil {
 		return out, err
 	}
 	if err := ownedGenerators(out, configurations, names); err != nil {
@@ -420,6 +423,11 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	}
 	if err := assemble(ctx, src, plugins, answers, &built, labels, &out); err != nil {
 		return out, err
+	}
+	// What reaches a project that holds what a refused generator claimed
+	// is refused with why, as what reaches one that could not be planned.
+	if len(out.Unplanned) > 0 {
+		out.reaching, out.reaches = reachingUnplanned(nil, &out)
 	}
 	return out, nil
 }
@@ -455,9 +463,13 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	}
 	// Consumer manifests and catalog configuration are protected too, including
 	// declarations synthesized without a direct read of their manifest.
-	if err := checkGenerationDiscovery(ctx, src, *out); err != nil {
+	if err := checkGenerationDiscovery(ctx, src, out); err != nil {
 		return err
 	}
+	// A generator refused for what it claims fails what reaches it, and
+	// nothing else.
+	out.overlapping()
+	out.refuseWithheld()
 	// What each action reads of others is what it needs: resolved among
 	// all of them, before generated source adds what its inputs select.
 	if err := testRuntimes(out, a.tests, a.pinned); err != nil {
@@ -1474,10 +1486,9 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			Producer:      model.Label{Path: path.Join(repository, project.GetRoot()), Plugin: name, Name: generated.GetAction()},
 			Configuration: generated.GetConfiguration(),
 		}
-		if err := out.ownedBy(&claim); err != nil {
+		if err := out.claim(claim); err != nil {
 			return err
 		}
-		out.Generated = append(out.Generated, claim)
 	}
 	optional := map[string]map[string]bool{}
 	byName := map[string]*pluginv1.Action{}

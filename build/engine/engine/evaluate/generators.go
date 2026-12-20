@@ -2,10 +2,15 @@ package evaluate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
 	"sort"
+
+	"google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/config"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -17,6 +22,19 @@ import (
 // notFixtures leaves out what is beneath a testdata directory: a
 // fixture, to every plugin, and no configuration of the repository.
 const notFixtures = "!**/testdata/**"
+
+// claims are what generators say they generate, those of generators
+// refused for it among them.
+func (out *Evaluation) claims() []plan.GeneratedSource {
+	if len(out.withheld) == 0 {
+		return out.Generated
+	}
+	all := slices.Clone(out.Generated)
+	for _, each := range out.withheld {
+		all = append(all, each.claim)
+	}
+	return all
+}
 
 // sortedKeys are a map's keys, in order.
 func sortedKeys[V any](m map[string]V) []string {
@@ -70,6 +88,150 @@ func ownGenerated(repository string, own config.Action) ([]plan.GeneratedSource,
 	return out, nil
 }
 
+// withheld is a claim of a generator the host refused for a mistake in
+// what it claims, and why.
+type withheld struct {
+	claim plan.GeneratedSource
+	why   string
+}
+
+// claim takes what a generator says it generates into the evaluation,
+// given what the Component that owns its directory says of it (ownedBy):
+// a claim whose files no one says refuses its generator (withhold), and
+// one of a generator refused already is withheld with it.
+func (out *Evaluation) claim(claim plan.GeneratedSource) error {
+	err := out.ownedBy(&claim)
+	var mistake *model.Mistake
+	switch {
+	case err == nil && !out.withholds(claim.Producer):
+		out.Generated = append(out.Generated, claim)
+	case err == nil:
+		out.withheld = append(out.withheld, withheld{claim: claim, why: out.whyWithheld(claim.Producer)})
+	case errors.As(err, &mistake) && mistake.Rule == ownershipNotSaid:
+		out.withhold(claim, mistake.Message)
+	default:
+		return err
+	}
+	return nil
+}
+
+// withhold refuses a generator for a mistake in what it claims, which
+// fails what reaches it and nothing else: each claim of it is dropped,
+// so that it binds and obstructs nothing, and kept, with why, to refuse
+// its action and fail each project that holds a directory it says it
+// writes (refuseWithheld).
+func (out *Evaluation) withhold(claim plan.GeneratedSource, why string) {
+	if prior := out.whyWithheld(claim.Producer); prior != "" {
+		why = prior
+	}
+	keep := func(claim plan.GeneratedSource) {
+		if !slices.ContainsFunc(out.withheld, func(each withheld) bool {
+			return each.claim.Producer == claim.Producer && each.claim.Repository == claim.Repository && each.claim.Directory == claim.Directory
+		}) {
+			out.withheld = append(out.withheld, withheld{claim: claim, why: why})
+		}
+	}
+	keep(claim)
+	out.Generated = slices.DeleteFunc(out.Generated, func(other plan.GeneratedSource) bool {
+		if other.Producer != claim.Producer {
+			return false
+		}
+		keep(other)
+		return true
+	})
+}
+
+// withholds says whether a generator is refused for what it claims.
+func (out *Evaluation) withholds(producer model.Label) bool {
+	return out.whyWithheld(producer) != ""
+}
+
+// whyWithheld is why a generator is refused for what it claims, the
+// first said; empty where it is not.
+func (out *Evaluation) whyWithheld(producer model.Label) string {
+	for _, each := range out.withheld {
+		if each.claim.Producer == producer {
+			return each.why
+		}
+	}
+	return ""
+}
+
+// overlapping refuses each pair of generators whose claims meet: two
+// regions that are one directory, or one within the other, which no
+// binding can tell apart (plan.BindGenerated).
+func (out *Evaluation) overlapping() {
+	for {
+		met := false
+		for i, claim := range out.Generated {
+			for _, before := range out.Generated[:i] {
+				if claim.Repository != before.Repository || !plan.Meet(claim.Directory, before.Directory) {
+					continue
+				}
+				why := fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)
+				out.withhold(before, why)
+				out.withhold(claim, why)
+				met = true
+				break
+			}
+			if met {
+				break
+			}
+		}
+		if !met {
+			return
+		}
+	}
+}
+
+// refuseWithheld refuses the action of each generator refused for what
+// it claims, saying why, and fails each project that holds a directory
+// it said it writes, the deepest of its repository that does, of every
+// plugin there: what reaches one is refused with why
+// (reachingUnplanned), as what reaches a project that could not be
+// planned is, so that nothing compiles the checkout's copy of a region
+// whose generator is wrong.
+func (out *Evaluation) refuseWithheld() {
+	for _, each := range out.withheld {
+		for i := range out.Actions {
+			action := &out.Actions[i]
+			if action.Label != each.claim.Producer || action.IsRefused() {
+				continue
+			}
+			declared := proto.CloneOf(action.Declared)
+			declared.Refusal = &status.Status{Code: int32(codes.FailedPrecondition), Message: each.why}
+			action.Declared = declared
+		}
+		directory := path.Clean(each.claim.Directory)
+		deepest := -1
+		for i, project := range out.Projects {
+			root := path.Clean(project.Root)
+			if project.Repository == each.claim.Repository && plan.Beneath(directory, root) && (deepest < 0 || len(root) > len(path.Clean(out.Projects[deepest].Root))) {
+				deepest = i
+			}
+		}
+		if deepest < 0 {
+			continue
+		}
+		at := path.Clean(out.Projects[deepest].Root)
+		for i := range out.Projects {
+			project := &out.Projects[i]
+			if project.Repository != each.claim.Repository || path.Clean(project.Root) != at || project.Failure != "" {
+				continue
+			}
+			project.Failure = each.why
+			if out.Unplanned == nil {
+				out.Unplanned = map[model.ProjectRef]string{}
+			}
+			out.Unplanned[project.Ref()] = each.why
+		}
+	}
+}
+
+// ownershipNotSaid is the rule of a claim whose files neither its
+// plugin nor the Component that owns its directory says.
+const ownershipNotSaid = "catalog/ownership-not-said"
+
 // ownedBy gives a claim what the Component that owns its directory says
 // of it (spec.frontseat.generated): which of its files are generated,
 // added to what the producer says, and whether the checkout keeps a
@@ -99,7 +261,7 @@ func (out *Evaluation) ownedBy(claim *plan.GeneratedSource) error {
 		}
 	}
 	if len(claim.Patterns) == 0 {
-		return &model.Mistake{Repository: claim.Repository, Rule: "catalog/ownership-not-said", Message: fmt.Sprintf("%s generates %s, and which of its files are generated is said by neither its plugin nor the Component that owns it", claim.Producer, path.Join(claim.Repository, claim.Directory)), Help: "Have the Component that owns the directory say which of its files are generated, in its catalog file: spec.frontseat.generated: [{directory: <relative to that file>, files: [<patterns>]}]."}
+		return &model.Mistake{Repository: claim.Repository, Rule: ownershipNotSaid, Message: fmt.Sprintf("%s generates %s, and which of its files are generated is said by neither its plugin nor the Component that owns it", claim.Producer, path.Join(claim.Repository, claim.Directory)), Help: "Have the Component that owns the directory say which of its files are generated, in its catalog file: spec.frontseat.generated: [{directory: <relative to that file>, files: [<patterns>]}]."}
 	}
 	return nil
 }
@@ -138,7 +300,7 @@ func (out *Evaluation) found() error {
 	out.Found = make([]plan.Found, 0, len(out.configurations))
 	for _, selected := range out.configurations {
 		found := plan.Found{Repository: selected.repository, File: selected.file, Plugin: selected.plugin}
-		for _, claim := range out.Generated {
+		for _, claim := range out.claims() {
 			if claim.Repository == selected.repository && claim.Configuration == selected.file && !slices.Contains(found.Producers, claim.Producer) {
 				found.Producers = append(found.Producers, claim.Producer)
 			}
@@ -175,7 +337,7 @@ func ownedGenerators(out Evaluation, configurations []*config.Repository, names 
 			if len(said.Files) == 0 && said.CheckedIn == nil {
 				continue
 			}
-			if !slices.ContainsFunc(out.Generated, func(claim plan.GeneratedSource) bool {
+			if !slices.ContainsFunc(out.claims(), func(claim plan.GeneratedSource) bool {
 				return claim.Repository == repository && path.Clean(claim.Directory) == said.Directory
 			}) {
 				return &model.Mistake{Repository: said.Repository, File: said.File, Line: said.Line, Rule: "catalog/generated", Message: fmt.Sprintf("%s says what is generated of %s, and nothing generates it", said.Entity, path.Join(repository, said.Directory))}

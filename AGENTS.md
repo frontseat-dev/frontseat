@@ -183,15 +183,19 @@ the change that fixes it.
   patterns select takes part, run as its tool runs it in the directory
   that holds it, and `.frontseatignore` alone leaves one out; what its
   plugin cannot serve of it is refused at its action, which fails what
-  reaches it and nothing else. An action that generates source in place
-  (`Action.changes`) is run by `build` wherever it is of a project the
-  build reaches (the project of an action it runs, or one an action of it
-  is handed the files of), and by `generate`; `test`, and a build told
-  `--only` of what it is not, run none, and a release holds it before it
-  tags. Its result is what it changed, which the checkout is held to and
-  only `--fix` writes; one that cannot run is said not run, and why,
-  never out of step; two that could change one path are refused only
-  where a run that writes runs both (held by
+  reaches it and nothing else, and a mistake the host finds in what a
+  generator claims (files no one says, a committed manifest, another
+  Component's directory without its consent, two regions that meet)
+  refuses it so too, its claims dropped and each project that holds one
+  failing as a project that could not be planned fails. An action that
+  generates source in place (`Action.changes`) is run by `build` wherever
+  it is of a project the build reaches (the project of an action it runs,
+  or one an action of it is handed the files of), and by `generate`;
+  `test`, and a build told `--only` of what it is not, run none, and a
+  release holds it before it tags. Its result is what it changed, which
+  the checkout is held to and only `--fix` writes; one that cannot run is
+  said not run, and why, never out of step; two that could change one path
+  are refused only where a run that writes runs both (held by
   `TestABuildHoldsAnInPlaceGeneratorsCopyAndWritesNothing`,
   `TestABuildOfAProjectHoldsTheInPlaceOutputOfWhatItReads`,
   `TestABuildHoldsOnlyTheGeneratorsOfWhatItIsPointedAt`,
@@ -199,18 +203,18 @@ the change that fixes it.
   `TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags`,
   `TestTwoInPlaceGeneratorsOfOneDirectoryAreRefusedOnlyWhereARunWrites`,
   `TestATemplateTakesPartWithNoCatalogLine`,
-  `TestATemplateIsRunInTheDirectoryThatHoldsIt` and the specs of
-  `specs/build/generate_inplace_test.go` and
-  `specs/build/generate_buf_test.go`; not held: the worker records
-  the name a generator looked up before it wrote it, so a result kept is
-  not used once a file it wrote blindly is edited, and the generator runs
-  again, which leaves the same; a template run from another directory
-  than its own, or told an input on the command line, is held as it runs
-  in its own; a file an in-place generator no longer writes and does not
-  delete is not found; a template its plugin refuses claims nothing, so
-  a project elsewhere that reads what it would write compiles the
-  checkout's copy). `build`
-  runs no test, as `bazel build` runs none: it leaves out the actions
+  `TestATemplateIsRunInTheDirectoryThatHoldsIt`,
+  `TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse` and the
+  specs of `specs/build/generate_inplace_test.go` and
+  `specs/build/generate_buf_test.go`; not held: the worker records the
+  name a generator looked up before it wrote it, so a result kept is not
+  used once a file it wrote blindly is edited, and the generator runs
+  again, which leaves the same; a template run from another directory than
+  its own, or told an input on the command line, is held as it runs in its
+  own; a file an in-place generator no longer writes and does not delete
+  is not found; a template its plugin refuses claims nothing, so a project
+  elsewhere that reads what it would write compiles the checkout's copy).
+  `build` runs no test, as `bazel build` runs none: it leaves out the actions
   their plugins say run tests (the contract's action kind `Test`, never
   an action's name) and builds what each needs, so a test program that
   does not link still fails it; a release builds so too (held by

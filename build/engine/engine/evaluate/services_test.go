@@ -546,11 +546,11 @@ func TestAConsentNotItsToGiveIsNamedTheSameEachTime(t *testing.T) {
 	for _, repository := range []string{"a", "z"} {
 		said[repository] = []config.Generated{{File: repository + "/catalog-info.yaml", Directory: "gen", Entity: component, By: component}}
 	}
-	if err := consented(Evaluation{}, nil); err != nil {
+	if err := consented(&Evaluation{}, nil); err != nil {
 		t.Fatalf("no consent: %v", err)
 	}
 	for range 64 {
-		err := consented(Evaluation{}, said)
+		err := consented(&Evaluation{}, said)
 		var mistake *model.Mistake
 		if !errors.As(err, &mistake) || mistake.Where() != "a/catalog-info.yaml" {
 			t.Fatalf("%v, want the first repository's consent named", err)
