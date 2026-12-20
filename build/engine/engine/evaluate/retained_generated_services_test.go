@@ -190,7 +190,7 @@ func TestRetainedGeneratedAuthorityTransitions(t *testing.T) {
 	// want of the consent of a Component there, at its action.
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../escape", 1))
 	unconsented := readinessAction(t, r.build("//api:buf.generate").Needed, "//api:buf.generate")
-	if !unconsented.IsRefused() || !strings.Contains(unconsented.Declared.GetRefusal().GetMessage(), "which no Component owns to say it may") {
+	if !unconsented.IsRefused() || !unconsented.InPlace() || unconsented.Declared.GetChanges().GetConfiguration() != "api/buf.gen.yaml" || !strings.Contains(unconsented.Declared.GetRefusal().GetMessage(), "which no Component owns to say it may") {
 		t.Fatalf("a template that writes where no Component consents: %v", unconsented.Declared)
 	}
 	retainedWrite(t, root, "api/buf.gen.yaml", string(manifest))
