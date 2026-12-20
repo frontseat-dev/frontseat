@@ -785,22 +785,6 @@ impl<P: Plugin> TestPlugin<P> {
     ) -> Answer<AnalyzeResponse> {
         // The files the plugin's interests select directly in the roots
         // asked about, as the host tells them: none asked of the host.
-        self.analyze_declared(host, context, roots, &[])
-    }
-
-    /// Asks Analyze of these roots, as the host asks it where Components
-    /// declared generator configurations (`spec.frontseat.generators`):
-    /// each a file, relative to the repository, and the directory it is
-    /// run in, which is one of the roots.
-    pub fn analyze_declared(
-        &self,
-        host: &TestHost,
-        context: &TestContext,
-        roots: &[&str],
-        generators: &[(&str, &str)],
-    ) -> Answer<AnalyzeResponse> {
-        // The files the plugin's interests select directly in the roots
-        // asked about, as the host tells them: none asked of the host.
         let interests = self.describe().interests;
         let matched = self.matched(host, &interests, roots);
         self.ask(
@@ -810,13 +794,6 @@ impl<P: Plugin> TestPlugin<P> {
                 context: Some(context.0.clone()),
                 roots: roots.iter().map(|root| root.to_string()).collect(),
                 matched,
-                generators: generators
-                    .iter()
-                    .map(|(file, directory)| wire::GeneratorConfiguration {
-                        file: file.to_string(),
-                        directory: directory.to_string(),
-                    })
-                    .collect(),
             },
         )
     }

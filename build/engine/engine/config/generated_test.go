@@ -80,50 +80,20 @@ func TestAComponentSaysWhichFilesOfItsGeneratedDirectoryAreGeneratedAndWhetherAC
 	}
 }
 
-func generatorsCatalog(kind, body string) files {
-	return files{
-		"frontseat.yaml":           "plugins: {}\n",
-		"api/go/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: " + kind + "\nmetadata: {name: go}\nspec:\n  frontseat:\n    generators:\n" + body,
-		"api/go/buf.gen.yaml":      "version: v2\n",
-		"api/go/templates/ts.yaml": "version: v2\n",
-	}
-}
-
-// A Component declares the generator configurations that take part, each
-// run in the directory that holds it, or in another it names, from its
-// catalog file or from the repository's root. It is the Component's
-// alone, and written plainly.
-func TestAComponentDeclaresTheGeneratorConfigurationsThatTakePart(t *testing.T) {
-	read, err := config.Read(t.Context(), "repo", generatorsCatalog("Component", "      - buf.gen.yaml\n      - file: templates/ts.yaml\n        from: .\n      - {file: templates/ts.yaml, from: /}\n      - {file: templates/ts.yaml, from: /api}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, each := range read.Generators() {
-		got = append(got, each.File+" in "+each.Directory)
-	}
-	if want := "api/go/buf.gen.yaml in api/go,api/go/templates/ts.yaml in api/go,api/go/templates/ts.yaml in ,api/go/templates/ts.yaml in api"; strings.Join(got, ",") != want {
-		t.Errorf("read %q; want %q", strings.Join(got, ","), want)
-	}
-	if got := read.Generators()[0]; got.Repository != "repo" || got.Catalog != "api/go/catalog-info.yaml" || got.Line != 7 || got.Entity.String() != "component:default/go" {
-		t.Errorf("declared %+v", got)
-	}
-	for body, says := range map[string]string{
-		"      - ../buf.gen.yaml\n":                    "a generator configuration is a file beneath this catalog file, written plainly",
-		"      - /api/go/buf.gen.yaml\n":               "a generator configuration is a file beneath this catalog file, written plainly",
-		"      - {file: buf.gen.yaml, from: ../..}\n":  "generators from is not a directory of the repository written plainly",
-		"      - {file: buf.gen.yaml, from: /..}\n":    "generators from is not a directory of the repository written plainly",
-		"      - {file: buf.gen.yaml, from: 1}\n":      "generators from is text",
-		"      - {from: .}\n":                          "says its file",
-		"      - {file: buf.gen.yaml, dir: .}\n":       "takes no key dir",
-		"      - buf.gen.yaml\n      - buf.gen.yaml\n": "declared twice to be run in one directory",
-		"      []\n": "is a list of generator configurations",
-	} {
-		if _, err := config.Read(t.Context(), "repo", generatorsCatalog("Component", body)); err == nil || !strings.Contains(err.Error(), "api/go/catalog-info.yaml") || !strings.Contains(err.Error(), says) {
-			t.Errorf("%q: got %v, want it refused at its file saying %q", body, err, says)
+// spec.frontseat takes no key generators: every generator configuration
+// a plugin's patterns select takes part, with nothing said of it. The
+// control is a key it takes.
+func TestACatalogFileSaysNothingOfWhichGeneratorConfigurationsTakePart(t *testing.T) {
+	catalog := func(key string) files {
+		return files{
+			"frontseat.yaml":           "plugins: {}\n",
+			"api/go/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: go}\nspec:\n  frontseat:\n    " + key + ":\n      - buf.gen.yaml\n",
 		}
 	}
-	if _, err := config.Read(t.Context(), "repo", generatorsCatalog("System", "      - buf.gen.yaml\n")); err == nil || !strings.Contains(err.Error(), "spec.frontseat.generators belongs to a Component") {
-		t.Errorf("a System declared a generator: %v", err)
+	if _, err := config.Read(t.Context(), "repo", catalog("generators")); err == nil || !strings.Contains(err.Error(), "spec.frontseat takes no key generators") {
+		t.Errorf("got %v; want generators refused as a key spec.frontseat does not take", err)
+	}
+	if _, err := config.Read(t.Context(), "repo", catalog("platforms")); err != nil && strings.Contains(err.Error(), "takes no key") {
+		t.Errorf("platforms was refused as a key: %v", err)
 	}
 }

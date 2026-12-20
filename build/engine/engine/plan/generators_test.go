@@ -27,7 +27,7 @@ func TestWhatGeneratesSourceIsWhatAClaimNamesAndWhatItNeeds(t *testing.T) {
 		needed[i].GeneratedSources = claims
 	}
 
-	runs, asked, err := Generators(needed, needed[1:], []string{"db", "docs"}, nil)
+	runs, asked, err := Generators(needed, needed[1:], []string{"db", "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,13 +38,12 @@ func TestWhatGeneratesSourceIsWhatAClaimNamesAndWhatItNeeds(t *testing.T) {
 		t.Errorf("runs %v, want the producer after what it needs", runs)
 	}
 
-	found := []Found{{File: "docs/buf.gen.yaml", Plugin: "buf", Enable: "spec.frontseat.generators: [buf.gen.yaml] in docs/catalog-info.yaml"}}
-	_, _, err = Generators(needed, needed[3:], []string{"docs"}, found)
+	_, _, err = Generators(needed, needed[3:], []string{"docs"})
 	var none *NoGenerators
-	if !errors.As(err, &none) || !strings.Contains(err.Error(), "nothing docs points at generates source") || len(none.Ungenerated) != 1 {
+	if !errors.As(err, &none) || !strings.Contains(err.Error(), "nothing docs points at generates source") {
 		t.Errorf("a selection of no producer: %v", err)
 	}
-	_, _, err = Generators(nil, nil, nil, nil)
+	_, _, err = Generators(nil, nil, nil)
 	if !errors.As(err, &none) || !strings.Contains(err.Error(), "nothing the build was asked for generates source") {
 		t.Errorf("a workspace of no producer: %v", err)
 	}
@@ -62,12 +61,12 @@ func TestAPathPointsAtTheProducerOfWhatIsGeneratedBeneathIt(t *testing.T) {
 	for i := range needed {
 		needed[i].GeneratedSources = claims
 	}
-	_, asked, err := Generators(needed, needed[1:], []string{"sdk/go/"}, nil)
+	_, asked, err := Generators(needed, needed[1:], []string{"sdk/go/"})
 	if err != nil || len(asked) != 1 || asked[0].Label != generate.Label {
 		t.Errorf("asked %v, %v; want the producer of sdk/go/api", asked, err)
 	}
 	var none *NoGenerators
-	if _, _, err := Generators(needed, needed[1:], []string{"sdk/other/"}, nil); !errors.As(err, &none) {
+	if _, _, err := Generators(needed, needed[1:], []string{"sdk/other/"}); !errors.As(err, &none) {
 		t.Errorf("a path beneath which nothing is generated: %v", err)
 	}
 }
@@ -85,7 +84,7 @@ func TestAProducerAGenerateRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *testing
 	first := inPlace("first")
 	second := inPlace("second", first.Label)
 	needed := []Action{first, second}
-	runs, kept, err := Generators(needed, []Action{second}, nil, nil)
+	runs, kept, err := Generators(needed, []Action{second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +94,7 @@ func TestAProducerAGenerateRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *testing
 	if first.IsRefused() || second.IsRefused() {
 		t.Error("what was asked was changed in place")
 	}
-	runs, _, err = Generators(needed, []Action{first}, nil, nil)
+	runs, _, err = Generators(needed, []Action{first}, nil)
 	if err != nil || len(runs) != 1 || runs[0].IsRefused() {
 		t.Errorf("a generate of first alone: runs %v, %v; want it run and not refused", runs, err)
 	}

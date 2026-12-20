@@ -112,10 +112,9 @@ type GraphServiceClient interface {
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
 	// ListGeneratorConfigurations returns the files the plugins' patterns
 	// of generator configurations select (a Buf template), each with the
-	// actions that generate from it, or, for one that takes no part,
-	// the line that would enable it. Nothing is run of one that takes no
-	// part. A fixture beneath a testdata directory, and what
-	// .frontseatignore names, is none. It returns them a page at a time,
+	// actions that generate from it: every one takes part. A fixture
+	// beneath a testdata directory, and what .frontseatignore names, is
+	// none. It returns them a page at a time,
 	// in the order of their repositories and paths. A page token names a
 	// position in that order: where the workspace's source changes
 	// between two pages, the next page may repeat one or leave one out.
@@ -184,10 +183,9 @@ type GraphServiceHandler interface {
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
 	// ListGeneratorConfigurations returns the files the plugins' patterns
 	// of generator configurations select (a Buf template), each with the
-	// actions that generate from it, or, for one that takes no part,
-	// the line that would enable it. Nothing is run of one that takes no
-	// part. A fixture beneath a testdata directory, and what
-	// .frontseatignore names, is none. It returns them a page at a time,
+	// actions that generate from it: every one takes part. A fixture
+	// beneath a testdata directory, and what .frontseatignore names, is
+	// none. It returns them a page at a time,
 	// in the order of their repositories and paths. A page token names a
 	// position in that order: where the workspace's source changes
 	// between two pages, the next page may repeat one or leave one out.

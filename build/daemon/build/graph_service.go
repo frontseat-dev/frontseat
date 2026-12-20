@@ -135,7 +135,7 @@ func (s *graphService) ListEntities(ctx context.Context, req *buildv1.ListEntiti
 
 // ListGeneratorConfigurations returns the files the plugins' patterns of
 // generator configurations select, each with the actions that generate
-// from it, or the line that would enable one that takes no part.
+// from it.
 func (s *graphService) ListGeneratorConfigurations(ctx context.Context, req *buildv1.ListGeneratorConfigurationsRequest) (*buildv1.ListGeneratorConfigurationsResponse, error) {
 	evaluated, err := s.session.Facts(ctx)
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *graphService) ListGeneratorConfigurations(ctx context.Context, req *bui
 	}
 	listed := make([]*buildv1.GeneratorConfiguration, 0, len(evaluated.Found))
 	for _, found := range evaluated.Found {
-		each := &buildv1.GeneratorConfiguration{Repository: found.Repository, Path: found.File, Plugin: found.Plugin, Enable: found.Enable}
+		each := &buildv1.GeneratorConfiguration{Repository: found.Repository, Path: found.File, Plugin: found.Plugin}
 		for _, producer := range found.Producers {
 			each.Producers = append(each.Producers, producer.String())
 		}

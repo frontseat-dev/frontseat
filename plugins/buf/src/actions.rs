@@ -12,7 +12,7 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
         .to_vec();
     let mut actions = vec![];
     // A Buf workspace is linted and formatted; a directory where templates
-    // Components declared are run is not one.
+    // no workspace holds are run is not one.
     if manifest.workspace {
         // buf lint passes or fails on what it finds, and what it found is
         // read from what it printed (linted).
@@ -34,15 +34,28 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
         );
     }
     let mut generated = vec![];
-    // One action for each template, generating what it says.
+    // One action for each template, generating what it says, run in the
+    // directory that holds it; one the plugin cannot serve is refused.
     for template in &manifest.templates {
-        if template.outputs.is_empty() {
+        let served = match &template.served {
+            Ok(served) => served,
+            Err(why) => {
+                actions.push(Action::refused_generator(
+                    template.action.clone(),
+                    template.configuration.clone(),
+                    "buf",
+                    why.clone(),
+                ));
+                continue;
+            }
+        };
+        if served.outputs.is_empty() {
             continue;
         }
-        // A template a Component declared is run as buf generate would be
-        // in its directory: over the whole repository, in which Buf
-        // finds the workspace and the inputs it names.
-        let inputs = if template.declared {
+        // One no Buf workspace holds is run as buf generate would be in
+        // its directory: over the whole repository, in which Buf finds the
+        // workspace and the inputs it names.
+        let inputs = if served.whole {
             vec![Input::whole_repository()]
         } else {
             let mut inputs = inputs.clone();
@@ -53,11 +66,11 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
         if template.file != "buf.gen.yaml" {
             arguments.extend(["--template".into(), template.file.clone()]);
         }
-        if let Some(base) = &template.base {
+        if let Some(base) = &served.base {
             arguments.extend(["-o".into(), base.clone()]);
         }
         let mut outputs = vec![];
-        for output in &template.outputs {
+        for output in &served.outputs {
             let path = format!("{}/", output.path.trim_end_matches('/'));
             outputs.push(Output::required(path.clone()));
             let (directory, destination) = match &output.place {
@@ -76,7 +89,7 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
         actions.push(Action {
             inputs,
             outputs,
-            tools: template.tools.clone(),
+            tools: served.tools.clone(),
             ..Action::new(template.action.clone(), Command::new(arguments))
         });
     }

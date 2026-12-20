@@ -8,7 +8,11 @@ impl Plugin for BufPlugin {
     fn describe(&self) -> Description {
         Description {
             name: "buf".into(),
-            interests: vec!["**/buf.yaml".into()],
+            interests: vec![
+                "**/buf.yaml".into(),
+                "**/buf.gen.yaml".into(),
+                "**/buf.gen.*.yaml".into(),
+            ],
             generates_sources: true,
             generator_configurations: vec!["**/buf.gen.yaml".into(), "**/buf.gen.*.yaml".into()],
             ..Default::default()
@@ -37,8 +41,8 @@ impl Plugin for BufPlugin {
         Ok(Analysis {
             projects: vec![Project {
                 root: root.into(),
-                // A directory templates Components declared are run in is
-                // no Buf workspace: Buf finds that where it runs.
+                // A directory of templates no Buf workspace holds is no
+                // workspace: Buf finds that where it runs.
                 kind: if workspace.workspace {
                     "buf-workspace"
                 } else {

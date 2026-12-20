@@ -6,91 +6,17 @@ import (
 	"path"
 	"slices"
 	"sort"
-	"strings"
 
-	"github.com/frontseat-dev/frontseat/build/engine/engine/catalog"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/config"
-	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
 // notFixtures leaves out what is beneath a testdata directory: a
 // fixture, to every plugin, and no configuration of the repository.
 const notFixtures = "!**/testdata/**"
-
-// declaredGenerators gives each plugin the generator configurations
-// the repository's Components declare (spec.frontseat.generators) that
-// its patterns select. A declaration of a file that is not there, or
-// that no plugin the repository lists generates from, is refused at its
-// line; so is one two plugins' patterns select.
-func declaredGenerators(ctx context.Context, view repositoryView, configured *config.Repository, selected []*pluginhost.Plugin) (map[string][]config.Generator, error) {
-	declared := configured.Generators()
-	if len(declared) == 0 {
-		return nil, nil
-	}
-	out := map[string][]config.Generator{}
-	for _, generator := range declared {
-		wrong := func(format string, args ...any) error {
-			return &model.Mistake{Repository: generator.Repository, File: generator.Catalog, Line: generator.Line, Rule: "catalog/generators", Message: fmt.Sprintf(format, args...)}
-		}
-		_, there, err := view.Digest(ctx, generator.File)
-		if err != nil {
-			return nil, err
-		}
-		if !there {
-			return nil, wrong("spec.frontseat.generators names %s, which is not there", generator.File)
-		}
-		var by []string
-		for _, plugin := range selected {
-			if patterns := plugin.Description.GetGeneratorConfigurations(); len(patterns) > 0 && pattern.Select(patterns, generator.File) {
-				by = append(by, plugin.Description.GetName())
-			}
-		}
-		switch len(by) {
-		case 0:
-			return nil, wrong("spec.frontseat.generators names %s, which no plugin the repository lists generates from", generator.File)
-		case 1:
-		default:
-			return nil, wrong("spec.frontseat.generators names %s, which the plugins %s each generate from: a configuration is one plugin's", generator.File, strings.Join(by, " and "))
-		}
-		out[by[0]] = append(out[by[0]], generator)
-	}
-	return out, nil
-}
-
-// generatedFrom holds every generator configuration a Component declared
-// to be generated from: a producer of the plugin it was given to, in the
-// project of the directory it is run in, names it. One that none names
-// the plugin did not serve, and it is refused at its line: a declared
-// configuration is never passed over.
-func generatedFrom(repository string, declared map[string][]config.Generator, claims []plan.GeneratedSource, actions []plan.Action) error {
-	for _, plugin := range sortedKeys(declared) {
-		for _, generator := range declared[plugin] {
-			named := slices.ContainsFunc(claims, func(claim plan.GeneratedSource) bool {
-				return claim.Repository == repository && claim.Producer.Plugin == plugin && claim.Configuration == generator.File && claim.Producer.Path == path.Join(repository, generator.Directory)
-			}) || slices.ContainsFunc(actions, func(action plan.Action) bool {
-				return action.Repository == repository && action.Label.Plugin == plugin && action.Declared.GetChanges().GetConfiguration() == generator.File && action.Label.Path == path.Join(repository, generator.Directory)
-			})
-			if named {
-				continue
-			}
-			where := "the directory that holds it"
-			if generator.Directory != path.Dir(generator.File) {
-				where = "/" + generator.Directory
-				if generator.Directory == "" {
-					where = "the repository's root"
-				}
-			}
-			return &model.Mistake{Repository: generator.Repository, File: generator.Catalog, Line: generator.Line, Rule: "catalog/generators", Message: fmt.Sprintf("the %s plugin generates nothing from %s, run in %s: it does not serve it", plugin, generator.File, where)}
-		}
-	}
-	return nil
-}
 
 // sortedKeys are a map's keys, in order.
 func sortedKeys[V any](m map[string]V) []string {
@@ -205,10 +131,10 @@ func (out *Evaluation) selectConfigurations(ctx context.Context, view repository
 }
 
 // found says of each generator configuration selected what generates
-// from it, or, where nothing does, what would make it take part: once
-// the workspace's entities are known.
-func (out *Evaluation) found() {
-	owners := graph.Owning(out.Entities)
+// from it, once the workspace's actions are known: every one takes part,
+// and one no action names is its plugin's mistake, which fails the
+// evaluation, naming the plugin and the file.
+func (out *Evaluation) found() error {
 	out.Found = make([]plan.Found, 0, len(out.configurations))
 	for _, selected := range out.configurations {
 		found := plan.Found{Repository: selected.repository, File: selected.file, Plugin: selected.plugin}
@@ -217,14 +143,15 @@ func (out *Evaluation) found() {
 				found.Producers = append(found.Producers, claim.Producer)
 			}
 		}
-		// One that generates in place names its configuration itself.
+		// One that generates in place, or that its plugin refuses, names
+		// its configuration itself.
 		for _, action := range out.Actions {
 			if action.Repository == selected.repository && action.InPlace() && action.Declared.GetChanges().GetConfiguration() == selected.file && !slices.Contains(found.Producers, action.Label) {
 				found.Producers = append(found.Producers, action.Label)
 			}
 		}
 		if len(found.Producers) == 0 {
-			found.Enable = out.enabling(owners, selected.repository, selected.file)
+			return &model.Mistake{Repository: selected.repository, File: selected.file, Rule: "plugin/generator-not-named", Message: fmt.Sprintf("the %s plugin's patterns of generator configurations select %s, and no action of it generates from it: every one it selects takes part, and it declares the action that generates from it, or refuses that action", selected.plugin, path.Join(selected.repository, selected.file))}
 		}
 		out.Found = append(out.Found, found)
 	}
@@ -235,50 +162,15 @@ func (out *Evaluation) found() {
 		}
 		return a.File < b.File
 	})
-}
-
-// enabling is the line that makes a generator configuration take part,
-// run in the directory that holds it, and the catalog file it is
-// written in: the one of the Component that owns its directory.
-func (out *Evaluation) enabling(owners graph.Owners, repository, file string) string {
-	directory := path.Dir(file)
-	owner, owned := owners.Of(path.Join(repository, directory))
-	if !owned || owner.Repository != repository || owner.Ref.Kind != entity.KindComponent {
-		return fmt.Sprintf("no Component owns %s to declare it: the catalog file of a Component whose directory holds it says spec.frontseat.generators: [<the file, relative to it>]", path.Join(repository, directory))
-	}
-	written := file
-	if owner.Root != "" {
-		written = strings.TrimPrefix(file, owner.Root+"/")
-	}
-	manifest := path.Join(owner.Root, catalog.File)
-	for _, d := range out.descriptors {
-		if d.Repository == repository && d.Ref == owner.Ref && d.Manifest != "" {
-			manifest = d.Manifest
-			break
-		}
-	}
-	return fmt.Sprintf("spec.frontseat.generators: [%s] in %s", written, path.Join(repository, manifest))
+	return nil
 }
 
 // ownedGenerators holds what Components say of generation to what is
-// theirs to say: a generator configuration is declared by the Component
-// that owns its directory, and what is said of a generated directory's
-// files or copy is said of one something generates, so that nothing said
-// is passed over.
+// theirs to say: what is said of a generated directory's files or copy
+// is said of one something generates, so that nothing said is passed
+// over.
 func ownedGenerators(out Evaluation, configurations []*config.Repository, names []string) error {
-	owners := graph.Owning(out.Entities)
 	for i, repository := range names {
-		for _, generator := range configurations[i].Generators() {
-			directory := path.Join(repository, path.Dir(generator.File))
-			owner, owned := owners.Of(directory)
-			if !owned || owner.Repository != repository || owner.Ref != generator.Entity {
-				whose := "no Component's"
-				if owned {
-					whose = owner.Ref.String() + "'s"
-				}
-				return &model.Mistake{Repository: generator.Repository, File: generator.Catalog, Line: generator.Line, Rule: "catalog/generators", Message: fmt.Sprintf("%s declares %s, whose directory is not its own but %s", generator.Entity, path.Join(repository, generator.File), whose)}
-			}
-		}
 		for _, said := range configurations[i].Generated() {
 			if len(said.Files) == 0 && said.CheckedIn == nil {
 				continue

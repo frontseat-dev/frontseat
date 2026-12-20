@@ -14,7 +14,7 @@ import (
 func bufFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "buf", ABI: 47, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "!**/testdata/**"}, GeneratesSources: true, GeneratorConfigurations: []string{"**/buf.gen.yaml", "**/buf.gen.*.yaml"}},
+		Name: "buf", ABI: 48, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "**/buf.gen.yaml", "**/buf.gen.*.yaml", "!**/testdata/**"}, GeneratesSources: true, GeneratorConfigurations: []string{"**/buf.gen.yaml", "**/buf.gen.*.yaml"}},
 		Source: fixtureSource(t, "buf", "valid"), Absent: files{}, Malformed: fixtureSource(t, "buf", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "buf-workspace", Manifest: "app/buf.yaml",
@@ -54,6 +54,9 @@ func TestBudgetOfBufAnalysis(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 3500 * time.Microsecond, Allocs: 1150}, BenchmarkBufAnalyze)
 }
 
+// What the plugin does not serve of a template is refused at the
+// template's action, naming the template, and the rest of the workspace
+// is answered; the control is a template it serves.
 func TestBufRejectsUnsupportedGeneration(t *testing.T) {
 	t.Parallel()
 	plugin := conformance.Plugin(t, "buf")
@@ -72,22 +75,33 @@ func TestBufRejectsUnsupportedGeneration(t *testing.T) {
 		"output the repository":         strings.Replace(valid, "out: gen/go", "out: ..", 1),
 		"output the workspace":          strings.Replace(valid, "out: gen/go", "out: .", 1),
 	}
-	invoke := func(generation string) error {
-		_, err := plugin.Call(t.Context(), files{"app/buf.yaml": "version: v2\nmodules: [{path: .}]\n", "app/buf.gen.yaml": generation}, "Analyze", request, new(pluginv1.AnalyzeResponse))
-		return err
+	// invoke is the refusal of the template's action, nil where it is
+	// served.
+	invoke := func(generation string) (*pluginv1.Action, error) {
+		answer := new(pluginv1.AnalyzeResponse)
+		if _, err := plugin.Call(t.Context(), files{"app/buf.yaml": "version: v2\nmodules: [{path: .}]\n", "app/buf.gen.yaml": generation}, "Analyze", request, answer); err != nil {
+			return nil, err
+		}
+		for _, action := range answer.GetAnalyses()[0].GetProjects()[0].GetActions() {
+			if action.GetName() == "generate" {
+				return action, nil
+			}
+		}
+		return nil, nil
 	}
-	if err := invoke(valid); err != nil {
-		t.Fatal(err)
+	if generate, err := invoke(valid); err != nil || generate.GetRefusal() != nil {
+		t.Fatal(generate, err)
 	}
 	for name, generation := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := invoke(generation); err == nil {
-				t.Fatal("unsupported generation accepted")
+			generate, err := invoke(generation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if generate.GetRefusal() == nil || generate.GetChanges().GetConfiguration() != "app/buf.gen.yaml" || !strings.HasPrefix(generate.GetRefusal().GetMessage(), "app/buf.gen.yaml") {
+				t.Fatalf("unsupported generation answered %v", generate)
 			}
 		})
-	}
-	if err := invoke(valid); err != nil {
-		t.Fatal(err)
 	}
 }
 

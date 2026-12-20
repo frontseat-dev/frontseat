@@ -27,16 +27,10 @@ type graphed struct {
 	// failed has money's evaluation fail: it is listed with why, and
 	// provides nothing, so what ledger requires of it is from outside.
 	failed bool
-	// generators are the generator configurations it says it found.
-	generators []*buildv1.GeneratorConfiguration
 }
 
 func component(name string) *typev1.EntityRef {
 	return &typev1.EntityRef{Kind: "component", Namespace: "default", Name: name}
-}
-
-func (g *graphed) ListGeneratorConfigurations(context.Context, *buildv1.ListGeneratorConfigurationsRequest) (*buildv1.ListGeneratorConfigurationsResponse, error) {
-	return &buildv1.ListGeneratorConfigurationsResponse{GeneratorConfigurations: g.generators}, nil
 }
 
 func (g *graphed) ListEntities(context.Context, *buildv1.ListEntitiesRequest) (*buildv1.ListEntitiesResponse, error) {

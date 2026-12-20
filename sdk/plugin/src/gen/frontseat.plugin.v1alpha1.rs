@@ -383,16 +383,15 @@ pub struct DescribeResponse {
     pub catalog_interests: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Generator_configurations are patterns, relative to a repository, of
     /// the files the plugin generates source from (a Buf template:
-    /// "**/buf.gen.yaml"). A file they select takes part only where the
-    /// plugin's own way of finding a project finds it, or where the
-    /// Component that owns its directory says so in its catalog file
-    /// (spec.frontseat.generators), when the host hands it to the plugin
-    /// (AnalyzeRequest.generators); one that takes part is named by the
-    /// producers that generate from it (GeneratedSource.configuration). The
-    /// host lists every other file they select, beneath no testdata
-    /// directory, as found and not generated, with the line that would
-    /// enable it, and runs nothing of it. Only a plugin that generates
-    /// sources (generates_sources) says any.
+    /// "**/buf.gen.yaml"). Every file they select beneath no testdata
+    /// directory, that .frontseatignore does not hide, takes part: the
+    /// plugin's interests select it too, and it declares, in the project of
+    /// the directory that holds it, the action that generates from it, run
+    /// there, naming it (GeneratedSource.configuration, or
+    /// Changes.configuration, a refused one's among them). The host holds
+    /// every such file to be named so, and lists each with what generates
+    /// from it. Only a plugin that generates sources (generates_sources)
+    /// says any.
     #[prost(string, repeated, tag = "8")]
     pub generator_configurations: ::prost::alloc::vec::Vec<
         ::prost::alloc::string::String,
@@ -477,30 +476,6 @@ pub struct AnalyzeRequest {
     /// it looks for is at a root without reading it.
     #[prost(string, repeated, tag = "3")]
     pub matched: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// Generators are the generator configurations a Component declared
-    /// (spec.frontseat.generators) that this plugin's
-    /// generator_configurations select, each run in a directory that is
-    /// one of roots: the plugin is asked about that directory for them,
-    /// whatever its interests select there. A configuration given here
-    /// takes part: the plugin declares, in the project of its directory,
-    /// the producer that generates from it, naming it
-    /// (GeneratedSource.configuration), or refuses it by name; one it does
-    /// neither for is refused by the host, at the line that declares it.
-    #[prost(message, repeated, tag = "4")]
-    pub generators: ::prost::alloc::vec::Vec<GeneratorConfiguration>,
-}
-/// GeneratorConfiguration is a generator configuration a Component
-/// declared.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct GeneratorConfiguration {
-    /// File is the configuration, relative to the repository.
-    #[prost(string, tag = "1")]
-    pub file: ::prost::alloc::string::String,
-    /// Directory is the directory its generator is run in, relative to the
-    /// repository, empty for its root: the directory that holds the file,
-    /// unless the Component said another (from).
-    #[prost(string, tag = "2")]
-    pub directory: ::prost::alloc::string::String,
 }
 /// AnalyzeResponse is what a plugin found, root by root.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1026,8 +1001,11 @@ pub struct Action {
     /// diagnostic whose rule is that reason), and is held to the same rules:
     /// the tests of a project run by a framework the plugin does not run. A
     /// refused action is a build, a test, a check or a package, and says its
-    /// name, its kind and nothing else; one that says anything more is
-    /// refused by the host. A run asked for it fails it, running nothing of
+    /// name, its kind and nothing else, but that a refused build that would
+    /// generate from a generator configuration says it (changes, with its
+    /// configuration alone): a run that reaches its project fails it, as
+    /// the run of a generator that cannot run is failed. One that says
+    /// anything more is refused by the host. A run asked for it fails it, running nothing of
     /// it and saying the refusal, and runs the rest of what it was asked
     /// for: one refusal fails the action refused, not the analysis of every
     /// project. A refused test runs no test, and the run that fails it is a
@@ -1149,9 +1127,11 @@ pub mod action {
 /// Its result is what it changed.
 ///
 /// Only a build has changes, and then it says no outputs, exports or
-/// platform, and is not versioned: what it leaves is its changes and nothing else, which no
-/// other action reads, so a build or a test never runs it, and only
-/// `frontseat generate` does. It reaches no network, as any build. The
+/// platform, and is not versioned: what it leaves is its changes and
+/// nothing else, which no other action reads. `frontseat build` runs it
+/// where it is of a project the build reaches, and holds the checkout to
+/// it; `frontseat generate` runs it; a test, and a build told --only of
+/// what it is not, run none. It reaches no network, as any build. The
 /// worker gives it the files of its root as private copies it may write,
 /// of what was staged (the platform property changes=v1, which the host
 /// sends it with); a grid whose workers cannot refuses it by name, and it
@@ -1176,8 +1156,9 @@ pub struct Changes {
     /// change or remove, as an input's patterns are written, beneath the
     /// project and never above; at least one. One whose directory is .git
     /// or .frontseat is refused. Two actions whose patterns could name one
-    /// path are refused, naming each other, where one build that generates
-    /// runs both: each would change what the other was worked out from. A path of a generated directory
+    /// path are refused, naming each other, where one run that writes
+    /// (--fix) runs both: each would change what the other was worked out
+    /// from. A path of a generated directory
     /// (GeneratedSource) or of another Component that they would select is
     /// none of them: changed, it fails the action.
     #[prost(string, repeated, tag = "1")]

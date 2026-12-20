@@ -14,14 +14,17 @@ beside a named one, so that `generate` is every template and each is
 pointed at alone), `buf.gen.<name>.yaml` by `generate/<name>`
 (`buf.gen.sdk.yaml` by `generate/sdk`); a `<name>` is
 lower-case letters, digits and dashes, and any other is refused.
-A template no workspace holds takes part where the Component that owns it
-declares it (`spec.frontseat.generators`, docs/configuration.md): it is a
-project of its own (`buf-template`) at the directory it is run in, which
-is the one that holds it unless the Component says another (`from`), and
-it is run as `buf generate` (`--template <file>` but for that directory's
-`buf.gen.yaml`) over the whole repository, in which Buf finds its
-workspace and inputs; the template is never rewritten. Its labels are a
-workspace's: `//platform/apis/api-proto/go:buf.generate`.
+Every template takes part, with nothing said of it, run in the directory
+that holds it, as `buf generate` is run there (`--template <file>` but for
+that directory's `buf.gen.yaml`): beside a `buf.yaml`, as that workspace's;
+otherwise as a project of its own (`buf-template`) at that directory, run
+over the whole repository, in which Buf finds its workspace and inputs,
+the template never rewritten. Its labels are a workspace's:
+`//platform/apis/api-proto/go:buf.generate`. A template meant to be run
+from another directory (`buf generate --template ../x/buf.gen.yaml`), or
+told an input on the command line, is held as it runs in its own: move it
+beside where it is run, or name its inputs from its own directory.
+`.frontseatignore` leaves a template out.
 The generators the plugin knows (`protoc-gen-go`, `protoc-gen-go-grpc`,
 `protoc-gen-connect-go`, `protoc-gen-es`, which runs on pinned Node, its
 `target` option selecting the files) keep their own tools and the files
@@ -31,19 +34,26 @@ says so. Which of its files are its own is the template's `clean: true`,
 which makes its region all of its `out`, or the directory owner's `files`
 (`spec.frontseat.generated`); where neither says, the template runs in
 place, in the directory it is run in, changing what Buf writes beneath each
-`out` and deleting nothing Buf does not (`Action.changes`), and only
-`frontseat generate` runs it. Outputs of one template that are one directory or
+`out` and deleting nothing Buf does not (`Action.changes`); a build of
+what reaches its directory holds the checkout to it, and `--fix` writes
+it. Outputs of one template that are one directory or
 one within another are one region at the outer directory. Native managed
 mode and generator options are passed to Buf. A workspace's own templates'
 inputs must be local directories; output archives are refused
 (`invalid-manifest`). Valid and not built yet, and refused `UNIMPLEMENTED` by
 name: external Buf module dependencies (`dependencies-not-served`), workspace
 check plugins (`check-plugins-not-served`) and remote generators
-(`remote-generators-not-served`, at the template's line).
-The plugin's patterns of generator configurations are `**/buf.gen.yaml`
-and `**/buf.gen.*.yaml`: a template no workspace holds and no Component
-declares is listed by `frontseat generate` and `frontseat query` as found
-and not generated, is not read, and runs nothing.
+(`remote-generators-not-served`, at the template's line). What the plugin
+cannot serve of a template is refused at that template's action, which
+names it (`Action.refusal`, `Changes.configuration`): a build that reaches
+its directory fails, and nothing else; a workspace's own refusals fail its
+analysis. An input Buf cannot read, or that holds no `.proto` file, fails
+when Buf runs, in Buf's words. Not held: a refused template claims
+nothing, so a project elsewhere that reads what it would write into it
+compiles the checkout's copy, unless a build of the whole, or of the
+template's directory, is run.
+The plugin's patterns of generator configurations, and its interests, are
+`**/buf.gen.yaml` and `**/buf.gen.*.yaml`, besides `**/buf.yaml`.
 Tools come from the repository's checksum-locked mise pins. Generation runs
 without network; provisioning uses the existing proxy-confined fetch path.
 
@@ -111,4 +121,3 @@ plugins:
 | Key | Read by | What it does |
 |---|---|---|
 | `spec.frontseat.generated` | the host | What a Component says of a generated directory of its own, each entry a `directory`, from the catalog file, and `by`, the Component of the Buf workspace, needed where a template's `out` is in another Component, as said above; `files`, which of its files are generated beside what the plugin knows; and `checked-in`, whether the checkout keeps a copy (docs/configuration.md). |
-| `spec.frontseat.generators` | the host | The templates of a Component that take part; one the plugin does not serve is refused at its line (docs/configuration.md). |

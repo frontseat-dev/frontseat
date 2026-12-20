@@ -179,8 +179,13 @@ func TestRetainedGeneratedAuthorityTransitions(t *testing.T) {
 	}
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "protoc-gen-go", "protoc-gen-connect-go", 1))
 	check(false, true)
+	// Outside the repository, it is refused at its action, retained or
+	// not, and its claim is gone.
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../../escape", 1))
-	r.refuses("//app:go.compile", "is outside the repository")
+	escaped := readinessAction(t, r.build("//api:buf.generate").Needed, "//api:buf.generate")
+	if !escaped.IsRefused() || !strings.Contains(escaped.Declared.GetRefusal().GetMessage(), "is outside the repository") || len(escaped.GeneratedSources) != 0 {
+		t.Fatalf("a template whose output leaves the repository: %v", escaped.Declared)
+	}
 	// Inside the repository and outside the project, it is refused for
 	// want of the consent of a Component there.
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../escape", 1))
