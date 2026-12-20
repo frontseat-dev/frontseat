@@ -13,7 +13,7 @@ from its file: `buf.gen.yaml` by `generate` (by `generate/buf.gen.yaml`
 beside a named one, so that `generate` is every template and each is
 pointed at alone), `buf.gen.<name>.yaml` by `generate/<name>`
 (`buf.gen.sdk.yaml` by `generate/sdk`); a `<name>` is
-lower-case letters, digits and dashes, and any other is refused.
+lower-case letters, digits and dashes, and a template of any other name is refused at an action of a name like it (`generate/t-<name>`).
 Every template takes part, with nothing said of it, run in the directory
 that holds it, as `buf generate` is run there (`--template <file>` but for
 that directory's `buf.gen.yaml`): beside a `buf.yaml`, as that workspace's;
