@@ -3,6 +3,7 @@ package build_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -465,6 +466,33 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	spec.Expect(readme.outcome()).To(Equal("SUCCESS"), readme.diagnostics())
 	notes := workspace.build(of("//sdk:custom.notes"), only("notes"))
 	spec.Expect(notes.outcome()).To(Equal("SUCCESS"), notes.diagnostics())
+}
+
+// Code generation / A test that reads, as its own input, what generators refused for what they claim would generate is refused.
+func TestATestThatReadsARegionWhoseGeneratorsAreRefusedIsRefused(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	testing := func(input string) *Build {
+		spec.Helper()
+		workspace := spec.goWorkspace()
+		workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second"))
+		workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
+		workspace.write("sdk/lib/lib.go", "package lib")
+		workspace.write("app/go.mod", "module example.com/app\n\ngo 1.27")
+		workspace.write("app/catalog-info.yaml", testforge.ConsentingComponent("app", "    test:\n      inputs: [\""+input+"\"]\n"))
+		workspace.write("app/app_test.go", "package app\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestRead(t *testing.T) {\n\tif _, err := os.ReadFile(\"../"+strings.TrimPrefix(input, "/")+"\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}")
+		spec.git(workspace.directory, "init", "--quiet")
+		workspace.committed("a test that reads sdk")
+		return workspace.build(of("app/"), testsOnly())
+	}
+	refused := testing("/sdk/gen/main.go")
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refused.says()).To(ContainSubstring("claim overlapping generated source directories"))
+
+	// The control: a test that reads beside the region runs.
+	beside := testing("/sdk/lib/lib.go")
+	spec.Expect(beside.outcome()).To(Equal("SUCCESS"), beside.diagnostics())
 }
 
 // Code generation / A release of stale generated source fails before it tags.
