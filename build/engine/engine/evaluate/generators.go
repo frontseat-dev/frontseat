@@ -248,8 +248,9 @@ func (e Evaluation) RefusesRepositories(actions []plan.Action) error {
 // the projects that read what it changes, as the checkout has it: the
 // files its patterns select there, less what is not its to change
 // (Unchangeable), and each project of an action that selects one, by what
-// it selects of its own or what it is handed, besides its own. A build
-// holds the in-place generators of what it reads (plan.Verifying).
+// it selects of its own or what it is handed, another in-place generator
+// among them, besides its own. A build holds the in-place generators of
+// what it reads (plan.Verifying).
 func (out *Evaluation) readersOfInPlace(ctx context.Context, src Source) error {
 	for i := range out.Actions {
 		generator := &out.Actions[i]
@@ -267,7 +268,7 @@ func (out *Evaluation) readersOfInPlace(ctx context.Context, src Source) error {
 		readers := []model.ProjectRef{model.NewProjectRef(generator.Repository, root, "")}
 		if len(files) > 0 {
 			for _, action := range out.Actions {
-				if action.IsShared() || action.InPlace() {
+				if action.IsShared() || action.Label == generator.Label {
 					continue
 				}
 				ref := model.NewProjectRef(action.Repository, path.Clean(action.ProjectRoot), "")
