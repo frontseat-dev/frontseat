@@ -418,7 +418,8 @@ func TestAWarmBuildRunsNoGenerator(t *testing.T) {
 
 // regionCatalog is sdk's catalog file: generators, each a Component's own
 // action that writes a main.go into .<name>/ and says it goes into gen,
-// compile, which reads gen, and beside, which reads lib.
+// compile, which reads gen, beside, which reads lib, and readme, which
+// reads gen/README.md, none of theirs.
 func regionCatalog(generators ...string) string {
 	actions := "    actions:\n"
 	for _, name := range generators {
@@ -426,10 +427,11 @@ func regionCatalog(generators ...string) string {
 	}
 	actions += "      compile:\n        command: [sh, -c, \"cat gen/main.go\"]\n        inputs: [\"gen/*.go\"]\n"
 	actions += "      beside:\n        command: [sh, -c, \"cat lib/lib.go\"]\n        inputs: [\"lib/*.go\"]\n"
+	actions += "      readme:\n        command: [sh, -c, \"cat gen/README.md\"]\n        inputs: [gen/README.md]\n"
 	return testforge.ConsentingComponent("sdk", actions)
 }
 
-// Code generation / What reads a region whose generators are refused for what they claim is refused too, told only what to keep.
+// Code generation / What reads what generators refused for what they claim would generate is refused too, told only what to keep; what reads a file they do not claim is not.
 func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -440,6 +442,7 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second"))
 	workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
 	workspace.write("sdk/lib/lib.go", "package lib")
+	workspace.write("sdk/gen/README.md", "written by hand")
 	spec.git(workspace.directory, "init", "--quiet")
 	workspace.committed("two generators of one region")
 	refused := workspace.build(of("//sdk:custom.compile"), only("compile"))
@@ -451,6 +454,9 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	beside := workspace.build(of("//sdk:custom.beside"), only("beside"))
 	spec.Expect(beside.outcome()).To(Equal("SUCCESS"), beside.diagnostics())
 	spec.Expect(beside.actions()).To(ConsistOf("//sdk:custom.beside"))
+	// Nor is what reads a file of the region that none of them claims.
+	readme := workspace.build(of("//sdk:custom.readme"), only("readme"))
+	spec.Expect(readme.outcome()).To(Equal("SUCCESS"), readme.diagnostics())
 }
 
 // Code generation / A release of stale generated source fails before it tags.
