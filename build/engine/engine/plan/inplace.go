@@ -3,16 +3,76 @@ package plan
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 )
 
-// Overlapping is, of the actions one build that generates runs, each that
+// Verifying adds to what a run needs (runs, each after what it needs)
+// each action that generates source in place of a project the run
+// reads: the project, of whichever plugin, at the directory of an action
+// it runs, or at one whose files an action of it is handed; and what
+// that action needs, until no more is added. So a build of a project
+// holds the checkout to what generates in place where it builds and
+// where it reads, as it holds what a producer it needs generates. actions
+// are the workspace's; where none generates in place, runs is returned
+// as it is, at the cost of looking at each once.
+func Verifying(actions, runs []Action) []Action {
+	if !slices.ContainsFunc(actions, Action.InPlace) {
+		return runs
+	}
+	type at struct{ repository, root string }
+	for {
+		read := map[at]bool{}
+		running := make(map[model.Label]bool, len(runs))
+		for _, action := range runs {
+			running[action.Label] = true
+			if !action.IsShared() {
+				read[at{action.Repository, path.Clean(action.ProjectRoot)}] = true
+			}
+			for _, handed := range action.Handed {
+				read[at{handed.Repository, path.Clean(handed.Root)}] = true
+			}
+		}
+		var more []Action
+		for _, action := range actions {
+			if action.InPlace() && !running[action.Label] && read[at{action.Repository, path.Clean(action.ProjectRoot)}] {
+				more = append(more, action)
+			}
+		}
+		if len(more) == 0 {
+			return runs
+		}
+		runs = With(actions, append(slices.Clone(runs), more...))
+	}
+}
+
+// Writing is what a run that writes (fix) runs: each action that
+// generates source in place refused where another it runs could change
+// a path it could (Overlapping), and asked as it runs them.
+func Writing(needed, asked []Action) (runs, kept []Action) {
+	runs = Overlapping(needed)
+	ran := make(map[model.Label]Action, len(runs))
+	for _, action := range runs {
+		ran[action.Label] = action
+	}
+	kept = make([]Action, len(asked))
+	for i, action := range asked {
+		kept[i] = action
+		if now, held := ran[action.Label]; held {
+			kept[i] = now
+		}
+	}
+	return runs, kept
+}
+
+// Overlapping is, of the actions one run that writes (fix) runs, each that
 // generates source in place refused where another of them could change a
 // path it could change, naming the other and the path: each would change
 // what the other was worked out from, and a refused action fails that

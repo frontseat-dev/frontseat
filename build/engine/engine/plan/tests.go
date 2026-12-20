@@ -45,9 +45,10 @@ func Tests(needed, asked []Action, targets []string) (runs, tests []Action, err 
 // would run and runs none of them, as `bazel build` links a test's
 // program and runs nothing, and `frontseat test` runs them. A test that
 // an action kept reads the result of is no test left out: it is needed,
-// and runs. An action that generates source in place is left out whole:
-// nothing a build makes reads it, and `frontseat generate` runs it.
-// needed holds all that asked needs.
+// and runs. An action that generates source in place is kept, whether
+// it was asked or is of a project the build reads (Verifying): nothing
+// the build makes reads it, and it holds the checkout to what it
+// generates. needed holds all that asked needs.
 func Untested(needed, asked []Action) (runs, kept []Action) {
 	byLabel := make(map[string]Action, len(needed))
 	for _, action := range needed {
@@ -61,9 +62,6 @@ func Untested(needed, asked []Action) (runs, kept []Action) {
 			return
 		}
 		seen[label] = true
-		if action.InPlace() {
-			return
-		}
 		if !action.IsTest() {
 			kept = append(kept, action)
 			return
@@ -75,5 +73,11 @@ func Untested(needed, asked []Action) (runs, kept []Action) {
 	for _, action := range asked {
 		keep(action)
 	}
-	return With(needed, kept), kept
+	held := kept
+	for _, action := range needed {
+		if action.InPlace() && !seen[action.Label.String()] {
+			held = append(held, action)
+		}
+	}
+	return With(needed, held), kept
 }

@@ -598,6 +598,13 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			// there could not be planned.
 			err = bs.pointedAtNothing(evaluating, snapshot, r, entities, err)
 		}
+		// A run that writes refuses two that generate in place where each
+		// could change a path the other could: each would change what the
+		// other was worked out from. One that writes nothing holds each
+		// to the checkout as it is.
+		if err == nil && r.fix {
+			needed, asked = plan.Writing(needed, asked)
+		}
 	} else {
 		evaluating, evaluation := telemetry.Start(evaluating, "evaluate")
 		var evaluated evaluate.Evaluation

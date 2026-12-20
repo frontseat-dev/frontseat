@@ -305,7 +305,13 @@ func Of(actions []Action, entities []record.Located, targets, only []string) (ru
 	if err != nil {
 		return nil, nil, err
 	}
-	return With(actions, asked), asked, nil
+	runs = With(actions, asked)
+	// What generates in place of a project the run reads is held with it,
+	// unless the run is told only what to keep (--only).
+	if len(only) == 0 {
+		runs = Verifying(actions, runs)
+	}
+	return runs, asked, nil
 }
 
 // Opened returns, by repository, the places actions open beneath a

@@ -8,7 +8,8 @@
 //! where one of them is a file `go generate ./...` reaches (`reached`) is
 //! given one action that runs them all in place (`go generate ./...`),
 //! whose result is what it changed among the module's files
-//! (`Action::changes`), and which only `frontseat generate` runs. What a
+//! (`Action::changes`), which a build of what reaches the module and
+//! `frontseat generate` run, and a test does not. What a
 //! directive says is read by the go command alone, when that action
 //! runs: a malformed one fails it, and nothing else.
 //!

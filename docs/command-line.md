@@ -72,31 +72,47 @@ way to compile them in a build.
 checkout's copy of what each generated to it; `--fix` writes what is
 out of step, and deletes what is no longer generated, naming each file.
 What generates source is an action that leaves source: one a plugin
-declares from a generator's own configuration (a Buf template beside its
-`buf.yaml`, or one a Component declares in `spec.frontseat.generators`,
-[Configuring builds](configuration.md)), or an entity's own action that
-says what it generates (`generates`), whatever either is named, of what
-it is pointed at, and, pointed at a path, the producer of what is
-generated beneath it wherever that is. It is built as any build builds it, with what it needs, and nothing else is
-built or checked. `build` runs the same actions where what it builds
-reads what they generate, and holds the copies the same way.
+declares from a generator's own configuration, or an entity's own action
+that says what it generates (`generates`), whatever either is named, of
+what it is pointed at, and, pointed at a path, the producer of what is
+generated beneath it wherever that is. It is built as any build builds
+it, with what it needs, and nothing else is built or checked. `build`
+runs the same actions where what it builds reads what they generate,
+and holds the copies the same way.
+
+Every generator configuration a plugin's patterns select (a Buf
+template, `buf.gen.yaml` or `buf.gen.*.yaml`) takes part, with nothing
+said of it: it is run as its tool runs it in the directory that holds
+it (`buf generate` there), and `.frontseatignore` is the one way to
+leave one out. One meant to be run from another directory is held as
+it runs in its own: move it beside where it is run. What its plugin
+cannot serve of it is refused at its action, and fails what reaches it
+and nothing else.
 
 A generator that writes in place, among files written by hand, where
 nobody says which are its own (`go generate`, a Buf template whose files
 neither its plugin nor the directory's Component says, an entity's own
-action that says what it `changes`), is run by `generate` alone: no
-`build` runs it. Its result is what it changed, a file it wrote with the
-bytes it already held among them, and the checkout is held to that as it
-is now: a file written that holds those bytes and that mode, a link that
-leads there and a path removed that is not there are in step; a path
-version control ignores and does not track is a byproduct, neither
-compared nor written; `--fix` writes the rest, each over the file the
-build read. A grid whose workers cannot give an action its root to write
-and keep what it changed (`changes=v1`) refuses it by name. No build but
-`generate` runs one, and a build and a `generate` are planned alike; a
-directive the go command cannot read, or two generators that could
-change one path where one `generate` runs both, fail that `generate` and
-no build.
+action that says what it `changes`), is run by `build` wherever it is of
+a project the build reaches: one the build is pointed at, or one an
+action the build runs reads, however indirectly (so `build //a` holds
+what `b` generates in place where `a` compiles `b`); and by `generate`.
+`test`, and a `build` told `--only` of what it is not, run none, and a
+release holds what it builds before it tags. Its result is what it
+changed, a file it wrote with the bytes it already held among them, and
+the checkout is held to that as it is now: a file written that holds
+those bytes and that mode, a link that leads there and a path removed
+that is not there are in step; a path version control ignores and does
+not track is a byproduct, neither compared nor written; anything else is
+out of step, which fails the build naming each file, and `--fix` writes
+it, each over the file the build read. A file a generator no longer
+writes and does not delete is not found. A grid whose workers cannot
+give an action its root to write and keep what it changed (`changes=v1`)
+refuses it by name. A generator that cannot run (a tool the grid cannot
+install, a directive that reaches the network or a program nothing
+pins) fails the build saying it was not run, and why, in its own words,
+never as out of step; so does a directive the go command cannot read.
+Two generators that could change one path are refused where one run
+that writes (`--fix`) runs both; a run that writes nothing holds each.
 
 The checkout keeps a copy of a generated directory where its version
 control's index tracks a file of it, or the working tree holds one, or
@@ -115,15 +131,11 @@ and not the index written again with the same entries. A file
 the repository's ignore file names is none of it, whatever the index
 tracks.
 
-A generator configuration a plugin's patterns select (`buf.gen.yaml`,
-`buf.gen.*.yaml`) that takes no part runs nothing and fails nothing:
-`generate` says it, as `found, not generated`, with the line that would
-enable it, and so does `query`. Where what `generate` is pointed at
-holds nothing that generates source, the build ends
-`NO_GENERATORS_FOUND`, exit 4, and says what was found there. A project
-whose evaluation failed fails `generate` only where a producer it keeps,
-or what one needs, reaches it. `generate
---fix --watch` is refused, exit 2, as `build --fix --watch` is.
+Where what `generate` is pointed at holds nothing that generates
+source, the build ends `NO_GENERATORS_FOUND`, exit 4. A project whose
+evaluation failed fails `generate` only where a producer it keeps, or
+what one needs, reaches it. `generate --fix --watch` is refused, exit 2,
+as `build --fix --watch` is.
 
 ## Building again as files change
 
