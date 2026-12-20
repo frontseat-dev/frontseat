@@ -286,22 +286,12 @@ impl Written {
                         String::from_utf8_lossy(&printed.stderr)
                     ));
                 }
-                // Its result is what it printed where it says: its
-                // standard error, or its standard output.
-                let said = matches!(
-                    action
-                        .as_evaluation()
-                        .and_then(|evaluate| evaluate.result.as_ref())
-                        .and_then(|result| result.source.as_ref()),
-                    Some(frontseat_plugin::wire::result_source::Source::Stderr(_))
-                );
-                let content = if said { printed.stderr } else { printed.stdout };
                 evaluations.push(Evaluation {
                     root: root.into(),
                     action: action.name.clone(),
                     sha256: "0".repeat(64),
-                    size: content.len() as u64,
-                    content,
+                    size: printed.stdout.len() as u64,
+                    content: printed.stdout,
                     path: String::new(),
                 });
                 // What its tool filled for its Plan follows its result,

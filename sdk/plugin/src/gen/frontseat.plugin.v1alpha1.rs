@@ -1633,7 +1633,7 @@ pub struct Coverage {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ResultSource {
     /// Source is the one place.
-    #[prost(oneof = "result_source::Source", tags = "1, 2, 3")]
+    #[prost(oneof = "result_source::Source", tags = "1, 2")]
     pub source: ::core::option::Option<result_source::Source>,
 }
 /// Nested message and enum types in `ResultSource`.
@@ -1656,22 +1656,12 @@ pub mod result_source {
         /// error, and nothing of the confiner's own.
         #[prost(message, tag = "2")]
         Stdout(super::StandardOutput),
-        /// Stderr is what the command printed to its standard error, byte for
-        /// byte, as the grid keeps it, for a tool that says what its plugin
-        /// reads there alone, as go generate -n prints what it would run. Only
-        /// an evaluation's result is read there.
-        #[prost(message, tag = "3")]
-        Stderr(super::StandardError),
     }
 }
 /// StandardOutput selects a command's standard output (ResultSource). It
 /// says nothing more.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StandardOutput {}
-/// StandardError selects a command's standard error (ResultSource). It
-/// says nothing more.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct StandardError {}
 /// Input is one selection of files an action reads. A kind must be set.
 /// Input sets may contain only source patterns (source, source_all) and
 /// other input sets.

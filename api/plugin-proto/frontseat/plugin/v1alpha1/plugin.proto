@@ -1445,21 +1445,12 @@ message ResultSource {
     // for byte, as the grid keeps it: never what it printed to standard
     // error, and nothing of the confiner's own.
     StandardOutput stdout = 2;
-    // Stderr is what the command printed to its standard error, byte for
-    // byte, as the grid keeps it, for a tool that says what its plugin
-    // reads there alone, as go generate -n prints what it would run. Only
-    // an evaluation's result is read there.
-    StandardError stderr = 3;
   }
 }
 
 // StandardOutput selects a command's standard output (ResultSource). It
 // says nothing more.
 message StandardOutput {}
-
-// StandardError selects a command's standard error (ResultSource). It
-// says nothing more.
-message StandardError {}
 
 // Input is one selection of files an action reads. A kind must be set.
 // Input sets may contain only source patterns (source, source_all) and
