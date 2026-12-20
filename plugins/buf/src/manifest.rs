@@ -257,7 +257,11 @@ fn unnamed(file: &str, named: &[Option<String>], refused: &[Template]) -> String
             _ => '-',
         })
         .collect();
-    let base = format!("{}/t-{}", frontseat_plugin::kinds::GENERATE, written.trim_matches('-'));
+    let base = format!(
+        "{}/t-{}",
+        frontseat_plugin::kinds::GENERATE,
+        written.trim_matches('-')
+    );
     let taken = |candidate: &str| {
         named.iter().flatten().any(|action| action == candidate)
             || refused.iter().any(|template| template.action == candidate)
@@ -1063,8 +1067,18 @@ mod apart_tests {
         let projects = declared(files, &["apis"]);
         let (_, configuration, refusal) = refused(&projects, "generate/t-python-grpc-2");
         assert_eq!(configuration, "apis/buf.gen.python_grpc.yaml");
-        assert!(refusal.message.contains("lower-case letters, digits and dashes"), "{}", refusal.message);
-        let served = projects[0].actions.iter().find(|a| a.name == "generate/t-python-grpc").unwrap();
+        assert!(
+            refusal
+                .message
+                .contains("lower-case letters, digits and dashes"),
+            "{}",
+            refusal.message
+        );
+        let served = projects[0]
+            .actions
+            .iter()
+            .find(|a| a.name == "generate/t-python-grpc")
+            .unwrap();
         assert!(served.refusal.is_none());
     }
 
