@@ -61,7 +61,7 @@ type BuildPlan struct {
 	// selection, and each action that generates in place that a project
 	// of it reads, with what that needs (plan.Verifying).
 	Verify func([]plan.Action) []plan.Action
-	Work      Work
+	Work   Work
 }
 
 // projectionResult is one request's own result: the work the request did,
