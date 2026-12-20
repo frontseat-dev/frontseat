@@ -185,12 +185,13 @@ func (out *Evaluation) overlapping() {
 }
 
 // refuseWithheld refuses the action of each generator refused for what
-// it claims, saying why, and fails each project that holds a directory
-// it said it writes, the deepest of its repository that does, of every
-// plugin there: what reaches one is refused with why
-// (reachingUnplanned), as what reaches a project that could not be
-// planned is, so that nothing compiles the checkout's copy of a region
-// whose generator is wrong.
+// it claims, saying why, and fails each project that would read what it
+// claimed: the project of each action that would be given it
+// (plan.Takes), the deepest of its repository that holds its directory,
+// and each within that directory, of every plugin there. What reaches
+// one is refused with why (reachingUnplanned), as what reaches a project
+// that could not be planned is, so that nothing compiles the checkout's
+// copy of a region whose generator is wrong.
 func (out *Evaluation) refuseWithheld() {
 	for _, each := range out.withheld {
 		for i := range out.Actions {
@@ -202,28 +203,42 @@ func (out *Evaluation) refuseWithheld() {
 			declared.Refusal = &status.Status{Code: int32(codes.FailedPrecondition), Message: each.why}
 			action.Declared = declared
 		}
+		type at struct{ repository, root string }
+		failing := map[at]bool{}
 		directory := path.Clean(each.claim.Directory)
-		deepest := -1
-		for i, project := range out.Projects {
+		deepest := ""
+		for _, project := range out.Projects {
 			root := path.Clean(project.Root)
-			if project.Repository == each.claim.Repository && plan.Beneath(directory, root) && (deepest < 0 || len(root) > len(path.Clean(out.Projects[deepest].Root))) {
-				deepest = i
-			}
-		}
-		if deepest < 0 {
-			continue
-		}
-		at := path.Clean(out.Projects[deepest].Root)
-		for i := range out.Projects {
-			project := &out.Projects[i]
-			if project.Repository != each.claim.Repository || path.Clean(project.Root) != at || project.Failure != "" {
+			if project.Repository != each.claim.Repository {
 				continue
 			}
-			project.Failure = each.why
+			if plan.Beneath(directory, root) && len(root) >= len(deepest) {
+				deepest = root
+			}
+			if plan.Beneath(root, directory) {
+				failing[at{project.Repository, root}] = true
+			}
+		}
+		if deepest != "" {
+			failing[at{each.claim.Repository, deepest}] = true
+		}
+		for _, action := range out.Actions {
+			if !action.IsShared() && plan.Takes(action, each.claim) {
+				failing[at{action.Repository, path.Clean(action.ProjectRoot)}] = true
+			}
+		}
+		for i := range out.Projects {
+			project := &out.Projects[i]
+			if !failing[at{project.Repository, path.Clean(project.Root)}] {
+				continue
+			}
+			if project.Failure == "" {
+				project.Failure = each.why
+			}
 			if out.Unplanned == nil {
 				out.Unplanned = map[model.ProjectRef]string{}
 			}
-			out.Unplanned[project.Ref()] = each.why
+			out.Unplanned[project.Ref()] = project.Failure
 		}
 	}
 }
