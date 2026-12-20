@@ -97,6 +97,8 @@ func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	fetch := Action{Label: model.Label{Path: "b", Plugin: "go", Name: "fetch"}, ProjectRoot: "b", Declared: &pluginv1.Action{Name: "fetch"}}
 	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}, Handed: []Handed{{Root: "b"}},
 		Sources: []pattern.Group{{Directory: "a", Patterns: []string{"**/*.go", "!nested/**"}}}}
+	named := Action{Label: model.Label{Path: "d", Plugin: "custom", Name: "compile"}, ProjectRoot: "d", Declared: &pluginv1.Action{Name: "compile"},
+		Sources: []pattern.Group{{Directory: ".", Patterns: []string{"e/version.go"}}, {Directory: ".", Patterns: []string{"**", "!.git/**"}}}}
 	own, read, other := inPlace("a"), inPlace("b", fetch.Label), inPlace("c")
 	own.Label.Plugin = "buf"
 	within, left := inPlace("a/protocol"), inPlace("a/nested")
@@ -117,6 +119,21 @@ func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	}
 	if len(kept) != 1 || kept[0].Label != compile.Label {
 		t.Errorf("a build of a's compile was asked %v; want the compile alone", kept)
+	}
+	// An entity's own action that names a file of another project from
+	// the repository's root reads it, and its whole-repository pattern
+	// reads no other's.
+	everything := append(slices.Clone(actions), named, inPlace("e"))
+	namedRuns, _, err := Of(everything, nil, []string{"//d:custom.compile"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var namedLabels []string
+	for _, action := range namedRuns {
+		namedLabels = append(namedLabels, action.Label.String())
+	}
+	if want := []string{"//d:custom.compile", "//e:go.generate"}; !slices.Equal(namedLabels, want) {
+		t.Errorf("a build of an action that names e/version.go runs %v; want %v", namedLabels, want)
 	}
 	if tested, _, err := Tests(runs, asked, nil); err == nil {
 		t.Errorf("a test of no test ran %v", tested)

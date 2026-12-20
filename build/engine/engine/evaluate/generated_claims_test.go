@@ -66,3 +66,37 @@ func TestGeneratedFilesCannotDetermineCatalogMembership(t *testing.T) {
 		}
 	}
 }
+
+// A generator refused for what it claims keeps each of its claims
+// withheld, two of one directory and other outputs among them, and so
+// does each producer of claims that meet, however many: none survives
+// for the order they came in. The control is a claim apart from them.
+func TestEveryClaimOfARefusedGeneratorIsWithheldAndEveryProducerOfClaimsThatMeet(t *testing.T) {
+	producer := func(name string) model.Label { return model.Label{Path: "sdk", Plugin: "custom", Name: name} }
+	claim := func(name, output, directory, files string) plan.GeneratedSource {
+		return plan.GeneratedSource{Directory: directory, Output: output, Patterns: []string{files}, Producer: producer(name)}
+	}
+	out := Evaluation{Generated: []plan.GeneratedSource{
+		claim("first", ".go/", "sdk/gen", "*.go"), claim("first", ".ts/", "sdk/gen", "*.ts"),
+		claim("second", ".second/", "sdk/gen", "*.go"), claim("third", ".third/", "sdk/gen", "*.go"),
+		claim("apart", ".apart/", "sdk/other", "*.go"),
+	}}
+	out.overlapping()
+	for _, name := range []string{"first", "second", "third"} {
+		if !out.withholds(producer(name)) {
+			t.Errorf("%s was not refused", name)
+		}
+	}
+	var outputs []string
+	for _, each := range out.withheld {
+		if each.claim.Producer == producer("first") {
+			outputs = append(outputs, each.claim.Output)
+		}
+	}
+	if len(outputs) != 2 {
+		t.Errorf("first's claims withheld %v; want both", outputs)
+	}
+	if out.withholds(producer("apart")) || len(out.Generated) != 1 {
+		t.Errorf("the claim apart: refused %t, kept %v", out.withholds(producer("apart")), out.Generated)
+	}
+}

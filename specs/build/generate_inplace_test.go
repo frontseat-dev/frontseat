@@ -438,10 +438,10 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	// Two generators claim gen, which meet: both are refused, and a stale
+	// Three generators claim gen, which meet: each is refused, and a stale
 	// copy of what they would write is committed there.
 	workspace := spec.goWorkspace()
-	workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second"))
+	workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second", "third"))
 	workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
 	workspace.write("sdk/lib/lib.go", "package lib")
 	workspace.write("sdk/gen/README.md", "written by hand")
@@ -451,6 +451,10 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
 	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring("//sdk:custom.compile"), ContainSubstring("claim overlapping generated source directories")))
 	spec.Expect(refused.actions()).To(BeEmpty())
+	third := workspace.build(of("//sdk:custom.third"), only("third"))
+	spec.Expect(third.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(third.outcomeOf("//sdk:custom.third")).To(Equal("failed"))
+	spec.Expect(third.saysOf("//sdk:custom.third")).To(ContainSubstring("claim overlapping generated source directories"))
 
 	// The control: what reads beside the region is built.
 	beside := workspace.build(of("//sdk:custom.beside"), only("beside"))
