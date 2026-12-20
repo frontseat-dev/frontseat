@@ -204,6 +204,7 @@ the change that fixes it.
   `TestABuildHoldsOnlyTheGeneratorsOfWhatItIsPointedAt`,
   `TestABuildHoldsAnInPlaceGeneratorWhoseFileItReadsByAPatternOfDirectories`,
   `TestABuildThatLeavesOutTheFileAnInPlaceGeneratorWritesDoesNotRunIt`,
+  `TestABuildHoldsAnInPlaceGeneratorThatAnotherItHoldsReads`,
   `TestAGeneratorThatCannotRunFailsTheBuildAsNotRun`,
   `TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags`,
   `TestTwoInPlaceGeneratorsOfOneDirectoryAreRefusedOnlyWhereARunWrites`,

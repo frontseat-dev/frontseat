@@ -472,6 +472,48 @@ func TestABuildThatLeavesOutTheFileAnInPlaceGeneratorWritesDoesNotRunIt(t *testi
 	spec.Expect(read.outcomeOf(generator)).To(Equal("rewritten"), read.diagnostics())
 }
 
+// Code generation / A build holds an in-place generator whose output another in-place generator it holds reads.
+func TestABuildHoldsAnInPlaceGeneratorThatAnotherItHoldsReads(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	chained := func(schema, generated string) *Build {
+		spec.Helper()
+		workspace := spec.goWorkspace()
+		workspace.write("schema/catalog-info.yaml", testforge.ConsentingComponent("schema", `    actions:
+      generate:
+        command: [cp, source.txt, schema.txt]
+        inputs: [source.txt]
+        changes: [schema.txt]
+`))
+		workspace.write("schema/source.txt", "new")
+		workspace.write("schema/schema.txt", schema)
+		workspace.write("app/catalog-info.yaml", testforge.ConsentingComponent("app", `    actions:
+      generate:
+        command: [cp, ../schema/schema.txt, generated.txt]
+        inputs: ["/schema/schema.txt"]
+        changes: [generated.txt]
+      compile:
+        command: [cat, generated.txt]
+        inputs: [generated.txt]
+`))
+		workspace.write("app/generated.txt", generated)
+		spec.git(workspace.directory, "init", "--quiet")
+		workspace.committed("a chain of generators")
+		return workspace.build(of("//app:custom.compile"))
+	}
+	// app's generator copies what schema's would write, both stale alike:
+	// app's alone is in step.
+	stale := chained("old", "old")
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(stale.outcomeOf("//schema:custom.generate")).To(Equal("rewritten"), stale.diagnostics())
+
+	// The control: both in step, the build passes, holding both.
+	inStep := chained("new", "new")
+	spec.Expect(inStep.outcome()).To(Equal("SUCCESS"), inStep.diagnostics())
+	spec.Expect(inStep.actions()).To(ContainElements("//schema:custom.generate", "//app:custom.generate"))
+}
+
 // Code generation / A release of stale generated source fails before it tags.
 func TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags(t *testing.T) {
 	spec := newScenario(t)
