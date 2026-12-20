@@ -67,8 +67,19 @@ func readsProject(action Action, repository, root string) bool {
 		return of == repository && beneath && (within == "" || !pattern.Excludes(patterns, within))
 	}
 	for _, group := range action.Sources {
-		if !action.IsShared() && path.Clean(group.Directory) == path.Clean(action.ProjectRoot) && reads(action.Repository, group.Directory, group.Patterns) {
+		if action.IsShared() {
+			break
+		}
+		if path.Clean(group.Directory) == path.Clean(action.ProjectRoot) && reads(action.Repository, group.Directory, group.Patterns) {
 			return true
+		}
+		// Beyond its own project, a file it names one by one (an entity's
+		// own action's /lib/version.go) is read, and a pattern there (the
+		// whole repository) reads no project's in-place output.
+		for _, selection := range group.Patterns {
+			if !strings.HasPrefix(selection, "!") && namesOne(selection) && action.Repository == repository && Beneath(path.Join(path.Clean(group.Directory), selection), root) {
+				return true
+			}
 		}
 	}
 	for _, handed := range action.Handed {

@@ -126,7 +126,7 @@ func (out *Evaluation) withhold(claim plan.GeneratedSource, why string) {
 	}
 	keep := func(claim plan.GeneratedSource) {
 		if !slices.ContainsFunc(out.withheld, func(each withheld) bool {
-			return each.claim.Producer == claim.Producer && each.claim.Repository == claim.Repository && each.claim.Directory == claim.Directory
+			return each.claim.Producer == claim.Producer && each.claim.Repository == claim.Repository && each.claim.Directory == claim.Directory && each.claim.Output == claim.Output
 		}) {
 			out.withheld = append(out.withheld, withheld{claim: claim, why: why})
 		}
@@ -161,26 +161,24 @@ func (out *Evaluation) whyWithheld(producer model.Label) string {
 // regions that are one directory, or one within the other, which no
 // binding can tell apart (plan.BindGenerated).
 func (out *Evaluation) overlapping() {
-	for {
-		met := false
-		for i, claim := range out.Generated {
-			for _, before := range out.Generated[:i] {
-				if claim.Repository != before.Repository || !plan.Meet(claim.Directory, before.Directory) {
-					continue
-				}
-				why := fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)
-				out.withhold(before, why)
-				out.withhold(claim, why)
-				met = true
-				break
+	type met struct {
+		claim plan.GeneratedSource
+		why   string
+	}
+	var refused []met
+	for i, claim := range out.Generated {
+		for _, before := range out.Generated[:i] {
+			if claim.Repository != before.Repository || !plan.Meet(claim.Directory, before.Directory) {
+				continue
 			}
-			if met {
-				break
-			}
+			why := fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)
+			refused = append(refused, met{before, why}, met{claim, why})
 		}
-		if !met {
-			return
-		}
+	}
+	// Each producer of a pair is refused, the pairs found among every
+	// claim as it was, so that no third escapes for the order they came in.
+	for _, each := range refused {
+		out.withhold(each.claim, each.why)
 	}
 }
 
@@ -228,7 +226,11 @@ func (out *Evaluation) refuseWithheld(ctx context.Context, src Source) error {
 		}
 		// The files of the checkout the claim would have hidden, which
 		// what reads them is given now.
-		held, err := src.Within(ctx, each.claim.Repository, directory, []string{"**"})
+		listed := each.claim.Patterns
+		if len(listed) == 0 {
+			listed = []string{"**"}
+		}
+		held, err := src.Within(ctx, each.claim.Repository, directory, listed)
 		if err != nil {
 			return err
 		}
