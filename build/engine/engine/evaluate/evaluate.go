@@ -472,7 +472,9 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	// A generator refused for what it claims fails what reaches it, and
 	// nothing else.
 	out.overlapping()
-	out.refuseWithheld()
+	if err := out.refuseWithheld(ctx, src); err != nil {
+		return err
+	}
 	// What each action reads of others is what it needs: resolved among
 	// all of them, before generated source adds what its inputs select.
 	if err := testRuntimes(out, a.tests, a.pinned); err != nil {

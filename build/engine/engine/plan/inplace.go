@@ -79,44 +79,19 @@ func readsProject(action Action, repository, root string) bool {
 	return false
 }
 
-// ReadsWithin says whether an action reads what a claim covers, of what
-// it selects or is handed: a selection beneath the claim's directory, or
-// one holding it that does not leave it out. A selection that names its
-// files one by one reads only those, and of a claim that says its files
-// only those are its.
-func ReadsWithin(action Action, claim GeneratedSource) bool {
-	directory := path.Clean(claim.Directory)
-	reads := func(of, at string, patterns []string) bool {
-		if of != claim.Repository {
-			return false
-		}
-		at = path.Clean(at)
-		if within, beneath := holds(at, directory); !Beneath(at, directory) && (!beneath || within != "" && pattern.Excludes(patterns, within)) {
-			return false
-		}
-		if len(claim.Patterns) == 0 {
-			return true
-		}
-		var named []string
-		for _, selection := range patterns {
-			if strings.HasPrefix(selection, "!") {
-				continue
-			}
-			if !namesOne(selection) {
+// ReadsWithin says whether an action reads one of files, of a
+// repository, by what it selects of its own or what it is handed.
+func ReadsWithin(action Action, repository string, files []string) bool {
+	for _, file := range files {
+		for _, group := range action.Sources {
+			if action.Repository == repository && pattern.Within(path.Clean(group.Directory), file, group.Patterns) {
 				return true
 			}
-			named = append(named, selection)
 		}
-		return slices.ContainsFunc(named, func(file string) bool { return claim.Covers(of, path.Join(at, file)) })
-	}
-	for _, group := range action.Sources {
-		if reads(action.Repository, group.Directory, group.Patterns) {
-			return true
-		}
-	}
-	for _, handed := range action.Handed {
-		if reads(handed.Repository, handed.Root, handed.Patterns) {
-			return true
+		for _, handed := range action.Handed {
+			if handed.Repository == repository && pattern.Within(path.Clean(handed.Root), file, handed.Patterns) {
+				return true
+			}
 		}
 	}
 	return false

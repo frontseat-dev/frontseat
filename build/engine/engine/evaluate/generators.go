@@ -192,7 +192,7 @@ func (out *Evaluation) overlapping() {
 // one is refused with why (reachingUnplanned), as what reaches a project
 // that could not be planned is, so that nothing compiles the checkout's
 // copy of a region whose generator is wrong.
-func (out *Evaluation) refuseWithheld() {
+func (out *Evaluation) refuseWithheld(ctx context.Context, src Source) error {
 	for _, each := range out.withheld {
 		for i := range out.Actions {
 			action := &out.Actions[i]
@@ -226,6 +226,18 @@ func (out *Evaluation) refuseWithheld() {
 		if deepest != "" {
 			failing[at{each.claim.Repository, deepest}] = true
 		}
+		// The files of the checkout the claim would have hidden, which
+		// what reads them is given now.
+		held, err := src.Within(ctx, each.claim.Repository, directory, []string{"**"})
+		if err != nil {
+			return err
+		}
+		var covered []string
+		for _, file := range held {
+			if len(each.claim.Patterns) == 0 || each.claim.Covers(each.claim.Repository, file) {
+				covered = append(covered, file)
+			}
+		}
 		for _, action := range out.Actions {
 			if action.IsShared() || action.Label == each.claim.Producer {
 				continue
@@ -235,7 +247,7 @@ func (out *Evaluation) refuseWithheld() {
 			}
 			// One that reads the checkout's files there, its claim gone, is
 			// refused itself, whatever project it is of or none.
-			if plan.ReadsWithin(action, each.claim) {
+			if plan.ReadsWithin(action, each.claim.Repository, covered) {
 				if out.readersWithheld == nil {
 					out.readersWithheld = map[model.Label]string{}
 				}
@@ -265,6 +277,7 @@ func (out *Evaluation) refuseWithheld() {
 			out.Unplanned[project.Ref()] = project.Failure
 		}
 	}
+	return nil
 }
 
 // ownershipNotSaid is the rule of a claim whose files neither its
