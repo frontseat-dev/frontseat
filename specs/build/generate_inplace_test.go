@@ -418,8 +418,9 @@ func TestAWarmBuildRunsNoGenerator(t *testing.T) {
 
 // regionCatalog is sdk's catalog file: generators, each a Component's own
 // action that writes a main.go into .<name>/ and says it goes into gen,
-// compile, which reads gen, beside, which reads lib, and readme, which
-// reads gen/README.md, none of theirs.
+// compile, which reads gen, beside, which reads lib, and readme and
+// notes, which read gen/README.md, none of theirs, by its name and by a
+// pattern.
 func regionCatalog(generators ...string) string {
 	actions := "    actions:\n"
 	for _, name := range generators {
@@ -428,6 +429,7 @@ func regionCatalog(generators ...string) string {
 	actions += "      compile:\n        command: [sh, -c, \"cat gen/main.go\"]\n        inputs: [\"gen/*.go\"]\n"
 	actions += "      beside:\n        command: [sh, -c, \"cat lib/lib.go\"]\n        inputs: [\"lib/*.go\"]\n"
 	actions += "      readme:\n        command: [sh, -c, \"cat gen/README.md\"]\n        inputs: [gen/README.md]\n"
+	actions += "      notes:\n        command: [sh, -c, \"cat gen/*.md\"]\n        inputs: [\"gen/*.md\"]\n"
 	return testforge.ConsentingComponent("sdk", actions)
 }
 
@@ -457,6 +459,8 @@ func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
 	// Nor is what reads a file of the region that none of them claims.
 	readme := workspace.build(of("//sdk:custom.readme"), only("readme"))
 	spec.Expect(readme.outcome()).To(Equal("SUCCESS"), readme.diagnostics())
+	notes := workspace.build(of("//sdk:custom.notes"), only("notes"))
+	spec.Expect(notes.outcome()).To(Equal("SUCCESS"), notes.diagnostics())
 }
 
 // Code generation / A release of stale generated source fails before it tags.
