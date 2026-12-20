@@ -184,7 +184,8 @@ pub(super) struct Template {
 /// What a template the plugin serves generates.
 pub(super) struct Generating {
     /// The directory buf is told to write beneath (`-o`), relative to the
-    /// directory it is run in; none where every output is beneath it.
+    /// directory it is run in; none where it writes where its outputs go,
+    /// whose files no one knows, all of them beneath it.
     pub base: Option<String>,
     pub tools: Vec<String>,
     pub outputs: Vec<Output>,
@@ -598,14 +599,20 @@ fn generating(
             regions.push((at, patterns));
         }
     }
-    // An output outside the directory buf runs in is written by buf
-    // beneath a directory of that one's own, at where it is in the
-    // repository, so that the action writes nothing outside its
-    // project: told `-o .gen-sdk/api`, buf writes `../sdk/go/api` at
-    // `.gen-sdk/sdk/go/api`. The host places it where the template says.
+    // An output is written by buf beneath a directory of the action's
+    // own, at where it is in the repository, and the host places it where
+    // the template says, wherever one is outside the directory buf runs
+    // in, so that the action writes nothing outside its project, and
+    // wherever the plugin knows a region's files, so that the action
+    // leaves no place where a region is, which a reader of the region
+    // beside it would be denied. Told `-o .gen-sdk/api`, buf writes
+    // `../sdk/go/api` at `.gen-sdk/sdk/go/api` and `gen` at
+    // `.gen-sdk/api/gen`. A template whose files no one knows, all of them
+    // beneath it, writes where they go, and runs in place (the host's
+    // Action.changes).
     let apart = regions
         .iter()
-        .any(|(at, _)| beneath(root, at).is_none())
+        .any(|(at, patterns)| patterns.is_some() || beneath(root, at).is_none())
         .then(|| {
             let name = path.rsplit('/').next().unwrap_or(path);
             match action_of(name)
@@ -622,8 +629,8 @@ fn generating(
             Some(directory) => Place::Directory(directory.into()),
             None => Place::Destination(at.clone()),
         };
-        // A destination is written apart, so where nothing is, each is a
-        // directory of the one buf runs in.
+        // Written apart, each is where it is in the repository there;
+        // otherwise each is a directory of the one buf runs in.
         let left = match (&apart, &place) {
             (Some(apart), _) => join(apart, &at),
             (None, Place::Directory(directory) | Place::Destination(directory)) => {
@@ -908,7 +915,7 @@ mod apart_tests {
         let generate = &project.actions[0];
         assert_eq!(
             generate.command.as_ref().unwrap().arguments,
-            ["buf", "generate"]
+            ["buf", "generate", "-o", ".gen/apis/go"]
         );
         assert_eq!(generate.inputs, [Input::whole_repository()]);
         assert_eq!(generate.tools, ["buf", "protoc-gen-go"]);
@@ -941,7 +948,14 @@ mod apart_tests {
         assert_eq!(generate.name, "generate/ts");
         assert_eq!(
             generate.command.as_ref().unwrap().arguments,
-            ["buf", "generate", "--template", "buf.gen.ts.yaml"]
+            [
+                "buf",
+                "generate",
+                "--template",
+                "buf.gen.ts.yaml",
+                "-o",
+                ".gen-ts/web"
+            ]
         );
         assert_eq!(projects[0].generated_sources[0].directory, "src/gen");
         assert_eq!(projects[0].generated_sources[0].patterns, ["**/*_pb.ts"]);
@@ -1122,13 +1136,13 @@ mod apart_tests {
             .unwrap();
         assert_eq!(
             generate.command.as_ref().unwrap().arguments,
-            ["buf", "generate"]
+            ["buf", "generate", "-o", ".gen/proto"]
         );
         assert_eq!(
             generate.inputs,
             ["buf.yaml", "buf.lock", "**/*.proto", "buf.gen.yaml"].map(Input::source)
         );
         assert_eq!(generate.tools, ["buf", "protoc-gen-go"]);
-        assert_eq!(generate.outputs, [Output::required("gen/")]);
+        assert_eq!(generate.outputs, [Output::required(".gen/proto/gen/")]);
     }
 }

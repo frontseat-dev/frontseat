@@ -343,16 +343,38 @@ func TestTypeScriptGeneratedIntoAPackageOfAYarnWorkspaceIsGivenToTheWorkspacesRo
 	workspace := spec.generatedTypeScript()
 	// What this run compiles is its own, so that its compiles run.
 	workspace.write("web/packages/api/src/index.ts", workspace.file("web/packages/api/src/index.ts")+"\n// "+nonce(spec))
-	const generate = "//api:buf.generate/web"
+	givenToTheRoot(spec, workspace, "//api:buf.generate/web")
+}
+
+// Generated source dependencies / TypeScript a Buf template inside a package of a Yarn workspace generates into that package is given to the workspace's root, whose configuration includes the package's sources, as it is where the template is elsewhere. The control: the message renamed in the schema, the same compile fails as tsc fails an import of what was not generated.
+func TestTypeScriptATemplateInsideAPackageGeneratesIntoItIsGivenToTheWorkspacesRoot(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.generatedTypeScript()
+	// The template is the package's own, run in its directory, as a
+	// package that generates its client keeps it; the Component web
+	// generates into itself, and says nothing of it.
+	workspace.remove("api/buf.gen.web.yaml")
+	workspace.write("web/packages/api/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-es\n    out: src/gen\n    opt: [target=ts]\ninputs:\n  - directory: ../../../api\n")
+	workspace.write("web/catalog-info.yaml", strings.Replace(workspace.file("web/catalog-info.yaml"), "    generated:\n      - directory: packages/api/src/gen\n        by: component:api\n", "", 1))
+	workspace.write("web/packages/api/src/index.ts", workspace.file("web/packages/api/src/index.ts")+"\n// "+nonce(spec))
+	givenToTheRoot(spec, workspace, "//web/packages/api:buf.generate")
+}
+
+// givenToTheRoot builds the Yarn workspace's root compile of
+// generatedTypeScript, which imports what generate makes into the
+// package api, and its control: the message renamed in the schema, the
+// same compile fails as tsc fails an import of what was not generated.
+// The checkout holds no copy of what is generated, either time.
+func givenToTheRoot(spec *scenario, workspace *Workspace, generate string) {
+	spec.Helper()
 	built := workspace.build(of(typescriptCompile))
 	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(generate), built.printed(typescriptCompile))
-	spec.Expect(built.actions()).To(ContainElement(generate))
+	spec.Expect(built.actions()).To(ContainElement(generate), built.diagnostics())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s", built.diagnostics(), built.printed(typescriptCompile))
 	spec.Expect(workspace.has("web/packages/api/src/gen")).To(BeFalse())
 
-	// The control: the schema names the message otherwise, and the
-	// compile, given what Buf generates of it now, fails on the import of
-	// the message that is no longer generated.
 	workspace.write("api/hello/v1/hello.proto", strings.Replace(workspace.file("api/hello/v1/hello.proto"), "message Hello", "message Goodbye", 1))
 	renamed := workspace.build(of(typescriptCompile))
 	spec.Expect(renamed.outcome()).To(Equal("BUILD_FAILURE"), renamed.diagnostics())

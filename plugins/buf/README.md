@@ -70,10 +70,16 @@ spec:
 ```
 
 The action still writes nothing outside its project: a template with such
-an `out` runs as `buf generate --template buf.gen.<name>.yaml -o
+an `out`, or one any of whose regions the plugin or `clean: true` says the
+files of, runs as `buf generate --template buf.gen.<name>.yaml -o
 .gen-<name>/<workspace>`, so that `../lib/gen` is written at
-`.gen-<name>/lib/gen` in the workspace, and the host places it at `lib/gen`.
-A template whose outputs are all beneath the workspace runs as before.
+`.gen-<name>/lib/gen` in the workspace, and `gen` at
+`.gen-<name>/<workspace>/gen`, and the host places each where the template
+says. So a template within the package it generates into leaves nothing
+where its region is, which what reads that package from above (a Yarn
+workspace's root) is given as it is wherever the template is. A template
+whose files no one says, all beneath the workspace, writes where they go,
+and runs in place.
 
 Generated output directories must be at or beneath the root of an existing
 Go module, the nearest. The module keeps its handwritten `go.mod`, `go.sum` and source; Go is its sole
