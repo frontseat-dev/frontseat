@@ -57,9 +57,6 @@ func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	var cleared []string
 	for _, source := range sources {
 		file := source.GetFile()
-		if source.GetStderr() != nil {
-			continue
-		}
 		if file == "" {
 			staged.StdoutAtMost = plan.ReportAtMost
 			continue
@@ -98,9 +95,6 @@ func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 // file there.
 func Reported(action plan.Action, source *pluginv1.ResultSource, done exec.Result) (held exec.Held, printed []byte, size int64, there bool, err error) {
 	file := source.GetFile()
-	if source.GetStderr() != nil {
-		return exec.Held{}, done.Stderr, int64(len(done.Stderr)), true, nil
-	}
 	if file == "" {
 		if done.StdoutNotBrought > 0 {
 			return exec.Held{}, nil, done.StdoutNotBrought, true, nil

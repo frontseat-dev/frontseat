@@ -13,7 +13,7 @@
 use crate::{
     wire::{
         export::Contents, result_source::Source, Coverage, Evaluate, Export, ExportRef,
-        ReportedExport, ResultSource, StandardError, StandardOutput, TestReport,
+        ReportedExport, ResultSource, StandardOutput, TestReport,
     },
     Action, ActionKind, Build, Changes, Check, Command, Download, Fetch, File, Input, Output,
     Package, Program, Publish, SharedBuild, SharedFetch, Test,
@@ -33,15 +33,6 @@ impl ResultSource {
     pub fn stdout() -> Self {
         Self {
             source: Some(Source::Stdout(StandardOutput {})),
-        }
-    }
-
-    /// What the command prints to its standard error, byte for byte: an
-    /// evaluation's result alone, for a tool that says what its plugin
-    /// reads there, as `go generate -n` does.
-    pub fn stderr() -> Self {
-        Self {
-            source: Some(Source::Stderr(StandardError {})),
         }
     }
 }

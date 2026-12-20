@@ -167,9 +167,6 @@ func describe(source *pluginv1.ResultSource) string {
 	if file := source.GetFile(); file != "" {
 		return file
 	}
-	if source.GetStderr() != nil {
-		return "standard error"
-	}
 	return "standard output"
 }
 
