@@ -229,3 +229,23 @@ func TestRemovalsAndReplacementsAreHeldToWhatTheActionMayChange(t *testing.T) {
 		t.Errorf("a file written where the checkout has a link: %v; want it refused", err)
 	}
 }
+
+// A generator that could not be run is said not run, and why, in the
+// last words it printed; the control is an action that generates
+// nothing, which is not said to be a generator.
+func TestAGeneratorThatCouldNotRunIsSaidNotRunInItsOwnWords(t *testing.T) {
+	generator := plan.Action{Label: model.Label{Path: "gen", Plugin: "go", Name: "generate"}, Declared: &pluginv1.Action{Name: "generate", Changes: &pluginv1.Changes{Patterns: []string{"**"}}}}
+	if !generates(generator) {
+		t.Fatal("an action that generates in place is not taken for a generator")
+	}
+	if got := notRun(exited(1, []byte("gen.go:3: running \"controller-gen\": exec: \"controller-gen\": executable file not found in $PATH\n"))); got != `not run, because it exited 1: gen.go:3: running "controller-gen": exec: "controller-gen": executable file not found in $PATH` {
+		t.Errorf("said %q", got)
+	}
+	if got := exited(2, nil); got != "it exited 2" {
+		t.Errorf("said %q of one that printed nothing", got)
+	}
+	compile := plan.Action{Label: model.Label{Path: "gen", Plugin: "go", Name: "compile"}, Declared: &pluginv1.Action{Name: "compile"}, GeneratedSources: []plan.GeneratedSource{{Producer: generator.Label}}}
+	if generates(compile) {
+		t.Error("an action that reads what is generated is taken for a generator")
+	}
+}

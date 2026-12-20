@@ -250,8 +250,11 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 	spec.Expect(unsaid.actions()).To(ContainElement("//sdk/go:buf.generate/docs"))
 	spec.Expect(workspace.file("sdk/go/docs/index.md")).To(ContainSubstring("Hello"))
 	spec.Expect(workspace.file("sdk/go/docs/README.md")).To(Equal("written by hand"))
-	spec.Expect(workspace.build(of("sdk/")).actions()).NotTo(ContainElement("//sdk/go:buf.generate/docs"))
+	// A build of it holds the checkout to it, and writes nothing.
 	workspace.remove("sdk/go/docs/index.md")
+	held := workspace.build(of("sdk/"))
+	spec.Expect(held.outcomeOf("//sdk/go:buf.generate/docs")).To(Equal("rewritten"), held.diagnostics())
+	spec.Expect(workspace.has("sdk/go/docs/index.md")).To(BeFalse())
 	// Said by the directory's owner, it is run, Buf finding the program
 	// on PATH, where the pin doc-generator furnishes it.
 	workspace.sdkSays("      - directory: docs\n        files: [\"*.md\"]\n        checked-in: true\n")

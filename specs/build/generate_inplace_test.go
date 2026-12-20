@@ -3,7 +3,6 @@ package build_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -16,10 +15,10 @@ import (
 // nobody draws the line between the two, says what it may change
 // (changes), and its result is what it changed: every path it wrote,
 // made, linked or removed, a file it wrote with the bytes it held
-// already among them. `frontseat generate` runs it, holds the checkout to
-// what it changed, and with --fix writes what is out of step; a build
-// never runs it. The specs use stamp, a Component whose own action is
-// such a generator:
+// already among them. `frontseat build` of what reaches it, and
+// `frontseat generate`, run it and hold the checkout to what it changed,
+// and with --fix write what is out of step. The specs use stamp, a
+// Component whose own action is such a generator:
 //
 //	spec:
 //	  frontseat:
@@ -219,37 +218,39 @@ func TestAChangeAGeneratorMayNotMakeFailsItNamingThePath(t *testing.T) {
 	spec.Expect(workspace.file("stamp/outside.txt")).To(Equal("x"))
 }
 
-// Code generation / Two generators that could change one path are refused by generate, and no build is.
-func TestTwoGeneratorsThatCouldChangeOnePathAreRefusedByGenerateAndNoBuildIs(t *testing.T) {
+// Code generation / Two in-place generators of one directory are refused only where a run writes.
+func TestTwoInPlaceGeneratorsOfOneDirectoryAreRefusedOnlyWhereARunWrites(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", nil)
+	// Both in step: copied.txt a copy of source.txt, and blind.txt what
+	// each writes there.
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", map[string]string{"stamp/blind.txt": "correct"})
+	workspace.write("stamp/copied.txt", workspace.file("stamp/source.txt"))
 	workspace.write("stamp/catalog-info.yaml", testforge.ConsentingComponent("stamp", `    actions:
       generate:
         command: [sh, -c, "`+copying+`"]
         inputs: ["**"]
         changes: ["*.txt"]
       other:
-        command: [sh, -c, "printf 'x\\n' > blind.txt"]
+        command: [sh, -c, "printf 'correct\\n' > blind.txt"]
         inputs: ["**"]
         changes: [blind.txt]
-`))
+`)).committed("two generators")
+	// A build, which writes nothing, holds each to the checkout as it is.
+	built := workspace.build(of("stamp/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	spec.Expect(built.actions()).To(ContainElements(stamped, "//stamp:custom.other"))
+
+	// The control: a run that writes refuses both, naming each other.
 	refused := workspace.build(of("stamp/"), generates(), fixing())
 	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
 	spec.Expect(refused.outcomeOf(stamped)).To(Equal("failed"))
 	spec.Expect(refused.saysOf(stamped)).To(SatisfyAll(ContainSubstring("//stamp:custom.other"), ContainSubstring("stamp/blind.txt")))
-	spec.Expect(workspace.has("stamp/copied.txt")).To(BeFalse())
-	// The control: a build of the same, which runs neither, passes.
-	built := workspace.build(of("stamp/"))
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-
-	// And one that leaves the other's path out has both run.
-	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), `changes: ["*.txt"]`, `changes: [copied.txt]`, 1))
-	workspace.write("stamp/catalog-info.yaml", strings.Replace(workspace.file("stamp/catalog-info.yaml"), copying, `cat source.txt > copied.txt`, 1))
-	both := workspace.build(of("stamp/"), generates(), fixing())
-	spec.Expect(both.outcome()).To(Equal("SUCCESS"), both.diagnostics())
-	spec.Expect(both.actions()).To(ContainElements(stamped, "//stamp:custom.other"))
+	spec.Expect(refused.saysOf("//stamp:custom.other")).To(ContainSubstring(stamped))
+	refusedBuild := workspace.build(of("stamp/"), fixing())
+	spec.Expect(refusedBuild.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refusedBuild.outcomeOf(stamped)).To(Equal("failed"))
 }
 
 // Code generation / An edit made while generate runs is not written over.
@@ -271,20 +272,171 @@ func TestAnEditMadeWhileGenerateRunsIsNotWrittenOver(t *testing.T) {
 	spec.Expect(workspace.file("stamp/copied.txt")).To(Equal(workspace.file("stamp/source.txt")))
 }
 
-// Code generation / A build runs no generator that writes in place; generate does.
-func TestABuildRunsNoGeneratorThatWritesInPlace(t *testing.T) {
+// copyingModule writes a Go module at root, of the package named for
+// its directory, whose directive copies source.txt, the constant Value
+// "fresh", over zz.go; zz.go holds what is given.
+func (w *Workspace) copyingModule(root, zz string) *Workspace {
+	w.scenario.Helper()
+	name := filepath.Base(root)
+	w.write(root+"/go.mod", "module example.com/"+name+"\n\ngo 1.27")
+	w.write(root+"/catalog-info.yaml", testforge.ConsentingComponent(name, ""))
+	w.write(root+"/generate.go", "package "+name+"\n\n//go:generate cp source.txt zz.go")
+	w.write(root+"/source.txt", "package "+name+"\n\nconst Value = \"fresh\"")
+	return w.write(root+"/zz.go", "package "+name+"\n\nconst Value = \""+zz+"\"")
+}
+
+// Code generation / A build holds an in-place generator's copy and writes nothing; --fix writes it.
+func TestABuildHoldsAnInPlaceGeneratorsCopyAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", nil)
-	built := workspace.build(of("stamp/"))
-	spec.Expect(built.actions()).NotTo(ContainElement(stamped))
-	spec.Expect(workspace.has("stamp/copied.txt")).To(BeFalse())
-	// The control: generate runs it.
-	generated := workspace.build(of("stamp/"), generates(), fixing())
-	spec.Expect(generated.outcome()).To(Equal("SUCCESS"), generated.diagnostics())
-	spec.Expect(generated.actions()).To(ContainElement(stamped))
-	spec.Expect(workspace.has("stamp/copied.txt")).To(BeTrue())
+	workspace := spec.goWorkspace().copyingModule("gen", "stale")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a stale copy")
+	const producer = "//gen:go.generate"
+	stale := workspace.build(of("gen/"))
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(stale.outcomeOf(producer)).To(Equal("rewritten"), stale.diagnostics())
+	spec.Expect(stale.saysOf(producer)).To(SatisfyAll(ContainSubstring("gen/zz.go"), ContainSubstring("generate --fix")))
+	spec.Expect(workspace.file("gen/zz.go")).To(ContainSubstring(`"stale"`))
+
+	// The control: --fix writes it, and in step the build passes.
+	fixed := workspace.build(of("gen/"), fixing())
+	spec.Expect(fixed.outcome()).To(Equal("SUCCESS"), fixed.diagnostics())
+	spec.Expect(fixed.patched()).To(ContainElement("gen/zz.go"))
+	spec.Expect(workspace.file("gen/zz.go")).To(ContainSubstring(`"fresh"`))
+	inStep := workspace.build(of("gen/"))
+	spec.Expect(inStep.outcome()).To(Equal("SUCCESS"), inStep.diagnostics())
+	spec.Expect(inStep.actions()).To(ContainElement(producer))
+}
+
+// Code generation / A build holds only the in-place generators of what it is pointed at and reads.
+func TestABuildHoldsOnlyTheGeneratorsOfWhatItIsPointedAt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace().copyingModule("b", "stale")
+	workspace.write("a/go.mod", "module example.com/a\n\ngo 1.27")
+	workspace.write("a/main.go", "package main\n\nfunc main() {}")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("b stale, a apart")
+	// a reads nothing of b: b's copy is none of its build's.
+	apart := workspace.build(of("a/"))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
+	spec.Expect(apart.actions()).NotTo(ContainElement("//b:go.generate"))
+
+	// The control: a build of b fails on it.
+	own := workspace.build(of("b/"))
+	spec.Expect(own.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(own.outcomeOf("//b:go.generate")).To(Equal("rewritten"))
+}
+
+// Code generation / A build of a project holds the in-place output of what it reads.
+func TestABuildOfAProjectHoldsTheInPlaceOutputOfWhatItReads(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// a compiles b, whose stale zz.go its directive would write again.
+	workspace := spec.goWorkspace().copyingModule("b", "stale")
+	workspace.write("a/go.mod", "module example.com/a\n\ngo 1.27\n\nrequire example.com/b v0.0.0")
+	workspace.write("a/main.go", "package main\n\nimport \"example.com/b\"\n\nfunc main() { println(b.Value) }")
+	workspace.write("c/go.mod", "module example.com/c\n\ngo 1.27")
+	workspace.write("c/main.go", "package main\n\nfunc main() {}")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a reads b, c reads nothing of it")
+	reads := workspace.build(of("a/"))
+	spec.Expect(reads.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(reads.outcomeOf("//b:go.generate")).To(Equal("rewritten"), reads.diagnostics())
+	spec.Expect(reads.saysOf("//b:go.generate")).To(ContainSubstring("b/zz.go"))
+	spec.Expect(workspace.file("b/zz.go")).To(ContainSubstring(`"stale"`))
+
+	// The control: c reads nothing of b, and its build passes.
+	apart := workspace.build(of("c/"))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
+	spec.Expect(apart.actions()).NotTo(ContainElement("//b:go.generate"))
+}
+
+// Code generation / A generator that cannot run fails the build, said not run and why.
+func TestAGeneratorThatCannotRunFailsTheBuildAsNotRun(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	operator := func(pinned bool) *Workspace {
+		spec.Helper()
+		workspace := spec.goWorkspace()
+		if pinned {
+			testpins.ControllerGen(spec.TB, workspace.directory)
+		}
+		workspace.write("operator/go.mod", "module example.com/operator\n\ngo 1.27")
+		workspace.write("operator/catalog-info.yaml", testforge.ConsentingComponent("operator", ""))
+		workspace.write("operator/api/v1/doc.go", "// Package v1 is the operator's API.\n// +kubebuilder:object:generate=true\npackage v1\n\n//go:generate controller-gen object paths=./...")
+		workspace.write("operator/api/v1/types.go", "package v1\n\n// Widget is a thing the operator keeps.\ntype Widget struct {\n\tName string\n}")
+		spec.git(workspace.directory, "init", "--quiet")
+		return workspace.committed("the operator")
+	}
+	const producer = "//operator:go.generate"
+	// controller-gen pinned nowhere: the directive cannot run it.
+	unpinned := operator(false)
+	broken := unpinned.build(of("operator/"))
+	spec.Expect(broken.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(broken.outcomeOf(producer)).To(Equal("failed"), broken.diagnostics())
+	spec.Expect(broken.saysOf(producer)).To(SatisfyAll(HavePrefix("not run, because"), ContainSubstring("controller-gen"), Not(ContainSubstring("generate --fix"))))
+	spec.Expect(broken.rewritesOf(producer)).To(BeEmpty())
+
+	// The control: pinned, it runs, and with its copy written and
+	// committed the build passes.
+	pinned := operator(true)
+	pinned.build(of("operator/"), fixing()).succeeded()
+	pinned.committed("the deep copies")
+	built := pinned.build(of("operator/"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	spec.Expect(built.outcomeOf(producer)).To(Equal("passed"))
+}
+
+// Code generation / A warm build runs no generator; an edit to what it read runs it alone.
+func TestAWarmBuildRunsNoGenerator(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.stamping(copying, "[copied.txt, blind.txt]", map[string]string{"stamp/blind.txt": "correct"})
+	workspace.write("stamp/copied.txt", workspace.file("stamp/source.txt")).committed("in step")
+	first := workspace.build(of("stamp/"))
+	spec.Expect(first.outcome()).To(Equal("SUCCESS"), first.diagnostics())
+	spec.Expect(first.actions()).To(ContainElement(stamped))
+	warm := workspace.build(of("stamp/"))
+	warm.ranNothingSince(first)
+
+	// The control: source.txt, which it read, edited, runs it alone, and
+	// copied.txt is out of step.
+	workspace.write("stamp/source.txt", nonce(spec)+" edited")
+	edited := workspace.build(of("stamp/"))
+	spec.Expect(edited.cameFrom(stamped)).To(Equal("executed"))
+	spec.Expect(edited.ranOnAWorker()).To(Equal(1), edited.ranSince(warm))
+	spec.Expect(edited.outcomeOf(stamped)).To(Equal("rewritten"))
+}
+
+// Code generation / A release of stale generated source fails before it tags.
+func TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags(t *testing.T) {
+	spec := newScenario(t)
+
+	releasing := func(zz string) (*Workspace, *Shipped) {
+		spec.Helper()
+		source := spec.releasable()
+		source.says("services", "greet/generate.go", "package greet\n\n//go:generate cp source.txt zz.go\n")
+		source.says("services", "greet/source.txt", "package greet\n\nconst Value = \"fresh\"\n")
+		source.says("services", "greet/zz.go", "package greet\n\nconst Value = \""+zz+"\"\n")
+		checkout := source.checkoutOn("services", "release/1.0")
+		return checkout, checkout.release(spec.releaseOf("greet"))
+	}
+	stale, refused := releasing("stale")
+	spec.Expect(refused.state()).To(Equal("failed"))
+	spec.Expect(refused.built().outcomeOf("//greet:go.generate")).To(Equal("rewritten"))
+	spec.Expect(stale.tagsAtHead("")).To(BeEmpty())
+
+	// The control: in step, it tags.
+	inStep, released := releasing("fresh")
+	spec.Expect(released.state()).To(Equal("succeeded"), released.built().diagnostics())
+	spec.Expect(inStep.tagsAtHead("")).NotTo(BeEmpty())
 }
 
 // directives is a Go module of a repository of git whose directives run
@@ -303,7 +455,6 @@ func (spec *scenario) directives() *Workspace {
 import (
 	"fmt"
 	"os"
-	"strings"
 )
 
 // stamp writes a Go file declaring a constant of each argument after
@@ -345,20 +496,16 @@ func TestAModulesDirectivesAreRunByTheGoCommandInPlace(t *testing.T) {
 	spec.Expect(workspace.file("gen/a/zz_from_b.go")).To(ContainSubstring(`"b"`))
 	// What a directive built, ignored and untracked, is a byproduct.
 	spec.Expect(workspace.has("gen/tools dir/stamp")).To(BeFalse())
-	// Committed, it is in step; and a build of the module, which never
-	// runs it, compiles what it wrote.
+	// Committed, it is in step; and a build of the module holds it, and
+	// compiles what it wrote.
 	workspace.committed("the generated files")
 	again := workspace.build(of("gen/"), generates())
 	spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
 	spec.Expect(again.rewritesOf(producer)).To(BeEmpty())
 	built := workspace.build(of("gen/"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	// A build runs nothing of the directives: neither the producer nor
-	// anything only it needs is run or gathered.
-	spec.Expect(built.actions()).NotTo(ContainElements(producer))
-	for _, label := range built.actions() {
-		spec.Expect(label).NotTo(ContainSubstring("gather-modules/whole"), "a build of a module with directives ran %s", label)
-	}
+	spec.Expect(built.actions()).To(ContainElement(producer))
+	spec.Expect(built.rewritesOf(producer)).To(BeEmpty())
 
 	// The control: a module with no directive has no producer, and
 	// generate of it finds nothing.
@@ -391,8 +538,8 @@ func TestControllerGenRunByADirectiveWritesItsDeepCopiesInPlace(t *testing.T) {
 	spec.Expect(edited.saysOf("//operator:go.generate")).To(ContainSubstring("zz_generated.deepcopy.go"))
 }
 
-// Code generation / A directive the go command cannot read fails generate, naming its file and line, and no build.
-func TestADirectiveTheGoCommandCannotReadFailsGenerateAndNoBuild(t *testing.T) {
+// Code generation / A directive the go command cannot read fails a build and generate, naming its file and line, and no test.
+func TestADirectiveTheGoCommandCannotReadFailsABuildAndGenerateAndNoTest(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
@@ -401,14 +548,14 @@ func TestADirectiveTheGoCommandCannotReadFailsGenerateAndNoBuild(t *testing.T) {
 	workspace.write("broken/main.go", "package main\n\n//go:generate echo \"never closed\n\nfunc main() {}")
 	spec.git(workspace.directory, "init", "--quiet")
 	workspace.committed("a malformed directive")
-	built := workspace.build(of("broken/"))
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	for _, how := range [][]asking{{of("broken/")}, {of("broken/"), generates()}} {
+		failed := workspace.build(how...)
+		spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"))
+		spec.Expect(failed.says() + failed.diagnostics()).To(ContainSubstring("main.go:3"))
+	}
+	// The control: a test runs no generator.
 	tested := workspace.build(of("broken/"), testsOnly())
 	spec.Expect(tested.outcome()).NotTo(Equal("BUILD_FAILURE"), tested.diagnostics())
-	// The control: generate asks the go command, which says where.
-	generated := workspace.build(of("broken/"), generates())
-	spec.Expect(generated.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(generated.says() + generated.diagnostics()).To(ContainSubstring("main.go:3"))
 }
 
 // Code generation / A directive go generate never reaches declares no producer; one it reaches does.

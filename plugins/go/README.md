@@ -500,7 +500,8 @@ beneath a module nested in it, or a file or directory whose name begins
 with `_` or `.`) gets one action, `generate`, which
 runs `go generate ./...` (with its `tags`) at the module's root, as
 `go generate` runs there: every directive, in file order, each seeing
-what the one before left. Only `frontseat generate` runs it; a build or
+what the one before left. `frontseat build` of what reaches the module
+runs it and holds the checkout to it, `frontseat generate` runs it, and
 a test never does. It changes files in place (the contract's
 `Action.changes`): anything of the module, `**`, less each Go module
 nested beneath it (`!<dir>/**`), in which the go command generates
@@ -516,15 +517,16 @@ them for the module's tests where it has tests, and else each fetch, so
 that no build has an action more. A directive may run any
 program, so the action is given every tool the repository pins; one
 that is not pinned is not there, and the directive fails in the go
-command's own words. `go run pkg@version` fails offline: add a `tool`
-line to `go.mod`, or pin the program.
+command's own words, the build saying it was not run. `go run
+pkg@version` fails offline: add a `tool` line to `go.mod`, or pin the
+program.
 
-It is planned for every build, a plain one too, and left out of each
-but `frontseat generate`, so that a build and a generate are one
-evaluation and one plan. A module with no directive gets no such action;
-one with a directive gets nothing else: its other actions are what they
-are without it, and a directive the go command cannot read fails the
-`generate` action alone. A file a build constraint always excludes, or
+It is planned for every build alike, so that a build and a generate are
+one evaluation and one plan, and a test leaves it out. A module with no
+directive gets no such action; one with a directive gets nothing else:
+its other actions are what they are without it, and a directive the go
+command cannot read fails the `generate` action alone, and so the build
+that runs it. A file a build constraint always excludes, or
 one in a directory the `go.mod` says to `ignore`, still gives a module
 the action, which then runs and changes nothing.
 

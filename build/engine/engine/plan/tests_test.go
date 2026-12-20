@@ -2,6 +2,7 @@ package plan
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,4 +78,48 @@ func labels(actions []Action) string {
 		out = append(out, action.Label.String())
 	}
 	return strings.Join(out, " ")
+}
+
+// A build keeps what generates source in place that it was asked for,
+// and holds with it what generates in place of each project it reads:
+// one its actions are of, of whichever plugin, and one an action of it is
+// handed the files of, and what each needs. The controls: one of a
+// project it reads nothing of is not run, a test runs none, and a run
+// told only what to keep (--only) adds none.
+func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
+	inPlace := func(path string, needs ...model.Label) Action {
+		return Action{Label: model.Label{Path: path, Plugin: "go", Name: "generate"}, ProjectRoot: path, Needs: needs,
+			Declared: &pluginv1.Action{Name: "generate", Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}, Changes: &pluginv1.Changes{Patterns: []string{"**"}}}}
+	}
+	fetch := Action{Label: model.Label{Path: "b", Plugin: "go", Name: "fetch"}, ProjectRoot: "b", Declared: &pluginv1.Action{Name: "fetch"}}
+	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}, Handed: []Handed{{Root: "b"}}}
+	own, read, other := inPlace("a"), inPlace("b", fetch.Label), inPlace("c")
+	own.Label.Plugin = "buf"
+	actions := []Action{fetch, compile, own, read, other}
+
+	runs, asked, err := Of(actions, nil, []string{"//a:go.compile"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, kept := Untested(runs, asked)
+	var labels []string
+	for _, action := range built {
+		labels = append(labels, action.Label.String())
+	}
+	if want := []string{"//a:go.compile", "//a:buf.generate", "//b:go.fetch", "//b:go.generate"}; !slices.Equal(labels, want) {
+		t.Errorf("a build of a's compile runs %v; want %v", labels, want)
+	}
+	if len(kept) != 1 || kept[0].Label != compile.Label {
+		t.Errorf("a build of a's compile was asked %v; want the compile alone", kept)
+	}
+	if tested, _, err := Tests(runs, asked, nil); err == nil {
+		t.Errorf("a test of no test ran %v", tested)
+	}
+	only, onlyAsked, err := Of(actions, nil, []string{"//a:go.compile"}, []string{"compile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if built, _ := Untested(only, onlyAsked); len(built) != 1 {
+		t.Errorf("a build of a's compile told --only compile runs %v; want the compile alone", built)
+	}
 }

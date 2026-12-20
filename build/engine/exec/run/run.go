@@ -761,6 +761,8 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.StartTime = timestamppb.New(done.Started)
 	}
 	switch {
+	case err != nil && !answered && generates(action):
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_ERRORED, notRun(err.Error())
 	case err != nil:
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_ERRORED, err.Error()
 	case clash != "":
@@ -773,6 +775,8 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		// The test's runner said it ran no test: nothing to do, which
 		// fails nothing.
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, "it ran no test, as its runner's report says"
+	case done.ExitCode != 0 && generates(action):
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, notRun(exited(done.ExitCode, done.Stderr))
 	case done.ExitCode != 0:
 		result.Outcome = buildv1.Outcome_OUTCOME_FAILED
 	case len(diagnostics) > 0:
@@ -905,4 +909,33 @@ func (f *fixed) of(action plan.Action, by int) ([]proposal, bool) {
 	defer f.mu.Unlock()
 	done, was := f.done[wroteBy{action.Label.String(), by}]
 	return done, was
+}
+
+// generates says whether an action generates source: in place, or a
+// producer of what a claim says it generates. One that could not be run
+// is said so, and never as out of step.
+func generates(action plan.Action) bool {
+	if action.InPlace() {
+		return true
+	}
+	for _, claim := range action.GeneratedSources {
+		if claim.Producer == action.Label {
+			return true
+		}
+	}
+	return false
+}
+
+// notRun is what is said of a generator that could not be run, and why.
+func notRun(why string) string { return "not run, because " + why }
+
+// exited is why a command that exited otherwise than 0 did, in its own
+// words: the last line it printed to standard error.
+func exited(code int, stderr []byte) string {
+	said := fmt.Sprintf("it exited %d", code)
+	lines := strings.Split(strings.TrimSpace(string(stderr)), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		said += ": " + strings.ToValidUTF8(last, "?")
+	}
+	return said
 }

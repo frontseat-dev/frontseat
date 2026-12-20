@@ -81,8 +81,8 @@ func askedSince(recorder *tracetest.SpanRecorder, from int) (asked int, evaluate
 
 // A build and a generate over one source are one evaluation and one
 // planning: whichever a daemon is asked first, the other, and each again,
-// asks no plugin and runs no evaluation, the generate keeping the
-// module's producer and the build leaving it out. The control: a body
+// asks no plugin and runs no evaluation, each keeping the module's
+// producer, which the build holds the checkout to. The control: a body
 // edit of the file that holds the directive, given to the module's
 // listing whole, lists that module again, and not the other.
 func TestSwitchingBetweenABuildAndAGenerateEvaluatesAndPlansNothingAgain(t *testing.T) {
@@ -90,8 +90,8 @@ func TestSwitchingBetweenABuildAndAGenerateEvaluatesAndPlansNothingAgain(t *test
 	workspace := directives(t, true)
 	c, recorder, grid := generatingOver(t, workspace)
 	const producer = "//app:go.generate"
-	if built := builtWith(t, c, false); slices.Contains(built, producer) {
-		t.Fatalf("a build ran %s", producer)
+	if built := builtWith(t, c, false); !slices.Contains(built, producer) {
+		t.Fatalf("a build did not run %s", producer)
 	}
 	first, err := c.daemon.graph.session.Stats(t.Context())
 	if err != nil {
@@ -99,8 +99,8 @@ func TestSwitchingBetweenABuildAndAGenerateEvaluatesAndPlansNothingAgain(t *test
 	}
 	from := len(recorder.Ended())
 	for i, generates := range []bool{true, false, true} {
-		if got := builtWith(t, c, generates); slices.Contains(got, producer) != generates {
-			t.Errorf("run %d, generates %t, ran %s: %t", i, generates, producer, !generates)
+		if got := builtWith(t, c, generates); !slices.Contains(got, producer) {
+			t.Errorf("run %d, generates %t, did not run %s", i, generates, producer)
 		}
 	}
 	asked, evaluated := askedSince(recorder, from)
@@ -213,15 +213,20 @@ func sentOf(t *testing.T, workspace string) map[string]resolved {
 // A build of a module with a directive sends the grid what a build of
 // the same module without it sends, action for action, each with the
 // same command, environment, platform, inputs, outputs and what it is
-// handed: its producer is planned and left out, and nothing else is
-// added, asked or gathered. What differs is the bytes of the file that
-// holds the directive, which every action given it is given (what is
-// written in a file's place is compared by its name alone). The control: a generate of the same
-// workspace runs the producer.
-func TestABuildOfAModuleWithADirectiveRunsWhatItRunsWithout(t *testing.T) {
+// handed, and its producer besides, which holds the checkout to what it
+// generates: nothing else is added, asked or gathered. What differs is
+// the bytes of the file that holds the directive, which every action
+// given it is given (what is written in a file's place is compared by
+// its name alone). The control: a generate of the same workspace runs the
+// producer.
+func TestABuildOfAModuleWithADirectiveRunsWhatItRunsWithoutAndItsProducer(t *testing.T) {
 	t.Parallel()
 	with := directives(t, true)
 	directed, undirected := sentOf(t, with), sentOf(t, directives(t, false))
+	if _, held := directed["//app:go.generate"]; !held {
+		t.Fatalf("a build of a module with a directive ran %v; want its producer among them", slices.Sorted(maps.Keys(directed)))
+	}
+	delete(directed, "//app:go.generate")
 	if !slices.Equal(slices.Sorted(maps.Keys(directed)), slices.Sorted(maps.Keys(undirected))) {
 		t.Fatalf("a build of a module with a directive ran %v; without it %v", slices.Sorted(maps.Keys(directed)), slices.Sorted(maps.Keys(undirected)))
 	}

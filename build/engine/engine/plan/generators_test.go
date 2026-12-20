@@ -71,12 +71,12 @@ func TestAPathPointsAtTheProducerOfWhatIsGeneratedBeneathIt(t *testing.T) {
 	}
 }
 
-// Two actions that generate source in place, one needing the other,
-// are each refused where one generate runs both, the one it needs as
-// it runs too, naming each other: what a generate runs is what it
-// refuses. The control: pointed at the one needed alone, it runs that
-// one and refuses nothing.
-func TestAProducerAGenerateRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *testing.T) {
+// Two producers that generate in place and could change one path are
+// each refused where one run that writes runs both, the one needed as it
+// runs too, naming each other: what a run writes is what it refuses. The
+// controls: one that writes nothing runs both and refuses neither, and
+// one that writes the one needed alone refuses nothing.
+func TestAProducerARunThatWritesRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *testing.T) {
 	inPlace := func(name string, needs ...model.Label) Action {
 		return Action{Label: model.Label{Path: "api", Plugin: "custom", Name: name}, ProjectRoot: "api", Needs: needs,
 			Declared: &pluginv1.Action{Name: name, Changes: &pluginv1.Changes{Patterns: []string{"**"}}}}
@@ -84,18 +84,19 @@ func TestAProducerAGenerateRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *testing
 	first := inPlace("first")
 	second := inPlace("second", first.Label)
 	needed := []Action{first, second}
-	runs, kept, err := Generators(needed, []Action{second}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	runs, kept := Writing(With(needed, []Action{second}), []Action{second})
 	if len(runs) != 2 || !runs[0].IsRefused() || !runs[1].IsRefused() || !kept[0].IsRefused() {
-		t.Errorf("a generate of second, which needs first: runs %v; want both run refused", runs)
+		t.Errorf("a run that writes second, which needs first: runs %v; want both run refused", runs)
 	}
 	if first.IsRefused() || second.IsRefused() {
 		t.Error("what was asked was changed in place")
 	}
-	runs, _, err = Generators(needed, []Action{first}, nil)
-	if err != nil || len(runs) != 1 || runs[0].IsRefused() {
-		t.Errorf("a generate of first alone: runs %v, %v; want it run and not refused", runs, err)
+	read, _, err := Generators(needed, []Action{second}, nil)
+	if err != nil || len(read) != 2 || read[0].IsRefused() || read[1].IsRefused() {
+		t.Errorf("a run that writes nothing: runs %v, %v; want both run and neither refused", read, err)
+	}
+	runs, _ = Writing(With(needed, []Action{first}), []Action{first})
+	if len(runs) != 1 || runs[0].IsRefused() {
+		t.Errorf("a run that writes first alone: runs %v; want it run and not refused", runs)
 	}
 }
