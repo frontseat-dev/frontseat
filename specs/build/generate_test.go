@@ -12,7 +12,6 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
@@ -217,61 +216,6 @@ func TestAChangeToTheIndexIsAChangeAWaitOfWhatGenerateReadAnswers(t *testing.T) 
 	changed, err := waiting(time.Minute)
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(changed).To(ContainElement(HaveSuffix(filepath.Join(".git", "index"))))
-}
-
-// Code generation / A generator configuration no plugin finds takes no part, changes no build, and is listed with the line that enables it.
-func TestAGeneratorConfigurationNoPluginFindsTakesNoPartAndIsListedWithTheLineThatEnablesIt(t *testing.T) {
-	t.Parallel()
-	spec := newScenario(t)
-
-	workspace := spec.generatedElsewhere()
-	workspace.write("tools/catalog-info.yaml", testforge.ConsentingComponent("tools", ""))
-	// What the fixture's checks find (a proto not formatted as buf
-	// formats it) is the same before and after.
-	before := workspace.build()
-	// Templates no plugin finds: one written for another directory, one
-	// naming a generator nothing pins, one that does not parse, one
-	// beneath examples/, and a fixture beneath testdata.
-	workspace.write("tools/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: ../api/gen\ninputs:\n  - directory: ../api\n")
-	workspace.write("tools/buf.gen.unpinned.yaml", "version: v2\nplugins:\n  - local: protoc-gen-nothing-pins\n    out: gen\n")
-	workspace.write("tools/buf.gen.broken.yaml", "version: [v2\n")
-	workspace.write("examples/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n")
-	workspace.write("api/testdata/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n")
-	after := workspace.build()
-	spec.Expect(after.outcome()).To(Equal(before.outcome()), after.diagnostics())
-	spec.Expect(after.actions()).To(Equal(before.actions()))
-	spec.Expect(after.failed()).To(Equal(before.failed()))
-
-	listed, err := frontseat.Collect(workspace.daemon().GeneratorConfigurations(context.Background()))
-	spec.Expect(err).NotTo(HaveOccurred())
-	byPath := map[string]*buildv1.GeneratorConfiguration{}
-	for _, each := range listed {
-		byPath[each.GetPath()] = each
-	}
-	spec.Expect(byPath).To(HaveLen(5))
-	spec.Expect(byPath["api/buf.gen.lib.yaml"].GetProducers()).To(ConsistOf("//api:buf.generate/lib"))
-	spec.Expect(byPath["tools/buf.gen.yaml"].GetEnable()).To(Equal("spec.frontseat.generators: [buf.gen.yaml] in tools/catalog-info.yaml"))
-	spec.Expect(byPath["tools/buf.gen.unpinned.yaml"].GetEnable()).To(Equal("spec.frontseat.generators: [buf.gen.unpinned.yaml] in tools/catalog-info.yaml"))
-	spec.Expect(byPath["tools/buf.gen.broken.yaml"].GetProducers()).To(BeEmpty())
-	spec.Expect(byPath["examples/buf.gen.yaml"].GetEnable()).To(ContainSubstring("no Component owns examples"))
-	spec.Expect(byPath).NotTo(HaveKey("api/testdata/buf.gen.yaml"))
-
-	// Pointed at by its path, generate ends NO_GENERATORS_FOUND and says
-	// what would enable it.
-	pointed := workspace.build(of("tools/buf.gen.yaml"), generates())
-	spec.Expect(pointed.outcome()).To(Equal("NO_GENERATORS_FOUND"))
-	var ungenerated []string
-	for _, each := range pointed.run.GetUngenerated() {
-		ungenerated = append(ungenerated, each.GetPath()+": "+each.GetEnable())
-	}
-	spec.Expect(ungenerated).To(ContainElement("tools/buf.gen.yaml: spec.frontseat.generators: [buf.gen.yaml] in tools/catalog-info.yaml"))
-	// The control: generate of the workspace runs what generates, and
-	// lists the rest.
-	whole := workspace.build(generates())
-	spec.Expect(whole.outcome()).To(Equal("SUCCESS"), whole.diagnostics())
-	spec.Expect(whole.actions()).NotTo(ContainElement("//api:buf.format"))
-	spec.Expect(whole.actions()).To(ContainElement("//api:buf.generate/lib"))
-	spec.Expect(whole.run.GetUngenerated()).To(HaveLen(4))
 }
 
 // Code generation / A copy the checkout leaves out on purpose is neither compared nor written, and one it holds all the same is compared.

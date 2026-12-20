@@ -725,6 +725,9 @@ var pieceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[A-Za-z0-9._~+@/-]+$
 // checkRefused holds an action its plugin refuses (Action.refusal) to
 // being one a run is asked for, saying its name, its kind and why, and
 // nothing else, why held to the rules of a call's failure (readError).
+// A refused build that would generate from a generator configuration
+// says that too (changes, with its configuration alone, written
+// plainly).
 func checkRefused(plugin string, action *pluginv1.Action) error {
 	switch action.GetKind().(type) {
 	case *pluginv1.Action_Build, *pluginv1.Action_Test, *pluginv1.Action_Check, *pluginv1.Action_Package:
@@ -732,6 +735,9 @@ func checkRefused(plugin string, action *pluginv1.Action) error {
 		return fmt.Errorf("the action %q is refused, and is no build, test, check or package: only what a run is asked for is refused", action.GetName())
 	}
 	said := &pluginv1.Action{Name: action.GetName(), Kind: action.GetKind(), Refusal: action.GetRefusal()}
+	if configuration := action.GetChanges().GetConfiguration(); action.GetBuild() != nil && plainDirectory(configuration) {
+		said.Changes = &pluginv1.Changes{Configuration: configuration}
+	}
 	if !proto.Equal(said, action) {
 		return fmt.Errorf("the action %q is refused and says more than its name, its kind and why: a refused action declares nothing", action.GetName())
 	}

@@ -15,8 +15,8 @@ import (
 
 // templated is a repository Buf builds, with Components the Backstage
 // plugin reads: api's Buf workspace, whose template generates Go into
-// gen/go; a template beneath examples, where no Buf workspace is, that
-// no plugin finds; and one beneath a testdata directory, a fixture.
+// gen/go; a template beneath examples, where no Buf workspace is; and
+// one beneath a testdata directory, a fixture.
 func templated(t *testing.T) *readiness {
 	t.Helper()
 	r := newReadiness(t, t.TempDir(), "buf", "backstage")
@@ -26,7 +26,7 @@ func templated(t *testing.T) *readiness {
 		"api/buf.yaml":                "version: v2\n",
 		"api/buf.gen.yaml":            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/go\n",
 		"api/hello/v1/hello.proto":    "syntax = \"proto3\";\npackage hello.v1;\n",
-		"examples/catalog-info.yaml":  testforge.ConsentingComponent("examples", ""),
+		"examples/catalog-info.yaml":  testforge.ConsentingComponent("examples", "    generated:\n      - directory: gen\n        files: [\"**/*.pb.go\"]\n"),
 		"examples/buf.gen.yaml":       "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n",
 		"api/testdata/buf.gen.yaml":   "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n",
 		"examples/hello/v1/one.proto": "syntax = \"proto3\";\npackage hello.v1;\n",
@@ -40,12 +40,12 @@ func (r *readiness) evaluated() (Evaluation, error) {
 	return Evaluate(r.t.Context(), retainedTake(r.t, &source.Keeper{}, r.root), r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil)
 }
 
-// Every generator configuration a plugin's patterns select is listed:
-// one something generates from, with what does, and one nothing does,
-// with the line that would enable it, in the catalog file of the
-// Component that owns its directory. A fixture beneath testdata is no
-// configuration of the repository, and is not listed.
-func TestAGeneratorConfigurationFoundIsListedWithWhatGeneratesFromItOrWhatWouldEnableIt(t *testing.T) {
+// Every generator configuration a plugin's patterns select takes part,
+// with nothing said of it, and is listed with what generates from it:
+// the one beside a Buf workspace, and the one where none is, run in its
+// own directory. A fixture beneath testdata is no configuration of the
+// repository, and is not listed.
+func TestEveryGeneratorConfigurationFoundTakesPartAndIsListedWithWhatGeneratesFromIt(t *testing.T) {
 	r := templated(t)
 	evaluated, err := r.evaluated()
 	if err != nil {
@@ -53,50 +53,43 @@ func TestAGeneratorConfigurationFoundIsListedWithWhatGeneratesFromItOrWhatWouldE
 	}
 	want := []plan.Found{
 		{Repository: "", File: "api/buf.gen.yaml", Plugin: "buf", Producers: []model.Label{{Path: "api", Plugin: "buf", Name: "generate"}}},
-		{Repository: "", File: "examples/buf.gen.yaml", Plugin: "buf", Enable: "spec.frontseat.generators: [buf.gen.yaml] in examples/catalog-info.yaml"},
+		{Repository: "", File: "examples/buf.gen.yaml", Plugin: "buf", Producers: []model.Label{{Path: "examples", Plugin: "buf", Name: "generate"}}},
 	}
 	if len(evaluated.Found) != len(want) {
 		t.Fatalf("found %+v; want %+v", evaluated.Found, want)
 	}
 	for i := range want {
 		got := evaluated.Found[i]
-		if got.Repository != want[i].Repository || got.File != want[i].File || got.Plugin != want[i].Plugin || !slices.Equal(got.Producers, want[i].Producers) || got.Enable != want[i].Enable {
+		if got.Repository != want[i].Repository || got.File != want[i].File || got.Plugin != want[i].Plugin || !slices.Equal(got.Producers, want[i].Producers) {
 			t.Errorf("found %+v; want %+v", got, want[i])
 		}
 	}
 }
 
-// A generator configuration a Component declares that is not there,
-// that no plugin the repository lists generates from, or that the
-// plugin its patterns select refuses, is refused at its line. The
-// control: one the plugin serves, beside a Buf workspace, is taken, and
-// is listed with what generates from it.
-func TestADeclaredGeneratorConfigurationIsRefusedAtItsLineUnlessItIsServed(t *testing.T) {
+// A template its plugin cannot serve takes part all the same: its
+// action is refused, naming it, and the rest of the repository is
+// evaluated. The control: the template beside it is served.
+func TestATemplateItsPluginCannotServeIsRefusedAtItsActionAndTheRestIsEvaluated(t *testing.T) {
 	r := templated(t)
-	retainedWrite(t, r.root, "examples/README.txt", "what the examples are\n")
 	retainedWrite(t, r.root, "examples/buf.gen.remote.yaml", "version: v2\nplugins:\n  - remote: buf.build/protocolbuffers/go\n    out: gen\n")
-	for _, c := range []struct{ name, declared, says string }{
-		{"not there", "[missing.gen.yaml]", "examples/catalog-info.yaml:9: spec.frontseat.generators names examples/missing.gen.yaml, which is not there"},
-		{"no plugin's", "[README.txt]", "examples/catalog-info.yaml:9: spec.frontseat.generators names examples/README.txt, which no plugin the repository lists generates from"},
-		{"not served", "[buf.gen.remote.yaml]", "examples/buf.gen.remote.yaml: line 3: a generator of the Buf Schema Registry is run there"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", "    generators: "+c.declared+"\n"))
-			if _, err := r.evaluated(); err == nil || !strings.Contains(err.Error(), c.says) {
-				t.Fatalf("got %v; want it refused saying %q", err, c.says)
-			}
-		})
-	}
-	retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", ""))
-	retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    generators: [buf.gen.yaml]\n"))
 	evaluated, err := r.evaluated()
 	if err != nil {
-		t.Fatalf("a template the Buf plugin serves was refused: %v", err)
+		t.Fatalf("a template the plugin cannot serve failed the evaluation: %v", err)
+	}
+	refused := model.Label{Path: "examples", Plugin: "buf", Name: "generate/remote"}
+	i := slices.IndexFunc(evaluated.Actions, func(a plan.Action) bool { return a.Label == refused })
+	if i < 0 || !evaluated.Actions[i].IsRefused() || !strings.Contains(evaluated.Actions[i].Declared.GetRefusal().GetMessage(), "examples/buf.gen.remote.yaml: line 3: a generator of the Buf Schema Registry") {
+		t.Fatalf("actions %v; want %s refused, naming its template's line", evaluated.Actions, refused)
 	}
 	if !slices.ContainsFunc(evaluated.Found, func(found plan.Found) bool {
-		return found.File == "api/buf.gen.yaml" && len(found.Producers) == 1 && found.Enable == ""
+		return found.File == "examples/buf.gen.remote.yaml" && slices.Equal(found.Producers, []model.Label{refused})
 	}) {
-		t.Errorf("found %+v; want api's template generated from", evaluated.Found)
+		t.Errorf("found %+v; want the refused template named by its action", evaluated.Found)
+	}
+	if !slices.ContainsFunc(evaluated.Actions, func(a plan.Action) bool {
+		return a.Label == model.Label{Path: "examples", Plugin: "buf", Name: "generate/buf.gen.yaml"} && !a.IsRefused()
+	}) {
+		t.Errorf("the template the plugin serves beside it was not taken")
 	}
 }
 
@@ -153,22 +146,11 @@ func TestAnEntitysOwnActionThatSaysWhatItGeneratesIsAProducer(t *testing.T) {
 	}
 }
 
-// A generator configuration is declared by the Component that owns its
-// directory, and what a Component says of a generated directory's files
-// or copy is said of one something generates: each other is refused at
-// its line. The controls are the fixture as it is, whose api says what
-// is generated of gen/go.
+// What a Component says of a generated directory's files or copy is
+// said of one something generates: any other is refused at its line.
+// The control is what api says of gen/go, which its template generates.
 func TestWhatIsSaidOfGenerationIsSaidByItsOwnerOfWhatIsGenerated(t *testing.T) {
 	r := templated(t)
-	retainedWrite(t, r.root, "examples/inner/catalog-info.yaml", testforge.ConsentingComponent("inner", ""))
-	retainedWrite(t, r.root, "examples/inner/buf.yaml", "version: v2\n")
-	retainedWrite(t, r.root, "examples/inner/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n")
-	retainedWrite(t, r.root, "examples/inner/hello/v1/hello.proto", "syntax = \"proto3\";\npackage hello.v1;\n")
-	retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", "    generators: [inner/buf.gen.yaml]\n"))
-	if _, err := r.evaluated(); err == nil || !strings.Contains(err.Error(), "examples/catalog-info.yaml:9: component:default/examples declares examples/inner/buf.gen.yaml, whose directory is not its own but component:default/inner's") {
-		t.Errorf("a template declared in a nested Component's directory: %v", err)
-	}
-	retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", ""))
 	retainedWrite(t, r.root, "api/catalog-info.yaml", testforge.ConsentingComponent("api", "    generated:\n      - directory: gen\n        checked-in: true\n"))
 	if _, err := r.evaluated(); err == nil || !strings.Contains(err.Error(), "component:default/api says what is generated of api/gen, and nothing generates it") {
 		t.Errorf("what is said of a directory nothing generates: %v", err)

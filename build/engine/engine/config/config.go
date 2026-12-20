@@ -66,8 +66,6 @@ type Repository struct {
 	tests []TestRuntime
 	// generated are what Components say of their generated directories.
 	generated []Generated
-	// generators are the generator configurations Components declare.
-	generators []Generator
 }
 
 // platform is what a platform is written as: an operating system and
@@ -338,8 +336,8 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 			if frontseat != nil && frontseat.Kind == yaml.MappingNode {
 				for i := 0; i+1 < len(frontseat.Content); i += 2 {
 					key := frontseat.Content[i]
-					if key.Value != "actions" && key.Value != "plugins" && key.Value != "service" && key.Value != "release" && key.Value != "test" && key.Value != "generated" && key.Value != "generators" && key.Value != "platforms" {
-						return nil, &model.Mistake{Repository: r.name, File: file, Line: key.Line, Message: fmt.Sprintf("spec.frontseat takes no key %s", key.Value), Help: "it takes actions, generated, generators, platforms, plugins, release, service and test"}
+					if key.Value != "actions" && key.Value != "plugins" && key.Value != "service" && key.Value != "release" && key.Value != "test" && key.Value != "generated" && key.Value != "platforms" {
+						return nil, &model.Mistake{Repository: r.name, File: file, Line: key.Line, Message: fmt.Sprintf("spec.frontseat takes no key %s", key.Value), Help: "it takes actions, generated, platforms, plugins, release, service and test"}
 					}
 				}
 			}
@@ -397,13 +395,6 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 					}
 					r.generated = append(r.generated, said)
 				}
-			}
-			if node := yamlnode.Child(frontseat, "generators"); node != nil {
-				read, err := readGenerators(written, directory, ref, node)
-				if err != nil {
-					return nil, err
-				}
-				r.generators = append(r.generators, read...)
 			}
 			if node := yamlnode.Child(frontseat, "platforms"); node != nil {
 				if settings == nil {

@@ -295,13 +295,13 @@ pub struct Description {
     /// Analyze declares generated source regions using committed metadata only.
     pub generates_sources: bool,
     /// Patterns, relative to a repository, of the files it generates
-    /// source from (`**/buf.gen.yaml`). A file they select takes part
-    /// where the plugin's own way of finding a project finds it, or where
-    /// a Component declares it (`spec.frontseat.generators`), when it is
-    /// given to [`crate::Plugin::analyze`] ([`Repository::generators`]);
-    /// each producer names the one it generates from
-    /// (`GeneratedSource::configuration`). The host lists every other one
-    /// as found and not generated, and runs nothing of it.
+    /// source from (`**/buf.gen.yaml`). Every file they select takes part:
+    /// the plugin's interests select it too, and it declares, in the
+    /// project of the directory that holds it, the action that generates
+    /// from it, run there, naming it (`GeneratedSource::configuration`,
+    /// or `Changes::configuration`), refused where it cannot serve it
+    /// ([`crate::Action::refused_generator`]). The host fails an
+    /// evaluation where one is named by no action.
     pub generator_configurations: Vec<String>,
     /// The branching strategies it answers `branch` for, by name,
     /// lower-case `[a-z0-9-]`: "release-flow". A repository names one as

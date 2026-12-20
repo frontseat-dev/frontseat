@@ -291,15 +291,11 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			out.said[repository] = said
 		}
 		selected := selectedBy[i]
-		generatorsOf, err := declaredGenerators(ctx, view, configured, selected)
-		if err != nil {
-			return out, err
-		}
 		for _, plugin := range selected {
 			if !plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out, generatorsOf[plugin.Description.GetName()]); err != nil {
+			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -317,9 +313,6 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				out.Generated = append(out.Generated, claim)
 			}
 		}
-		if err := generatedFrom(repository, generatorsOf, out.Generated, out.Actions); err != nil {
-			return out, err
-		}
 		if err := out.selectConfigurations(ctx, view, selected); err != nil {
 			return out, err
 		}
@@ -331,7 +324,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out, nil); err != nil {
+			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -408,7 +401,9 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := ownedGenerators(out, configurations, names); err != nil {
 		return out, err
 	}
-	out.found()
+	if err := out.found(); err != nil {
+		return out, err
+	}
 	// An evaluation reads no checkout copy of what a producer generates,
 	// as no action does: what its tool says of a project is of the source
 	// written by hand.
@@ -1353,7 +1348,7 @@ func discover(ctx context.Context, view repositoryView, plugin *pluginhost.Plugi
 //
 // A plugin given generator configurations Components declared is asked
 // about the directory each is run in too, with them (generators).
-func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation, generators []config.Generator) error {
+func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
 	name := plugin.Description.GetName()
 	declared := plugin.Description.GetOptions()
 	// Discover roots against the original snapshot, so a claimed manifest cannot
@@ -1373,13 +1368,6 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 	// order the directories come in, whichever answer came first.
 	roots := directories(files)
 	matched := pluginhost.ByDirectory(files)
-	given := map[string][]*pluginv1.GeneratorConfiguration{}
-	for _, generator := range generators {
-		if !slices.Contains(roots, generator.Directory) {
-			roots = append(roots, generator.Directory)
-		}
-		given[generator.Directory] = append(given[generator.Directory], &pluginv1.GeneratorConfiguration{File: generator.File, Directory: generator.Directory})
-	}
 	sort.Strings(roots)
 	requests := make([]*pluginv1.AnalyzeRequest, len(roots))
 	for i, root := range roots {
@@ -1387,7 +1375,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		if err != nil {
 			return err
 		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root], Generators: given[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
 	again := make([]bool, len(roots))

@@ -60,7 +60,7 @@ func TestOverlappingInPlaceProducersAreRefusedOnlyWhereOneGenerateRunsBoth(t *te
 		if one.IsRefused() || two.IsRefused() {
 			t.Errorf("%s: evaluated, one refused %v and two %v; want neither, which a build that does not run both is not failed for", c.name, one.Declared.GetRefusal(), two.Declared.GetRefusal())
 		}
-		_, kept, err := plan.Generators(evaluated.Actions, []plan.Action{one, two}, nil, nil)
+		_, kept, err := plan.Generators(evaluated.Actions, []plan.Action{one, two}, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -69,7 +69,7 @@ func TestOverlappingInPlaceProducersAreRefusedOnlyWhereOneGenerateRunsBoth(t *te
 				t.Errorf("%s: a generate of both: %s refused %v; want it refused saying %q", c.name, action.Label, action.Declared.GetRefusal(), c.says)
 			}
 		}
-		if _, alone, err := plan.Generators(evaluated.Actions, []plan.Action{one}, nil, nil); err != nil || len(alone) != 1 || alone[0].IsRefused() {
+		if _, alone, err := plan.Generators(evaluated.Actions, []plan.Action{one}, nil); err != nil || len(alone) != 1 || alone[0].IsRefused() {
 			t.Errorf("%s: a generate of one alone kept %v, %v; want it kept and not refused", c.name, alone, err)
 		}
 	}

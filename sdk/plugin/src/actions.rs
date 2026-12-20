@@ -123,6 +123,27 @@ impl Action {
         }
     }
 
+    /// The build of a name that would generate from a generator
+    /// configuration (`configuration`, relative to the repository), which
+    /// `plugin` cannot serve, saying why: as [`Action::refused`], naming the
+    /// file it refuses, so that the host knows it takes part. A run that
+    /// reaches its project fails it.
+    #[must_use]
+    pub fn refused_generator(
+        name: impl Into<String>,
+        configuration: impl Into<String>,
+        plugin: &str,
+        why: crate::Error,
+    ) -> Self {
+        Self {
+            changes: Some(Changes {
+                configuration: configuration.into(),
+                ..Default::default()
+            }),
+            ..Self::refused(name, ActionKind::Build(Build {}), plugin, why)
+        }
+    }
+
     /// The same action, run with a tool the repository pins.
     #[must_use]
     pub fn tool(mut self, tool: impl Into<String>) -> Self {

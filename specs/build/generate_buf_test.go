@@ -11,27 +11,27 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
-// A Buf template a Component declares (spec.frontseat.generators) is run
-// as buf generate is run in the directory that holds it, or in the one
-// the Component names (from), over the whole repository, in which Buf
-// finds its workspace and the inputs the template names. The specs use a
-// Buf workspace of protos, and the Go SDK generated from it by a template
-// beside it, as enterprise's is:
+// Every Buf template takes part, with nothing said of it: it is run as
+// buf generate is run in the directory that holds it, over the whole
+// repository where no Buf workspace is beside it, in which Buf finds its
+// workspace and the inputs the template names. .frontseatignore leaves
+// one out. The specs use a Buf workspace of protos, and the Go SDK
+// generated from it by a template beside it, as enterprise's is:
 //
 //	sdk/go/buf.gen.yaml:   inputs: [{directory: ../../protos}], out: gen
-//	sdk/go/catalog-info.yaml:
-//	  spec:
-//	    frontseat:
-//	      generators: [buf.gen.yaml]
 
 // goSDKTemplate is the Go SDK's template.
 const goSDKTemplate = "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\ninputs:\n  - directory: ../../protos\n"
 
-// declaredTemplates is a repository of a Buf workspace, protos, and the
-// Go SDK's Component, sdk/go, whose catalog file says what generators
-// says of the templates beneath it, and its template, which no Buf
-// workspace holds.
-func (spec *scenario) declaredTemplates(generators string) *Workspace {
+// helloProto is a proto of package hello.v1 whose Go package is go.
+func helloProto(goPackage string) string {
+	return "syntax = \"proto3\";\n\npackage hello.v1;\n\noption go_package = \"" + goPackage + "\";\n\nmessage Hello {\n  string message = 1;\n}"
+}
+
+// sdkTemplates is a repository of a Buf workspace, protos, and the Go
+// SDK's Component, sdk/go, and its template, which no Buf workspace
+// holds.
+func (spec *scenario) sdkTemplates() *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Protobuf(spec.TB, directory)
@@ -39,34 +39,31 @@ func (spec *scenario) declaredTemplates(generators string) *Workspace {
 	workspace.write("frontseat.yaml", "plugins: {buf: {}, backstage: {}}")
 	workspace.write("protos/catalog-info.yaml", testforge.ConsentingComponent("protos", ""))
 	workspace.write("protos/buf.yaml", "version: v2\nmodules: [{path: .}]")
-	workspace.write("protos/hello/v1/hello.proto", "syntax = \"proto3\";\n\npackage hello.v1;\n\noption go_package = \"example.com/sdk/gen/hello/v1\";\n\nmessage Hello {\n  string message = 1;\n}")
+	workspace.write("protos/hello/v1/hello.proto", helloProto("example.com/sdk/gen/hello/v1"))
 	workspace.write("sdk/go/buf.gen.yaml", goSDKTemplate)
-	workspace.sdkDeclares(generators, "")
+	workspace.sdkSays("")
 	workspace.at = spec.mountedWith(directory, "buf", "backstage")
 	return workspace
 }
 
-// sdkDeclares writes the Go SDK's catalog file, saying generators and
-// generated of what is beneath it.
-func (w *Workspace) sdkDeclares(generators, generated string) *Workspace {
+// sdkSays writes the Go SDK's catalog file, saying generated of what is
+// beneath it.
+func (w *Workspace) sdkSays(generated string) *Workspace {
 	w.scenario.Helper()
 	frontseat := ""
-	if generators != "" {
-		frontseat += "    generators: " + generators + "\n"
-	}
 	if generated != "" {
 		frontseat += "    generated:\n" + generated
 	}
 	return w.write("sdk/go/catalog-info.yaml", testforge.ConsentingComponent("sdk-go", frontseat))
 }
 
-// Code generation / A declared Buf template runs in its own directory, byte for byte as buf generate run there.
-func TestADeclaredBufTemplateRunsInItsOwnDirectoryAsBufGenerateRunThere(t *testing.T) {
+// Code generation / A Buf template no workspace holds runs in its own directory, byte for byte as buf generate run there.
+func TestABufTemplateNoWorkspaceHoldsRunsInItsOwnDirectoryAsBufGenerateRunThere(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.declaredTemplates("[buf.gen.yaml]")
-	workspace.sdkDeclares("[buf.gen.yaml]", "      - directory: gen\n        checked-in: true\n")
+	workspace := spec.sdkTemplates()
+	workspace.sdkSays("      - directory: gen\n        checked-in: true\n")
 	// What buf generate writes run by hand in sdk/go, as its template
 	// is written to be run: an action of the repository's own, its
 	// output kept beside the SDK's at native/.
@@ -94,39 +91,138 @@ func TestADeclaredBufTemplateRunsInItsOwnDirectoryAsBufGenerateRunThere(t *testi
 	entries, err := os.ReadDir(filepath.Join(workspace.directory, "sdk/go/gen/hello/v1"))
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(entries).To(HaveLen(1))
-
-	// The control: the same template declared to be run from the
-	// repository's root reads inputs above it, which Buf cannot, and
-	// fails: the directory it is run in is what was held.
-	workspace.sdkDeclares("[{file: buf.gen.yaml, from: /}]", "")
-	elsewhere := workspace.build(of("//:buf.generate"))
-	spec.Expect(elsewhere.outcome()).NotTo(Equal("SUCCESS"))
-	spec.Expect(elsewhere.outcomeOf("//:buf.generate")).To(Equal("failed"))
-	spec.Expect(elsewhere.printed("//:buf.generate")).To(ContainSubstring("protos"))
 }
 
-// Code generation / A declared template that is not there, that no plugin generates from, or that names a remote generator is refused at its line.
-func TestADeclaredTemplateThatCannotBeServedIsRefusedAtItsLine(t *testing.T) {
+// Code generation / A template takes part with no catalog line: build holds its stale copy, and .frontseatignore leaves it out.
+func TestATemplateTakesPartWithNoCatalogLine(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.declaredTemplates("[buf.gen.yaml]")
-	workspace.write("sdk/go/README.md", "the Go SDK")
-	workspace.write("sdk/go/buf.gen.remote.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n  - remote: buf.build/connectrpc/go\n    out: gen\n")
-	for declared, says := range map[string]string{
-		"[buf.gen.missing.yaml]": "sdk/go/catalog-info.yaml:9: spec.frontseat.generators names sdk/go/buf.gen.missing.yaml, which is not there",
-		"[README.md]":            "sdk/go/catalog-info.yaml:9: spec.frontseat.generators names sdk/go/README.md, which no plugin the repository lists generates from",
-		"[buf.gen.remote.yaml]":  "sdk/go/buf.gen.remote.yaml: line 5: a generator of the Buf Schema Registry",
-	} {
-		workspace.sdkDeclares(declared, "")
-		refused := workspace.build(of("sdk/"), generates())
-		spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), declared)
-		spec.Expect(refused.says()).To(ContainSubstring(says), declared)
-		spec.Expect(refused.actions()).To(BeEmpty(), declared)
-	}
-	// The control: the template beside it, declared, is generated.
-	workspace.sdkDeclares("[buf.gen.yaml]", "")
-	spec.Expect(workspace.build(of("sdk/"), generates()).outcome()).To(Equal("SUCCESS"))
+	// The SDK's template, in the directory that consumes what it
+	// generates, its input ../../protos, and a stale copy of what it
+	// generates committed: nothing says anything of it.
+	workspace := spec.sdkTemplates()
+	workspace.write("sdk/go/gen/hello/v1/hello.pb.go", "// stale\npackage hellov1\n")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a stale copy")
+	stale := workspace.build()
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"), stale.diagnostics())
+	spec.Expect(stale.outcomeOf("//sdk/go:buf.generate")).To(Equal("rewritten"))
+	spec.Expect(stale.saysOf("//sdk/go:buf.generate")).To(ContainSubstring("sdk/go/gen/hello/v1/hello.pb.go"))
+	spec.Expect(workspace.file("sdk/go/gen/hello/v1/hello.pb.go")).To(Equal("// stale\npackage hellov1"))
+
+	// The control: the template in .frontseatignore takes no part, and
+	// the build passes.
+	workspace.write(".frontseatignore", "sdk/go/buf.gen.yaml\n")
+	workspace.committed("the template left out")
+	ignored := workspace.build()
+	spec.Expect(ignored.outcome()).To(Equal("SUCCESS"), ignored.diagnostics())
+	spec.Expect(ignored.actions()).NotTo(ContainElement("//sdk/go:buf.generate"))
+}
+
+// directoriesOfProtos is a repository of protos in two directories, proto
+// and a/proto, neither in a Buf workspace, each of a message of its own.
+func (spec *scenario) directoriesOfProtos() *Workspace {
+	spec.Helper()
+	directory := spec.TB.TempDir()
+	testpins.Protobuf(spec.TB, directory)
+	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
+	workspace.write("frontseat.yaml", "plugins: {buf: {}}")
+	workspace.write("proto/root/v1/root.proto", "syntax = \"proto3\";\n\npackage root.v1;\n\noption go_package = \"example.com/root/v1\";\n\nmessage Root {}")
+	workspace.write("a/proto/a/v1/a.proto", "syntax = \"proto3\";\n\npackage a.v1;\n\noption go_package = \"example.com/a/v1\";\n\nmessage A {}")
+	workspace.at = spec.mountedWith(directory, "buf")
+	return workspace
+}
+
+// Code generation / A template is run in the directory that holds it, its relative paths read from there.
+func TestATemplateIsRunInTheDirectoryThatHoldsIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const template = "version: v2\nclean: true\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\ninputs:\n  - directory: proto\n"
+	workspace := spec.directoriesOfProtos()
+	workspace.write("a/buf.gen.yaml", template)
+	inA := workspace.build(generates(), fixing())
+	spec.Expect(inA.outcome()).To(Equal("SUCCESS"), inA.diagnostics())
+	spec.Expect(inA.actions()).To(ContainElement("//a:buf.generate"))
+	spec.Expect(workspace.has("a/gen/a/v1/a.pb.go")).To(BeTrue())
+	spec.Expect(workspace.has("a/gen/root/v1/root.pb.go")).To(BeFalse())
+	spec.Expect(workspace.has("gen")).To(BeFalse())
+
+	// The control: the same template at the root reads proto into gen.
+	other := spec.directoriesOfProtos()
+	other.write("buf.gen.yaml", template)
+	atRoot := other.build(generates(), fixing())
+	spec.Expect(atRoot.outcome()).To(Equal("SUCCESS"), atRoot.diagnostics())
+	spec.Expect(other.has("gen/root/v1/root.pb.go")).To(BeTrue())
+	spec.Expect(other.has("gen/a/v1/a.pb.go")).To(BeFalse())
+	spec.Expect(other.has("a/gen")).To(BeFalse())
+}
+
+// Code generation / A template whose input is not there fails, in Buf's words, only what reaches it.
+func TestATemplateWhoseInputIsNotThereFailsOnlyWhereItIsReached(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.directoriesOfProtos()
+	workspace.write("b/buf.yaml", "version: v2\n")
+	workspace.write("b/b/v1/b.proto", "syntax = \"proto3\";\n\npackage b.v1;\n\nmessage B {}\n")
+	workspace.write("a/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\ninputs:\n  - directory: missing\n")
+	reached := workspace.build(of("a/"))
+	spec.Expect(reached.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(reached.outcomeOf("//a:buf.generate")).To(Equal("failed"))
+	spec.Expect(reached.printed("//a:buf.generate")).To(ContainSubstring("missing"))
+
+	// The control: a build of another project passes.
+	other := workspace.build(of("b/"))
+	spec.Expect(other.outcome()).To(Equal("SUCCESS"), other.diagnostics())
+	spec.Expect(other.actions()).NotTo(ContainElement("//a:buf.generate"))
+}
+
+// Code generation / A template with no inputs reads its own directory, of the workspace above it.
+func TestATemplateWithNoInputsReadsItsOwnDirectory(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	directory := spec.TB.TempDir()
+	testpins.Protobuf(spec.TB, directory)
+	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
+	workspace.write("frontseat.yaml", "plugins: {buf: {}}")
+	workspace.write("protos/buf.yaml", "version: v2\nmodules: [{path: .}]")
+	workspace.write("protos/a/a.proto", "syntax = \"proto3\";\n\npackage a;\n\noption go_package = \"example.com/a\";\n\nmessage A {}")
+	workspace.write("protos/b/b.proto", "syntax = \"proto3\";\n\npackage b;\n\noption go_package = \"example.com/b\";\n\nmessage B {}")
+	const template = "version: v2\nclean: true\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\n"
+	// Of no inputs, in protos/a: its own directory, of the module of the
+	// workspace above it.
+	workspace.write("protos/a/buf.gen.yaml", template)
+	// The control: beside the buf.yaml, the whole workspace's.
+	workspace.write("protos/buf.gen.yaml", template)
+	workspace.at = spec.mountedWith(directory, "buf")
+	generated := workspace.build(generates(), fixing())
+	spec.Expect(generated.outcome()).To(Equal("SUCCESS"), generated.diagnostics())
+	spec.Expect(generated.actions()).To(ContainElements("//protos/a:buf.generate", "//protos:buf.generate"))
+	spec.Expect(workspace.has("protos/a/gen/a/a.pb.go")).To(BeTrue())
+	spec.Expect(workspace.has("protos/a/gen/b/b.pb.go")).To(BeFalse())
+	spec.Expect(workspace.has("protos/gen/a/a.pb.go")).To(BeTrue())
+	spec.Expect(workspace.has("protos/gen/b/b.pb.go")).To(BeTrue())
+}
+
+// Code generation / A template the plugin cannot serve is refused at its action, failing only what reaches it.
+func TestATemplateThePluginCannotServeIsRefusedAtItsActionAndFailsOnlyWhatReachesIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.sdkTemplates()
+	workspace.write("sdk/go/buf.gen.remote.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/remote\n  - remote: buf.build/connectrpc/go\n    out: gen/remote\n")
+	refused := workspace.build(of("sdk/"), generates())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refused.outcomeOf("//sdk/go:buf.generate/remote")).To(Equal("failed"))
+	spec.Expect(refused.saysOf("//sdk/go:buf.generate/remote")).To(ContainSubstring("sdk/go/buf.gen.remote.yaml: line 5: a generator of the Buf Schema Registry"))
+	// The template beside it is generated all the same.
+	spec.Expect(refused.outcomeOf("//sdk/go:buf.generate/buf.gen.yaml")).To(Equal("passed"))
+	// The control: a build that does not reach it passes.
+	other := workspace.build(of("protos/"))
+	spec.Expect(other.outcome()).To(Equal("SUCCESS"), other.diagnostics())
 }
 
 // Code generation / A generator Buf runs that no plugin knows, furnished by a pin of another name, is found and run; where nobody says its files, it runs in place.
@@ -136,7 +232,7 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 
 	documented := func(pinned bool) *Workspace {
 		spec.Helper()
-		workspace := spec.declaredTemplates("")
+		workspace := spec.sdkTemplates()
 		if pinned {
 			testpins.DocGenerator(spec.TB, workspace.directory)
 		}
@@ -146,7 +242,6 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 	workspace := documented(true)
 	// Which files it writes is said by no one: it runs in place, among
 	// what is written by hand there, which it leaves as it is.
-	workspace.sdkDeclares("[buf.gen.docs.yaml]", "")
 	workspace.write("sdk/go/docs/README.md", "written by hand")
 	spec.git(workspace.directory, "init", "--quiet")
 	workspace.committed("the docs")
@@ -159,7 +254,7 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 	workspace.remove("sdk/go/docs/index.md")
 	// Said by the directory's owner, it is run, Buf finding the program
 	// on PATH, where the pin doc-generator furnishes it.
-	workspace.sdkDeclares("[buf.gen.docs.yaml]", "      - directory: docs\n        files: [\"*.md\"]\n        checked-in: true\n")
+	workspace.sdkSays("      - directory: docs\n        files: [\"*.md\"]\n        checked-in: true\n")
 	written := workspace.build(of("sdk/"), generates(), fixing())
 	spec.Expect(written.outcome()).To(Equal("SUCCESS"), written.diagnostics())
 	spec.Expect(workspace.file("sdk/go/docs/index.md")).To(ContainSubstring("Hello"))
@@ -167,7 +262,7 @@ func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *tes
 	// The control: unpinned, it is not there, and Buf says so in its own
 	// words.
 	bare := documented(false)
-	bare.sdkDeclares("[buf.gen.docs.yaml]", "      - directory: docs\n        files: [\"*.md\"]\n")
+	bare.sdkSays("      - directory: docs\n        files: [\"*.md\"]\n")
 	missing := bare.build(of("sdk/"), generates())
 	spec.Expect(missing.outcomeOf("//sdk/go:buf.generate/docs")).To(Equal("failed"))
 	spec.Expect(missing.printed("//sdk/go:buf.generate/docs")).To(ContainSubstring("protoc-gen-doc"))
@@ -178,10 +273,10 @@ func TestOutputsOfOneTemplateOneWithinAnotherAreOneRegion(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.declaredTemplates("")
+	workspace := spec.sdkTemplates()
 	workspace.write("sdk/go/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\n  - local: protoc-gen-connect-go\n    out: gen/connect\n    opt: paths=source_relative\ninputs:\n  - directory: ../../protos\n")
 	workspace.write("protos/hello/v1/hello.proto", "syntax = \"proto3\";\n\npackage hello.v1;\n\noption go_package = \"example.com/sdk/gen/hello/v1\";\n\nmessage Hello {\n  string message = 1;\n}\n\nservice Greeter {\n  rpc Greet(Hello) returns (Hello);\n}")
-	workspace.sdkDeclares("[buf.gen.yaml]", "      - directory: gen\n        checked-in: true\n")
+	workspace.sdkSays("      - directory: gen\n        checked-in: true\n")
 	// Written by hand beside what each generator writes: neither
 	// generator's to delete.
 	workspace.write("sdk/go/gen/doc.go", "// Package gen is written by hand.\npackage gen")
@@ -202,7 +297,6 @@ func TestOutputsOfOneTemplateOneWithinAnotherAreOneRegion(t *testing.T) {
 	// The control: two templates over one directory are refused, naming
 	// both.
 	workspace.write("sdk/go/buf.gen.other.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/other\ninputs:\n  - directory: ../../protos\n")
-	workspace.sdkDeclares("[buf.gen.yaml, buf.gen.other.yaml]", "")
 	refused := workspace.build(of("sdk/"), generates())
 	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
 	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring("//sdk/go:buf.generate/buf.gen.yaml"), ContainSubstring("//sdk/go:buf.generate/other"), ContainSubstring("overlapping")))

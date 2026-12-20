@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 47. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 48. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -345,24 +345,29 @@ owner's patterns are added to a plugin's wherever it says them. A region
 whose patterns neither says is refused (`ownership-not-said`).
 
 A plugin says which files it generates source from by patterns of them
-(`Describe.generator_configurations`, ABI 45). A file they select takes part
-where the plugin's own way of finding a project finds it, or where the
-Component that owns its directory declares it (`spec.frontseat.generators`):
-then the host gives it to the plugin, asking about the directory it is run
-in for it (`AnalyzeRequest.generators`), and the plugin declares the producer
-that generates from it in the project of that directory, or refuses it by
-name. Every producer names the file it generates from
-(`GeneratedSource.configuration`). A declared file no producer names is
-refused at the line that declares it; every other file the patterns select,
-beneath no `testdata` directory, is listed as found and not generated, with
-the line that would enable it, and nothing of it runs or fails.
+(`Describe.generator_configurations`, ABI 45). Every file they select,
+beneath no `testdata` directory and not hidden by `.frontseatignore`, takes
+part (ABI 48): the plugin's interests select it too, and it declares the
+action that generates from it in the project of the directory that holds
+it, run there, naming the file (`GeneratedSource.configuration`, or
+`Changes.configuration`). What it cannot serve of one it refuses at that
+action, a build that says its name, its kind, `changes` naming the file and
+nothing else, and why: a run that reaches the project fails, and no other.
+A file the patterns select that no action names fails the evaluation,
+naming the plugin. A mistake the host finds in what a generator claims (its
+files said by no one, a committed manifest within its region, another
+Component's directory without its consent, two regions that meet) refuses
+that generator in the same way, its claims dropped and every project that
+holds a directory it says it writes not planned, saying why: what reaches
+one fails, and nothing else.
 
 A generator that writes in place, among files people write, where nobody
 draws the line between the two, says so by its action's `changes` (ABI 46):
 patterns, relative to its project, of what it may create, change or remove,
 and the configuration it generates from. Such an action is a build with no
-outputs, exports or platform; no build or test runs it, `frontseat generate`
-does. The host sends it to workers that give it its root as private copies it
+outputs, exports or platform; `frontseat build` runs it where it is of a
+project the build reaches (ABI 48), `frontseat generate` runs it, and a test
+runs none. The host sends it to workers that give it its root as private copies it
 may write (`changes=v1`), refusing it by name where the grid has none, and its
 result is its effects: every path it wrote, made, linked or removed, a write
 of the bytes a file already held among them. An effect outside the project or
@@ -371,12 +376,11 @@ directory or another Component fails the action, naming the path. Each is
 held to the checkout as it is, a path version control ignores and does not
 track being a byproduct, and `generate --fix` writes what is out of step over
 the file the build read. A plugin is not told what the build is: it
-declares what generates in place whatever the build, and a build, a test
-and a release leave it out, so that a project is planned once for all of
-them and no build but `generate` runs it. Patterns whose directory is
-`.git` or `.frontseat` are refused; two actions whose patterns could name
-one path are each refused, naming the other, where one `generate` runs
-both, which fails that `generate` alone; what they select of a generated
+declares what generates in place whatever the build, so that a project is
+planned once for all of them. Patterns whose directory is `.git` or
+`.frontseat` are refused; two actions whose patterns could name one path
+are each refused, naming the other, where one run that writes (`--fix`)
+runs both, which fails that run alone; what they select of a generated
 directory or another Component is none of theirs.
 
 An evaluation is given generated source as any action is: where an input set it

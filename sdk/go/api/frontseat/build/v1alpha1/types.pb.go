@@ -290,13 +290,8 @@ type GeneratorConfiguration struct {
 	// Plugin is the plugin whose patterns select it.
 	Plugin string `protobuf:"bytes,3,opt,name=plugin,proto3" json:"plugin,omitempty"`
 	// Producers are the actions that generate from it, as they are
-	// printed; none where it takes no part.
-	Producers []string `protobuf:"bytes,4,rep,name=producers,proto3" json:"producers,omitempty"`
-	// Enable is, for one that takes no part, what makes it take part,
-	// run in the directory that holds it: the entry to write under
-	// spec.frontseat.generators of the catalog file of the Component that
-	// owns its directory, which it names. Empty where it takes part.
-	Enable        string `protobuf:"bytes,5,opt,name=enable,proto3" json:"enable,omitempty"`
+	// printed: every one the plugins' patterns select takes part.
+	Producers     []string `protobuf:"bytes,4,rep,name=producers,proto3" json:"producers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -359,13 +354,6 @@ func (x *GeneratorConfiguration) GetProducers() []string {
 	return nil
 }
 
-func (x *GeneratorConfiguration) GetEnable() string {
-	if x != nil {
-		return x.Enable
-	}
-	return ""
-}
-
 var File_frontseat_build_v1alpha1_types_proto protoreflect.FileDescriptor
 
 const file_frontseat_build_v1alpha1_types_proto_rawDesc = "" +
@@ -374,15 +362,14 @@ const file_frontseat_build_v1alpha1_types_proto_rawDesc = "" +
 	"\x06Digest\x12\x18\n" +
 	"\x04hash\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x04hash\x12#\n" +
 	"\n" +
-	"size_bytes\x18\x02 \x01(\x03B\x04\xe2A\x01\x03R\tsizeBytes\"\xb8\x01\n" +
+	"size_bytes\x18\x02 \x01(\x03B\x04\xe2A\x01\x03R\tsizeBytes\"\x9a\x01\n" +
 	"\x16GeneratorConfiguration\x12$\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\n" +
 	"repository\x12\x18\n" +
 	"\x04path\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\x04path\x12\x1c\n" +
 	"\x06plugin\x18\x03 \x01(\tB\x04\xe2A\x01\x03R\x06plugin\x12\"\n" +
-	"\tproducers\x18\x04 \x03(\tB\x04\xe2A\x01\x03R\tproducers\x12\x1c\n" +
-	"\x06enable\x18\x05 \x01(\tB\x04\xe2A\x01\x03R\x06enable*\x9d\x01\n" +
+	"\tproducers\x18\x04 \x03(\tB\x04\xe2A\x01\x03R\tproducers*\x9d\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eOUTCOME_PASSED\x10\x01\x12\x12\n" +

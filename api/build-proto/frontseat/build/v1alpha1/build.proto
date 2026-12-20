@@ -237,13 +237,6 @@ message Build {
   frontseat.type.v1alpha1.Profile profile = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `last_sequence` is the sequence of the build's latest event.
   int64 last_sequence = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Ungenerated are, for a build that generates (generates), the
-  // generator configurations found in what it was pointed at that take
-  // no part, each with the line that would enable it: a plugin's
-  // patterns select them, and neither a plugin's own way of finding
-  // one nor a Component's word (spec.frontseat.generators) makes it a
-  // producer. Nothing is run of them. Empty for any other build.
-  repeated GeneratorConfiguration ungenerated = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // State is where a build is.
   enum State {
@@ -448,9 +441,8 @@ message CreateBuildRequest {
   // for. Each is held to the checkout's copy of what it generates, as
   // any build holds it, and fix writes what is out of step. Where they
   // hold none, the build runs nothing and ends
-  // EXIT_CODE_NO_GENERATORS_FOUND, saying so in its failure, with the
-  // generator configurations found there that take no part
-  // (Build.ungenerated). It does not go with tests.
+  // EXIT_CODE_NO_GENERATORS_FOUND, saying that nothing there generates
+  // source. It does not go with tests.
   bool generates = 7;
 }
 

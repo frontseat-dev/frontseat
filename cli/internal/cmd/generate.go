@@ -28,14 +28,13 @@ runs it, and what it generated is compared with the checkout's copy,
 where the checkout keeps one: a file that differs, one that is missing
 and one no longer generated are each named, and the command fails. With
 --fix each is written, and one no longer generated is deleted, each
-named. Nothing else is built or checked but what they need.
+named. Nothing else is built or checked but what they need. build holds
+the checkout to the same, and writes nothing without --fix.
 
-A generator configuration found that takes no part (a Buf template no
-plugin finds, and no Component declares in spec.frontseat.generators)
-is said, with the line that would enable it: nothing of it runs, and
-it fails nothing. Where what is pointed at holds nothing that generates
-source, the build ends with NO_GENERATORS_FOUND and the command exits
-4. Otherwise it follows the build to its end and exits with its exit
+Every generator configuration a plugin finds takes part (a Buf template,
+run in the directory that holds it); .frontseatignore leaves one out.
+Where what is pointed at holds nothing that generates source, the build
+ends with NO_GENERATORS_FOUND and the command exits 4. Otherwise it follows the build to its end and exits with its exit
 code. --watch generates again each time something a build reads
 changed, as build --watch builds again, until it is interrupted; it
 does not go with --fix.`,
