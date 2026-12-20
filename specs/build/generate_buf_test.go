@@ -225,6 +225,25 @@ func TestATemplateThePluginCannotServeIsRefusedAtItsActionAndFailsOnlyWhatReache
 	spec.Expect(other.outcome()).To(Equal("SUCCESS"), other.diagnostics())
 }
 
+// Code generation / A generator's mistake fails what reaches what it claims, and nothing else.
+func TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// One generator the plugin knows, into gen/go, and one it does not,
+	// into gen/custom, whose files no one says.
+	workspace := spec.sdkTemplates()
+	workspace.write("sdk/go/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/go\n    opt: paths=source_relative\n  - local: protoc-gen-nothing-known\n    out: gen/custom\ninputs:\n  - directory: ../../protos\n")
+	reached := workspace.build(of("sdk/"))
+	spec.Expect(reached.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(reached.says()).To(SatisfyAll(ContainSubstring("//sdk/go:buf.generate generates sdk/go/gen/custom"), ContainSubstring("which of its files are generated is said by neither")))
+	spec.Expect(reached.actions()).To(BeEmpty())
+
+	// The control: a build that does not reach it passes.
+	apart := workspace.build(of("protos/"))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
+}
+
 // Code generation / A generator Buf runs that no plugin knows, furnished by a pin of another name, is found and run; where nobody says its files, it runs in place.
 func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *testing.T) {
 	t.Parallel()

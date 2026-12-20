@@ -187,9 +187,12 @@ func TestRetainedGeneratedAuthorityTransitions(t *testing.T) {
 		t.Fatalf("a template whose output leaves the repository: %v", escaped.Declared)
 	}
 	// Inside the repository and outside the project, it is refused for
-	// want of the consent of a Component there.
+	// want of the consent of a Component there, at its action.
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../escape", 1))
-	r.refuses("//app:go.compile", "which no Component owns to say it may")
+	unconsented := readinessAction(t, r.build("//api:buf.generate").Needed, "//api:buf.generate")
+	if !unconsented.IsRefused() || !strings.Contains(unconsented.Declared.GetRefusal().GetMessage(), "which no Component owns to say it may") {
+		t.Fatalf("a template that writes where no Component consents: %v", unconsented.Declared)
+	}
 	retainedWrite(t, root, "api/buf.gen.yaml", string(manifest))
 	check(true, false)
 	if err := os.Remove(filepath.Join(root, "api/buf.gen.yaml")); err != nil {

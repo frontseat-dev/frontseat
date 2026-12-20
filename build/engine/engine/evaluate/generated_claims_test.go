@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"testing"
 )
@@ -26,6 +27,7 @@ func TestAGeneratedClaimInvalidatesAMissingFileRead(t *testing.T) {
 }
 
 func TestGeneratedAuthorityCannotCoverEntityConfiguration(t *testing.T) {
+	producer := model.Label{Path: "gen", Plugin: "buf", Name: "generate"}
 	src := &counted{files: map[string]string{"frontseat.yaml": "plugins: {}\n", "gen/catalog-info.yaml": componentFile}}
 	configured, _, err := new(Answers).said(t.Context(), repositoryView{source: src})
 	if err != nil || len(configured.Actions()) != 1 {
@@ -40,13 +42,14 @@ func TestGeneratedAuthorityCannotCoverEntityConfiguration(t *testing.T) {
 		{"gen", "**/*.pb.go", false},
 	} {
 		t.Run(c.pattern, func(t *testing.T) {
-			out := Evaluation{Generated: []plan.GeneratedSource{{Directory: c.dir, Patterns: []string{c.pattern}}}}
-			err := checkGenerationDiscovery(t.Context(), src, out)
-			if c.refuse && err == nil {
-				t.Fatal("accepted generated authority over committed configuration already used by evaluation")
-			}
-			if !c.refuse && err != nil {
+			out := Evaluation{Generated: []plan.GeneratedSource{{Directory: c.dir, Patterns: []string{c.pattern}, Producer: producer}}}
+			if err := checkGenerationDiscovery(t.Context(), src, &out); err != nil {
 				t.Fatal(err)
+			}
+			// What claims committed configuration refuses its generator,
+			// and is dropped; nothing else of the evaluation fails.
+			if refused := out.withholds(producer); refused != c.refuse || refused == (len(out.Generated) == 1) {
+				t.Fatalf("refused %t, %d claims kept; want refused %t", refused, len(out.Generated), c.refuse)
 			}
 		})
 	}
@@ -57,7 +60,7 @@ func TestGeneratedFilesCannotDetermineCatalogMembership(t *testing.T) {
 	reads := observedGeneration{plugin: "catalog", matched: []string{"catalog/groups.json"}, reads: []pluginhost.Read{{Import: "read", Argument: "catalog/members.json", Found: true}}}
 	for _, file := range []string{"groups.json", "members.json", "unrelated.json"} {
 		out := Evaluation{Generated: []plan.GeneratedSource{{Directory: "catalog", Patterns: []string{file}}}, producerReads: []observedGeneration{reads}}
-		err := checkGenerationDiscovery(t.Context(), src, out)
+		err := checkGenerationDiscovery(t.Context(), src, &out)
 		if (err == nil) != (file == "unrelated.json") {
 			t.Errorf("%s: %v", file, err)
 		}

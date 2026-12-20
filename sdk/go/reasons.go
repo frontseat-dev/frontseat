@@ -54,9 +54,6 @@ const (
 	// ReasonFetchNotServed: a repository is to be fetched and the
 	// control plane was told of no version control system.
 	ReasonFetchNotServed = "FETCH_NOT_SERVED"
-	// ReasonGeneratedWithoutConsent: what is generated is beyond what its
-	// Component may write.
-	ReasonGeneratedWithoutConsent = "GENERATED_WITHOUT_CONSENT"
 	// ReasonGenerationInvalid: the workspace's supervisor was told what
 	// to hold at a generation it has passed.
 	ReasonGenerationInvalid = "GENERATION_INVALID"

@@ -101,44 +101,44 @@ func TestAGeneratedDestinationNeedsTheConsentOfItsComponent(t *testing.T) {
 			} else {
 				retainedWrite(t, r.root, c.file, c.content)
 			}
-			if _, err := evaluated(&Answers{}); err == nil || !strings.Contains(err.Error(), c.says) {
-				t.Fatalf("got %v, want it refused saying %q", err, c.says)
+			if said := refusedWhy(evaluated(&Answers{})); !strings.Contains(said, c.says) {
+				t.Fatalf("got %q, want it refused saying %q", said, c.says)
 			}
 		})
 	}
-	if _, err := evaluated(&Answers{}); err != nil {
-		t.Fatalf("the fixture was not restored: %v", err)
+	if said := refusedWhy(evaluated(&Answers{})); said != "" {
+		t.Fatalf("the fixture was not restored: %s", said)
 	}
 	// What a plugin answers cannot take another directory than the one
 	// consented: lib says api generates lib/gen, and a destination of
 	// app/gen, beneath app's module root, is refused, naming app.
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "app/gen"}); err == nil || !strings.Contains(err.Error(), "//api:buf.generate/lib generates app/gen, outside its own Component, and component:default/app does not say") {
-		t.Fatalf("a destination the plugin answered and no Component consented was not refused: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "app/gen"})); !strings.Contains(said, "//api:buf.generate/lib generates app/gen, outside its own Component, and component:default/app does not say") {
+		t.Fatalf("a destination the plugin answered and no Component consented was not refused: %q", said)
 	}
 	// ...nor a directory no Component owns.
 	if err := os.Remove(filepath.Join(r.root, "app", "catalog-info.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "app/gen"}); err == nil || !strings.Contains(err.Error(), "which no Component owns to say it may") {
-		t.Fatalf("a destination in no Component was not refused: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "app/gen"})); !strings.Contains(said, "which no Component owns to say it may") {
+		t.Fatalf("a destination in no Component was not refused: %q", said)
 	}
 	// The same redirection to where lib consented is the control.
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "lib/gen"}); err != nil {
-		t.Fatalf("control: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "lib/gen"})); said != "" {
+		t.Fatalf("control: %q", said)
 	}
 	// Within its own project, a generator needs no consent of its own
 	// Component, and does of another Component nested in the project.
 	retainedWrite(t, r.root, "api/sub/go.mod", "module example.com/sub\n\ngo 1.27\n")
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "./sub/gen"}); err != nil {
-		t.Fatalf("a claim in the producer's own project and Component was refused: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "./sub/gen"})); said != "" {
+		t.Fatalf("a claim in the producer's own project and Component was refused: %q", said)
 	}
 	retainedWrite(t, r.root, "api/sub/catalog-info.yaml", testforge.ConsentingComponent("sub", ""))
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "./sub/gen"}); err == nil || !strings.Contains(err.Error(), "//api:buf.generate/lib generates api/sub/gen, outside its own Component, and component:default/sub does not say that component:default/api generates it") {
-		t.Fatalf("a claim in a Component nested in the producer's project was not refused: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "./sub/gen"})); !strings.Contains(said, "//api:buf.generate/lib generates api/sub/gen, outside its own Component, and component:default/sub does not say that component:default/api generates it") {
+		t.Fatalf("a claim in a Component nested in the producer's project was not refused: %q", said)
 	}
 	retainedWrite(t, r.root, "api/sub/catalog-info.yaml", testforge.ConsentingComponent("sub", "    generated:\n      - directory: gen\n        by: component:api\n"))
-	if _, err := evaluated(redirected{asking: &Answers{}, to: "./sub/gen"}); err != nil {
-		t.Fatalf("the nested Component's consent control: %v", err)
+	if said := refusedWhy(evaluated(redirected{asking: &Answers{}, to: "./sub/gen"})); said != "" {
+		t.Fatalf("the nested Component's consent control: %q", said)
 	}
 }
 
@@ -149,13 +149,12 @@ func TestAClaimOfTheWholeRepositoryHoldsEveryNestedComponent(t *testing.T) {
 	root := entity.New("", "", "root")
 	claim := plan.GeneratedSource{ProjectRoot: "", Directory: ".", Patterns: []string{"**/*.pb.go"}, Producer: model.Label{Plugin: "x", Name: "generate"}}
 	alone := Evaluation{Generated: []plan.GeneratedSource{claim}, Entities: []record.Located{{Ref: root}}}
-	if err := consented(alone, nil); err != nil {
-		t.Fatalf("control: %v", err)
+	if err := consented(&alone, nil); err != nil || alone.withholds(claim.Producer) {
+		t.Fatalf("control: %v, %q", err, alone.whyWithheld(claim.Producer))
 	}
-	nested := alone
-	nested.Entities = append(nested.Entities, record.Located{Ref: entity.New("", "", "server"), Root: "server"})
-	if err := consented(nested, nil); err == nil || !strings.Contains(err.Error(), "holds component:default/server at server") {
-		t.Fatalf("a claim of the whole repository over a nested Component: %v", err)
+	nested := Evaluation{Generated: []plan.GeneratedSource{claim}, Entities: []record.Located{{Ref: root}, {Ref: entity.New("", "", "server"), Root: "server"}}}
+	if err := consented(&nested, nil); err != nil || !strings.Contains(nested.whyWithheld(claim.Producer), "holds component:default/server at server") || len(nested.Generated) != 0 {
+		t.Fatalf("a claim of the whole repository over a nested Component: %v, %q", err, nested.whyWithheld(claim.Producer))
 	}
 }
 
@@ -196,4 +195,18 @@ func TestAQueryListsAModuleWhoseEvaluationFailedThoughSourceIsGeneratedIntoIt(t 
 			t.Errorf("%s: unplanned %v, want lib listed with its evaluation's failure", name, out.Unplanned)
 		}
 	}
+}
+
+// refusedWhy is why an evaluation refused what it was given: its error,
+// or, where a generator was refused for what it claims, why, as each
+// project that holds what it claimed fails with it.
+func refusedWhy(e Evaluation, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	var said []string
+	for _, why := range e.Unplanned {
+		said = append(said, why)
+	}
+	return strings.Join(said, "\n")
 }

@@ -83,11 +83,15 @@ type observedGeneration struct {
 	matched            []string
 }
 
-// checkGenerationDiscovery refuses claims over committed metadata and producer
-// observations of generated content. It runs again on cached answers.
-func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) error {
+// checkGenerationDiscovery refuses claims over committed metadata, each
+// refusing its generator (withhold), and producer observations of
+// generated content. It runs again on cached answers.
+func checkGenerationDiscovery(ctx context.Context, src Source, out *Evaluation) error {
 	catalogs := map[string][]string{}
-	for _, claim := range out.Generated {
+	for _, claim := range slices.Clone(out.Generated) {
+		if out.withholds(claim.Producer) {
+			continue
+		}
 		protected := append([]string{config.File}, pins.Files...)
 		files, found := catalogs[claim.Repository]
 		if !found {
@@ -109,10 +113,10 @@ func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) e
 				protected = append(protected, project.Manifest)
 			}
 		}
-		for _, file := range protected {
-			if claim.Covers(claim.Repository, file) {
-				return &model.Mistake{Message: fmt.Sprintf("%s claims committed manifest %s as generated source", claim.Producer, file)}
-			}
+		covered := slices.IndexFunc(protected, func(file string) bool { return claim.Covers(claim.Repository, file) })
+		if covered >= 0 {
+			out.withhold(claim, fmt.Sprintf("%s claims committed manifest %s as generated source", claim.Producer, protected[covered]))
+			continue
 		}
 		for _, observed := range out.producerReads {
 			if observed.repository != claim.Repository {
@@ -152,7 +156,7 @@ func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) e
 // enough to take a directory of another. Each consent is held first to
 // be its own Component's to give: a directory of a Component nested in
 // it is that Component's.
-func consented(out Evaluation, said map[string][]config.Generated) error {
+func consented(out *Evaluation, said map[string][]config.Generated) error {
 	owners := graph.Owning(out.Entities)
 	for _, repository := range slices.Sorted(maps.Keys(said)) {
 		for _, consent := range said[repository] {
@@ -169,45 +173,60 @@ func consented(out Evaluation, said map[string][]config.Generated) error {
 			}
 		}
 	}
-	for _, claim := range out.Generated {
-		at := path.Join(claim.Repository, claim.Directory)
-		help := "Generate beneath the project, or have the Component that owns the directory say in its catalog file that the producer's Component generates it: spec.frontseat.generated: [{directory: <relative to that file>, by: component:<name>}]."
-		owner, owned := owners.Of(at)
-		producer, produced := owners.Of(path.Join(claim.Repository, claim.ProjectRoot))
-		// No Component beneath the claim but its owner's: a claim over
-		// a nested Component's directory would hide and rewrite its files
-		// on its owner's word alone.
-		for _, entity := range out.Entities {
-			// The whole of the primary repository ("." ) holds every
-			// Component of it but the one at its root.
-			inner := path.Clean(entity.Path())
-			if entity.Ref != owner.Ref && inner != at && (at == "." || strings.HasPrefix(inner, at+"/")) {
-				return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Reason: "GENERATED_WITHOUT_CONSENT", Message: fmt.Sprintf("%s generates %s, which holds %s at %s: a claim never covers another Component's directory", claim.Producer, at, entity.Ref, inner), Help: help}
-			}
-		}
-		// Within its own project and its own Component (or where there
-		// are no Components to ask), a generator needs no one's word.
-		root := path.Clean(claim.ProjectRoot)
-		inProject := root == "." || claim.Directory == root || strings.HasPrefix(claim.Directory, root+"/")
-		if inProject && owned == produced && (!owned || owner.Ref == producer.Ref) {
+	// A claim without the consent it needs refuses its generator
+	// (withhold), and fails what reaches what it claims, and nothing
+	// else.
+	for _, claim := range slices.Clone(out.Generated) {
+		if out.withholds(claim.Producer) {
 			continue
 		}
-		if !owned || owner.Repository != claim.Repository || owner.Ref.Kind != entity.KindComponent {
-			return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Reason: "GENERATED_WITHOUT_CONSENT", Message: fmt.Sprintf("%s generates %s, outside its Component, which no Component owns to say it may", claim.Producer, at), Help: help}
+		if why := consentOf(out, owners, said, claim); why != nil {
+			out.withhold(claim, why.Message+": "+why.Help)
 		}
-		if !produced || producer.Repository != claim.Repository || producer.Ref.Kind != entity.KindComponent {
-			return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Reason: "GENERATED_WITHOUT_CONSENT", Message: fmt.Sprintf("%s generates %s, outside its project, and its project belongs to no Component that %s could say generates it", claim.Producer, at, owner.Ref), Help: help}
+	}
+	return nil
+}
+
+// consentOf is why a claim lacks the consent it needs, nil where it has
+// it.
+func consentOf(out *Evaluation, owners graph.Owners, said map[string][]config.Generated, claim plan.GeneratedSource) *model.Mistake {
+	at := path.Join(claim.Repository, claim.Directory)
+	help := "Generate beneath the project, or have the Component that owns the directory say in its catalog file that the producer's Component generates it: spec.frontseat.generated: [{directory: <relative to that file>, by: component:<name>}]."
+	owner, owned := owners.Of(at)
+	producer, produced := owners.Of(path.Join(claim.Repository, claim.ProjectRoot))
+	// No Component beneath the claim but its owner's: a claim over
+	// a nested Component's directory would hide and rewrite its files
+	// on its owner's word alone.
+	for _, entity := range out.Entities {
+		// The whole of the primary repository ("." ) holds every
+		// Component of it but the one at its root.
+		inner := path.Clean(entity.Path())
+		if entity.Ref != owner.Ref && inner != at && (at == "." || strings.HasPrefix(inner, at+"/")) {
+			return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Message: fmt.Sprintf("%s generates %s, which holds %s at %s: a claim never covers another Component's directory", claim.Producer, at, entity.Ref, inner), Help: help}
 		}
-		given := false
-		for _, consent := range said[claim.Repository] {
-			if consent.Directory == claim.Directory && consent.Entity == owner.Ref && consent.By == producer.Ref {
-				given = true
-				break
-			}
+	}
+	// Within its own project and its own Component (or where there
+	// are no Components to ask), a generator needs no one's word.
+	root := path.Clean(claim.ProjectRoot)
+	inProject := root == "." || claim.Directory == root || strings.HasPrefix(claim.Directory, root+"/")
+	if inProject && owned == produced && (!owned || owner.Ref == producer.Ref) {
+		return nil
+	}
+	if !owned || owner.Repository != claim.Repository || owner.Ref.Kind != entity.KindComponent {
+		return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Message: fmt.Sprintf("%s generates %s, outside its Component, which no Component owns to say it may", claim.Producer, at), Help: help}
+	}
+	if !produced || producer.Repository != claim.Repository || producer.Ref.Kind != entity.KindComponent {
+		return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Message: fmt.Sprintf("%s generates %s, outside its project, and its project belongs to no Component that %s could say generates it", claim.Producer, at, owner.Ref), Help: help}
+	}
+	given := false
+	for _, consent := range said[claim.Repository] {
+		if consent.Directory == claim.Directory && consent.Entity == owner.Ref && consent.By == producer.Ref {
+			given = true
+			break
 		}
-		if !given {
-			return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Reason: "GENERATED_WITHOUT_CONSENT", Message: fmt.Sprintf("%s generates %s, outside its own Component, and %s does not say that %s generates it (spec.frontseat.generated in its catalog file)", claim.Producer, at, owner.Ref, producer.Ref), Help: help}
-		}
+	}
+	if !given {
+		return &model.Mistake{Repository: claim.Repository, Rule: "catalog/generated-without-consent", Message: fmt.Sprintf("%s generates %s, outside its own Component, and %s does not say that %s generates it (spec.frontseat.generated in its catalog file)", claim.Producer, at, owner.Ref, producer.Ref), Help: help}
 	}
 	return nil
 }
