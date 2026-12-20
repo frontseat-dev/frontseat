@@ -73,11 +73,12 @@ func readsProject(action Action, repository, root string) bool {
 		if path.Clean(group.Directory) == path.Clean(action.ProjectRoot) && reads(action.Repository, group.Directory, group.Patterns) {
 			return true
 		}
-		// Beyond its own project, a file it names one by one (an entity's
-		// own action's /lib/version.go) is read, and a pattern there (the
-		// whole repository) reads no project's in-place output.
+		// Beyond its own project, what it selects of a project's directory
+		// (an entity's own action's /lib/version.go, or /lib/*.go) is
+		// read, and a pattern wider than the project (the whole
+		// repository's **) reads no project's in-place output.
 		for _, selection := range group.Patterns {
-			if !strings.HasPrefix(selection, "!") && namesOne(selection) && action.Repository == repository && Beneath(path.Join(path.Clean(group.Directory), selection), root) {
+			if !strings.HasPrefix(selection, "!") && action.Repository == repository && Beneath(path.Join(path.Clean(group.Directory), pattern.Directory(selection)), root) {
 				return true
 			}
 		}
