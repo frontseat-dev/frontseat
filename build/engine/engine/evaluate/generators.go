@@ -199,8 +199,12 @@ func (out *Evaluation) refuseWithheld() {
 			if action.Label != each.claim.Producer || action.IsRefused() {
 				continue
 			}
+			// Refused, it is still the generator of its configuration,
+			// held where a build reaches its project and kept by a
+			// generate (plan.Producers), as a plugin's refused generator is.
 			declared := proto.CloneOf(action.Declared)
 			declared.Refusal = &status.Status{Code: int32(codes.FailedPrecondition), Message: each.why}
+			declared.Changes = &pluginv1.Changes{Configuration: each.claim.Configuration}
 			action.Declared = declared
 		}
 		type at struct{ repository, root string }
@@ -347,9 +351,16 @@ func (out *Evaluation) found() error {
 // is said of one something generates, so that nothing said is passed
 // over.
 func ownedGenerators(out Evaluation, configurations []*config.Repository, names []string) error {
+	// A template its plugin refuses claims nothing: what is said of a
+	// directory beneath its project is said of what it would generate.
+	refused := func(repository, directory string) bool {
+		return slices.ContainsFunc(out.Actions, func(action plan.Action) bool {
+			return action.Repository == repository && action.IsRefused() && action.InPlace() && plan.Beneath(directory, path.Clean(action.ProjectRoot))
+		})
+	}
 	for i, repository := range names {
 		for _, said := range configurations[i].Generated() {
-			if len(said.Files) == 0 && said.CheckedIn == nil {
+			if len(said.Files) == 0 && said.CheckedIn == nil || refused(repository, said.Directory) {
 				continue
 			}
 			if !slices.ContainsFunc(out.claims(), func(claim plan.GeneratedSource) bool {

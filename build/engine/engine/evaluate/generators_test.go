@@ -71,7 +71,10 @@ func TestEveryGeneratorConfigurationFoundTakesPartAndIsListedWithWhatGeneratesFr
 // evaluated. The control: the template beside it is served.
 func TestATemplateItsPluginCannotServeIsRefusedAtItsActionAndTheRestIsEvaluated(t *testing.T) {
 	r := templated(t)
-	retainedWrite(t, r.root, "examples/buf.gen.remote.yaml", "version: v2\nplugins:\n  - remote: buf.build/protocolbuffers/go\n    out: gen\n")
+	retainedWrite(t, r.root, "examples/buf.gen.remote.yaml", "version: v2\nplugins:\n  - remote: buf.build/protocolbuffers/go\n    out: remote\n")
+	// What its Component says of the directory it would write is said of
+	// it, though it claims nothing.
+	retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", "    generated:\n      - directory: gen\n        files: [\"**/*.pb.go\"]\n      - directory: remote\n        files: [\"**/*.pb.go\"]\n"))
 	evaluated, err := r.evaluated()
 	if err != nil {
 		t.Fatalf("a template the plugin cannot serve failed the evaluation: %v", err)
