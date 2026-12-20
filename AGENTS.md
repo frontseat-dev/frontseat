@@ -204,7 +204,9 @@ the change that fixes it.
   `TestTwoInPlaceGeneratorsOfOneDirectoryAreRefusedOnlyWhereARunWrites`,
   `TestATemplateTakesPartWithNoCatalogLine`,
   `TestATemplateIsRunInTheDirectoryThatHoldsIt`,
-  `TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse` and the
+  `TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse`,
+  `TestAGenerateOfTheWholeSaysAGeneratorRefusedForWhatItClaims`,
+  `TestATemplateItsPluginRefusesWhoseComponentSaysWhatItWouldGenerateFailsOnlyWhatReachesIt` and the
   specs of `specs/build/generate_inplace_test.go` and
   `specs/build/generate_buf_test.go`; not held: the worker records the
   name a generator looked up before it wrote it, so a result kept is not
