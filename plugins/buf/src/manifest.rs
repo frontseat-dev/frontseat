@@ -241,6 +241,36 @@ fn action_of(file: &str) -> Option<String> {
     named.then(|| format!("{}/{name}", frontseat_plugin::kinds::GENERATE))
 }
 
+/// The action that refuses a template whose name gives no action's
+/// (action_of): `generate/<name>`, each byte of its name that no action's
+/// name holds a dash, made apart from every other template's of the
+/// directory by a number.
+fn unnamed(file: &str, named: &[Option<String>], refused: &[Template]) -> String {
+    let name = file
+        .strip_prefix("buf.gen.")
+        .and_then(|rest| rest.strip_suffix(".yaml"))
+        .unwrap_or(file);
+    let written: String = name
+        .bytes()
+        .map(|b| match b.to_ascii_lowercase() {
+            b @ (b'a'..=b'z' | b'0'..=b'9') => b as char,
+            _ => '-',
+        })
+        .collect();
+    let base = format!("{}/t-{}", frontseat_plugin::kinds::GENERATE, written.trim_matches('-'));
+    let taken = |candidate: &str| {
+        named.iter().flatten().any(|action| action == candidate)
+            || refused.iter().any(|template| template.action == candidate)
+    };
+    let mut action = base.clone();
+    let mut n = 2;
+    while taken(&action) {
+        action = format!("{base}-{n}");
+        n += 1;
+    }
+    action
+}
+
 pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Error> {
     let path = join(root, "buf.yaml");
     let workspace = repo
@@ -283,18 +313,27 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Er
         return Ok(None);
     }
     let mut templates: Vec<Template> = Vec::with_capacity(found.len());
-    for path in &found {
+    let named: Vec<Option<String>> = found
+        .iter()
+        .map(|path| action_of(path.rsplit('/').next().unwrap_or(path)))
+        .collect();
+    for (path, action) in found.iter().zip(&named) {
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
-        let Some(action) = action_of(&name) else {
-            return Err(invalid(
-                path,
-                "a generation template is named buf.gen.yaml or buf.gen.<name>.yaml, its name lower-case letters, digits and dashes",
-            ));
-        };
         // What the plugin cannot serve of a template is refused at its
-        // action, which fails what reaches it and nothing else.
-        let Some(served) = generating(repo, root, path, workspace.is_none()).transpose() else {
-            continue;
+        // action, which fails what reaches it and nothing else: one whose
+        // name gives no action's is refused at one of a name like it.
+        let (action, served) = match action {
+            Some(action) => match generating(repo, root, path, workspace.is_none()).transpose() {
+                Some(served) => (action.clone(), served),
+                None => continue,
+            },
+            None => (
+                unnamed(&name, &named, &templates),
+                Err(invalid(
+                    path,
+                    "a generation template is named buf.gen.yaml or buf.gen.<name>.yaml, its name lower-case letters, digits and dashes, for the action that generates it (generate/<name>)",
+                )),
+            ),
         };
         templates.push(Template {
             file: name,
@@ -1011,6 +1050,22 @@ mod apart_tests {
             let other = projects[0].actions.iter().find(|a| a.name == "generate/other").unwrap();
             assert!(other.refusal.is_none());
         }
+    }
+
+    /// A template whose name gives no action's is refused at an action
+    /// of a name like it, apart from every other, and the template
+    /// beside it is served.
+    #[test]
+    fn a_template_whose_name_gives_no_action_is_refused_at_one_like_it() {
+        let files = Files::new()
+            .with("apis/buf.gen.python_grpc.yaml", GO)
+            .with("apis/buf.gen.t-python-grpc.yaml", GO);
+        let projects = declared(files, &["apis"]);
+        let (_, configuration, refusal) = refused(&projects, "generate/t-python-grpc-2");
+        assert_eq!(configuration, "apis/buf.gen.python_grpc.yaml");
+        assert!(refusal.message.contains("lower-case letters, digits and dashes"), "{}", refusal.message);
+        let served = projects[0].actions.iter().find(|a| a.name == "generate/t-python-grpc").unwrap();
+        assert!(served.refusal.is_none());
     }
 
     /// What a template is held to, each refused at its action: an out

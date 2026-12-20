@@ -213,7 +213,10 @@ the change that fixes it.
   its own, or told an input on the command line, is held as it runs in its
   own; a file an in-place generator no longer writes and does not delete
   is not found; a template its plugin refuses claims nothing, so a project
-  elsewhere that reads what it would write compiles the checkout's copy).
+  elsewhere that reads what it would write compiles the checkout's copy;
+  a claim over a manifest of a project that only a plugin analysed after
+  the generator finds still fails the evaluation, as that plugin's read
+  of it is refused).
   `build` runs no test, as `bazel build` runs none: it leaves out the actions
   their plugins say run tests (the contract's action kind `Test`, never
   an action's name) and builds what each needs, so a test program that
