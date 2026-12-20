@@ -593,6 +593,17 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			}
 		case err == nil:
 			needed, asked = plan.Untested(needed, asked)
+			// A build holds what generates in place that what it builds
+			// reads, once what it keeps is chosen: --only keeps what it
+			// names alone.
+			if len(r.only) == 0 && selected.Verify != nil {
+				if verified := selected.Verify(needed); len(verified) != len(needed) {
+					needed = verified
+					if selected.Unplanned != nil {
+						err = selected.Unplanned(needed)
+					}
+				}
+			}
 		case r.generates && pointedAtNothingBuilt(err):
 			// A path that is no project's is said so, unless what is
 			// there could not be planned.

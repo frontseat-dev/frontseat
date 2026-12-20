@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
@@ -82,68 +81,42 @@ func labels(actions []Action) string {
 }
 
 // A build keeps what generates source in place that it was asked for,
-// and holds with it what generates in place of each project it reads:
-// one its actions are of, of whichever plugin, one an action of it is
-// handed the files of, and one nested in what it selects of its own
-// project, and what each needs. The controls: one of a project it reads
-// nothing of, and one nested where its selection leaves it out, are not
-// run, a test runs none, and a run told only what to keep (--only) adds
-// none.
+// and holds with it, once its selection is filtered, what generates in
+// place that a project it runs reads (ReadBy), and what each needs. The
+// controls: one that a project it runs does not read is not run, and the
+// test filter and --only, which Verifying is not asked after, keep none.
 func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
-	inPlace := func(path string, needs ...model.Label) Action {
-		return Action{Label: model.Label{Path: path, Plugin: "go", Name: "generate"}, ProjectRoot: path, Needs: needs,
+	inPlace := func(path string, readBy []string, needs ...model.Label) Action {
+		action := Action{Label: model.Label{Path: path, Plugin: "go", Name: "generate"}, ProjectRoot: path, Needs: needs,
 			Declared: &pluginv1.Action{Name: "generate", Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}, Changes: &pluginv1.Changes{Patterns: []string{"**"}}}}
+		for _, root := range readBy {
+			action.ReadBy = append(action.ReadBy, model.NewProjectRef("", root, ""))
+		}
+		return action
 	}
 	fetch := Action{Label: model.Label{Path: "b", Plugin: "go", Name: "fetch"}, ProjectRoot: "b", Declared: &pluginv1.Action{Name: "fetch"}}
-	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}, Handed: []Handed{{Root: "b"}},
-		Sources: []pattern.Group{{Directory: "a", Patterns: []string{"**/*.go", "!nested/**"}}}}
-	named := Action{Label: model.Label{Path: "d", Plugin: "custom", Name: "compile"}, ProjectRoot: "d", Declared: &pluginv1.Action{Name: "compile"},
-		Sources: []pattern.Group{{Directory: ".", Patterns: []string{"e/version.go", "f/*.go"}}, {Directory: ".", Patterns: []string{"**", "!.git/**"}}, {Directory: ".", Patterns: []string{"g/*.go", "!g/**"}}}}
-	own, read, other := inPlace("a"), inPlace("b", fetch.Label), inPlace("c")
+	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}}
+	own, read, other := inPlace("a", []string{"a"}), inPlace("b", []string{"b", "a"}, fetch.Label), inPlace("c", []string{"c"})
 	own.Label.Plugin = "buf"
-	within, left := inPlace("a/protocol"), inPlace("a/nested")
-	within.Label.Plugin, left.Label.Plugin = "buf", "buf"
-	actions := []Action{fetch, compile, own, read, other, within, left}
+	actions := []Action{fetch, compile, own, read, other}
 
 	runs, asked, err := Of(actions, nil, []string{"//a:go.compile"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(runs) != 1 {
+		t.Errorf("the selection of a's compile holds %v; want the compile alone, before it is filtered", runs)
+	}
 	built, kept := Untested(runs, asked)
+	built = Verifying(actions, built)
 	var labels []string
 	for _, action := range built {
 		labels = append(labels, action.Label.String())
 	}
-	if want := []string{"//a:go.compile", "//a:buf.generate", "//b:go.fetch", "//b:go.generate", "//a/protocol:buf.generate"}; !slices.Equal(labels, want) {
+	if want := []string{"//a:go.compile", "//a:buf.generate", "//b:go.fetch", "//b:go.generate"}; !slices.Equal(labels, want) {
 		t.Errorf("a build of a's compile runs %v; want %v", labels, want)
 	}
 	if len(kept) != 1 || kept[0].Label != compile.Label {
 		t.Errorf("a build of a's compile was asked %v; want the compile alone", kept)
-	}
-	// An entity's own action that names a file of another project from
-	// the repository's root, or a pattern of its directory, reads it, and
-	// its whole-repository pattern, and a pattern it leaves out after,
-	// read no other's.
-	everything := append(slices.Clone(actions), named, inPlace("e"), inPlace("f"), inPlace("g"))
-	namedRuns, _, err := Of(everything, nil, []string{"//d:custom.compile"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var namedLabels []string
-	for _, action := range namedRuns {
-		namedLabels = append(namedLabels, action.Label.String())
-	}
-	if want := []string{"//d:custom.compile", "//e:go.generate", "//f:go.generate"}; !slices.Equal(namedLabels, want) {
-		t.Errorf("a build of an action that names e/version.go and f/*.go runs %v; want %v", namedLabels, want)
-	}
-	if tested, _, err := Tests(runs, asked, nil); err == nil {
-		t.Errorf("a test of no test ran %v", tested)
-	}
-	only, onlyAsked, err := Of(actions, nil, []string{"//a:go.compile"}, []string{"compile"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if built, _ := Untested(only, onlyAsked); len(built) != 1 {
-		t.Errorf("a build of a's compile told --only compile runs %v; want the compile alone", built)
 	}
 }

@@ -199,8 +199,8 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "readersWithheld", "Projects", "Generated", "withheld", "producerReads", "said", "Found", "configurations", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
-		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "Unchangeable"}},
+		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "refusedGenerators", "Projects", "Generated", "withheld", "producerReads", "said", "Found", "configurations", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
+		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "ReadBy", "Unchangeable"}},
 		{pattern.Group{}, []string{"Patterns", "Generated", "Takings"}},
 		{pattern.Taking{}, []string{"Within", "Excerpted"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},

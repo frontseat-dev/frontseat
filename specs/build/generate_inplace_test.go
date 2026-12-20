@@ -3,7 +3,6 @@ package build_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -417,82 +416,60 @@ func TestAWarmBuildRunsNoGenerator(t *testing.T) {
 	spec.Expect(edited.outcomeOf(stamped)).To(Equal("rewritten"))
 }
 
-// regionCatalog is sdk's catalog file: generators, each a Component's own
-// action that writes a main.go into .<name>/ and says it goes into gen,
-// compile, which reads gen, beside, which reads lib, and readme and
-// notes, which read gen/README.md, none of theirs, by its name and by a
-// pattern.
-func regionCatalog(generators ...string) string {
-	actions := "    actions:\n"
-	for _, name := range generators {
-		actions += "      " + name + ":\n        command: [sh, -c, \"mkdir -p ." + name + " && printf 'package main\\\\nfunc main() {}\\\\n' > ." + name + "/main.go\"]\n        outputs: [." + name + "/]\n        generates:\n          - output: ." + name + "/\n            into: gen\n            files: [\"*.go\"]\n"
-	}
-	actions += "      compile:\n        command: [sh, -c, \"cat gen/main.go\"]\n        inputs: [\"gen/*.go\"]\n"
-	actions += "      beside:\n        command: [sh, -c, \"cat lib/lib.go\"]\n        inputs: [\"lib/*.go\"]\n"
-	actions += "      readme:\n        command: [sh, -c, \"cat gen/README.md\"]\n        inputs: [gen/README.md]\n"
-	actions += "      notes:\n        command: [sh, -c, \"cat gen/*.md\"]\n        inputs: [\"gen/*.md\"]\n"
-	return testforge.ConsentingComponent("sdk", actions)
-}
-
-// Code generation / What reads what generators refused for what they claim would generate is refused too, told only what to keep; what reads a file they do not claim is not.
-func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
-	t.Parallel()
-	spec := newScenario(t)
-
-	// Three generators claim gen, which meet: each is refused, and a stale
-	// copy of what they would write is committed there.
+// readingLibrary is a repository of git of a Component lib, at libs/lib,
+// whose own action copies source.txt over version.go in place, its copy
+// stale, and of app, whose own action compile reads what inputs say and
+// prints main.txt.
+func (spec *scenario) readingLibrary(inputs string) *Workspace {
+	spec.Helper()
 	workspace := spec.goWorkspace()
-	workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second", "third"))
-	workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
-	workspace.write("sdk/lib/lib.go", "package lib")
-	workspace.write("sdk/gen/README.md", "written by hand")
+	workspace.write("libs/lib/catalog-info.yaml", testforge.ConsentingComponent("lib", `    actions:
+      generate:
+        command: [cp, source.txt, version.go]
+        inputs: [source.txt]
+        changes: [version.go]
+`))
+	workspace.write("libs/lib/source.txt", "fresh")
+	workspace.write("libs/lib/version.go", "stale")
+	workspace.write("app/catalog-info.yaml", testforge.ConsentingComponent("app", `    actions:
+      compile:
+        command: [cat, main.txt]
+        inputs: `+inputs+`
+`))
+	workspace.write("app/main.txt", "app")
 	spec.git(workspace.directory, "init", "--quiet")
-	workspace.committed("two generators of one region")
-	refused := workspace.build(of("//sdk:custom.compile"), only("compile"))
-	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring("//sdk:custom.compile"), ContainSubstring("claim overlapping generated source directories")))
-	spec.Expect(refused.actions()).To(BeEmpty())
-	third := workspace.build(of("//sdk:custom.third"), only("third"))
-	spec.Expect(third.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(third.outcomeOf("//sdk:custom.third")).To(Equal("failed"))
-	spec.Expect(third.saysOf("//sdk:custom.third")).To(ContainSubstring("claim overlapping generated source directories"))
-
-	// The control: what reads beside the region is built.
-	beside := workspace.build(of("//sdk:custom.beside"), only("beside"))
-	spec.Expect(beside.outcome()).To(Equal("SUCCESS"), beside.diagnostics())
-	spec.Expect(beside.actions()).To(ConsistOf("//sdk:custom.beside"))
-	// Nor is what reads a file of the region that none of them claims.
-	readme := workspace.build(of("//sdk:custom.readme"), only("readme"))
-	spec.Expect(readme.outcome()).To(Equal("SUCCESS"), readme.diagnostics())
-	notes := workspace.build(of("//sdk:custom.notes"), only("notes"))
-	spec.Expect(notes.outcome()).To(Equal("SUCCESS"), notes.diagnostics())
+	return workspace.committed("app and lib")
 }
 
-// Code generation / A test that reads, as its own input, what generators refused for what they claim would generate is refused.
-func TestATestThatReadsARegionWhoseGeneratorsAreRefusedIsRefused(t *testing.T) {
+// Code generation / A build holds an in-place generator whose files it reads by a pattern of projects' directories.
+func TestABuildHoldsAnInPlaceGeneratorWhoseFileItReadsByAPatternOfDirectories(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	testing := func(input string) *Build {
-		spec.Helper()
-		workspace := spec.goWorkspace()
-		workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second"))
-		workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
-		workspace.write("sdk/lib/lib.go", "package lib")
-		workspace.write("app/go.mod", "module example.com/app\n\ngo 1.27")
-		workspace.write("app/catalog-info.yaml", testforge.ConsentingComponent("app", "    test:\n      inputs: [\""+input+"\"]\n"))
-		workspace.write("app/app_test.go", "package app\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestRead(t *testing.T) {\n\tif _, err := os.ReadFile(\"../"+strings.TrimPrefix(input, "/")+"\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}")
-		spec.git(workspace.directory, "init", "--quiet")
-		workspace.committed("a test that reads sdk")
-		return workspace.build(of("app/"), testsOnly())
-	}
-	refused := testing("/sdk/gen/main.go")
-	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(refused.says()).To(ContainSubstring("claim overlapping generated source directories"))
+	const generator = "//libs/lib:custom.generate"
+	read := spec.readingLibrary(`[main.txt, "/libs/*/version.go"]`).build(of("//app:custom.compile"))
+	spec.Expect(read.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(read.outcomeOf(generator)).To(Equal("rewritten"), read.diagnostics())
 
-	// The control: a test that reads beside the region runs.
-	beside := testing("/sdk/lib/lib.go")
-	spec.Expect(beside.outcome()).To(Equal("SUCCESS"), beside.diagnostics())
+	// The control: what reads nothing of lib does not run it.
+	apart := spec.readingLibrary(`[main.txt]`).build(of("//app:custom.compile"))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
+	spec.Expect(apart.actions()).NotTo(ContainElement(generator))
+}
+
+// Code generation / A build that leaves out the file an in-place generator writes does not run it.
+func TestABuildThatLeavesOutTheFileAnInPlaceGeneratorWritesDoesNotRunIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const generator = "//libs/lib:custom.generate"
+	left := spec.readingLibrary(`[main.txt, /libs/lib/version.go, "!/libs/lib/version.go"]`).build(of("//app:custom.compile"))
+	spec.Expect(left.outcome()).To(Equal("SUCCESS"), left.diagnostics())
+	spec.Expect(left.actions()).NotTo(ContainElement(generator))
+
+	// The control: reading it, the build holds it.
+	read := spec.readingLibrary(`[main.txt, /libs/lib/version.go]`).build(of("//app:custom.compile"))
+	spec.Expect(read.outcomeOf(generator)).To(Equal("rewritten"), read.diagnostics())
 }
 
 // Code generation / A release of stale generated source fails before it tags.

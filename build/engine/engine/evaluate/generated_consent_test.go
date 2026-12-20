@@ -198,14 +198,14 @@ func TestAQueryListsAModuleWhoseEvaluationFailedThoughSourceIsGeneratedIntoIt(t 
 }
 
 // refusedWhy is why an evaluation refused what it was given: its error,
-// or, where a generator was refused for what it claims, why, as each
-// project that holds what it claimed fails with it.
+// or, where a generator was refused for what it claims, why, as its
+// repository fails with it.
 func refusedWhy(e Evaluation, err error) string {
 	if err != nil {
 		return err.Error()
 	}
 	var said []string
-	for _, why := range e.Unplanned {
+	for _, why := range e.refusedGenerators {
 		said = append(said, why)
 	}
 	return strings.Join(said, "\n")

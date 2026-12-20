@@ -352,22 +352,24 @@ action that generates from it in the project of the directory that holds
 it, run there, naming the file (`GeneratedSource.configuration`, or
 `Changes.configuration`). What it cannot serve of one it refuses at that
 action, a build that says its name, its kind, `changes` naming the file and
-nothing else, and why: a run that reaches the project fails, and no other.
-A file the patterns select that no action names fails the evaluation,
-naming the plugin. A mistake the host finds in what a generator claims (its
-files said by no one, a committed manifest within its region, another
-Component's directory without its consent, two regions that meet) refuses
-that generator in the same way, its claims dropped and every project that
-holds a directory it says it writes not planned, saying why: what reaches
-one fails, and nothing else.
+nothing else, and why. A file the patterns select that no action names
+fails the evaluation, naming the plugin. A mistake the host finds in what a
+generator claims (its files said by no one, a committed manifest within its
+region, another Component's directory without its consent, two regions
+that meet) refuses that generator in the same way, its claims dropped. A
+refused generator fails every run that selects anything of its
+repository, before anything runs, naming its template and why; another
+repository of the workspace builds, and `.frontseatignore` naming the
+template builds its own.
 
 A generator that writes in place, among files people write, where nobody
 draws the line between the two, says so by its action's `changes` (ABI 46):
 patterns, relative to its project, of what it may create, change or remove,
 and the configuration it generates from. Such an action is a build with no
-outputs, exports or platform; `frontseat build` runs it where it is of a
-project the build reaches (ABI 48), `frontseat generate` runs it, and a test
-runs none. The host sends it to workers that give it its root as private copies it
+outputs, exports or platform; `frontseat build` runs it where a project
+of what the build runs reads it (ABI 48): its own, or one an action of
+which selects a file the checkout holds of what it changes;
+`frontseat generate` runs it, and a test runs none. The host sends it to workers that give it its root as private copies it
 may write (`changes=v1`), refusing it by name where the grid has none, and its
 result is its effects: every path it wrote, made, linked or removed, a write
 of the bytes a file already held among them. An effect outside the project or

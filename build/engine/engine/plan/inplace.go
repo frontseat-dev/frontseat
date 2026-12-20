@@ -14,36 +14,31 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 )
 
-// Verifying adds to what a run needs (runs, each after what it needs)
-// each action that generates source in place of a project the run
-// reads: the project, of whichever plugin, at the directory of an action
-// it runs, at one whose files an action of it is handed, or beneath
-// either where what it reads there does not leave that project out (a
-// template nested in a Go module, whose output the module compiles); and
-// what that action needs, until no more is added. So a build of a
+// Verifying adds to what a build runs (runs, each after what it needs)
+// each action that generates source in place that one of its projects
+// reads (ReadBy, which the evaluation reads of the checkout's files), and
+// what that action needs, until no more is added: so a build of a
 // project holds the checkout to what generates in place where it builds
-// and where it reads, as it holds what a producer it needs generates. A
-// selection of an action from beyond its own project (the whole
-// repository, as a Buf template no workspace holds reads it) reads no
-// project's in-place output. actions are the workspace's; where none
-// generates in place, runs is returned as it is, at the cost of looking
-// at each once.
+// and where it reads. It is asked of a build's final selection, after
+// what it keeps is filtered (--only, tests, generators), and of no other.
+// actions are the workspace's; where none generates in place, runs is
+// returned as it is, at the cost of looking at each once.
 func Verifying(actions, runs []Action) []Action {
 	if !slices.ContainsFunc(actions, Action.InPlace) {
 		return runs
 	}
 	for {
 		running := make(map[model.Label]bool, len(runs))
+		read := map[model.ProjectRef]bool{}
 		for _, action := range runs {
 			running[action.Label] = true
+			if !action.IsShared() {
+				read[model.NewProjectRef(action.Repository, path.Clean(action.ProjectRoot), "")] = true
+			}
 		}
 		var more []Action
 		for _, action := range actions {
-			if !action.InPlace() || running[action.Label] {
-				continue
-			}
-			root := path.Clean(action.ProjectRoot)
-			if slices.ContainsFunc(runs, func(run Action) bool { return readsProject(run, action.Repository, root) }) {
+			if action.InPlace() && !running[action.Label] && slices.ContainsFunc(action.ReadBy, func(ref model.ProjectRef) bool { return read[ref] }) {
 				more = append(more, action)
 			}
 		}
@@ -54,50 +49,9 @@ func Verifying(actions, runs []Action) []Action {
 	}
 }
 
-// readsProject says whether an action reads the files of a project at a
-// directory of a repository: it is of that project, is handed its
-// files, or its own project, or what it is handed, holds the directory
-// and what it selects there does not leave it out.
-func readsProject(action Action, repository, root string) bool {
-	if action.Repository == repository && !action.IsShared() && path.Clean(action.ProjectRoot) == root {
-		return true
-	}
-	reads := func(of, at string, patterns []string) bool {
-		within, beneath := holds(path.Clean(at), root)
-		return of == repository && beneath && (within == "" || !pattern.Excludes(patterns, within))
-	}
-	for _, group := range action.Sources {
-		if action.IsShared() {
-			break
-		}
-		if path.Clean(group.Directory) == path.Clean(action.ProjectRoot) && reads(action.Repository, group.Directory, group.Patterns) {
-			return true
-		}
-		// Beyond its own project, what it selects of a project's directory
-		// (an entity's own action's /lib/version.go, or /lib/*.go) is
-		// read, and a pattern wider than the project (the whole
-		// repository's **) reads no project's in-place output.
-		within, beneath := holds(path.Clean(group.Directory), root)
-		if action.Repository != repository || !beneath || within != "" && pattern.Excludes(group.Patterns, within) {
-			continue
-		}
-		for _, selection := range group.Patterns {
-			if !strings.HasPrefix(selection, "!") && Beneath(path.Join(path.Clean(group.Directory), pattern.Directory(selection)), root) {
-				return true
-			}
-		}
-	}
-	for _, handed := range action.Handed {
-		if reads(handed.Repository, handed.Root, handed.Patterns) {
-			return true
-		}
-	}
-	return false
-}
-
-// ReadsWithin says whether an action reads one of files, of a
-// repository, by what it selects of its own or what it is handed.
-func ReadsWithin(action Action, repository string, files []string) bool {
+// Selects says whether an action reads one of files, of a repository,
+// by what it selects of its own or what it is handed.
+func Selects(action Action, repository string, files []string) bool {
 	for _, file := range files {
 		for _, group := range action.Sources {
 			if action.Repository == repository && pattern.Within(path.Clean(group.Directory), file, group.Patterns) {
