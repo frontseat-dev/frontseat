@@ -77,8 +77,12 @@ func readsProject(action Action, repository, root string) bool {
 		// (an entity's own action's /lib/version.go, or /lib/*.go) is
 		// read, and a pattern wider than the project (the whole
 		// repository's **) reads no project's in-place output.
+		within, beneath := holds(path.Clean(group.Directory), root)
+		if action.Repository != repository || !beneath || within != "" && pattern.Excludes(group.Patterns, within) {
+			continue
+		}
 		for _, selection := range group.Patterns {
-			if !strings.HasPrefix(selection, "!") && action.Repository == repository && Beneath(path.Join(path.Clean(group.Directory), pattern.Directory(selection)), root) {
+			if !strings.HasPrefix(selection, "!") && Beneath(path.Join(path.Clean(group.Directory), pattern.Directory(selection)), root) {
 				return true
 			}
 		}

@@ -469,15 +469,15 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := checkGenerationDiscovery(ctx, src, out); err != nil {
 		return err
 	}
-	// A generator refused for what it claims fails what reaches it, and
-	// nothing else.
-	out.overlapping()
-	if err := out.refuseWithheld(ctx, src); err != nil {
-		return err
-	}
 	// What each action reads of others is what it needs: resolved among
 	// all of them, before generated source adds what its inputs select.
 	if err := testRuntimes(out, a.tests, a.pinned); err != nil {
+		return err
+	}
+	// A generator refused for what it claims fails what reaches it, and
+	// nothing else: what reads its region, a test's own inputs among it.
+	out.overlapping()
+	if err := out.refuseWithheld(ctx, src); err != nil {
 		return err
 	}
 	// Until each project is planned, what reads an action of a project an
