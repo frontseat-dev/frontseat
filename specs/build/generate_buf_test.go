@@ -256,6 +256,43 @@ func TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse(t *testing.T)
 	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
 }
 
+// Code generation / A generate of the whole says a generator refused for what it claims, and generates nothing over it.
+func TestAGenerateOfTheWholeSaysAGeneratorRefusedForWhatItClaims(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// sdk/go's template writes gen/custom, whose files no one says; the
+	// protos' own template, beside their buf.yaml, is sound.
+	workspace := spec.sdkTemplates()
+	workspace.write("protos/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n")
+	workspace.write("sdk/go/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/go\n    opt: paths=source_relative\n  - local: protoc-gen-nothing-known\n    out: gen/custom\ninputs:\n  - directory: ../../protos\n")
+	whole := workspace.build(generates())
+	spec.Expect(whole.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(whole.says()).To(SatisfyAll(ContainSubstring("//sdk/go:buf.generate"), ContainSubstring("which of its files are generated is said by neither")))
+
+	// The control: a generate of the protos alone runs theirs.
+	protos := workspace.build(of("protos/"), generates())
+	spec.Expect(protos.outcome()).To(Equal("SUCCESS"), protos.diagnostics())
+	spec.Expect(protos.actions()).To(ContainElement("//protos:buf.generate"))
+}
+
+// Code generation / A template its plugin refuses, whose Component says what it would generate, fails only what reaches it.
+func TestATemplateItsPluginRefusesWhoseComponentSaysWhatItWouldGenerateFailsOnlyWhatReachesIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.sdkTemplates()
+	workspace.write("sdk/go/buf.gen.remote.yaml", "version: v2\nplugins:\n  - remote: buf.build/connectrpc/go\n    out: gen/remote\n")
+	workspace.sdkSays("      - directory: gen/remote\n        files: [\"**/*.go\"]\n")
+	reached := workspace.build(of("sdk/"), generates())
+	spec.Expect(reached.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(reached.saysOf("//sdk/go:buf.generate/remote")).To(SatisfyAll(HavePrefix("not run, because"), ContainSubstring("a generator of the Buf Schema Registry")))
+
+	// The control: a build that does not reach it passes.
+	apart := workspace.build(of("protos/"))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), apart.diagnostics())
+}
+
 // Code generation / A generator Buf runs that no plugin knows, furnished by a pin of another name, is found and run; where nobody says its files, it runs in place.
 func TestAGeneratorNoPluginKnowsFurnishedByAPinOfAnotherNameIsFoundAndRun(t *testing.T) {
 	t.Parallel()
