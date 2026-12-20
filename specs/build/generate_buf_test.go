@@ -28,22 +28,35 @@ func helloProto(goPackage string) string {
 	return "syntax = \"proto3\";\n\npackage hello.v1;\n\noption go_package = \"" + goPackage + "\";\n\nmessage Hello {\n  string message = 1;\n}"
 }
 
+// protobufWorkspace is a directory that pins protobuf's generators and
+// lists the plugins given, to be mounted once it is written (mounted).
+func (spec *scenario) protobufWorkspace(plugins string) *Workspace {
+	spec.Helper()
+	directory := spec.TB.TempDir()
+	testpins.Protobuf(spec.TB, directory)
+	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
+	return workspace.write("frontseat.yaml", "plugins: {"+plugins+"}")
+}
+
+// mounted mounts what was written of a workspace with the plugins given.
+func (w *Workspace) mounted(plugins ...string) *Workspace {
+	w.scenario.Helper()
+	w.at = w.scenario.mountedWith(w.directory, plugins...)
+	return w
+}
+
 // sdkTemplates is a repository of a Buf workspace, protos, and the Go
 // SDK's Component, sdk/go, and its template, which no Buf workspace
 // holds.
 func (spec *scenario) sdkTemplates() *Workspace {
 	spec.Helper()
-	directory := spec.TB.TempDir()
-	testpins.Protobuf(spec.TB, directory)
-	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
-	workspace.write("frontseat.yaml", "plugins: {buf: {}, backstage: {}}")
+	workspace := spec.protobufWorkspace("buf: {}, backstage: {}")
 	workspace.write("protos/catalog-info.yaml", testforge.ConsentingComponent("protos", ""))
 	workspace.write("protos/buf.yaml", "version: v2\nmodules: [{path: .}]")
 	workspace.write("protos/hello/v1/hello.proto", helloProto("example.com/sdk/gen/hello/v1"))
 	workspace.write("sdk/go/buf.gen.yaml", goSDKTemplate)
 	workspace.sdkSays("")
-	workspace.at = spec.mountedWith(directory, "buf", "backstage")
-	return workspace
+	return workspace.mounted("buf", "backstage")
 }
 
 // sdkSays writes the Go SDK's catalog file, saying generated of what is
@@ -124,14 +137,10 @@ func TestATemplateTakesPartWithNoCatalogLine(t *testing.T) {
 // and a/proto, neither in a Buf workspace, each of a message of its own.
 func (spec *scenario) directoriesOfProtos() *Workspace {
 	spec.Helper()
-	directory := spec.TB.TempDir()
-	testpins.Protobuf(spec.TB, directory)
-	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
-	workspace.write("frontseat.yaml", "plugins: {buf: {}}")
+	workspace := spec.protobufWorkspace("buf: {}")
 	workspace.write("proto/root/v1/root.proto", "syntax = \"proto3\";\n\npackage root.v1;\n\noption go_package = \"example.com/root/v1\";\n\nmessage Root {}")
 	workspace.write("a/proto/a/v1/a.proto", "syntax = \"proto3\";\n\npackage a.v1;\n\noption go_package = \"example.com/a/v1\";\n\nmessage A {}")
-	workspace.at = spec.mountedWith(directory, "buf")
-	return workspace
+	return workspace.mounted("buf")
 }
 
 // Code generation / A template is run in the directory that holds it, its relative paths read from there.
@@ -188,10 +197,7 @@ func TestATemplateWithNoInputsReadsItsOwnDirectory(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	directory := spec.TB.TempDir()
-	testpins.Protobuf(spec.TB, directory)
-	workspace := &Workspace{scenario: spec, directory: directory, at: ""}
-	workspace.write("frontseat.yaml", "plugins: {buf: {}}")
+	workspace := spec.protobufWorkspace("buf: {}")
 	const template = "version: v2\nclean: true\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\n"
 	// Of no inputs, in loose, which no Buf workspace holds: its own
 	// directory, and nothing beside it.
@@ -203,8 +209,7 @@ func TestATemplateWithNoInputsReadsItsOwnDirectory(t *testing.T) {
 	workspace.write("protos/b/b.proto", "syntax = \"proto3\";\n\npackage b;\n\noption go_package = \"example.com/b\";\n\nmessage B {}")
 	workspace.write("protos/c/c.proto", "syntax = \"proto3\";\n\npackage c;\n\noption go_package = \"example.com/c\";\n\nmessage C {}")
 	workspace.write("protos/buf.gen.yaml", template)
-	workspace.write("protos/gen/b/b.pb.go", "// stale")
-	workspace.at = spec.mountedWith(directory, "buf")
+	workspace.write("protos/gen/b/b.pb.go", "// stale").mounted("buf")
 	generated := workspace.build(generates(), fixing())
 	spec.Expect(generated.outcome()).To(Equal("SUCCESS"), generated.diagnostics())
 	spec.Expect(generated.actions()).To(ContainElements("//loose:buf.generate", "//protos:buf.generate"))

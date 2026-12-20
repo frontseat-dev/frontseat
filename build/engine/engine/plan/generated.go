@@ -130,32 +130,54 @@ func Meet(one, other string) bool {
 	return path.Clean(one) == "." || path.Clean(other) == "." || one == other || strings.HasPrefix(one+"/", other+"/") || strings.HasPrefix(other+"/", one+"/")
 }
 
+// takenAt says whether a root takes a claim, and where the claim is
+// beneath it: the root holds the claim's directory, and what it
+// selects, and each selection of it that accepts generated source, may
+// select something beneath it.
+func takenAt(claim GeneratedSource, repository, root string, patterns []string, selected []pattern.Selection) (string, bool) {
+	if repository != claim.Repository || len(selected) == 0 {
+		return "", false
+	}
+	within, beneath := holds(path.Clean(root), claim.Directory)
+	if !beneath {
+		return "", false
+	}
+	if within == "" {
+		return within, true
+	}
+	if pattern.Excludes(patterns, within) {
+		return "", false
+	}
+	for _, selection := range selected {
+		if !slices.ContainsFunc(selection, func(scope []string) bool { return pattern.Excludes(scope, within) }) {
+			return within, true
+		}
+	}
+	return "", false
+}
+
+// Takes says whether an action would be given what a claim generates,
+// by what it reads of its own project or is handed of another
+// (BindGenerated).
+func Takes(action Action, claim GeneratedSource) bool {
+	for _, group := range action.Sources {
+		if _, taken := takenAt(claim, action.Repository, group.Directory, group.Patterns, group.Generated); taken {
+			return true
+		}
+	}
+	for _, handed := range action.Handed {
+		if _, taken := takenAt(claim, handed.Repository, handed.Root, handed.Patterns, handed.Generated); taken {
+			return true
+		}
+	}
+	return false
+}
+
 // bindClaim binds a claim into each action that reads a root that takes
 // it (BindGenerated), and says whether any does.
 func bindClaim(actions []Action, claim GeneratedSource) (bool, error) {
-	// Where a root takes the claim: it holds the claim's directory, and
-	// what it selects, and each selection of it that accepts generated
-	// source, may select something beneath it.
 	takes := func(repository, root string, patterns []string, selected []pattern.Selection) (string, bool) {
-		if repository != claim.Repository || len(selected) == 0 {
-			return "", false
-		}
-		within, beneath := holds(path.Clean(root), claim.Directory)
-		if !beneath {
-			return "", false
-		}
-		if within == "" {
-			return within, true
-		}
-		if pattern.Excludes(patterns, within) {
-			return "", false
-		}
-		for _, selection := range selected {
-			if !slices.ContainsFunc(selection, func(scope []string) bool { return pattern.Excludes(scope, within) }) {
-				return within, true
-			}
-		}
-		return "", false
+		return takenAt(claim, repository, root, patterns, selected)
 	}
 	bound := false
 	for i := range actions {
