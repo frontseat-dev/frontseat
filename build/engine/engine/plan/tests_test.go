@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
@@ -82,20 +83,25 @@ func labels(actions []Action) string {
 
 // A build keeps what generates source in place that it was asked for,
 // and holds with it what generates in place of each project it reads:
-// one its actions are of, of whichever plugin, and one an action of it is
-// handed the files of, and what each needs. The controls: one of a
-// project it reads nothing of is not run, a test runs none, and a run
-// told only what to keep (--only) adds none.
+// one its actions are of, of whichever plugin, one an action of it is
+// handed the files of, and one nested in what it selects of its own
+// project, and what each needs. The controls: one of a project it reads
+// nothing of, and one nested where its selection leaves it out, are not
+// run, a test runs none, and a run told only what to keep (--only) adds
+// none.
 func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	inPlace := func(path string, needs ...model.Label) Action {
 		return Action{Label: model.Label{Path: path, Plugin: "go", Name: "generate"}, ProjectRoot: path, Needs: needs,
 			Declared: &pluginv1.Action{Name: "generate", Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}, Changes: &pluginv1.Changes{Patterns: []string{"**"}}}}
 	}
 	fetch := Action{Label: model.Label{Path: "b", Plugin: "go", Name: "fetch"}, ProjectRoot: "b", Declared: &pluginv1.Action{Name: "fetch"}}
-	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}, Handed: []Handed{{Root: "b"}}}
+	compile := Action{Label: model.Label{Path: "a", Plugin: "go", Name: "compile"}, ProjectRoot: "a", Declared: &pluginv1.Action{Name: "compile"}, Handed: []Handed{{Root: "b"}},
+		Sources: []pattern.Group{{Directory: "a", Patterns: []string{"**/*.go", "!nested/**"}}}}
 	own, read, other := inPlace("a"), inPlace("b", fetch.Label), inPlace("c")
 	own.Label.Plugin = "buf"
-	actions := []Action{fetch, compile, own, read, other}
+	within, left := inPlace("a/protocol"), inPlace("a/nested")
+	within.Label.Plugin, left.Label.Plugin = "buf", "buf"
+	actions := []Action{fetch, compile, own, read, other, within, left}
 
 	runs, asked, err := Of(actions, nil, []string{"//a:go.compile"}, nil)
 	if err != nil {
@@ -106,7 +112,7 @@ func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	for _, action := range built {
 		labels = append(labels, action.Label.String())
 	}
-	if want := []string{"//a:go.compile", "//a:buf.generate", "//b:go.fetch", "//b:go.generate"}; !slices.Equal(labels, want) {
+	if want := []string{"//a:go.compile", "//a:buf.generate", "//b:go.fetch", "//b:go.generate", "//a/protocol:buf.generate"}; !slices.Equal(labels, want) {
 		t.Errorf("a build of a's compile runs %v; want %v", labels, want)
 	}
 	if len(kept) != 1 || kept[0].Label != compile.Label {
