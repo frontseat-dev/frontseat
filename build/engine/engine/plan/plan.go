@@ -98,6 +98,11 @@ type Action struct {
 	// a release's action, of a unit it moves, that carries its version or
 	// packages it.
 	Fresh bool
+	// ReadBy are, of an action that generates source in place, the
+	// projects, of any plugin, that read what it changes as the checkout
+	// has it, its own among them (evaluate's readersOfInPlace): a build of
+	// one holds it (Verifying).
+	ReadBy []model.ProjectRef
 	// Unchangeable are the directories, relative to its repository and
 	// beneath its project, that an action that generates source in place
 	// changes nothing of though its patterns select them: each generated
@@ -305,13 +310,7 @@ func Of(actions []Action, entities []record.Located, targets, only []string) (ru
 	if err != nil {
 		return nil, nil, err
 	}
-	runs = With(actions, asked)
-	// What generates in place of a project the run reads is held with it,
-	// unless the run is told only what to keep (--only).
-	if len(only) == 0 {
-		runs = Verifying(actions, runs)
-	}
-	return runs, asked, nil
+	return With(actions, asked), asked, nil
 }
 
 // Opened returns, by repository, the places actions open beneath a

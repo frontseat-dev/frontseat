@@ -126,8 +126,8 @@ impl Action {
     /// The build of a name that would generate from a generator
     /// configuration (`configuration`, relative to the repository), which
     /// `plugin` cannot serve, saying why: as [`Action::refused`], naming the
-    /// file it refuses, so that the host knows it takes part. A run that
-    /// reaches its project fails it.
+    /// file it refuses, so that the host knows it takes part. Every run
+    /// that selects anything of its repository fails.
     #[must_use]
     pub fn refused_generator(
         name: impl Into<String>,

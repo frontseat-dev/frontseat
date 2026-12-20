@@ -35,7 +35,7 @@ which makes its region all of its `out`, or the directory owner's `files`
 (`spec.frontseat.generated`); where neither says, the template runs in
 place, in the directory it is run in, changing what Buf writes beneath each
 `out` and deleting nothing Buf does not (`Action.changes`); a build of
-what reaches its directory holds the checkout to it, and `--fix` writes
+what reads what it writes holds the checkout to it, and `--fix` writes
 it. Outputs of one template that are one directory or
 one within another are one region at the outer directory. Native managed
 mode and generator options are passed to Buf. A workspace's own templates'
@@ -45,13 +45,11 @@ name: external Buf module dependencies (`dependencies-not-served`), workspace
 check plugins (`check-plugins-not-served`) and remote generators
 (`remote-generators-not-served`, at the template's line). What the plugin
 cannot serve of a template is refused at that template's action, which
-names it (`Action.refusal`, `Changes.configuration`): a build that reaches
-its directory fails, and nothing else; a workspace's own refusals fail its
-analysis. An input Buf cannot read, or that holds no `.proto` file, fails
-when Buf runs, in Buf's words. Not held: a refused template claims
-nothing, so a project elsewhere that reads what it would write into it
-compiles the checkout's copy, unless a build of the whole, or of the
-template's directory, is run.
+names it (`Action.refusal`, `Changes.configuration`), and fails every
+build of its repository until it is mended or `.frontseatignore` names
+it; a workspace's own refusals fail its analysis. An input Buf cannot
+read, or that holds no `.proto` file, fails when Buf runs, in Buf's
+words.
 The plugin's patterns of generator configurations, and its interests, are
 `**/buf.gen.yaml` and `**/buf.gen.*.yaml`, besides `**/buf.yaml`.
 Tools come from the repository's checksum-locked mise pins. Generation runs

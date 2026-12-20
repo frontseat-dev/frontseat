@@ -57,9 +57,10 @@ type Evaluation struct {
 	reaching          map[model.ProjectRef]string
 	reaches           map[model.Label]string
 	servicesUnplanned map[model.Label]string
-	// readersWithheld are the actions that read a region whose generator
-	// is refused for what it claims, each with why (refuseWithheld).
-	readersWithheld map[model.Label]string
+	// refusedGenerators are, by repository, why a generator of it is
+	// refused, which fails what selects anything of it
+	// (refusedRepositories).
+	refusedGenerators map[string]string
 	// Projects are its projects, each with the options it is built with.
 	Projects []graph.Project
 	// Generated sources are discovered before consumer analysis.
@@ -427,11 +428,6 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := assemble(ctx, src, plugins, answers, &built, labels, &out); err != nil {
 		return out, err
 	}
-	// What reaches a project that holds what a refused generator claimed
-	// is refused with why, as what reaches one that could not be planned.
-	if len(out.Unplanned) > 0 {
-		out.reaching, out.reaches = reachingUnplanned(nil, &out)
-	}
 	return out, nil
 }
 
@@ -474,12 +470,10 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := testRuntimes(out, a.tests, a.pinned); err != nil {
 		return err
 	}
-	// A generator refused for what it claims fails what reaches it, and
-	// nothing else: what reads its region, a test's own inputs among it.
+	// A generator refused for what it claims binds nothing, and is
+	// refused at its action.
 	out.overlapping()
-	if err := out.refuseWithheld(ctx, src); err != nil {
-		return err
-	}
+	out.refuseWithheld()
 	// Until each project is planned, what reads an action of a project an
 	// evaluation covers waits for its Plan, which declares that action;
 	// and so does what reads one of a project a query lists unplanned,
@@ -503,6 +497,10 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := inPlace(out); err != nil {
 		return err
 	}
+	if err := out.readersOfInPlace(ctx, src); err != nil {
+		return err
+	}
+	out.refusedRepositories()
 	if err := handedBeforePlanning(out); err != nil {
 		return err
 	}

@@ -2265,8 +2265,8 @@ type Action struct {
 	// refused action is a build, a test, a check or a package, and says its
 	// name, its kind and nothing else, but that a refused build that would
 	// generate from a generator configuration says it (changes, with its
-	// configuration alone): a run that reaches its project fails it, as
-	// the run of a generator that cannot run is failed. One that says
+	// configuration alone): it fails every run that selects anything of
+	// its repository, before anything runs. One that says
 	// anything more is refused by the host. A run asked for it fails it, running nothing of
 	// it and saying the refusal, and runs the rest of what it was asked
 	// for: one refusal fails the action refused, not the analysis of every
@@ -2623,9 +2623,10 @@ func (*Action_SharedBuild) isAction_Kind() {}
 // Only a build has changes, and then it says no outputs, exports or
 // platform, and is not versioned: what it leaves is its changes and
 // nothing else, which no other action reads. `frontseat build` runs it
-// where it is of a project the build reaches, and holds the checkout to
-// it; `frontseat generate` runs it; a test, and a build told --only of
-// what it is not, run none. It reaches no network, as any build. The
+// where a project of what it runs reads it (its own, or one an action of
+// which selects a file the checkout holds of what it changes), and holds
+// the checkout to it; `frontseat generate` runs it; a test, and a build
+// told --only, run none. It reaches no network, as any build. The
 // worker gives it the files of its root as private copies it may write,
 // of what was staged (the platform property changes=v1, which the host
 // sends it with); a grid whose workers cannot refuses it by name, and it

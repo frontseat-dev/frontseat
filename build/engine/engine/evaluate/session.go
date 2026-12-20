@@ -162,7 +162,7 @@ func (s *Session) selectedPlan(ctx context.Context, src Source, profile typev1.P
 	}
 	defer finish()
 	out, err := s.core.operationSelected(ctx, src, profile, targets, only, kind, entities)
-	return BuildPlan{Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Work: out.work}, err
+	return BuildPlan{Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Verify: out.verify, Work: out.work}, err
 }
 
 // Evaluating has the session run a workspace's evaluations (Evaluate)

@@ -419,7 +419,7 @@ func (s *Source) emptyWorkspace() *Workspace {
 
 // daemonOptions are what a daemon of the source is given beside the
 // grid: where a repository of it lists the Maven plugin, that plugin,
-// its downloads from this spec's origin.
+// its downloads from this spec's origin; where one lists Buf's, Buf's.
 func (s *Source) daemonOptions() buildtest.Options {
 	s.scenario.Helper()
 	var options buildtest.Options
@@ -432,6 +432,11 @@ func (s *Source) daemonOptions() buildtest.Options {
 				s.scenario.rewrites = testorigin.Releases(s.scenario.TB).Rewrites()
 			}
 			options.Rewrites = s.scenario.rewrites
+		}
+		if _, listed := plugins["buf"]; listed {
+			module, err := testmodule.Plugin("buf")
+			s.scenario.Expect(err).NotTo(HaveOccurred())
+			options.Plugins = append(options.Plugins, module)
 		}
 	}
 	return options

@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strings"
 
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
@@ -183,14 +184,8 @@ func (out *Evaluation) overlapping() {
 }
 
 // refuseWithheld refuses the action of each generator refused for what
-// it claims, saying why, and fails each project that would read what it
-// claimed: the project of each action that would be given it
-// (plan.Takes), the deepest of its repository that holds its directory,
-// and each within that directory, of every plugin there. What reaches
-// one is refused with why (reachingUnplanned), as what reaches a project
-// that could not be planned is, so that nothing compiles the checkout's
-// copy of a region whose generator is wrong.
-func (out *Evaluation) refuseWithheld(ctx context.Context, src Source) error {
+// it claims, saying why, its claims dropped already (withhold).
+func (out *Evaluation) refuseWithheld() {
 	for _, each := range out.withheld {
 		for i := range out.Actions {
 			action := &out.Actions[i]
@@ -198,86 +193,90 @@ func (out *Evaluation) refuseWithheld(ctx context.Context, src Source) error {
 				continue
 			}
 			// Refused, it is still the generator of its configuration,
-			// held where a build reaches its project and kept by a
-			// generate (plan.Producers), as a plugin's refused generator is.
+			// as a plugin's refused generator is (plan.Producers).
 			declared := proto.CloneOf(action.Declared)
 			declared.Refusal = &status.Status{Code: int32(codes.FailedPrecondition), Message: each.why}
 			declared.Changes = &pluginv1.Changes{Configuration: each.claim.Configuration}
 			action.Declared = declared
 		}
-		type at struct{ repository, root string }
-		failing := map[at]bool{}
-		directory := path.Clean(each.claim.Directory)
-		deepest := ""
-		for _, project := range out.Projects {
-			root := path.Clean(project.Root)
-			if project.Repository != each.claim.Repository {
-				continue
-			}
-			if plan.Beneath(directory, root) && len(root) >= len(deepest) {
-				deepest = root
-			}
-			if plan.Beneath(root, directory) {
-				failing[at{project.Repository, root}] = true
-			}
+	}
+}
+
+// refusedRepositories fails each repository a generator of which is
+// refused, by its plugin or for what it claims: every build, test,
+// generate and release that selects anything of it is refused before
+// anything runs (RefusesRepositories), naming the template, its line
+// where its plugin says one, and why; another repository of the
+// workspace builds as before, and .frontseatignore naming the template
+// builds this one.
+func (out *Evaluation) refusedRepositories() {
+	out.refusedGenerators = nil
+	for _, action := range out.Actions {
+		if !action.IsRefused() || !action.InPlace() {
+			continue
 		}
-		if deepest != "" {
-			failing[at{each.claim.Repository, deepest}] = true
+		if _, said := out.refusedGenerators[action.Repository]; said {
+			continue
 		}
-		// The files of the checkout the claim would have hidden, which
-		// what reads them is given now.
-		listed := each.claim.Patterns
-		if len(listed) == 0 {
-			listed = []string{"**"}
+		why := action.Declared.GetRefusal().GetMessage()
+		if configuration := action.Declared.GetChanges().GetConfiguration(); configuration != "" && !strings.HasPrefix(why, configuration) {
+			why = configuration + ": " + why
 		}
-		held, err := src.Within(ctx, each.claim.Repository, directory, listed)
+		if out.refusedGenerators == nil {
+			out.refusedGenerators = map[string]string{}
+		}
+		out.refusedGenerators[action.Repository] = fmt.Sprintf("the generator %s is refused, which fails every build of its repository until it is mended or .frontseatignore names its template: %s", action.Label, why)
+	}
+}
+
+// RefusesRepositories refuses actions, by the first it finds, where one
+// is of a repository a generator of which is refused
+// (refusedRepositories).
+func (e Evaluation) RefusesRepositories(actions []plan.Action) error {
+	if len(e.refusedGenerators) == 0 {
+		return nil
+	}
+	for _, action := range actions {
+		if why := e.refusedGenerators[action.Repository]; why != "" {
+			return &model.Mistake{Repository: action.Repository, Message: why}
+		}
+	}
+	return nil
+}
+
+// readersOfInPlace holds, of each action that generates source in place,
+// the projects that read what it changes, as the checkout has it: the
+// files its patterns select there, less what is not its to change
+// (Unchangeable), and each project of an action that selects one, by what
+// it selects of its own or what it is handed, besides its own. A build
+// holds the in-place generators of what it reads (plan.Verifying).
+func (out *Evaluation) readersOfInPlace(ctx context.Context, src Source) error {
+	for i := range out.Actions {
+		generator := &out.Actions[i]
+		if !generator.InPlace() || generator.IsRefused() {
+			continue
+		}
+		root := path.Clean(generator.ProjectRoot)
+		listed, err := src.Within(ctx, generator.Repository, root, generator.Declared.GetChanges().GetPatterns())
 		if err != nil {
 			return err
 		}
-		var covered []string
-		for _, file := range held {
-			if len(each.claim.Patterns) == 0 || each.claim.Covers(each.claim.Repository, file) {
-				covered = append(covered, file)
-			}
-		}
-		for _, action := range out.Actions {
-			if action.IsShared() || action.Label == each.claim.Producer {
-				continue
-			}
-			if plan.Takes(action, each.claim) {
-				failing[at{action.Repository, path.Clean(action.ProjectRoot)}] = true
-			}
-			// One that reads the checkout's files there, its claim gone, is
-			// refused itself, whatever project it is of or none.
-			if plan.ReadsWithin(action, each.claim.Repository, covered) {
-				if out.readersWithheld == nil {
-					out.readersWithheld = map[model.Label]string{}
+		files := slices.DeleteFunc(listed, func(file string) bool {
+			return slices.ContainsFunc(generator.Unchangeable, func(unchangeable string) bool { return plan.Beneath(file, unchangeable) })
+		})
+		readers := []model.ProjectRef{model.NewProjectRef(generator.Repository, root, "")}
+		if len(files) > 0 {
+			for _, action := range out.Actions {
+				if action.IsShared() || action.InPlace() {
+					continue
 				}
-				if _, said := out.readersWithheld[action.Label]; !said {
-					out.readersWithheld[action.Label] = each.why
-				}
-				if out.Unplanned == nil {
-					out.Unplanned = map[model.ProjectRef]string{}
-				}
-				ref := model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)
-				if _, said := out.Unplanned[ref]; !said {
-					out.Unplanned[ref] = each.why
+				ref := model.NewProjectRef(action.Repository, path.Clean(action.ProjectRoot), "")
+				if !slices.Contains(readers, ref) && plan.Selects(action, generator.Repository, files) {
+					readers = append(readers, ref)
 				}
 			}
 		}
-		for i := range out.Projects {
-			project := &out.Projects[i]
-			if !failing[at{project.Repository, path.Clean(project.Root)}] {
-				continue
-			}
-			if project.Failure == "" {
-				project.Failure = each.why
-			}
-			if out.Unplanned == nil {
-				out.Unplanned = map[model.ProjectRef]string{}
-			}
-			out.Unplanned[project.Ref()] = project.Failure
-		}
+		generator.ReadBy = readers
 	}
 	return nil
 }

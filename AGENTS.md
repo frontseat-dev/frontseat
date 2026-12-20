@@ -181,17 +181,20 @@ the change that fixes it.
   points it at the producer of what is generated beneath it too
   (`docs/command-line.md`). Every generator configuration a plugin's
   patterns select takes part, run as its tool runs it in the directory
-  that holds it, and `.frontseatignore` alone leaves one out; what its
-  plugin cannot serve of it is refused at its action, which fails what
-  reaches it and nothing else, and a mistake the host finds in what a
-  generator claims (files no one says, a committed manifest, another
-  Component's directory without its consent, two regions that meet)
-  refuses it so too, its claims dropped and each project that holds one
-  failing as a project that could not be planned fails. An action that
-  generates source in place (`Action.changes`) is run by `build` wherever
-  it is of a project the build reaches (the project of an action it runs,
-  or one an action of it is handed the files of), and by `generate`;
-  `test`, and a build told `--only` of what it is not, run none, and a
+  that holds it, and `.frontseatignore` alone leaves one out. A generator
+  its plugin refuses, or the host refuses for what it claims (files no one
+  says, a committed manifest, another Component's directory without its
+  consent, two regions that meet), fails every build, test, generate and
+  release that selects anything of its repository before anything runs,
+  naming its template, its line where its plugin says one, and why;
+  another repository of the workspace builds, and `.frontseatignore`
+  naming the template builds its own. An action that generates source in
+  place (`Action.changes`) is run by `build` wherever a project of the
+  build's final selection, after `--only`, the test filter and the
+  generate filter, reads it: its own project, or one an action of which
+  selects a file the checkout holds of what it changes, of its own or of
+  what it is handed (`ReadBy`, read of the checkout during evaluation);
+  and by `generate`; `test`, and a build told `--only`, run none, and a
   release holds it before it tags. Its result is what it changed, which
   the checkout is held to and only `--fix` writes; one that cannot run is
   said not run, and why, never out of step; two that could change one path
@@ -199,28 +202,25 @@ the change that fixes it.
   `TestABuildHoldsAnInPlaceGeneratorsCopyAndWritesNothing`,
   `TestABuildOfAProjectHoldsTheInPlaceOutputOfWhatItReads`,
   `TestABuildHoldsOnlyTheGeneratorsOfWhatItIsPointedAt`,
+  `TestABuildHoldsAnInPlaceGeneratorWhoseFileItReadsByAPatternOfDirectories`,
+  `TestABuildThatLeavesOutTheFileAnInPlaceGeneratorWritesDoesNotRunIt`,
   `TestAGeneratorThatCannotRunFailsTheBuildAsNotRun`,
   `TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags`,
   `TestTwoInPlaceGeneratorsOfOneDirectoryAreRefusedOnlyWhereARunWrites`,
   `TestATemplateTakesPartWithNoCatalogLine`,
   `TestATemplateIsRunInTheDirectoryThatHoldsIt`,
-  `TestAGeneratorsMistakeFailsWhatReachesItsRegionAndNothingElse`,
-  `TestAGenerateOfTheWholeSaysAGeneratorRefusedForWhatItClaims`,
-  `TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo`,
-  `TestATestThatReadsARegionWhoseGeneratorsAreRefusedIsRefused`,
-  `TestATemplateItsPluginRefusesWhoseComponentSaysWhatItWouldGenerateFailsOnlyWhatReachesIt` and the
-  specs of `specs/build/generate_inplace_test.go` and
+  `TestARefusedGeneratorFailsEveryBuildOfItsRepository` and the specs of
+  `specs/build/generate_inplace_test.go` and
   `specs/build/generate_buf_test.go`; not held: the worker records the
   name a generator looked up before it wrote it, so a result kept is not
   used once a file it wrote blindly is edited, and the generator runs
   again, which leaves the same; a template run from another directory than
   its own, or told an input on the command line, is held as it runs in its
   own; a file an in-place generator no longer writes and does not delete
-  is not found; a template its plugin refuses claims nothing, so a project
-  elsewhere that reads what it would write compiles the checkout's copy;
-  a claim over a manifest of a project that only a plugin analysed after
-  the generator finds still fails the evaluation, as that plugin's read
-  of it is refused).
+  is not found, and one it would write that the checkout does not hold has
+  no reader but its own project; a claim over a manifest of a project that
+  only a plugin analysed after the generator finds still fails the
+  evaluation, as that plugin's read of it is refused).
   `build` runs no test, as `bazel build` runs none: it leaves out the actions
   their plugins say run tests (the contract's action kind `Test`, never
   an action's name) and builds what each needs, so a test program that

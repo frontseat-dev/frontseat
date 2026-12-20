@@ -117,6 +117,22 @@ func (r *readiness) refuses(target, contains string) {
 	}
 }
 
+// refusesRepository holds that a build of a target is refused, retained,
+// for a refused generator of its repository, as the ordinary evaluation
+// refuses the repository's actions.
+func (r *readiness) refusesRepository(target, contains string) {
+	r.t.Helper()
+	_, got := r.session.Build(r.t.Context(), retainedTake(r.t, r.files, r.root), typev1.Profile_PROFILE_DEVELOPMENT, nil, []string{target}, nil)
+	fresh, err := r.fresh()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	want := fresh.RefusesRepositories(fresh.Actions)
+	if got == nil || want == nil || got.Error() != want.Error() || !strings.Contains(got.Error(), contains) {
+		r.t.Fatalf("repository refusal mismatch: retained=%v ordinary=%v; require %q", got, want, contains)
+	}
+}
+
 func readinessAction(t *testing.T, actions []plan.Action, label string) *plan.Action {
 	t.Helper()
 	for i := range actions {
@@ -179,20 +195,12 @@ func TestRetainedGeneratedAuthorityTransitions(t *testing.T) {
 	}
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "protoc-gen-go", "protoc-gen-connect-go", 1))
 	check(false, true)
-	// Outside the repository, it is refused at its action, retained or
-	// not, and its claim is gone.
+	// Outside the repository, or where no Component consents, it is
+	// refused, and its repository with it, retained or not.
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../../escape", 1))
-	escaped := readinessAction(t, r.build("//api:buf.generate").Needed, "//api:buf.generate")
-	if !escaped.IsRefused() || !strings.Contains(escaped.Declared.GetRefusal().GetMessage(), "is outside the repository") || len(escaped.GeneratedSources) != 0 {
-		t.Fatalf("a template whose output leaves the repository: %v", escaped.Declared)
-	}
-	// Inside the repository and outside the project, it is refused for
-	// want of the consent of a Component there, at its action.
+	r.refusesRepository("//app:go.compile", "is outside the repository")
 	retainedWrite(t, root, "api/buf.gen.yaml", strings.Replace(string(manifest), "out: gen/go", "out: ../escape", 1))
-	unconsented := readinessAction(t, r.build("//api:buf.generate").Needed, "//api:buf.generate")
-	if !unconsented.IsRefused() || !unconsented.InPlace() || unconsented.Declared.GetChanges().GetConfiguration() != "api/buf.gen.yaml" || !strings.Contains(unconsented.Declared.GetRefusal().GetMessage(), "which no Component owns to say it may") {
-		t.Fatalf("a template that writes where no Component consents: %v", unconsented.Declared)
-	}
+	r.refusesRepository("//app:go.compile", "which no Component owns to say it may")
 	retainedWrite(t, root, "api/buf.gen.yaml", string(manifest))
 	check(true, false)
 	if err := os.Remove(filepath.Join(root, "api/buf.gen.yaml")); err != nil {

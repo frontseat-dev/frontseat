@@ -85,18 +85,22 @@ template, `buf.gen.yaml` or `buf.gen.*.yaml`) takes part, with nothing
 said of it: it is run as its tool runs it in the directory that holds
 it (`buf generate` there), and `.frontseatignore` is the one way to
 leave one out. One meant to be run from another directory is held as
-it runs in its own: move it beside where it is run. What its plugin
-cannot serve of it is refused at its action, and fails what reaches it
-and nothing else.
+it runs in its own: move it beside where it is run. A generator its
+plugin refuses, or the host refuses for what it claims, fails every
+`build`, `test`, `generate` and release of its repository before anything
+runs, naming its template, its line and why; another repository of the
+workspace builds, and `.frontseatignore` naming the template builds its
+own.
 
 A generator that writes in place, among files written by hand, where
 nobody says which are its own (`go generate`, a Buf template whose files
 neither its plugin nor the directory's Component says, an entity's own
-action that says what it `changes`), is run by `build` wherever it is of
-a project the build reaches: one the build is pointed at, or one an
-action the build runs reads, however indirectly (so `build //a` holds
-what `b` generates in place where `a` compiles `b`); and by `generate`.
-`test`, and a `build` told `--only` of what it is not, run none, and a
+action that says what it `changes`), is run by `build` wherever a
+project of what the build runs reads it: its own project, or one an
+action of which selects a file of the checkout that the generator may
+change (so `build //a` holds what `b` generates in place where `a`
+compiles `b`); and by `generate`. `test`, and a `build` told `--only`,
+run none, and a
 release holds what it builds before it tags. Its result is what it
 changed, a file it wrote with the bytes it already held among them, and
 the checkout is held to that as it is now: a file written that holds

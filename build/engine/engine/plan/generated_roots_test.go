@@ -121,29 +121,3 @@ func TestAGeneratedClaimInAPackageBindsToThePackageAndToTheRootThatIncludesIt(t 
 		t.Errorf("the control: the root that leaves the package out is bound %+v, the package %+v", control[1].Artifacts, control[2].Artifacts)
 	}
 }
-
-// An action takes a claim where BindGenerated would give it what the
-// claim generates: a workspace's root whose selection includes its
-// packages takes a claim in a package, as the package does, and so does
-// what is handed the package; a root that leaves the package out, and a
-// neighbour, do not.
-func TestAnActionTakesAClaimWhereItWouldBeGivenIt(t *testing.T) {
-	selected := []pattern.Selection{{{"**/*.ts"}}}
-	group := func(root string, patterns ...string) []pattern.Group {
-		return []pattern.Group{{Directory: root, Patterns: patterns, Generated: []pattern.Selection{{patterns}}}}
-	}
-	claim := GeneratedSource{Directory: "web/packages/client/src/gen", Patterns: []string{"**/*.ts"}}
-	root := Action{ProjectRoot: "web", Sources: group("web", "**/*.ts")}
-	pkg := Action{ProjectRoot: "web/packages/client", Sources: group("web/packages/client", "**/*.ts")}
-	handed := Action{ProjectRoot: "app", Handed: []Handed{{Root: "web/packages/client", Patterns: []string{"**/*.ts"}, Generated: selected}}}
-	leaves := Action{ProjectRoot: "web", Sources: group("web", "**/*.ts", "!packages/**")}
-	neighbour := Action{ProjectRoot: "web/packages/server", Sources: group("web/packages/server", "**/*.ts")}
-	for name, c := range map[string]struct {
-		action Action
-		takes  bool
-	}{"the root": {root, true}, "the package": {pkg, true}, "what is handed it": {handed, true}, "a root that leaves it out": {leaves, false}, "a neighbour": {neighbour, false}} {
-		if Takes(c.action, claim) != c.takes {
-			t.Errorf("%s takes the claim: %t; want %t", name, !c.takes, c.takes)
-		}
-	}
-}

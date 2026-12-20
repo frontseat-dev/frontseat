@@ -83,11 +83,6 @@ func reachingUnplanned(analyzed, e *Evaluation) (map[model.ProjectRef]string, ma
 			}
 		}
 	}
-	for label, why := range e.readersWithheld {
-		if _, said := reaches[label]; !said {
-			reaches[label] = why
-		}
-	}
 	for label, why := range e.servicesUnplanned {
 		if _, said := reaches[label]; !said {
 			reaches[label] = why
@@ -125,7 +120,7 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 	if len(targets) == 0 && len(e.missingParents) != 0 {
 		return missingParent(e.missingParents[0])
 	}
-	if len(e.Unplanned) == 0 && len(e.missingParents) == 0 {
+	if len(e.Unplanned) == 0 && len(e.missingParents) == 0 && len(e.refusedGenerators) == 0 {
 		return nil
 	}
 	for _, target := range targets {
@@ -213,6 +208,9 @@ func (e Evaluation) NeedsUnplanned(actions []plan.Action) error {
 }
 
 func (e Evaluation) needsPlanned(actions []plan.Action) error {
+	if err := e.RefusesRepositories(actions); err != nil {
+		return err
+	}
 	if len(e.Unplanned) == 0 {
 		return nil
 	}
