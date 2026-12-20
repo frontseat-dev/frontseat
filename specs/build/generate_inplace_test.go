@@ -416,6 +416,43 @@ func TestAWarmBuildRunsNoGenerator(t *testing.T) {
 	spec.Expect(edited.outcomeOf(stamped)).To(Equal("rewritten"))
 }
 
+// regionCatalog is sdk's catalog file: generators, each a Component's own
+// action that writes a main.go into .<name>/ and says it goes into gen,
+// compile, which reads gen, and beside, which reads lib.
+func regionCatalog(generators ...string) string {
+	actions := "    actions:\n"
+	for _, name := range generators {
+		actions += "      " + name + ":\n        command: [sh, -c, \"mkdir -p ." + name + " && printf 'package main\\\\nfunc main() {}\\\\n' > ." + name + "/main.go\"]\n        outputs: [." + name + "/]\n        generates:\n          - output: ." + name + "/\n            into: gen\n            files: [\"*.go\"]\n"
+	}
+	actions += "      compile:\n        command: [sh, -c, \"cat gen/main.go\"]\n        inputs: [\"gen/*.go\"]\n"
+	actions += "      beside:\n        command: [sh, -c, \"cat lib/lib.go\"]\n        inputs: [\"lib/*.go\"]\n"
+	return testforge.ConsentingComponent("sdk", actions)
+}
+
+// Code generation / What reads a region whose generators are refused for what they claim is refused too, told only what to keep.
+func TestWhatReadsARegionWhoseGeneratorsAreRefusedIsRefusedToo(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// Two generators claim gen, which meet: both are refused, and a stale
+	// copy of what they would write is committed there.
+	workspace := spec.goWorkspace()
+	workspace.write("sdk/catalog-info.yaml", regionCatalog("first", "second"))
+	workspace.write("sdk/gen/main.go", "package main\n\n// stale\nfunc main() {}")
+	workspace.write("sdk/lib/lib.go", "package lib")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("two generators of one region")
+	refused := workspace.build(of("//sdk:custom.compile"), only("compile"))
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring("//sdk:custom.compile"), ContainSubstring("claim overlapping generated source directories")))
+	spec.Expect(refused.actions()).To(BeEmpty())
+
+	// The control: what reads beside the region is built.
+	beside := workspace.build(of("//sdk:custom.beside"), only("beside"))
+	spec.Expect(beside.outcome()).To(Equal("SUCCESS"), beside.diagnostics())
+	spec.Expect(beside.actions()).To(ConsistOf("//sdk:custom.beside"))
+}
+
 // Code generation / A release of stale generated source fails before it tags.
 func TestAReleaseOfStaleGeneratedSourceFailsBeforeItTags(t *testing.T) {
 	spec := newScenario(t)

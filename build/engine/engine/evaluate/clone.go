@@ -27,6 +27,7 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	out.missingParents = slices.Clone(e.missingParents)
 	out.Unplanned = maps.Clone(e.Unplanned)
 	out.reaching, out.reaches, out.servicesUnplanned = maps.Clone(e.reaching), maps.Clone(e.reaches), maps.Clone(e.servicesUnplanned)
+	out.readersWithheld = maps.Clone(e.readersWithheld)
 	// What planning keeps is never changed once evaluate has returned,
 	// and is shared: what plans works on a copy of what it holds.
 	out.Projects = graph.CloneProjects(e.Projects)

@@ -227,8 +227,28 @@ func (out *Evaluation) refuseWithheld() {
 			failing[at{each.claim.Repository, deepest}] = true
 		}
 		for _, action := range out.Actions {
-			if !action.IsShared() && plan.Takes(action, each.claim) {
+			if action.IsShared() || action.Label == each.claim.Producer {
+				continue
+			}
+			if plan.Takes(action, each.claim) {
 				failing[at{action.Repository, path.Clean(action.ProjectRoot)}] = true
+			}
+			// One that reads the checkout's files there, its claim gone, is
+			// refused itself, whatever project it is of or none.
+			if plan.ReadsWithin(action, each.claim.Repository, directory) {
+				if out.readersWithheld == nil {
+					out.readersWithheld = map[model.Label]string{}
+				}
+				if _, said := out.readersWithheld[action.Label]; !said {
+					out.readersWithheld[action.Label] = each.why
+				}
+				if out.Unplanned == nil {
+					out.Unplanned = map[model.ProjectRef]string{}
+				}
+				ref := model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)
+				if _, said := out.Unplanned[ref]; !said {
+					out.Unplanned[ref] = each.why
+				}
 			}
 		}
 		for i := range out.Projects {

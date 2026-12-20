@@ -79,6 +79,36 @@ func readsProject(action Action, repository, root string) bool {
 	return false
 }
 
+// ReadsWithin says whether an action reads files at or beneath a
+// directory of a repository, of what it selects or is handed: a
+// selection beneath the directory, or one holding it that does not leave
+// it out.
+func ReadsWithin(action Action, repository, directory string) bool {
+	directory = path.Clean(directory)
+	reads := func(of, at string, patterns []string) bool {
+		if of != repository {
+			return false
+		}
+		at = path.Clean(at)
+		if Beneath(at, directory) {
+			return true
+		}
+		within, beneath := holds(at, directory)
+		return beneath && (within == "" || !pattern.Excludes(patterns, within))
+	}
+	for _, group := range action.Sources {
+		if reads(action.Repository, group.Directory, group.Patterns) {
+			return true
+		}
+	}
+	for _, handed := range action.Handed {
+		if reads(handed.Repository, handed.Root, handed.Patterns) {
+			return true
+		}
+	}
+	return false
+}
+
 // Writing is what a run that writes (fix) runs: each action that
 // generates source in place refused where another it runs could change
 // a path it could (Overlapping), and asked as it runs them.

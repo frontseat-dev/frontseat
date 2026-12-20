@@ -83,6 +83,11 @@ func reachingUnplanned(analyzed, e *Evaluation) (map[model.ProjectRef]string, ma
 			}
 		}
 	}
+	for label, why := range e.readersWithheld {
+		if _, said := reaches[label]; !said {
+			reaches[label] = why
+		}
+	}
 	for label, why := range e.servicesUnplanned {
 		if _, said := reaches[label]; !said {
 			reaches[label] = why
