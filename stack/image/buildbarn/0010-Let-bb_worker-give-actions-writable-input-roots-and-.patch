@@ -99,7 +99,7 @@ index 13f0cc5..27411f7 100644
  
  					if prefetchingConfiguration != nil {
 diff --git a/doc/input_root_access_recording.md b/doc/input_root_access_recording.md
-index e8f9c1c..dd89205 100644
+index 359ec7e..4cec817 100644
 --- a/doc/input_root_access_recording.md
 +++ b/doc/input_root_access_recording.md
 @@ -69,7 +69,12 @@ The record is a `buildbarn.inputrootaccess.Record` message

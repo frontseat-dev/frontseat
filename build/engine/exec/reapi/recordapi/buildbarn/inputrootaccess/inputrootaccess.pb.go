@@ -435,6 +435,17 @@ type WeakIndex struct {
 	// The digests of the actions, the most recently executed first. The
 	// digests use the digest function of the weak key.
 	ActionDigests []*v2.Digest `protobuf:"bytes,1,rep,name=action_digests,json=actionDigests,proto3" json:"action_digests,omitempty"`
+	// The digests of the records of the actions, in the same order: the
+	// record of action_digests[i] is record_digests[i]. A client may hold
+	// a record to what it would stage before it asks the Action Cache for
+	// the action's result, which the Action Cache answers only once it
+	// has checked that the result is complete: a record that does not
+	// hold saves that request. The result found is still to be checked
+	// against its own RecordReference. An action indexed by a worker that
+	// did not say its record has an empty digest here; an index whose
+	// record_digests is not as long as its action_digests says no record
+	// of any action.
+	RecordDigests []*v2.Digest `protobuf:"bytes,2,rep,name=record_digests,json=recordDigests,proto3" json:"record_digests,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -472,6 +483,13 @@ func (*WeakIndex) Descriptor() ([]byte, []int) {
 func (x *WeakIndex) GetActionDigests() []*v2.Digest {
 	if x != nil {
 		return x.ActionDigests
+	}
+	return nil
+}
+
+func (x *WeakIndex) GetRecordDigests() []*v2.Digest {
+	if x != nil {
+		return x.RecordDigests
 	}
 	return nil
 }
@@ -1007,9 +1025,10 @@ const file_buildbarn_inputrootaccess_inputrootaccess_proto_rawDesc = "" +
 	"\x05OTHER\x10\x03\"\xb0\x01\n" +
 	"\x0fRecordReference\x12L\n" +
 	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigest\x12O\n" +
-	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"[\n" +
+	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"\xab\x01\n" +
 	"\tWeakIndex\x12N\n" +
-	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigests\"F\n" +
+	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigests\x12N\n" +
+	"\x0erecord_digests\x18\x02 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\rrecordDigests\"F\n" +
 	"\aChanges\x12;\n" +
 	"\achanges\x18\x01 \x03(\v2!.buildbarn.inputrootaccess.ChangeR\achanges\"\xfc\x02\n" +
 	"\x06Change\x12\x12\n" +
@@ -1071,19 +1090,20 @@ var file_buildbarn_inputrootaccess_inputrootaccess_proto_depIdxs = []int32{
 	15, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
 	15, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
 	15, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
-	7,  // 11: buildbarn.inputrootaccess.Changes.changes:type_name -> buildbarn.inputrootaccess.Change
-	12, // 12: buildbarn.inputrootaccess.Change.written:type_name -> buildbarn.inputrootaccess.Change.Written
-	13, // 13: buildbarn.inputrootaccess.Change.symlink:type_name -> buildbarn.inputrootaccess.Change.Symlink
-	14, // 14: buildbarn.inputrootaccess.Change.removed:type_name -> google.protobuf.Empty
-	15, // 15: buildbarn.inputrootaccess.ChangesReference.changes_digest:type_name -> build.bazel.remote.execution.v2.Digest
-	15, // 16: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
-	0,  // 17: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
-	15, // 18: buildbarn.inputrootaccess.Change.Written.digest:type_name -> build.bazel.remote.execution.v2.Digest
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	15, // 11: buildbarn.inputrootaccess.WeakIndex.record_digests:type_name -> build.bazel.remote.execution.v2.Digest
+	7,  // 12: buildbarn.inputrootaccess.Changes.changes:type_name -> buildbarn.inputrootaccess.Change
+	12, // 13: buildbarn.inputrootaccess.Change.written:type_name -> buildbarn.inputrootaccess.Change.Written
+	13, // 14: buildbarn.inputrootaccess.Change.symlink:type_name -> buildbarn.inputrootaccess.Change.Symlink
+	14, // 15: buildbarn.inputrootaccess.Change.removed:type_name -> google.protobuf.Empty
+	15, // 16: buildbarn.inputrootaccess.ChangesReference.changes_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	15, // 17: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
+	0,  // 18: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
+	15, // 19: buildbarn.inputrootaccess.Change.Written.digest:type_name -> build.bazel.remote.execution.v2.Digest
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_buildbarn_inputrootaccess_inputrootaccess_proto_init() }

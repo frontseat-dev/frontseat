@@ -78,7 +78,11 @@ type Grid struct {
 	// reads are the other instances an action is looked up in, in order,
 	// after the client's own.
 	reads []string
-	files filemetadata.Cache
+	// batchAtMost is the most the grid says a batch carries, 0 where it
+	// sets no limit: what the records an index names are read in
+	// (prefetch).
+	batchAtMost int64
+	files       filemetadata.Cache
 	// access is how the grid is asked: its token's file is named where
 	// the grid stops admitting the daemon.
 	access access.Config
@@ -142,7 +146,7 @@ func Dial(ctx context.Context, config Config) (*Grid, error) {
 	// and a digest remembered by a file's path would be sent for the file
 	// after it changed: the build would be of source that is no longer
 	// there.
-	return &Grid{client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads))}, nil
+	return &Grid{client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads)), batchAtMost: capabilities.GetCacheCapabilities().GetMaxBatchTotalSizeBytes()}, nil
 }
 
 // nothing is the digest of bytes that are no Action message, and so of

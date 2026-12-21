@@ -63,6 +63,9 @@ type candidate struct {
 	otherWeak bool
 	// letGo is whether the grid's storage let go of its record.
 	letGo bool
+	// listed is the record the index names beside it, where it is not
+	// its own: nil names its own.
+	listed *inputrootaccess.Record
 }
 
 // seeing has the grid keep, under an instance, results of actions of the
@@ -71,6 +74,11 @@ type candidate struct {
 type seeing struct {
 	grid  *reapitest.Keeping
 	index map[string][]*repb.Digest
+	// records is whether the index names each result's record beside
+	// it, as a worker that says records writes it; records, by
+	// instance, are what it names.
+	records  bool
+	recorded map[string][]*repb.Digest
 }
 
 func (s *seeing) kept(t *testing.T, instance string, action exec.Action, c candidate) {
@@ -102,7 +110,23 @@ func (s *seeing) kept(t *testing.T, instance string, action exec.Action, c candi
 		s.index = map[string][]*repb.Digest{}
 	}
 	s.index[instance] = append(s.index[instance], key)
-	index := &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, &inputrootaccess.WeakIndex{ActionDigests: s.index[instance]})}}}
+	written := &inputrootaccess.WeakIndex{ActionDigests: s.index[instance]}
+	if s.records {
+		listed := record
+		if c.listed != nil {
+			encoded, err := proto.Marshal(c.listed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed = s.grid.Holds(encoded)
+		}
+		if s.recorded == nil {
+			s.recorded = map[string][]*repb.Digest{}
+		}
+		s.recorded[instance] = append(s.recorded[instance], listed)
+		written.RecordDigests = s.recorded[instance]
+	}
+	index := &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, written)}}}
 	s.grid.Keep(instance, weak.Hash, index)
 }
 
@@ -695,6 +719,131 @@ func TestAMissAsksTheGridOnceForEachResultItsIndexListed(t *testing.T) {
 	}
 	if _, after, _ := grid.Asked(); len(after) != len(before) {
 		t.Errorf("a listed result that holds of the root ran the action %d times", len(after)-len(before))
+	}
+}
+
+// A daemon asks the grid for no result whose record, named beside it in
+// the index of an observed action's weak key, does not hold of what is
+// staged now: a first miss asks only for its exact key and the index,
+// as a daemon that read every result listed does. A listed record that
+// holds has its result asked for, and found, nothing run; one that holds
+// beside a result whose own record does not is run. The controls are an
+// index that names no record, and one that names fewer records than
+// results, each of whose results is asked for.
+func TestAMissAsksTheGridForNoResultWhoseListedRecordDoesNotHold(t *testing.T) {
+	looks := func(t *testing.T, kept *seeing, action exec.Action, daemon *reapi.Grid, content string) int {
+		t.Helper()
+		return askedOnAMiss(t, kept.grid, daemon, action, content)
+	}
+	listing := func(t *testing.T, records bool) (*seeing, func(string, ...string) *reapi.Grid, exec.Action, []string) {
+		t.Helper()
+		grid, dial, _ := recordingDaemon(t)
+		action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+		kept := &seeing{grid: grid, records: records}
+		listed := stale(exec.ObservedAtMost)
+		for _, content := range listed {
+			kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+		}
+		return kept, dial, action, listed
+	}
+	t.Run("an index that names each record", func(t *testing.T) {
+		kept, dial, action, listed := listing(t, true)
+		if first := looks(t, kept, action, dial("frontseat/b"), "a miss"); first != 2 {
+			t.Errorf("a first miss asked the grid %d times, want its exact key and the index", first)
+		}
+		daemon := dial("frontseat/b")
+		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(listed[3]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, ran, _ := kept.grid.Asked()
+		if got := executed(t, daemon, action); !got.Cached {
+			t.Error("a listed result whose record holds of the root was not found")
+		}
+		after, again, _ := kept.grid.Asked()
+		if len(again) != len(ran) || len(after)-len(before) != 3 {
+			t.Errorf("a listed result whose record holds asked the grid %d times and ran %d, want its exact key, the index and that result, and nothing run", len(after)-len(before), len(again)-len(ran))
+		}
+	})
+	t.Run("a listed record that holds beside a result whose own does not", func(t *testing.T) {
+		grid, dial, _ := recordingDaemon(t)
+		action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+		(&seeing{grid: grid, records: true}).kept(t, "frontseat/b", action, candidate{record: readAs("other"), listed: readAs("read")})
+		foundAs(t, grid, dial("frontseat/b"), action, false)
+	})
+	t.Run("the control: an index that names no record", func(t *testing.T) {
+		kept, dial, action, _ := listing(t, false)
+		if first := looks(t, kept, action, dial("frontseat/b"), "a miss"); first != exec.ObservedAtMost+2 {
+			t.Errorf("a first miss asked the grid %d times, want its exact key, the index and each of the %d listed", first, exec.ObservedAtMost)
+		}
+	})
+	t.Run("the control: an index that names fewer records than results", func(t *testing.T) {
+		kept, dial, action, _ := listing(t, true)
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs("other")})
+		weak, err := exec.WeakDigest(action, "frontseat/b", exec.ObserveVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		short := &inputrootaccess.WeakIndex{ActionDigests: kept.index["frontseat/b"], RecordDigests: kept.recorded["frontseat/b"][:3]}
+		kept.grid.Keep("frontseat/b", weak.Hash, &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, short)}}})
+		if first := looks(t, kept, action, dial("frontseat/b"), "a miss"); first != exec.ObservedAtMost+2 {
+			t.Errorf("a first miss asked the grid %d times, want its exact key, the index and each of the first %d listed", first, exec.ObservedAtMost)
+		}
+	})
+}
+
+// The records an index of an observed action's weak key names beside
+// its results are read in batches, none in a request of its own: a miss
+// pays a round trip for several stale records rather than one for each.
+// A grid that says what a batch carries is asked for batches within it.
+// The controls are an index that names no record, and a grid whose
+// batches carry less than any record, each of whose records is read in
+// a request of its own.
+func TestTheRecordsAnIndexNamesAreReadInBatches(t *testing.T) {
+	var largest int64
+	for _, content := range stale(exec.ObservedAtMost) {
+		encoded, err := proto.Marshal(readAs(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		largest = max(largest, int64(len(encoded)))
+	}
+	for name, c := range map[string]struct {
+		records bool
+		limit   int64
+		alone   int
+	}{
+		"an index that names each record":                 {true, 0, 0},
+		"a grid whose batch carries three records":        {true, 3 * largest, 0},
+		"the control: an index that names no record":      {false, 0, exec.ObservedAtMost},
+		"the control: a batch that carries less than one": {true, largest - 1, exec.ObservedAtMost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &reapitest.Keeping{BatchLimit: c.limit}
+			dial := served(t, grid)
+			recording(t, grid)
+			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+			kept := &seeing{grid: grid, records: c.records}
+			var staleRecords []*repb.Digest
+			for _, content := range stale(exec.ObservedAtMost) {
+				kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+				encoded, err := proto.Marshal(readAs(content))
+				if err != nil {
+					t.Fatal(err)
+				}
+				staleRecords = append(staleRecords, digest.NewFromBlob(encoded).ToProto())
+			}
+			askedOnAMiss(t, grid, dial("frontseat/b"), action, "a miss")
+			alone := 0
+			for _, record := range staleRecords {
+				if grid.Reads(record) == 0 {
+					t.Errorf("record %s was not read", record.GetHash()[:8])
+				}
+				alone += grid.Streamed(record)
+			}
+			if alone != c.alone {
+				t.Errorf("%d of the %d records were read in a request of their own, want %d", alone, exec.ObservedAtMost, c.alone)
+			}
+		})
 	}
 }
 

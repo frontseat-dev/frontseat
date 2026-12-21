@@ -34,6 +34,10 @@ type Keeping struct {
 	repb.UnimplementedActionCacheServer
 	repb.UnimplementedExecutionServer
 
+	// BatchLimit, where set before it serves, is the most its storage
+	// says a batch carries, and it refuses a batch read of more; 0, as
+	// Buildbarn says, sets no limit.
+	BatchLimit int64
 	// Cached, where set before it serves, has it answer every action it
 	// is sent to run as one it answered from its cache (cached_result),
 	// whatever it was told.
@@ -75,6 +79,9 @@ type Keeping struct {
 	// empties is whether its storage says it holds every file of no
 	// bytes, whatever its hash (HoldAnyOfNoBytes).
 	empties bool
+	// streamed are how many times each file was read by the storage's
+	// stream, a request of its own, by hash (Streamed).
+	streamed map[string]int
 }
 
 func (k *Keeping) GetActionResult(_ context.Context, request *repb.GetActionResultRequest) (*repb.ActionResult, error) {
@@ -260,6 +267,15 @@ func (k *Keeping) Reads(file *repb.Digest) int {
 	return k.storage.BlobReads(digest.Digest{Hash: file.GetHash(), Size: file.GetSizeBytes()})
 }
 
+// Streamed is how many times the grid's storage was asked for a file's
+// bytes by its stream, in a request for that file alone, rather than
+// among others in a batch.
+func (k *Keeping) Streamed(file *repb.Digest) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.streamed[file.GetHash()]
+}
+
 // Sought is how many times the grid's storage was asked whether it holds
 // a file.
 func (k *Keeping) Sought(file *repb.Digest) int {
@@ -343,7 +359,7 @@ func (k *Keeping) Asked() (looked []string, ran []string, skipped []bool) {
 func (k *Keeping) Serve(t testing.TB) string {
 	t.Helper()
 	k.storage = fakes.NewCAS()
-	return (&Answering{Also: func(server *grpc.Server) {
+	return (&Answering{BatchLimit: k.BatchLimit, Also: func(server *grpc.Server) {
 		repb.RegisterContentAddressableStorageServer(server, byDigest{k.storage, k})
 		bspb.RegisterByteStreamServer(server, byDigest{k.storage, k})
 		repb.RegisterActionCacheServer(server, k)
@@ -395,6 +411,15 @@ func (b byDigest) BatchUpdateBlobs(ctx context.Context, request *repb.BatchUpdat
 
 func (b byDigest) BatchReadBlobs(ctx context.Context, request *repb.BatchReadBlobsRequest) (*repb.BatchReadBlobsResponse, error) {
 	request.InstanceName = b.InstanceName
+	if limit := b.grid.BatchLimit; limit > 0 {
+		var size int64
+		for _, each := range request.GetDigests() {
+			size += each.GetSizeBytes()
+		}
+		if size > limit {
+			return nil, status.Errorf(codes.InvalidArgument, "a batch of %d bytes is more than the %d a batch carries", size, limit)
+		}
+	}
 	response, err := b.CAS.BatchReadBlobs(ctx, request)
 	for _, each := range response.GetResponses() {
 		if code, unread := b.grid.read(each.GetDigest().GetHash()); unread {
@@ -408,6 +433,14 @@ func (b byDigest) BatchReadBlobs(ctx context.Context, request *repb.BatchReadBlo
 // the instance in each resource's name: it is named as the fake's.
 func (b byDigest) Read(request *bspb.ReadRequest, stream bspb.ByteStream_ReadServer) error {
 	request.ResourceName = b.named(request.GetResourceName())
+	b.grid.mu.Lock()
+	if b.grid.streamed == nil {
+		b.grid.streamed = map[string]int{}
+	}
+	for _, part := range strings.Split(request.GetResourceName(), "/") {
+		b.grid.streamed[part]++
+	}
+	b.grid.mu.Unlock()
 	for _, part := range strings.Split(request.GetResourceName(), "/") {
 		if code, unread := b.grid.read(part); unread {
 			return status.Error(code, "not read")

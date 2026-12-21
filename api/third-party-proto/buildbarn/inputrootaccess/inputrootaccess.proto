@@ -138,6 +138,18 @@ message WeakIndex {
   // The digests of the actions, the most recently executed first. The
   // digests use the digest function of the weak key.
   repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
+
+  // The digests of the records of the actions, in the same order: the
+  // record of action_digests[i] is record_digests[i]. A client may hold
+  // a record to what it would stage before it asks the Action Cache for
+  // the action's result, which the Action Cache answers only once it
+  // has checked that the result is complete: a record that does not
+  // hold saves that request. The result found is still to be checked
+  // against its own RecordReference. An action indexed by a worker that
+  // did not say its record has an empty digest here; an index whose
+  // record_digests is not as long as its action_digests says no record
+  // of any action.
+  repeated build.bazel.remote.execution.v2.Digest record_digests = 2;
 }
 
 // The changes an action made to its input root while it ran, as
