@@ -245,7 +245,9 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 	if !can || k.held == nil || !unchanging.Holds(ctx, k.held) {
 		left := grid(ctx, src, k.needed, k.ran)
 		for _, evaluation := range k.ran {
-			if !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
+			// A failure leaves nothing, whatever its reason: one that
+			// fails now is planned again, to say why it fails now.
+			if left[evaluation.Label].Failed != nil || !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
 				return false, ctx.Err()
 			}
 		}
