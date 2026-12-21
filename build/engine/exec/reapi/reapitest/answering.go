@@ -38,6 +38,9 @@ type Answering struct {
 	// ExecutesNothing, where set, has it answer that it runs no action
 	// (no execution capabilities enabled).
 	ExecutesNothing bool
+	// BatchLimit is the most its storage says a batch carries; 0, as
+	// Buildbarn says, sets no limit.
+	BatchLimit int64
 	// Also, where set, registers what else it serves: an asset service.
 	Also  func(*grpc.Server)
 	Asked atomic.Int32
@@ -54,7 +57,7 @@ func (a *Answering) GetCapabilities(ctx context.Context, _ *repb.GetCapabilities
 		}
 		return nil, status.Error(a.Code, words)
 	}
-	return &repb.ServerCapabilities{ExecutionCapabilities: &repb.ExecutionCapabilities{ExecEnabled: !a.ExecutesNothing, DigestFunction: repb.DigestFunction_SHA256}, CacheCapabilities: &repb.CacheCapabilities{DigestFunctions: []repb.DigestFunction_Value{repb.DigestFunction_SHA256}}}, nil
+	return &repb.ServerCapabilities{ExecutionCapabilities: &repb.ExecutionCapabilities{ExecEnabled: !a.ExecutesNothing, DigestFunction: repb.DigestFunction_SHA256}, CacheCapabilities: &repb.CacheCapabilities{DigestFunctions: []repb.DigestFunction_Value{repb.DigestFunction_SHA256}, MaxBatchTotalSizeBytes: a.BatchLimit}}, nil
 }
 
 // asked notes a call of any service and admits it or not.

@@ -859,7 +859,10 @@ the change that fixes it.
   instance. A record that did not look up the directory the command
   runs in, or the program it runs where the command names it by a path
   beneath the root, saw less than the action did and is not believed. A
-  record is read once for the daemon's life. A fresh action is looked up
+  record is read once for the daemon's life. A result whose record the
+  index names beside it is asked for only where that record holds, the
+  records an index names read in batches within what the grid says a
+  batch carries. A fresh action is looked up
   neither way. Only a worker writes the Action Cache, the record beside
   the result it keeps; the asset service keeps its answers in a cache of
   its own. A record that cannot be read is no hit, and the action runs
@@ -878,7 +881,9 @@ the change that fixes it.
   `TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches`,
   `TestAnObservedActionsAnswerSaysWhatItTouched`,
   `TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository`,
-  `TestOnlyAWorkerWritesTheActionCache` and the stack spec
+  `TestOnlyAWorkerWritesTheActionCache`,
+  `TestAMissAsksTheGridForNoResultWhoseListedRecordDoesNotHold`,
+  `TestTheRecordsAnIndexNamesAreReadInBatches` and the stack spec
   `TestAnObservedCompileIsKeptByWhatItTouched`. Not held: what an action
   reads outside its root is kept by its command and platform alone; the
   trust that only a worker writes the Action Cache is the grid's
@@ -888,7 +893,11 @@ the change that fixes it.
   same weak key; two workers that index one weak key at once may lose
   one's entry, since the Action Cache has no compare-and-swap: that
   action is run once more by a daemon that neither ran nor found it,
-  and indexed again, never answered wrongly; what a daemon knows of
+  and indexed again, never answered wrongly; the index and a result
+  are written apart, so a result kept anew at an action's key, by two
+  workers running it at once and reading otherwise, may be named in
+  the index by the other's record, and is then run again where only
+  its own holds; what a daemon knows of
   what it ran or found is let go of with its memory of records.
 - **A project only its tool can say is planned from what its tool
   said.** An evaluation (the action kind `Evaluate`) is no step of a

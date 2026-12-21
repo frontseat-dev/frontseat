@@ -26,19 +26,19 @@ Action, followed by length-prefixed strings, as described with a worked
 example in doc/input_root_access_recording.md.
 ---
  cmd/bb_worker/main.go                         |   8 +
- doc/input_root_access_recording.md            | 190 ++++++++++++++++++
+ doc/input_root_access_recording.md            | 203 ++++++++++++++
  pkg/builder/BUILD.bazel                       |   4 +
- ...put_root_access_indexing_build_executor.go | 131 ++++++++++++
- ...oot_access_indexing_build_executor_test.go | 174 ++++++++++++++++
- pkg/builder/input_root_access_weak_key.go     |  82 ++++++++
- .../input_root_access_weak_key_test.go        | 101 ++++++++++
+ ...put_root_access_indexing_build_executor.go | 157 +++++++++++
+ ...oot_access_indexing_build_executor_test.go | 207 +++++++++++++++
+ pkg/builder/input_root_access_weak_key.go     |  82 ++++++
+ .../input_root_access_weak_key_test.go        | 101 +++++++
  pkg/builder/local_build_executor.go           |   5 +-
  pkg/builder/local_build_executor_test.go      |   4 +
  .../configuration/bb_worker/bb_worker.pb.go   |  13 +-
  .../configuration/bb_worker/bb_worker.proto   |  19 ++
- .../inputrootaccess/inputrootaccess.pb.go     | 116 ++++++++---
- .../inputrootaccess/inputrootaccess.proto     |  30 +++
- 13 files changed, 845 insertions(+), 32 deletions(-)
+ .../inputrootaccess/inputrootaccess.pb.go     | 249 ++++++++++++++----
+ .../inputrootaccess/inputrootaccess.proto     |  42 +++
+ 13 files changed, 1040 insertions(+), 54 deletions(-)
  create mode 100644 doc/input_root_access_recording.md
  create mode 100644 pkg/builder/input_root_access_indexing_build_executor.go
  create mode 100644 pkg/builder/input_root_access_indexing_build_executor_test.go
@@ -66,10 +66,10 @@ index e912e35..932ef11 100644
  						buildExecutor = builder.NewCompletedActionLoggingBuildExecutor(
 diff --git a/doc/input_root_access_recording.md b/doc/input_root_access_recording.md
 new file mode 100644
-index 0000000..e8f9c1c
+index 0000000..359ec7e
 --- /dev/null
 +++ b/doc/input_root_access_recording.md
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,203 @@
 +# Input root access recording
 +
 +bb_worker can record which parts of an action's input root the action
@@ -237,6 +237,17 @@ index 0000000..e8f9c1c
 +was there), keeps at most `maximumWeakIndexSize` digests, and stores an
 +`ActionResult` that holds nothing but the new index under the weak key.
 +
++Beside each action's digest the index holds the digest of its record
++(`record_digests`, in the same order), so that a client can hold each
++record to what it would stage before asking the Action Cache for the
++action's result: the Action Cache checks that a result is complete
++before it answers, and a record that does not hold saves that request,
++which for a dozen stale actions of one weak key is most of what a cache
++miss costs. An action indexed by a worker that did not say its record
++has an empty digest there, and a client takes an index whose
++`record_digests` is not as long as its `action_digests` to say no
++record of any action: it asks for each such action's result as before.
++
 +Workers update the index without coordinating: when two update the same
 +index at once, one of the two actions is lost from it. An index only
 +ever holds digests of actions that a worker indexed under that weak key,
@@ -254,7 +265,9 @@ index 0000000..e8f9c1c
 +It should still check, for each action an index names, that the record
 +reference of its `ActionResult` holds the weak key it looked up, so
 +that an index that was replaced by something else under the same key,
-+however that happened, is not taken for the actions it names.
++however that happened, is not taken for the actions it names. A record an index names beside
++an action is no more than a hint of which result to ask for: the result
++it finds is held to the record its own reference names.
 +
 +What a client may not conclude from a record: anything about what the
 +action read outside its input root (the system it ran on, which the
@@ -284,10 +297,10 @@ index 4d3ef79..3a833f1 100644
          "noop_build_executor_test.go",
 diff --git a/pkg/builder/input_root_access_indexing_build_executor.go b/pkg/builder/input_root_access_indexing_build_executor.go
 new file mode 100644
-index 0000000..6f698d5
+index 0000000..2d11d23
 --- /dev/null
 +++ b/pkg/builder/input_root_access_indexing_build_executor.go
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,157 @@
 +package builder
 +
 +import (
@@ -355,7 +368,7 @@ index 0000000..6f698d5
 +		if auxiliaryMetadata.MessageIs(&recordReference) {
 +			if err := auxiliaryMetadata.UnmarshalTo(&recordReference); err != nil {
 +				log.Printf("Failed to extract input root access record reference: %s", err)
-+			} else if err := be.index(ctx, digestFunction, request.ActionDigest, recordReference.WeakKeyDigest); err != nil {
++			} else if err := be.index(ctx, digestFunction, request.ActionDigest, &recordReference); err != nil {
 +				log.Printf("Failed to index action %s: %s", request.ActionDigest.GetHash(), err)
 +			}
 +		}
@@ -363,11 +376,14 @@ index 0000000..6f698d5
 +	return response
 +}
 +
-+func (be *inputRootAccessIndexingBuildExecutor) index(ctx context.Context, digestFunction digest.Function, actionDigest, weakKeyDigest *remoteexecution.Digest) error {
++func (be *inputRootAccessIndexingBuildExecutor) index(ctx context.Context, digestFunction digest.Function, actionDigest *remoteexecution.Digest, recordReference *inputrootaccess.RecordReference) error {
 +	if _, err := digestFunction.NewDigestFromProto(actionDigest); err != nil {
 +		return util.StatusWrap(err, "Invalid action digest")
 +	}
-+	weakKey, err := digestFunction.NewDigestFromProto(weakKeyDigest)
++	if _, err := digestFunction.NewDigestFromProto(recordReference.RecordDigest); err != nil {
++		return util.StatusWrap(err, "Invalid record digest")
++	}
++	weakKey, err := digestFunction.NewDigestFromProto(recordReference.WeakKeyDigest)
 +	if err != nil {
 +		return util.StatusWrap(err, "Invalid weak key")
 +	}
@@ -389,42 +405,65 @@ index 0000000..6f698d5
 +	}
 +
 +	// Place the action in front, removing any earlier occurrence of
-+	// it, and discard the oldest actions.
++	// it, and discard the oldest actions. Each action keeps its record,
++	// or an empty digest where the index did not say it, as one written
++	// by a worker that did not.
++	oldRecordDigests := oldIndex.RecordDigests
++	if len(oldRecordDigests) != len(oldIndex.ActionDigests) {
++		oldRecordDigests = nil
++	}
 +	newIndex := inputrootaccess.WeakIndex{
 +		ActionDigests: []*remoteexecution.Digest{actionDigest},
++		RecordDigests: []*remoteexecution.Digest{recordReference.RecordDigest},
 +	}
-+	for _, oldActionDigest := range oldIndex.ActionDigests {
++	for i, oldActionDigest := range oldIndex.ActionDigests {
 +		if len(newIndex.ActionDigests) >= be.maximumIndexSize {
 +			break
 +		}
 +		if !proto.Equal(oldActionDigest, actionDigest) {
++			oldRecordDigest := &remoteexecution.Digest{}
++			if oldRecordDigests != nil {
++				oldRecordDigest = oldRecordDigests[i]
++			}
 +			newIndex.ActionDigests = append(newIndex.ActionDigests, oldActionDigest)
++			newIndex.RecordDigests = append(newIndex.RecordDigests, oldRecordDigest)
 +		}
 +	}
-+	if len(oldIndex.ActionDigests) > 0 && proto.Equal(oldIndex.ActionDigests[0], actionDigest) && len(oldIndex.ActionDigests) == len(newIndex.ActionDigests) {
++	if proto.Equal(&oldIndex, &newIndex) {
 +		// The index would not change.
 +		return nil
 +	}
 +
-+	newIndexAny, err := anypb.New(&newIndex)
-+	if err != nil {
-+		return util.StatusWrap(err, "Failed to marshal index")
++	// Discard the oldest actions until the index fits in a message
++	// that can be read back, so that it is not lost whole.
++	var newActionResult *remoteexecution.ActionResult
++	for {
++		newIndexAny, err := anypb.New(&newIndex)
++		if err != nil {
++			return util.StatusWrap(err, "Failed to marshal index")
++		}
++		newActionResult = &remoteexecution.ActionResult{
++			ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
++				AuxiliaryMetadata: []*anypb.Any{newIndexAny},
++			},
++		}
++		if proto.Size(newActionResult) <= be.maximumMessageSizeBytes || len(newIndex.ActionDigests) == 1 {
++			break
++		}
++		newIndex.ActionDigests = newIndex.ActionDigests[:len(newIndex.ActionDigests)-1]
++		newIndex.RecordDigests = newIndex.RecordDigests[:len(newIndex.RecordDigests)-1]
 +	}
-+	if err := be.actionCache.Put(ctx, weakKey, buffer.NewProtoBufferFromProto(&remoteexecution.ActionResult{
-+		ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
-+			AuxiliaryMetadata: []*anypb.Any{newIndexAny},
-+		},
-+	}, buffer.UserProvided)); err != nil {
++	if err := be.actionCache.Put(ctx, weakKey, buffer.NewProtoBufferFromProto(newActionResult, buffer.UserProvided)); err != nil {
 +		return util.StatusWrap(err, "Failed to store index")
 +	}
 +	return nil
 +}
 diff --git a/pkg/builder/input_root_access_indexing_build_executor_test.go b/pkg/builder/input_root_access_indexing_build_executor_test.go
 new file mode 100644
-index 0000000..2c536cb
+index 0000000..b875255
 --- /dev/null
 +++ b/pkg/builder/input_root_access_indexing_build_executor_test.go
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,207 @@
 +package builder_test
 +
 +import (
@@ -463,14 +502,29 @@ index 0000000..2c536cb
 +	return a
 +}
 +
-+func inputRootAccessIndexingTestIndex(t *testing.T, actionDigests ...*remoteexecution.Digest) *remoteexecution.ActionResult {
++// inputRootAccessIndexingTestIndex is an index of actions and their
++// records; nil records is an index that says no record, as one written
++// before records were indexed.
++func inputRootAccessIndexingTestIndex(t *testing.T, actionDigests, recordDigests []*remoteexecution.Digest) *remoteexecution.ActionResult {
 +	return &remoteexecution.ActionResult{
 +		ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
 +			AuxiliaryMetadata: []*anypb.Any{
-+				inputRootAccessIndexingTestAny(t, &inputrootaccess.WeakIndex{ActionDigests: actionDigests}),
++				inputRootAccessIndexingTestAny(t, &inputrootaccess.WeakIndex{ActionDigests: actionDigests, RecordDigests: recordDigests}),
 +			},
 +		},
 +	}
++}
++
++func inputRootAccessIndexingTestDigests(cs ...byte) []*remoteexecution.Digest {
++	out := make([]*remoteexecution.Digest, 0, len(cs))
++	for _, c := range cs {
++		if c == 0 {
++			out = append(out, &remoteexecution.Digest{})
++		} else {
++			out = append(out, inputRootAccessIndexingTestDigest(c))
++		}
++	}
++	return out
 +}
 +
 +func TestInputRootAccessIndexingBuildExecutor(t *testing.T) {
@@ -518,54 +572,72 @@ index 0000000..2c536cb
 +		)
 +	}
 +
++	digests := inputRootAccessIndexingTestDigests
++	stored := func(index *remoteexecution.ActionResult) {
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(index, buffer.UserProvided))
++	}
++
 +	t.Run("NewIndex", func(t *testing.T) {
++		// The action is indexed with its record.
 +		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewBufferFromError(status.Error(codes.NotFound, "Object not found")))
-+		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a'), digests('e')))
 +		execute(request, recordedResponse())
 +	})
 +
 +	t.Run("ExistingIndex", func(t *testing.T) {
-+		// The action is placed in front, and the oldest
-+		// action is discarded.
-+		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
-+			t,
-+			inputRootAccessIndexingTestDigest('b'),
-+			inputRootAccessIndexingTestDigest('c'),
-+			inputRootAccessIndexingTestDigest('d'),
-+		), buffer.UserProvided))
-+		expectIndex(inputRootAccessIndexingTestIndex(
-+			t,
-+			actionDigest,
-+			inputRootAccessIndexingTestDigest('b'),
-+			inputRootAccessIndexingTestDigest('c'),
-+		))
++		// The action is placed in front, with its record, and
++		// the oldest action is discarded with its record.
++		stored(inputRootAccessIndexingTestIndex(t, digests('b', 'c', 'd'), digests('x', 'y', 'z')))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a', 'b', 'c'), digests('e', 'x', 'y')))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("IndexWithoutRecords", func(t *testing.T) {
++		// An index that says no record, or not one for each
++		// action, keeps its actions, each with an empty record.
++		stored(inputRootAccessIndexingTestIndex(t, digests('b', 'c'), nil))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a', 'b', 'c'), digests('e', 0, 0)))
++		execute(request, recordedResponse())
++
++		stored(inputRootAccessIndexingTestIndex(t, digests('b', 'c'), digests('x')))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a', 'b', 'c'), digests('e', 0, 0)))
 +		execute(request, recordedResponse())
 +	})
 +
 +	t.Run("AlreadyIndexed", func(t *testing.T) {
-+		// An action that is already indexed moves to the front.
-+		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
-+			t,
-+			inputRootAccessIndexingTestDigest('b'),
-+			actionDigest,
-+		), buffer.UserProvided))
-+		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest, inputRootAccessIndexingTestDigest('b')))
++		// An action that is already indexed moves to the front,
++		// with the record it was run with now.
++		stored(inputRootAccessIndexingTestIndex(t, digests('b', 'a'), digests('x', 'w')))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a', 'b'), digests('e', 'x')))
 +		execute(request, recordedResponse())
 +
-+		// If it is already in front, the index is left alone.
-+		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
-+			t,
-+			actionDigest,
-+			inputRootAccessIndexingTestDigest('b'),
-+		), buffer.UserProvided))
++		// If it is already in front with that record, the index
++		// is left alone.
++		stored(inputRootAccessIndexingTestIndex(t, digests('a', 'b'), digests('e', 'x')))
 +		execute(request, recordedResponse())
++
++		// In front without its record, it is given it.
++		stored(inputRootAccessIndexingTestIndex(t, digests('a', 'b'), nil))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a', 'b'), digests('e', 0)))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("BoundedByMessageSize", func(t *testing.T) {
++		// An index that would not fit in a message that can be
++		// read back keeps its newest actions, as many as fit.
++		fits := inputRootAccessIndexingTestIndex(t, digests('a', 'b'), digests('e', 'x'))
++		small := builder.NewInputRootAccessIndexingBuildExecutor(baseBuildExecutor, actionCache, 3, proto.Size(fits))
++		stored(inputRootAccessIndexingTestIndex(t, digests('b', 'c'), digests('x', 'y')))
++		expectIndex(fits)
++		baseBuildExecutor.EXPECT().Execute(ctx, nil, nil, digestFunction, request, gomock.Any()).Return(recordedResponse())
++		small.Execute(ctx, nil, nil, digestFunction, request, make(chan *remoteworker.CurrentState_Executing, 10))
 +	})
 +
 +	t.Run("NotAnIndex", func(t *testing.T) {
 +		// An entry under the weak key that is not an index is
 +		// replaced.
 +		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(&remoteexecution.ActionResult{ExitCode: 1}, buffer.UserProvided))
-+		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest))
++		expectIndex(inputRootAccessIndexingTestIndex(t, digests('a'), digests('e')))
 +		execute(request, recordedResponse())
 +	})
 +
@@ -896,18 +968,156 @@ index dc6e058..bd45465 100644
  
  message RunnerConfiguration {
 diff --git a/pkg/proto/inputrootaccess/inputrootaccess.pb.go b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
-index 148ba41..be8e7ae 100644
+index 148ba41..0d3cc01 100644
 --- a/pkg/proto/inputrootaccess/inputrootaccess.pb.go
 +++ b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
-@@ -320,6 +320,7 @@ func (x *Listing) GetEntries() []*Listing_Entry {
- type RecordReference struct {
- 	state         protoimpl.MessageState `protogen:"open.v1"`
- 	RecordDigest  *v2.Digest             `protobuf:"bytes,1,opt,name=record_digest,json=recordDigest,proto3" json:"record_digest,omitempty"`
-+	WeakKeyDigest *v2.Digest             `protobuf:"bytes,2,opt,name=weak_key_digest,json=weakKeyDigest,proto3" json:"weak_key_digest,omitempty"`
+@@ -1,7 +1,7 @@
+ // Code generated by protoc-gen-go. DO NOT EDIT.
+ // versions:
+-// 	protoc-gen-go v1.36.11-devel
+-// 	protoc        v7.35.0
++// 	protoc-gen-go v1.36.12
++// 	protoc        (unknown)
+ // source: github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess/inputrootaccess.proto
+ 
+ package inputrootaccess
+@@ -26,10 +26,14 @@ const (
+ type Listing_Type int32
+ 
+ const (
+-	Listing_FILE      Listing_Type = 0
++	// A regular file.
++	Listing_FILE Listing_Type = 0
++	// A directory.
+ 	Listing_DIRECTORY Listing_Type = 1
+-	Listing_SYMLINK   Listing_Type = 2
+-	Listing_OTHER     Listing_Type = 3
++	// A symbolic link.
++	Listing_SYMLINK Listing_Type = 2
++	// A file of another type.
++	Listing_OTHER Listing_Type = 3
+ )
+ 
+ // Enum value maps for Listing_Type.
+@@ -75,10 +79,23 @@ func (Listing_Type) EnumDescriptor() ([]byte, []int) {
+ 	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{2, 0}
+ }
+ 
++// A record of the parts of an action's input root that the action
++// observed through the virtual file system while it ran.
++//
++// Only the contents of the input root as they were when the action
++// started are recorded: a name that the action itself created,
++// replaced or removed before it was looked up is not recorded. Each
++// fact is recorded once, however often the action observed it.
++//
++// The record is canonical: lookups and listings are sorted by path,
++// and the entries of each listing by name, all compared as byte
++// strings, so that equal observations yield equal records.
+ type Record struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	Lookups       []*Lookup              `protobuf:"bytes,1,rep,name=lookups,proto3" json:"lookups,omitempty"`
+-	Listings      []*Listing             `protobuf:"bytes,2,rep,name=listings,proto3" json:"listings,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// Every name the action resolved, together with what it resolved to.
++	Lookups []*Lookup `protobuf:"bytes,1,rep,name=lookups,proto3" json:"lookups,omitempty"`
++	// Every directory whose contents the action listed.
++	Listings      []*Listing `protobuf:"bytes,2,rep,name=listings,proto3" json:"listings,omitempty"`
  	unknownFields protoimpl.UnknownFields
  	sizeCache     protoimpl.SizeCache
  }
-@@ -361,6 +362,57 @@ func (x *RecordReference) GetRecordDigest() *v2.Digest {
+@@ -127,9 +144,12 @@ func (x *Record) GetListings() []*Listing {
+ 	return nil
+ }
+ 
++// A name that was resolved, and what it resolved to in the input root.
+ type Lookup struct {
+ 	state protoimpl.MessageState `protogen:"open.v1"`
+-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
++	// The path of the name, relative to the input root, with its
++	// components separated by slashes (e.g., "src/main.c").
++	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+ 	// Types that are valid to be assigned to Result:
+ 	//
+ 	//	*Lookup_File_
+@@ -236,22 +256,28 @@ type isLookup_Result interface {
+ }
+ 
+ type Lookup_File_ struct {
++	// The name resolved to a regular file.
+ 	File *Lookup_File `protobuf:"bytes,2,opt,name=file,proto3,oneof"`
+ }
+ 
+ type Lookup_Directory struct {
++	// The name resolved to a directory.
+ 	Directory *emptypb.Empty `protobuf:"bytes,3,opt,name=directory,proto3,oneof"`
+ }
+ 
+ type Lookup_Symlink_ struct {
++	// The name resolved to a symbolic link.
+ 	Symlink *Lookup_Symlink `protobuf:"bytes,4,opt,name=symlink,proto3,oneof"`
+ }
+ 
+ type Lookup_Absent struct {
++	// The name did not exist.
+ 	Absent *emptypb.Empty `protobuf:"bytes,5,opt,name=absent,proto3,oneof"`
+ }
+ 
+ type Lookup_Other struct {
++	// The name resolved to a file of another type. Input roots cannot
++	// contain these, so this is never expected to be recorded.
+ 	Other *emptypb.Empty `protobuf:"bytes,6,opt,name=other,proto3,oneof"`
+ }
+ 
+@@ -265,10 +291,16 @@ func (*Lookup_Absent) isLookup_Result() {}
+ 
+ func (*Lookup_Other) isLookup_Result() {}
+ 
++// A directory whose contents were listed.
+ type Listing struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+-	Entries       []*Listing_Entry       `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The path of the directory, relative to the input root, with its
++	// components separated by slashes. The input root itself has the
++	// empty path.
++	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
++	// The entries of the directory, sorted by name. A directory that was
++	// empty has none.
++	Entries       []*Listing_Entry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+@@ -317,9 +349,25 @@ func (x *Listing) GetEntries() []*Listing_Entry {
+ 	return nil
+ }
+ 
++// A reference to a Record that is stored in the Content Addressable
++// Storage. bb_worker attaches this message to the auxiliary metadata of
++// the ExecutedActionMetadata of every action whose input root accesses
++// it recorded, meaning that it is part of the ActionResult that is
++// stored in the Action Cache.
+ type RecordReference struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	RecordDigest  *v2.Digest             `protobuf:"bytes,1,opt,name=record_digest,json=recordDigest,proto3" json:"record_digest,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The digest of the Record. It uses the digest function of the
++	// action.
++	RecordDigest *v2.Digest `protobuf:"bytes,1,opt,name=record_digest,json=recordDigest,proto3" json:"record_digest,omitempty"`
++	// The weak key of the action: a digest that is derived from the
++	// action's Command digest, its platform, its instance name and the
++	// version of the recorder, but not from its input root. See
++	// doc/input_root_access_recording.md for how it is computed.
++	//
++	// A client that finds an action's digest in a WeakIndex should check
++	// that the weak key of that action's record is the one under which
++	// it looked up the WeakIndex.
++	WeakKeyDigest *v2.Digest `protobuf:"bytes,2,opt,name=weak_key_digest,json=weakKeyDigest,proto3" json:"weak_key_digest,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+@@ -361,17 +409,104 @@ func (x *RecordReference) GetRecordDigest() *v2.Digest {
  	return nil
  }
  
@@ -918,9 +1128,36 @@ index 148ba41..be8e7ae 100644
 +	return nil
 +}
 +
++// An index of actions whose input root accesses were recorded, that
++// share the same weak key.
++//
++// bb_worker stores this message in the auxiliary metadata of the
++// ExecutedActionMetadata of an otherwise empty ActionResult, which it
++// stores in the Action Cache under the weak key. This allows clients
++// to find actions that ran the same command on the same platform, but
++// on a different input root, and to reuse their results if the parts
++// of the input root they observed are unchanged.
++//
++// As multiple workers may update the same index concurrently without
++// coordination, an update may be lost. The index never refers to an
++// action that was not indexed under the weak key, but it may refer to
++// actions whose results are no longer present in the Action Cache.
 +type WeakIndex struct {
-+	state         protoimpl.MessageState `protogen:"open.v1"`
-+	ActionDigests []*v2.Digest           `protobuf:"bytes,1,rep,name=action_digests,json=actionDigests,proto3" json:"action_digests,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The digests of the actions, the most recently executed first. The
++	// digests use the digest function of the weak key.
++	ActionDigests []*v2.Digest `protobuf:"bytes,1,rep,name=action_digests,json=actionDigests,proto3" json:"action_digests,omitempty"`
++	// The digests of the records of the actions, in the same order: the
++	// record of action_digests[i] is record_digests[i]. A client may hold
++	// a record to what it would stage before it asks the Action Cache for
++	// the action's result, which the Action Cache answers only once it
++	// has checked that the result is complete: a record that does not
++	// hold saves that request. The result found is still to be checked
++	// against its own RecordReference. An action indexed by a worker that
++	// did not say its record has an empty digest here; an index whose
++	// record_digests is not as long as its action_digests says no record
++	// of any action.
++	RecordDigests []*v2.Digest `protobuf:"bytes,2,rep,name=record_digests,json=recordDigests,proto3" json:"record_digests,omitempty"`
 +	unknownFields protoimpl.UnknownFields
 +	sizeCache     protoimpl.SizeCache
 +}
@@ -962,10 +1199,25 @@ index 148ba41..be8e7ae 100644
 +	return nil
 +}
 +
++func (x *WeakIndex) GetRecordDigests() []*v2.Digest {
++	if x != nil {
++		return x.RecordDigests
++	}
++	return nil
++}
++
  type Lookup_File struct {
- 	state         protoimpl.MessageState `protogen:"open.v1"`
- 	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
-@@ -371,7 +423,7 @@ type Lookup_File struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+-	IsExecutable  bool                   `protobuf:"varint,2,opt,name=is_executable,json=isExecutable,proto3" json:"is_executable,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The digest of the file's contents.
++	Digest *v2.Digest `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
++	// Whether the file is executable.
++	IsExecutable  bool `protobuf:"varint,2,opt,name=is_executable,json=isExecutable,proto3" json:"is_executable,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
  
  func (x *Lookup_File) Reset() {
  	*x = Lookup_File{}
@@ -974,7 +1226,7 @@ index 148ba41..be8e7ae 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -383,7 +435,7 @@ func (x *Lookup_File) String() string {
+@@ -383,7 +518,7 @@ func (x *Lookup_File) String() string {
  func (*Lookup_File) ProtoMessage() {}
  
  func (x *Lookup_File) ProtoReflect() protoreflect.Message {
@@ -983,7 +1235,19 @@ index 148ba41..be8e7ae 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -422,7 +474,7 @@ type Lookup_Symlink struct {
+@@ -414,15 +549,17 @@ func (x *Lookup_File) GetIsExecutable() bool {
+ }
+ 
+ type Lookup_Symlink struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	Target        string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The target of the symbolic link, in the form in which readlink()
++	// returns it to the action.
++	Target        string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
  
  func (x *Lookup_Symlink) Reset() {
  	*x = Lookup_Symlink{}
@@ -992,7 +1256,7 @@ index 148ba41..be8e7ae 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -434,7 +486,7 @@ func (x *Lookup_Symlink) String() string {
+@@ -434,7 +571,7 @@ func (x *Lookup_Symlink) String() string {
  func (*Lookup_Symlink) ProtoMessage() {}
  
  func (x *Lookup_Symlink) ProtoReflect() protoreflect.Message {
@@ -1001,7 +1265,21 @@ index 148ba41..be8e7ae 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -467,7 +519,7 @@ type Listing_Entry struct {
+@@ -458,16 +595,18 @@ func (x *Lookup_Symlink) GetTarget() string {
+ }
+ 
+ type Listing_Entry struct {
+-	state         protoimpl.MessageState `protogen:"open.v1"`
+-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+-	Type          Listing_Type           `protobuf:"varint,2,opt,name=type,proto3,enum=buildbarn.inputrootaccess.Listing_Type" json:"type,omitempty"`
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// The name of the entry.
++	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
++	// The type of the entry.
++	Type          Listing_Type `protobuf:"varint,2,opt,name=type,proto3,enum=buildbarn.inputrootaccess.Listing_Type" json:"type,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
  
  func (x *Listing_Entry) Reset() {
  	*x = Listing_Entry{}
@@ -1010,7 +1288,7 @@ index 148ba41..be8e7ae 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -479,7 +531,7 @@ func (x *Listing_Entry) String() string {
+@@ -479,7 +618,7 @@ func (x *Listing_Entry) String() string {
  func (*Listing_Entry) ProtoMessage() {}
  
  func (x *Listing_Entry) ProtoReflect() protoreflect.Message {
@@ -1019,7 +1297,7 @@ index 148ba41..be8e7ae 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -540,9 +592,12 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_in
+@@ -540,9 +679,13 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_in
  	"\x04FILE\x10\x00\x12\r\n" +
  	"\tDIRECTORY\x10\x01\x12\v\n" +
  	"\aSYMLINK\x10\x02\x12\t\n" +
@@ -1028,13 +1306,14 @@ index 148ba41..be8e7ae 100644
  	"\x0fRecordReference\x12L\n" +
 -	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigestBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
 +	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigest\x12O\n" +
-+	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"[\n" +
++	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"\xab\x01\n" +
 +	"\tWeakIndex\x12N\n" +
-+	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigestsBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
++	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigests\x12N\n" +
++	"\x0erecord_digests\x18\x02 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\rrecordDigestsBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
  
  var (
  	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescOnce sync.Once
-@@ -557,36 +612,39 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+@@ -557,36 +700,40 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
  }
  
  var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
@@ -1084,17 +1363,18 @@ index 148ba41..be8e7ae 100644
 +	10, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
 +	10, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
 +	10, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
-+	10, // 11: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
-+	0,  // 12: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
-+	13, // [13:13] is the sub-list for method output_type
-+	13, // [13:13] is the sub-list for method input_type
-+	13, // [13:13] is the sub-list for extension type_name
-+	13, // [13:13] is the sub-list for extension extendee
-+	0,  // [0:13] is the sub-list for field type_name
++	10, // 11: buildbarn.inputrootaccess.WeakIndex.record_digests:type_name -> build.bazel.remote.execution.v2.Digest
++	10, // 12: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
++	0,  // 13: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
++	14, // [14:14] is the sub-list for method output_type
++	14, // [14:14] is the sub-list for method input_type
++	14, // [14:14] is the sub-list for extension type_name
++	14, // [14:14] is the sub-list for extension extendee
++	0,  // [0:14] is the sub-list for field type_name
  }
  
  func init() {
-@@ -609,7 +667,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+@@ -609,7 +756,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
  			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
  			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc)),
  			NumEnums:      1,
@@ -1104,10 +1384,10 @@ index 148ba41..be8e7ae 100644
  			NumServices:   0,
  		},
 diff --git a/pkg/proto/inputrootaccess/inputrootaccess.proto b/pkg/proto/inputrootaccess/inputrootaccess.proto
-index 07c59b8..5dc2f69 100644
+index 07c59b8..77624fe 100644
 --- a/pkg/proto/inputrootaccess/inputrootaccess.proto
 +++ b/pkg/proto/inputrootaccess/inputrootaccess.proto
-@@ -108,4 +108,34 @@ message RecordReference {
+@@ -108,4 +108,46 @@ message RecordReference {
    // The digest of the Record. It uses the digest function of the
    // action.
    build.bazel.remote.execution.v2.Digest record_digest = 1;
@@ -1141,4 +1421,16 @@ index 07c59b8..5dc2f69 100644
 +  // The digests of the actions, the most recently executed first. The
 +  // digests use the digest function of the weak key.
 +  repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
++
++  // The digests of the records of the actions, in the same order: the
++  // record of action_digests[i] is record_digests[i]. A client may hold
++  // a record to what it would stage before it asks the Action Cache for
++  // the action's result, which the Action Cache answers only once it
++  // has checked that the result is complete: a record that does not
++  // hold saves that request. The result found is still to be checked
++  // against its own RecordReference. An action indexed by a worker that
++  // did not say its record has an empty digest here; an index whose
++  // record_digests is not as long as its action_digests says no record
++  // of any action.
++  repeated build.bazel.remote.execution.v2.Digest record_digests = 2;
  }

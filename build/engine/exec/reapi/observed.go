@@ -203,6 +203,77 @@ func keep[K comparable, V any](kept *map[K]V, key K, value V) {
 	(*kept)[key] = value
 }
 
+// batchedAtMost is the most of the records an index names that are
+// read in one request, where the grid says no less: well within what
+// gRPC carries by default. A record larger is read alone when it is
+// held to a root.
+const batchedAtMost = 1 << 20
+
+// prefetch reads the records the first exec.ObservedAtMost results of
+// an index name that the daemon does not keep, as few requests as fit
+// what the grid says a batch carries, so that each is held to the root
+// without a request of its own: a dozen records read one by one cost a
+// miss more than everything else it asks of the grid. Only these reads
+// are batched, never what is sent: what the grid does not give, or a
+// batch it refuses, is read alone when it is needed (recorded), which
+// is always right.
+func (g *Grid) prefetch(ctx context.Context, listed []*repb.Digest) {
+	most := int64(batchedAtMost)
+	if g.batchAtMost > 0 && g.batchAtMost < most {
+		most = g.batchAtMost
+	}
+	var batches [][]*repb.Digest
+	var batch []*repb.Digest
+	var size int64
+	seen := map[digest.Digest]bool{}
+	g.memo.Lock()
+	for n, each := range listed {
+		if n >= exec.ObservedAtMost {
+			break
+		}
+		at, sound := digestOf(each)
+		if !sound || at.Size > most || seen[at] {
+			continue
+		}
+		if _, read := g.memo.records[at]; read {
+			continue
+		}
+		seen[at] = true
+		if size+at.Size > most {
+			batches, batch, size = append(batches, batch), nil, 0
+		}
+		batch, size = append(batch, at.ToProto()), size+at.Size
+	}
+	g.memo.Unlock()
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	if len(seen) < 2 {
+		return
+	}
+	for _, digests := range batches {
+		answer, err := g.client.BatchReadBlobs(ctx, &repb.BatchReadBlobsRequest{InstanceName: g.client.InstanceName, Digests: digests})
+		if err != nil {
+			return
+		}
+		for _, each := range answer.GetResponses() {
+			at, sound := digestOf(each.GetDigest())
+			content := each.GetData()
+			if !sound || each.GetStatus().GetCode() != 0 || int64(len(content)) != at.Size || digest.NewFromBlob(content) != at {
+				continue
+			}
+			read := &inputrootaccess.Record{}
+			if err := proto.Unmarshal(content, read); err != nil {
+				continue
+			}
+			kept := parsed(read)
+			g.memo.Lock()
+			keep(&g.memo.records, at, kept)
+			g.memo.Unlock()
+		}
+	}
+}
+
 // record is a record as it is held to a root: what it says was
 // touched, and as a tree (seen), or why it is not believed.
 type record struct {
@@ -275,10 +346,16 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		where := at{candidate.instance, candidate.key}
 		seen[where] = true
 		tried++
-		// A result read before is asked for again only where what it
-		// touched holds of the root: the grid answers a result slowly,
-		// checking it holds every file it names first.
-		if reference := g.referenceAt(where); reference != nil {
+		// A result read before, or one whose record its index names, is
+		// asked for only where what it touched holds of the root: the
+		// grid answers a result slowly, checking it holds every file it
+		// names first. The result asked for is held to its own record
+		// all the same.
+		reference := g.referenceAt(where)
+		if reference == nil && candidate.record != (digest.Digest{}) {
+			reference = &inputrootaccess.RecordReference{RecordDigest: candidate.record.ToProto(), WeakKeyDigest: &repb.Digest{Hash: candidate.weak.Hash, SizeBytes: candidate.weak.Size}}
+		}
+		if reference != nil {
 			if holds, err := g.holdsRecord(ctx, reference, candidate.weak, root, staged, program, directory); err != nil || !holds {
 				return nil, ctx.Err()
 			}
@@ -340,12 +417,28 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		if !auxiliary(found, indexType, index) {
 			continue
 		}
+		// The record of each result, where the index names one beside
+		// it: an index that names fewer records than results names
+		// none, as one a worker that did not say records wrote.
+		records := index.GetRecordDigests()
+		if len(records) != len(index.GetActionDigests()) {
+			records = nil
+		}
+		if records != nil {
+			g.prefetch(ctx, records)
+		}
 		for n, listed := range index.GetActionDigests() {
 			if n >= exec.ObservedAtMost {
 				break
 			}
 			key, sound := digestOf(listed)
-			if candidate := (known{instance: instance, weak: weak, key: key}); sound && !seen[at{instance, key}] {
+			candidate := known{instance: instance, weak: weak, key: key}
+			if records != nil {
+				if record, named := digestOf(records[n]); named {
+					candidate.record = record
+				}
+			}
+			if sound && !seen[at{instance, key}] {
 				if done, err := try(candidate); done != nil || err != nil {
 					return done, candidate, err
 				}
