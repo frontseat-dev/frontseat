@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -50,10 +51,12 @@ func evaluatingRoot(t *testing.T) ([]*pluginhost.Plugin, string) {
 }
 
 // printing is a grid whose evaluations print what it says (said), each
-// time it is asked, and that counts the evaluations it ran.
+// time it is asked, or fail for the reason it says (why) where it says
+// one, and that counts the evaluations it ran.
 type printing struct {
 	mu   sync.Mutex
 	said string
+	why  string
 	ran  int
 }
 
@@ -63,6 +66,10 @@ func (g *printing) run(_ context.Context, _ Source, _, evaluations []plan.Action
 	out := map[model.Label]Evaluated{}
 	for _, evaluation := range evaluations {
 		g.ran++
+		if g.why != "" {
+			out[evaluation.Label] = Evaluated{Failed: errors.New(g.why)}
+			continue
+		}
 		sum := sha256.Sum256([]byte(g.said))
 		out[evaluation.Label] = Evaluated{Content: []byte(g.said), SHA256: hex.EncodeToString(sum[:])}
 	}
