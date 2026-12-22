@@ -361,7 +361,11 @@ pub(crate) fn packaging(repo: &Repository, pom: &str) -> Result<String, Error> {
 
 /// What a POM writes in the element of its project at a path of names
 /// (`["parent", "version"]`), trimmed, where it is XML and writes one.
-fn project_element(repo: &Repository, pom: &str, path: &[&str]) -> Result<Option<String>, Error> {
+pub(crate) fn project_element(
+    repo: &Repository,
+    pom: &str,
+    path: &[&str],
+) -> Result<Option<String>, Error> {
     let Some(text) = repo.text(pom)? else {
         return Ok(None);
     };

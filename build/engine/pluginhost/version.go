@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"google.golang.org/protobuf/proto"
@@ -42,6 +43,7 @@ var filled = []struct {
 // something the host fills, and close, is refused, so that nothing
 // written to be filled is ever sent as it was written.
 const begins = "{frontseat."
+const projectVersion = begins + "version:"
 
 // beginning is begins, as a file's content is searched for it.
 var beginning = []byte(begins)
@@ -51,6 +53,11 @@ var beginning = []byte(begins)
 // does not close, or holds anything but small letters, is written as
 // far as it could be read.
 func named(rest string) (written string, known bool) {
+	if key, ok := strings.CutPrefix(rest, "version:"); ok {
+		name, _, closed := strings.Cut(key, "}")
+		ecosystem, coordinate, split := strings.Cut(name, ":")
+		return projectVersion + name + "}", closed && split && ecosystem != "" && coordinate != "" && !strings.ContainsRune(name, '{') && strings.IndexFunc(name, unicode.IsControl) < 0
+	}
 	end := 0
 	for end < len(rest) && rest[end] >= 'a' && rest[end] <= 'z' {
 		end++
@@ -229,6 +236,8 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 					fills[i] = begins + each.name + "}"
 				}
 				mistake = fmt.Errorf("%s names %s, which the host fills nothing for: it fills %s", what, written, strings.Join(fills, ", "))
+			case strings.HasPrefix(written, projectVersion) && !action.GetVersioned():
+				mistake = fmt.Errorf("%s names %s, which only a versioned action is given", what, written)
 			case publishes(written) && action.GetPublish() == nil:
 				mistake = fmt.Errorf("%s names %s, which only an action that publishes is given", what, written)
 			case !action.GetVersioned() && action.GetPublish() == nil:
@@ -247,15 +256,47 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 	return nil
 }
 
+// ProjectVersions visits the placeholders and dependency coordinates
+// that a versioned action reads. Release planning and substitution must agree.
+func ProjectVersions(action *pluginv1.Action, visit func(written, key string)) {
+	if !action.GetVersioned() {
+		return
+	}
+	collect := func(text string) {
+		each(text, func(written string, known bool) bool {
+			if name, found := strings.CutPrefix(written, projectVersion); found && known {
+				visit(written, strings.TrimSuffix(name, "}"))
+			}
+			return true
+		})
+	}
+	for _, arg := range action.GetCommand().GetArguments() {
+		collect(arg)
+	}
+	for _, value := range action.GetCommand().GetEnvironment() {
+		collect(value)
+	}
+}
+
 // FillVersion is a versioned action given a version: the action as
 // declared, with what its command names of the version filled in. An
 // action that is not versioned is returned as it is, and none is
 // changed: what was declared is kept for the builds to come.
-func FillVersion(action *pluginv1.Action, version Version) *pluginv1.Action {
+// project resolves a workspace requirement in the release plan.
+// A nil resolver gives every project its development version.
+func FillVersion(action *pluginv1.Action, version Version, project func(string) string) *pluginv1.Action {
 	if !action.GetVersioned() {
 		return action
 	}
-	return given(action, version)
+	var pairs []string
+	ProjectVersions(action, func(written, key string) {
+		value := Development.Version
+		if project != nil {
+			value = project(key)
+		}
+		pairs = append(pairs, written, value)
+	})
+	return given(action, version, pairs...)
 }
 
 // given is a clone of an action with what its command names filled in:

@@ -104,6 +104,8 @@ impl Plugin for UvPlugin {
                 &held.resolving,
                 &constraints,
                 by_path,
+                repo.profile()? == Profile::Production
+                    && members.iter().any(|m| m.built && m.workspace_member),
             ),
             ..Default::default()
         };
@@ -120,6 +122,27 @@ mod tests {
     use frontseat_plugin_test::{
         fetch_and_install, named, said, sources, Files, TestHost, TestPlugin,
     };
+
+    #[test]
+    fn production_packages_the_workspace_wheels_offline() {
+        let plugin = TestPlugin::new(crate::served());
+        let ctx = plugin
+            .context(Profile::Production)
+            .tool("uv", "0.13.10")
+            .tool("python", "3.13.18");
+        let projects = plugin
+            .analyze(&TestHost::new(workspace()), &ctx, &["py"])
+            .projects();
+        let package = projects[0].actions.iter().find(|a| a.is_package()).unwrap();
+        assert_eq!(package.outputs, [Output::required(".frontseat-uv/wheels/")]);
+        assert!(package
+            .command
+            .as_ref()
+            .unwrap()
+            .arguments
+            .iter()
+            .any(|arg| arg == "--offline"));
+    }
 
     const ROOT: &str = "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"lib\", \"idna==3.10\"]\n\n[tool.uv.sources]\nlib = { workspace = true }\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n";
     const LIB: &str = "[project]\nname = \"lib\"\nversion = \"0.1.0\"\n";

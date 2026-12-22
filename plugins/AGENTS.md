@@ -148,3 +148,40 @@ added to the kept interface. Replacing the module's analyzed requirements
 made a build of sibling modules fail the host's manifest-read check. Held
 by `TestAnImageShipsTheGoBinaryOfItsPlatform` and
 `TestAKeptPlanAddsBuiltOutputsAndPreservesAnalyzedRequirements`.
+
+## Shipping compiled directories
+
+GNU tar flags failed on the grid's BusyBox tar. Use the SDK's `Action::archive`
+for directory outputs. `TestProductionPackagesOnlyTheFilesItsToolsDistribute`
+opens the resulting archives from the grid. `production_packages_every_backstage_role`
+checks that each Backstage role has one package action, including CLI packages.
+
+A release that replays classes filtered at a development version can ship stale
+resources. A standalone versionless packages from source with the version
+set before Maven reads the project. Held by
+`a_standalone_versionless_packages_from_source_at_the_planned_version` and
+`TestAMavenReleaseFiltersAtThePlannedVersionAfterAWarmBuild`.
+
+Replaying target/ lost the POM selected by the flatten goal during
+process-resources. With flatten bound, package, verify and test each run
+from source in one Maven session. Held by
+`flatten_keeps_the_selected_pom_in_each_maven_session` and
+`TestAMavenReleaseShipsThePomSelectedByFlatten`.
+
+A native Cargo package once read a compile renamed for WASI examples.
+Choose its name first. Held by
+`shipping_native_binaries_beside_wasm_examples_uses_the_native_compile`.
+
+Global NuGet version properties changed the versions of project references.
+Scope versions by manifest, preserving unplanned dependencies. Held by
+`shipping_a_library_preserves_its_references_own_versions` and
+`TestANugetPackageNamesTheHeldLibraryAtItsLastRelease`.
+
+Maven maps versionless dependencies even for fixed consumers and protects
+nested fixed projects from ancestor mappings. A versionless build plugin's
+original path cannot be reused after moving it. Held by
+`shipping_a_fixed_consumer_maps_its_versionless_library`,
+`shipping_a_versionless_parent_preserves_nested_fixed_versions` and
+`shipping_a_mapped_reactor_plugin_refuses_a_stale_artifact_path`.
+The SDK rejects braces in dependency coordinates, held by
+`shipping_requires_a_coordinate_that_fits_one_placeholder`.

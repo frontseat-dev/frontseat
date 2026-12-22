@@ -81,7 +81,7 @@ func (s *service) resolve(ctx context.Context, owner string, added []*typev1.Ent
 	if err != nil {
 		return told.Resolved{}, refusedFor(connect.CodeInvalidArgument, backstage.Invalid, err.Error())
 	}
-	out := told.Resolved{Checkouts: slices.Clone(before.Checkouts), Located: slices.Clone(before.Located)}
+	out := told.Resolved{Checkouts: slices.Clone(before.Checkouts)}
 	for _, c := range checkouts {
 		// A catalog names what a sandbox fetches, so what it names is
 		// held to what a sandbox may fetch: a repository over http or
@@ -91,8 +91,17 @@ func (s *service) resolve(ctx context.Context, owner string, added []*typev1.Ent
 		}
 		out.Checkouts = merged(out.Checkouts, c)
 	}
-	for _, l := range located {
-		if !slices.ContainsFunc(out.Located, func(had record.Located) bool { return had.Ref == l.Ref }) {
+	named := map[string][]string{}
+	for _, checkout := range out.Checkouts {
+		named[checkout.Name] = checkout.Roots
+	}
+	seen := record.Locations{}
+	for _, l := range slices.Concat(before.Located, located) {
+		fresh, err := seen.Add(l, named)
+		if err != nil {
+			return told.Resolved{}, refusedFor(connect.CodeInvalidArgument, backstage.Invalid, err.Error())
+		}
+		if fresh {
 			out.Located = append(out.Located, l)
 		}
 	}

@@ -30,7 +30,7 @@ func TestAVersionedActionIsGivenTheVersionWhereItNamesIt(t *testing.T) {
 	declared := versionedAction(true,
 		[]string{"go", "install", "-ldflags=-X main.version={frontseat.version} -X main.commit={frontseat.commit}", "{frontseat.tag}", "{frontseat.unit}", "plain"},
 		map[string]string{"VERSION": "v{frontseat.version}", "PLAIN": "as it was"})
-	filled := FillVersion(declared, Version{Version: "1.4.0", Tag: "greet/v1.4.0", Commit: "0123abcd", Unit: "component:lab/greet"})
+	filled := FillVersion(declared, Version{Version: "1.4.0", Tag: "greet/v1.4.0", Commit: "0123abcd", Unit: "component:lab/greet"}, nil)
 	if want := []string{"go", "install", "-ldflags=-X main.version=1.4.0 -X main.commit=0123abcd", "greet/v1.4.0", "component:lab/greet", "plain"}; !slices.Equal(filled.GetCommand().GetArguments(), want) {
 		t.Errorf("arguments filled as %q, want %q", filled.GetCommand().GetArguments(), want)
 	}
@@ -41,13 +41,13 @@ func TestAVersionedActionIsGivenTheVersionWhereItNamesIt(t *testing.T) {
 		t.Errorf("the action as declared was changed: %v", declared.GetCommand())
 	}
 	// A build that is no release fills in the same values each time.
-	development := FillVersion(declared, Development)
+	development := FillVersion(declared, Development, nil)
 	if want := []string{"go", "install", "-ldflags=-X main.version=0.0.0-dev -X main.commit=", "", "", "plain"}; !slices.Equal(development.GetCommand().GetArguments(), want) {
 		t.Errorf("a build that is no release filled %q, want %q", development.GetCommand().GetArguments(), want)
 	}
 	// Control: an action that is not versioned is the one declared.
 	plain := versionedAction(false, []string{"go", "version"}, nil)
-	if FillVersion(plain, Version{Version: "1.4.0"}) != plain {
+	if FillVersion(plain, Version{Version: "1.4.0"}, nil) != plain {
 		t.Error("an action that is not versioned was made anew")
 	}
 }
@@ -117,5 +117,35 @@ func TestOnlyAVersionedActionNamesTheVersion(t *testing.T) {
 		if err := CheckVersion("the action compile", action); err != nil {
 			t.Errorf("%s: refused, %v", name, err)
 		}
+	}
+}
+
+// A versioned action can name a dependency by coordinate.
+func TestAProjectVersionNamesACoordinate(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{"maven:g:a", "go:modules/nested", ":lib", "go:", "lib", "go:a{b", "../lib", "/lib", "lib/../x", "", "a//b", "a\\b", "a{b"} {
+		action := versionedAction(true, []string{"tool", "{frontseat.version:" + p + "}"}, nil)
+		err := CheckVersion("example", action)
+		allowed := p == "maven:g:a" || p == "go:modules/nested"
+		if (err == nil) != allowed {
+			t.Errorf("path %q, error %v", p, err)
+		}
+	}
+}
+
+func TestProjectVersionsAreFilledTogetherWithoutRewritingTheirValues(t *testing.T) {
+	t.Parallel()
+	declared := versionedAction(true, []string{"tool", "{frontseat.version}:{frontseat.version:npm:lib}"}, map[string]string{"PIN": "{frontseat.version:npm:lib}"})
+	filled := FillVersion(declared, Version{Version: "2.0.0"}, func(root string) string {
+		if root != "npm:lib" {
+			t.Fatalf("asked about %q", root)
+		}
+		return "1.2.3"
+	})
+	if got := filled.GetCommand(); got.Arguments[1] != "2.0.0:1.2.3" || got.Environment["PIN"] != "1.2.3" {
+		t.Fatal(got)
+	}
+	if got := FillVersion(declared, Development, nil).GetCommand().Environment["PIN"]; got != Development.Version {
+		t.Fatal(got)
 	}
 }

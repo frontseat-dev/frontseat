@@ -160,7 +160,45 @@ pub(super) fn actions(
     if repo.profile()? == Profile::Production {
         compile_arguments.push("--release");
     }
-    let compile = action(kinds::COMPILE, &compile_arguments);
+    // What cargo says the package's targets are built as: its library,
+    // whose kinds are its crate types, and its examples.
+    let cdylib = |target: &&Target| target.crate_types.iter().any(|kind| kind == "cdylib");
+    let wasm_enabled = repo.option_bool(WASM)?;
+    let modules: Vec<&Target> = targets
+        .iter()
+        .filter(|target| wasm_enabled && target.kind.iter().any(|kind| kind == "example"))
+        .filter(cdylib)
+        .collect();
+    // A compile beside WASI examples is selected as compile/native.
+    // Bind consumers only after deciding its final name.
+    let native = if modules.is_empty() {
+        kinds::COMPILE
+    } else {
+        "compile/native"
+    };
+    let mut compile = action(native, &compile_arguments);
+    // Cargo builds the ordinary binaries with the package. Only these
+    // files cross the packaging boundary, never target/release as a tree.
+    let mut binaries = Vec::new();
+    if repo.profile()? == Profile::Production {
+        for target in targets.iter().filter(|t| {
+            t.kind.iter().any(|k| k == "bin")
+                && t.required_features.as_ref().is_none_or(Vec::is_empty)
+        }) {
+            let name = &target.name;
+            if name.contains('/') || name == "." || !frontseat_plugin::repository::plain(name) {
+                return Err(Error::invalid(
+                    "invalid-binary",
+                    manifest,
+                    "Cargo's binary name is not a file name",
+                    "Give each binary a plain name.",
+                ));
+            }
+            let path = format!("{TARGET}/release/{name}");
+            compile = compile.output(Output::required(&path));
+            binaries.push(path);
+        }
+    }
     let test = action("test", &["test", "--locked", "--offline"]).test();
     // clippy's findings are read from what it prints, a line each, and
     // a warning fails the check as an error does.
@@ -192,10 +230,26 @@ pub(super) fn actions(
     // where cargo builds.
     .fix(Command::new(["cargo", "fmt"]), ["**/*.rs"]);
     let mut actions = vec![compile, test, lint, format];
+    if !binaries.is_empty() {
+        let mut copy = Command::new([
+            "sh",
+            "-ec",
+            r#"mkdir -p "$0" && cp "$@" "$0/""#,
+            ".frontseat-cargo/ship",
+        ]);
+        copy.arguments.extend(binaries.iter().cloned());
+        let mut package = Action::new("package/native", copy)
+            .inputs([Input::output(native)])
+            .package();
+        for binary in binaries {
+            package = package.output(Output::required(binary.replacen("/release/", "/ship/", 1)));
+        }
+        actions.push(package);
+    }
     // A library built as a C-style dynamic library is a wasm module, and
     // so are its examples so built, where the option says so: built in
     // release, as a module is shipped, the examples together.
-    if !repo.option_bool(WASM)? {
+    if !wasm_enabled {
         return Ok(actions);
     }
     let wasm = |name: &str, more: &[&str]| {
@@ -213,14 +267,6 @@ pub(super) fn actions(
         .concat();
         action(name, &arguments).tool(WASM_STD)
     };
-    // What cargo says the package's targets are built as: its library,
-    // whose kinds are its crate types, and its examples.
-    let cdylib = |target: &&Target| target.crate_types.iter().any(|kind| kind == "cdylib");
-    let modules: Vec<&Target> = targets
-        .iter()
-        .filter(|target| target.kind.iter().any(|kind| kind == "example"))
-        .filter(cdylib)
-        .collect();
     let lib = targets
         .iter()
         .filter(|target| target.kind.iter().any(|kind| kind == "cdylib"))
@@ -240,14 +286,6 @@ pub(super) fn actions(
         );
     }
     if !modules.is_empty() {
-        // Beside a piece of compile, the package's own compile is one
-        // too: the label of the kind points at every action of it, and
-        // each is pointed at alone by its own.
-        for each in actions.iter_mut() {
-            if each.name == kinds::COMPILE {
-                each.name = format!("{}/native", kinds::COMPILE);
-            }
-        }
         let mut examples = wasm(
             &format!("{}/{WASM_TARGET}-examples", kinds::COMPILE),
             &["--examples"],

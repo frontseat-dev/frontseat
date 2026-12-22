@@ -263,3 +263,48 @@ would not make the mistake.
 | Tests that load a module of random bytes ran in a test program that keeps what it compiles where every test program of a gate does: eight files and 14 MB more for each run, never removed. | A module no run loads again is loaded in a process that keeps nothing on disk (`compilingInMemory`), and a second run of the package's tests leaves no file the first did not (`TestASecondRunOfThisPackagesTestsKeepsNoFileTheFirstDidNot`); what a process ended as it wrote leaves is removed by the next that keeps there alone (`TestWhatAProcessEndedAsItKeptAModuleLeftIsRemovedWhereNoOtherKeepsThere`). |
 | Tests that hold a wait, a dial or a close to a few seconds were made to run beside a hundred others, where the machine is what is timed. | A test that holds what it tries to ten seconds or less runs alone; the rule is said once, above the build daemon's `TestMain` (`build/daemon/build/builds_test.go`). |
 | A directory of builds let go of a moment before was refused to the next daemon, "where another daemon keeps its builds", beside programs being started: a child forked holding the lock's file holds the lock until it executes. Waiting a moment for it (`lockfile.Take`) was taken for the fix, and under load a fork took longer than the moment, once in some three thousand. | A lock is let go of before its file is closed (`lockfile.Lock.Close`, `LOCK_UN`, as Go's `lockedfile` and Buck2's daemon lock do), which frees it for every holder of the file at once: `TestALockLetGoOfIsFreeThoughAProgramStartedHasItsFileOpen`, a program handed the lock's file and keeping it open as long as the test needs, its control the lock still held; and `TestADirectoryLetGoOfIsTakenAgainBesideProgramsThatStart`, its control the same with no program started. |
+
+A moving consumer needs the held dependency's own version. The lookup
+follows the declared requirement across repositories. Compare the ecosystem
+and name as distinct fields, since two coordinates can print alike. Fill
+the command before cache lookup. Include the resolved provider and its
+owner in the comparison with the previous release, since a coordinate can
+move between repositories without changing the command.
+Held by `TestAVersionedActionReadsTheHeldProjectAcrossRepositories`,
+`TestAProjectVersionNamesACoordinate` and
+`TestAMavenReleaseNamesTheHeldLibraryAtItsLastRelease`.
+
+A versioned production action can need another project's version without
+reading its build output. Include that project's owner in release planning.
+Held by `TestAVersionedActionReadsTheHeldProjectAcrossRepositories` and
+`TestANugetPackageNamesTheHeldLibraryAtItsLastRelease`.
+
+A copy of a retained action shared its dependency version providers with
+the cached plan. Clone the map in `cloneAction`. The version provider case
+of `TestRetainedOwnedNestedPayloadsDoNotAlias` mutates the copy and checks
+the original.
+
+A repeated catalog resolution kept an earlier component location even
+when the new answer pointed at a different repository. Resolve each
+component to one source location in a held repository before changing
+the workspace. Check the same invariant when opening its manifest.
+Held by `TestAComponentCannotSilentlyChangeRepositoryWhenTheWorkspaceGrows`,
+`TestAWorkspaceKeepsOneRepositoryForEachComponent` and
+`TestAManifestThatNamesWhatAWorkspaceCannotHoldIsNotRead`.
+
+A partial checkout could omit a component's directory, or one request
+could assign a repository name to different sources. Check the resolved
+remote and the combined directories before fetching any of them.
+Held by `TestAComponentNeedsItsOwnRemoteInTheCatalogAnswer` and
+`TestAWorkspaceChecksTheCombinedCheckoutBeforeFetching`.
+
+The entity graph lost dependencies through projects with no owner.
+Follow the same paths as release planning to the first other owner,
+keeping each repository in the path. Held by
+`TestAnEntityDependsThroughUnownedProjectsAcrossRepositories`.
+
+A test grid changed its answer with unchanged inputs. Once the files
+settled, a snapshot could prove that no evaluation needed to run.
+Give the test grid a source without that shortcut so it checks both
+unchanged and changed answers regardless of timing. Held by
+`TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame`.

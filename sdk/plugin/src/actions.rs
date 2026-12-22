@@ -103,6 +103,29 @@ impl Action {
         }
     }
 
+    /// Package the directories of one producer as a tar file. With one
+    /// directory the archive starts at its contents (an OCI layout, for
+    /// example). With several, preserve their paths to distinguish them.
+    /// Paths are arguments, including when they came from a build tool.
+    pub fn archive(&self, name: &str, file: &str, directories: &[&str]) -> Self {
+        // The grid supplies BusyBox tar. Use only its portable options.
+        let mut command = Command::new(["tar", "-cf", &format!("./{file}")]);
+        if let [directory] = directories {
+            command
+                .arguments
+                .extend(["-C".into(), (*directory).into(), ".".into()]);
+        } else {
+            command.arguments.push("--".into());
+            command
+                .arguments
+                .extend(directories.iter().map(|d| (*d).to_string()));
+        }
+        Self::new(name, command)
+            .inputs([Input::output(&self.name)])
+            .output(Output::required(file))
+            .package()
+    }
+
     /// The action of a name and kind that `plugin` knows is the
     /// project's and cannot serve, saying why as a call's failure says it:
     /// a run asked for it fails it, running nothing of it and saying `why`,

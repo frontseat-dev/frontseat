@@ -1231,3 +1231,56 @@ fn a_package_locked_at_a_version_for_each_framework_is_fetched_at_each() {
         .collect();
     assert_eq!(lines, [("12.0.1", 18), ("13.0.3", 12)]);
 }
+
+fn pack_plan(packable: &str, test: &str) -> Answer {
+    let plugin = TestPlugin::new(crate::served());
+    let host = TestHost::new(repository());
+    let context = plugin
+        .context(Profile::Production)
+        .tool("dotnet", "10.0.403")
+        .root(ROOT);
+    planned_whole(
+        &host,
+        &context,
+        evaluated(
+            &[
+                ("IsPackable", packable),
+                ("IsTestingPlatformApplication", test),
+                ("OutputType", "Library"),
+            ],
+            &[],
+        ),
+    )
+}
+
+#[test]
+fn production_packs_only_packable_libraries() {
+    for (packable, test, ships) in [
+        ("true", "false", true),
+        ("false", "false", false),
+        ("true", "true", false),
+    ] {
+        let plan = pack_plan(packable, test).answered();
+        assert_eq!(
+            plan.actions.iter().any(|a| a.is_package() && a.versioned),
+            ships
+        );
+    }
+}
+
+#[test]
+fn shipping_a_library_preserves_its_references_own_versions() {
+    let plan = pack_plan("true", "false").answered();
+    let package = plan.actions.iter().find(|a| a.is_package()).unwrap();
+    let args = arguments(package);
+    assert!(!args.iter().any(|a| a.starts_with("-p:PackageVersion=")));
+    let env = &package.command.as_ref().unwrap().environment;
+    let xml = std::str::from_utf8(&package.files[0].content).unwrap();
+    for (version, guarded) in [
+        ("{frontseat.version:msbuild:src/Lib/Lib.csproj}", true),
+        ("{frontseat.version}", false),
+    ] {
+        let key = env.iter().find(|(_, v)| *v == version).unwrap().0;
+        assert_eq!(xml.contains(&format!("'$({key})' != '0.0.0-dev'")), guarded);
+    }
+}

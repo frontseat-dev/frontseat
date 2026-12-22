@@ -568,3 +568,123 @@ func (spec *scenario) expectReleaseNotServed(checkout *Workspace, project string
 	spec.Expect(diagnostics).To(ContainSubstring(project))
 	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
 }
+
+// A release must not replay resources filtered at the checkout's version.
+func TestAMavenReleaseFiltersAtThePlannedVersionAfterAWarmBuild(t *testing.T) {
+	spec := newScenario(t)
+	const filtered = "  <build><resources><resource><directory>src/main/resources</directory><filtering>true</filtering></resource></resources></build>\n"
+	source := spec.releasable().holdsMavenProject("keycloak", "${revision}", "    <revision>0.0.0</revision>\n", filtered)
+	source.says("services", "keycloak/src/main/resources/version.properties", "version=${project.version}\nprotocol=0.1.0-SNAPSHOT\n")
+	w := source.releaseWorkspace().onBranch("services", "release/1.0")
+	const label = "//services/keycloak:maven.package"
+	const pom = "services/keycloak/pom.xml"
+	original := w.file(pom)
+	warm := w.build(of(label), production())
+	spec.Expect(warm.outcome()).To(Equal("SUCCESS"), warm.diagnostics())
+	check := func(b *Build, version string) {
+		jar := b.left(label, "keycloak.jar")
+		read, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
+		spec.Expect(err).NotTo(HaveOccurred())
+		entry := func(path string) string {
+			file, err := read.Open(path)
+			spec.Expect(err).NotTo(HaveOccurred())
+			defer file.Close()
+			data, err := io.ReadAll(file)
+			spec.Expect(err).NotTo(HaveOccurred())
+			return string(data)
+		}
+		spec.Expect(entry("version.properties")).To(Equal("version=" + version + "\nprotocol=0.1.0-SNAPSHOT\n"))
+		spec.Expect(entry("META-INF/maven/com.example.services/keycloak/pom.properties")).To(ContainSubstring("version=" + version + "\n"))
+		spec.Expect(string(b.left(label, "keycloak.pom"))).To(ContainSubstring("<version>" + version + "</version>"))
+	}
+	check(warm, "0.0.0")
+	shipped := w.release(spec.releaseOf("keycloak"))
+	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.built().diagnostics())
+	check(shipped.built(), "1.0.0")
+	spec.Expect(w.file(pom)).To(Equal(original))
+	spec.Expect(shipped.tagsOf("keycloak")).To(Equal([]string{"services:keycloak/v1.0.0"}))
+	check(w.build(of(label), production()), "0.0.0")
+}
+
+// Maven's flatten goal replaces the project POM before compilation.
+// The consumer POM has no build section. Its version must match the JAR.
+func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
+	const flatten = `<build><plugins><plugin>
+  <groupId>org.codehaus.mojo</groupId>
+  <artifactId>flatten-maven-plugin</artifactId>
+  <version>1.6.0</version>
+  <configuration><updatePomFile>true</updatePomFile></configuration>
+  <executions><execution>
+    <id>flatten</id><phase>process-resources</phase>
+    <goals><goal>flatten</goal></goals>
+  </execution></executions>
+ </plugin></plugins></build>`
+	for _, tc := range []struct {
+		name, version, properties string
+		update                    bool
+	}{
+		{"fixed", "1.0.0", "", true},
+		{"keep-original", "1.0.0", "", false},
+		{"revision", "${revision}", "    <revision>0.0.0</revision>\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := newScenario(t)
+			configuration := flatten
+			if !tc.update {
+				configuration = strings.Replace(configuration, "<updatePomFile>true", "<updatePomFile>false", 1)
+			}
+			source := spec.releasable().holdsMavenProject("keycloak", tc.version, tc.properties, configuration)
+			w := source.releaseWorkspace().onBranch("services", "release/1.0")
+			const path = "services/keycloak/pom.xml"
+			original := w.file(path)
+			shipped := w.release(spec.releaseOf("keycloak"))
+			spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.built().diagnostics())
+			pom := string(shipped.built().left("//services/keycloak:maven.package", "keycloak.pom"))
+			spec.Expect(pom).To(ContainSubstring("<version>1.0.0</version>"))
+			spec.Expect(strings.Contains(pom, "<build>")).To(Equal(!tc.update), pom)
+			spec.Expect(pom).NotTo(ContainSubstring("<version>0.0.0</version>"))
+			spec.Expect(w.file(path)).To(Equal(original))
+		})
+	}
+}
+
+// A held library and a moving application in one reactor have separate versions.
+func TestAMavenReleaseNamesTheHeldLibraryAtItsLastRelease(t *testing.T) {
+	spec := newScenario(t)
+	const version = "1.0.1"
+	source := spec.releasable()
+	source.holdsMavenProject("consumer", version, "", `<dependencies><dependency>
+  <groupId>com.example.services</groupId>
+  <artifactId>lib</artifactId>
+  <version>1.0.0</version>
+ </dependency></dependencies>`)
+	source.says("services", "consumer/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: consumer\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  dependsOn: [component:default/lib]\n  frontseat:\n    actions:\n      versions:\n        kind: package\n        versioned: true\n        command: [sh, -ec, 'echo \"$1 $2\" > versions.txt', versions, '{frontseat.version}', '{frontseat.version:maven:com.example.services:lib}']\n        outputs: [versions.txt]\n")
+	source.says("services", "lib/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: lib\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n")
+	source.says("services", "lib/pom.xml", `<project>
+ <modelVersion>4.0.0</modelVersion>
+ <groupId>com.example.services</groupId><artifactId>lib</artifactId>
+ <version>1.0.0</version>
+ <properties><maven.compiler.release>21</maven.compiler.release></properties></project>`)
+	source.says("services", "lib/src/main/java/example/Library.java", "package example; public class Library {}")
+	source.says("services", "pom.xml", `<project>
+ <modelVersion>4.0.0</modelVersion>
+ <groupId>com.example.services</groupId><artifactId>reactor</artifactId>
+ <version>1.0.0</version><packaging>pom</packaging>
+ <modules><module>lib</module><module>consumer</module></modules></project>`)
+	w := source.releaseWorkspace().onBranch("services", "release/1.0").released("services", "consumer/v1.0.0")
+	w.appends("services/consumer/src/main/java/com/example/services/Greeting.java", "// next\n").commitsAll("services", "fix: change only the consumer")
+	w.released("services", "lib/v1.0.0")
+	original := w.file("services/consumer/pom.xml")
+	plan := w.plan(spec.releaseOf("consumer"))
+	spec.Expect(plan.unit("lib").why()).To(Equal([]string{"released"}))
+	spec.Expect(plan.unit("lib").last()).To(Equal("1.0.0"))
+	shipped := plan.release()
+	spec.Expect(shipped.state()).To(Equal("unpushed"), shipped.built().diagnostics())
+	spec.Expect(w.tagsAtHead("services")).To(ConsistOf("consumer/v1.0.1", "lib/v1.0.0"))
+	spec.Expect(string(shipped.built().left("//services/consumer:custom.versions", "versions.txt"))).To(Equal("1.0.1 1.0.0\n"))
+	pom := string(shipped.built().left("//services/consumer:maven.package", "consumer.pom"))
+	spec.Expect(pom).To(ContainSubstring("<version>1.0.1</version>"))
+	spec.Expect(pom).To(ContainSubstring("<version>1.0.0</version>"))
+	spec.Expect(pom).NotTo(ContainSubstring("SNAPSHOT"))
+	spec.Expect(w.file("services/consumer/pom.xml")).To(Equal(original))
+}

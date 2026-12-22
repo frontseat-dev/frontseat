@@ -435,4 +435,21 @@ mod tests {
         ran(r#"{"numFailedTests":0,"numPassedTests":3,"testResults":[]}"#)
             .refused("report-not-read");
     }
+    #[test]
+    fn production_ships_the_bundle_and_not_the_installation() {
+        let plugin = TestPlugin::new(crate::served());
+        let host = TestHost::new(Files::new().with("app/package.json", BOTH));
+        let context = plugin.context(Profile::Production).root("/r");
+        let plan = plugin
+            .plan(
+                &host,
+                &context,
+                "app",
+                &[left("app", r#"{"outDirs":["/r/app/dist"]}"#)],
+            )
+            .answered();
+        let archive = plan.actions.iter().find(|a| a.is_package()).unwrap();
+        assert_eq!(archive.inputs, [Input::output("compile")]);
+        assert_eq!(archive.outputs, [Output::required("app-vite.tar")]);
+    }
 }

@@ -9,11 +9,13 @@ import (
 	connect "connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/frontseat-dev/frontseat/common/told"
 	sourcev1 "github.com/frontseat-dev/frontseat/common/told/sourceapi/frontseat/source/v1alpha1"
 	"github.com/frontseat-dev/frontseat/core/refusal"
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	workspacev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/workspace/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 	"github.com/frontseat-dev/frontseat/testsupport/backstagetest"
 	"github.com/frontseat-dev/frontseat/workspace/server/backstage"
 )
@@ -349,5 +351,47 @@ func TestAWorkspaceOfEntitiesIsBroughtMoreWhenNoCatalogIsServed(t *testing.T) {
 	more.Entities = append(more.Entities, &typev1.EntityRef{Name: "gateway"})
 	if _, err := after.UpdateWorkspace(ctx, &workspacev1.UpdateWorkspaceRequest{Name: "kept", Spec: more}); connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Errorf("the control, an entity added where no catalog is served: %v", err)
+	}
+}
+
+type catalogAnswer struct{ backstage.Resolution }
+
+func (a catalogAnswer) Resolve(context.Context, string, []entity.Pattern) (backstage.Resolution, error) {
+	return a.Resolution, nil
+}
+
+func TestAComponentCannotSilentlyChangeRepositoryWhenTheWorkspaceGrows(t *testing.T) {
+	s := &service{Config: Config{Fetching: system{}}}
+	ask := byEntity("greet").GetEntities()
+	resolve := func(before told.Resolved, repo string) (told.Resolved, error) {
+		remote := "https://forge.example/acme/" + repo
+		s.Entities = catalogAnswer{backstage.Resolution{
+			Checkouts: []backstage.Checkout{{Remote: remote}},
+			Located:   []backstage.Located{{Ref: entity.New("", "", "greet"), Remote: remote, Root: "greet"}},
+		}}
+		return s.resolve(t.Context(), "local", ask, before)
+	}
+	first, err := resolve(told.Resolved{}, "services")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := resolve(first, "services")
+	if err != nil || len(again.Located) != 1 || again.Located[0].Repository != "services" {
+		t.Fatalf("repeat: %+v, %v", again, err)
+	}
+	if _, err := resolve(first, "platform"); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("accepted a moved component: %v", err)
+	}
+}
+
+func TestAComponentNeedsItsOwnRemoteInTheCatalogAnswer(t *testing.T) {
+	s := &service{Config: Config{Fetching: system{}}}
+	remote := "https://forge.example/acme/services"
+	s.Entities = catalogAnswer{backstage.Resolution{
+		Checkouts: []backstage.Checkout{{Remote: remote}},
+		Located:   []backstage.Located{{Ref: entity.New("", "", "greet"), Remote: "https://forge.example/another/services", Root: "greet"}},
+	}}
+	if _, err := s.resolve(t.Context(), "local", byEntity("greet").GetEntities(), told.Resolved{}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("accepted a different remote with the same name: %v", err)
 	}
 }

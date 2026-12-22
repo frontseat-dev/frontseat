@@ -221,7 +221,7 @@ pub(super) struct Read {
 /// write, into the action's own temporary directory, each file writable,
 /// and runs uv over the copy (`--cache-dir`), since uv takes a lock in its
 /// cache and writes to it as it reads it.
-const LAUNCH: &str = r#"import os, shutil, subprocess, sys, tempfile
+const COPY_CACHE: &str = r#"import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 def copied(source, target):
     shutil.copy2(source, target)
@@ -230,7 +230,9 @@ cache = os.path.expanduser("~/.cache/uv")
 copy = os.path.join(tempfile.mkdtemp(), "uv")
 if os.path.isdir(cache):
     shutil.copytree(cache, copy, symlinks=True, copy_function=copied)
-subprocess.run(["uv", "venv", "--relocatable", "--python", "python", "--no-python-downloads", "--offline", "--cache-dir", copy, ".venv"], check=True)
+"#;
+
+const INSTALL_ENVIRONMENT: &str = r#"subprocess.run(["uv", "venv", "--relocatable", "--python", "python", "--no-python-downloads", "--offline", "--cache-dir", copy, ".venv"], check=True)
 subprocess.run(sys.argv[1:] + ["--cache-dir", copy], check=True)
 # uv makes the scripts relocatable. The staged interpreter moves with
 # the action root too, so keep its path relative to the environment.
@@ -249,6 +251,7 @@ pub(super) fn of(
     resolving: &[String],
     constraints: &[String],
     local: bool,
+    ship: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     // The resolve reaches PyPI for what the projects are built with, and
@@ -281,13 +284,55 @@ pub(super) fn of(
     // and nothing an editable build of hatchling's would add
     // (`editables`), and keeps the environment it made: what each
     // project ships.
-    let offline = ["python", "-I", "-S", "-c", LAUNCH]
+    let launch = [COPY_CACHE, INSTALL_ENVIRONMENT].concat();
+    let offline = ["python", "-I", "-S", "-c", &launch]
         .into_iter()
-        .chain(sync())
+        .map(String::from)
+        .chain(sync().map(String::from))
         // The installed environment outlives the action's scratch cache.
         // Use uv's Linux default so its package files survive that cache.
-        .chain(["--offline", "--no-editable", "--link-mode", "hardlink"])
-        .map(String::from);
+        .chain(["--offline", "--no-editable", "--link-mode", "hardlink"].map(String::from));
+    if ship {
+        // Let uv select the buildable workspace members. Build outside
+        // the tree and move only wheels, excluding uv's .gitignore.
+        let wheels = ".frontseat-uv/wheels/";
+        let build = [
+            COPY_CACHE,
+            r#"
+out = Path(tempfile.mkdtemp())
+subprocess.run(sys.argv[2:] + ["--cache-dir", copy, "--out-dir", str(out)], check=True)
+destination = Path(sys.argv[1])
+destination.mkdir(parents=True, exist_ok=True)
+for wheel in out.glob("*.whl"):
+    shutil.copyfile(wheel, destination / wheel.name)
+"#,
+        ]
+        .concat();
+        let command = Command::new([
+            "python",
+            "-I",
+            "-S",
+            "-c",
+            &build,
+            wheels,
+            "uv",
+            "build",
+            "--wheel",
+            "--all-packages",
+            "--python",
+            "python",
+            "--no-python-downloads",
+            "--offline",
+        ]);
+        actions.push(
+            Action::new(frontseat_plugin::kinds::PACKAGE, command)
+                .tool("uv")
+                .tool("python")
+                .inputs(installed.iter().cloned().chain([Input::output(FETCH)]))
+                .output(Output::required(wheels))
+                .package(),
+        );
+    }
     actions.push(
         Action::new(INSTALL, Command::new(offline))
             .tool("uv")

@@ -216,3 +216,21 @@ func TestAnEntityDependsOnWhatItsCatalogReadsThoughNoPlanDeclaredIt(t *testing.T
 		}
 	}
 }
+
+func TestAnEntityDependsThroughUnownedProjectsAcrossRepositories(t *testing.T) {
+	app, lib, base := entity.New("", "", "app"), entity.New("", "", "lib"), entity.New("", "", "base")
+	entities := []record.Located{{Ref: app, Repository: "web", Root: "src"}, {Ref: lib, Repository: "shared", Root: "src"}, {Ref: base, Repository: "core", Root: "src"}}
+	label := func(repo string) model.Label {
+		return model.Label{Path: repo + "/src", Plugin: "custom", Name: "build"}
+	}
+	actions := []plan.Action{
+		{Label: label("web"), Needs: []model.Label{label("tools")}},
+		{Label: label("tools"), Needs: []model.Label{label("generated")}},
+		{Label: label("generated"), Needs: []model.Label{label("tools"), label("shared")}},
+		{Label: label("shared"), Needs: []model.Label{label("core")}},
+	}
+	want := map[entity.Ref][]entity.Ref{app: {lib}, lib: {base}}
+	if got := dependsOn(nil, nil, entities, actions); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

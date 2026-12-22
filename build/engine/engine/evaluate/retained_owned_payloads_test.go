@@ -37,7 +37,8 @@ func ownedFixture(t *testing.T) Evaluation {
 	ctx := &pluginv1.Context{Tools: map[string]string{"go": "pinned"}, Options: map[string]*typev1.OptionValue{"tags": {Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{Values: []string{"tag"}}}}}}
 	generated := plan.GeneratedSource{Directory: "pkg", Patterns: []string{"*.pb.go"}, Producer: label}
 	action := plan.Action{
-		Label: label, Also: []model.Label{label}, Repository: "", ProjectRoot: "pkg",
+		VersionProviders: map[string]model.ProjectRef{"go:lib": {Repository: "tools", Root: "lib", Plugin: "go"}},
+		Label:            label, Also: []model.Label{label}, Repository: "", ProjectRoot: "pkg",
 		Declared: &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"tool"}, Environment: map[string]string{"A": "original"}}, Files: []*pluginv1.File{{Path: "config", Content: []byte("payload")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}, Context: ctx,
 		Sources: []pattern.Group{{Directory: "pkg", Patterns: []string{"*.go"}, Generated: selection, Takings: []pattern.Taking{{Within: pattern.Selection{{"*.go"}}, Excerpted: []string{"*.go"}}}}}, IdleWithout: []plan.Read{{From: label, Output: "out"}}, Environment: map[string]string{"GIVEN": "original"}, References: []plan.Reference{{Reference: model.Reference{Path: "pkg", Rest: "build", Written: ":build"}}}, Reads: []plan.Read{{From: label, Output: "out"}},
 		Needs: []model.Label{label}, ArtifactOnly: []model.Label{label}, WholeOnly: []model.Label{label}, Artifacts: []plan.ArtifactInput{{Source: generated, Patterns: []string{"*.go"}, Generated: selection}},
@@ -99,6 +100,7 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 		"command map":                func(e *Evaluation) { e.Actions[0].Declared.Command.Environment["A"] = "changed" },
 		"declared file bytes":        func(e *Evaluation) { e.Actions[0].Declared.Files[0].Content[0] = 'X' },
 		"context nested option":      func(e *Evaluation) { e.Actions[0].Context.Options["tags"].GetStringListValue().Values[0] = "changed" },
+		"version provider":           func(e *Evaluation) { delete(e.Actions[0].VersionProviders, "go:lib") },
 		"also":                       func(e *Evaluation) { e.Actions[0].Also[0].Name = "changed" },
 		"references":                 func(e *Evaluation) { e.Actions[0].References[0].Rest = "changed" },
 		"reads":                      func(e *Evaluation) { e.Actions[0].Reads[0].Output = "changed" },
@@ -200,7 +202,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		fields []string
 	}{
 		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "refusedGenerators", "Projects", "Generated", "withheld", "producerReads", "said", "Found", "configurations", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
-		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "ReadBy", "Unchangeable"}},
+		{plan.Action{}, []string{"Also", "Declared", "VersionProviders", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "ReadBy", "Unchangeable"}},
 		{pattern.Group{}, []string{"Patterns", "Generated", "Takings"}},
 		{pattern.Taking{}, []string{"Within", "Excerpted"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},

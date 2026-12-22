@@ -329,7 +329,8 @@ const ONE_NODE: &str = "-maxCpuCount:1";
 const ERRORS_TO_STDERR: &str = "-flp:LogFile=/dev/stderr;ErrorsOnly";
 
 /// What the build's evaluation asks MSBuild of the project once restored.
-pub(crate) const PROPERTIES: [&str; 11] = [
+pub(crate) const PROPERTIES: [&str; 12] = [
+    "IsPackable",
     "TargetFramework",
     "TargetPath",
     "TargetDir",
@@ -418,6 +419,82 @@ fn restore_whole(command: &mut Command) {
         .map(|property| format!("-rp:{property}"))
         .collect();
     command.arguments.extend(restored);
+}
+
+/// Pack the project once across its frameworks. Let MSBuild compile
+/// with the planned version, including generated assembly attributes.
+/// Only NuGet's package directory is shipped. Restore stays offline.
+pub(crate) fn pack(
+    repo: &Repository,
+    root: &str,
+    manifest: &str,
+    fetched: &Fetched,
+    versions: &[(&str, String)],
+) -> Action {
+    let at = At {
+        top: repo.root(),
+        project: root,
+    };
+    let output = format!("{KEPT}/release/");
+    let mut command = Command::new([
+        DOTNET,
+        "pack",
+        file_name(manifest),
+        "-c",
+        "Release",
+        "-o",
+        &output,
+        ONE_NODE,
+    ]);
+    let mut files = Vec::new();
+    if versions.len() <= 1 {
+        for property in ["Version", "PackageVersion"] {
+            command.arguments.push(format!(
+                "-p:{property}={}",
+                frontseat_plugin::placeholders::VERSION
+            ));
+        }
+    } else {
+        // Global properties propagate through ProjectReference. NuGet asks
+        // each referenced project for PackageVersion, so scope both properties
+        // to the manifest MSBuild is evaluating, including cross-targeting.
+        let path = format!("{KEPT}/release.targets");
+        for hook in [
+            "CustomBeforeMicrosoftCommonTargets",
+            "CustomBeforeMicrosoftCommonCrossTargetingTargets",
+        ] {
+            command
+                .arguments
+                .push(format!("-p:{hook}={}", at.root(&path)));
+        }
+        let mut xml = String::from("<Project>");
+        for (i, (file, version)) in versions.iter().enumerate() {
+            command = command
+                .env(format!("FsProject{i}"), join(at.top, file))
+                .env(format!("FsVersion{i}"), version);
+            // A reference outside the plan keeps its own declared version.
+            let planned = if *file == manifest {
+                String::new()
+            } else {
+                format!(" And '$(FsVersion{i})' != '0.0.0-dev'")
+            };
+            xml.push_str(&format!(r#"<PropertyGroup Condition="'$(MSBuildProjectFullPath)' == '$(FsProject{i})'{planned}"><Version>$(FsVersion{i})</Version><PackageVersion>$(FsVersion{i})</PackageVersion></PropertyGroup>"#));
+        }
+        xml.push_str("</Project>");
+        files.push(frontseat_plugin::File {
+            path,
+            content: xml.into_bytes(),
+            ..Default::default()
+        });
+    }
+    Action::new(kinds::PACKAGE, offline(command, &at, fetched))
+        .files(files)
+        .tool(DOTNET)
+        .inputs([Input::whole_repository()])
+        .inputs(fetched.fetches.iter().map(Input::output))
+        .output(Output::required(output))
+        .package()
+        .versioned()
 }
 
 /// What a project builds for a framework, as its evaluation said it:

@@ -2,6 +2,8 @@ package graph
 
 import (
 	"fmt"
+	"iter"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/common/record"
+	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
 // Graph is a workspace's projects and what provides what each requires.
@@ -222,4 +225,47 @@ func (o Owners) Of(at string) (record.Located, bool) {
 // entities, index them once (Owning).
 func Owner(entities []record.Located, at string) (record.Located, bool) {
 	return Owning(entities).Of(at)
+}
+
+// Dependencies follows workspace paths through unowned projects to the
+// first other owner. Each caller selects the edges in its build profile.
+// Release actions can also read a version without reading a project output.
+func (o Owners) Dependencies(places iter.Seq[string], needs map[string][]string, versions func(string, func(entity.Ref))) map[entity.Ref][]entity.Ref {
+	out := map[entity.Ref][]entity.Ref{}
+	byOwner := map[entity.Ref][]string{}
+	for at := range places {
+		if owner, owned := o.Of(at); owned {
+			byOwner[owner.Ref] = append(byOwner[owner.Ref], at)
+		}
+	}
+	for ref, places := range byOwner {
+		seen := map[string]bool{}
+		found := map[entity.Ref]bool{}
+		queue := slices.Clone(places)
+		for _, at := range queue {
+			seen[at] = true
+		}
+		for ; len(queue) > 0; queue = queue[1:] {
+			if versions != nil {
+				versions(queue[0], func(owner entity.Ref) {
+					if owner != ref {
+						found[owner] = true
+					}
+				})
+			}
+			for _, next := range needs[queue[0]] {
+				if seen[next] {
+					continue
+				}
+				seen[next] = true
+				if owner, owned := o.Of(next); owned && owner.Ref != ref {
+					found[owner.Ref] = true
+					continue
+				}
+				queue = append(queue, next)
+			}
+		}
+		out[ref] = slices.SortedFunc(maps.Keys(found), func(a, b entity.Ref) int { return strings.Compare(a.String(), b.String()) })
+	}
+	return out
 }

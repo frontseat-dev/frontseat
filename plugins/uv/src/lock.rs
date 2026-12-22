@@ -93,6 +93,7 @@ pub(super) struct Locked {
 pub(super) struct Member {
     pub(super) directory: String,
     pub(super) built: bool,
+    pub(super) workspace_member: bool,
 }
 
 /// What the lock at `root` installs, after holding every package to what
@@ -178,7 +179,11 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
                 named.contains(&package.name.as_str())
             };
             by_path |= !member;
-            members.push(Member { directory, built });
+            members.push(Member {
+                directory,
+                built,
+                workspace_member: member,
+            });
             continue;
         }
         if let Some(file) = source.path.as_deref() {

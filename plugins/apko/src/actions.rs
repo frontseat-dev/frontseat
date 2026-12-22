@@ -87,7 +87,7 @@ fn image(config: &str, architecture: &str, inputs: Vec<Input>) -> Action {
 /// lock holds, and a build for each architecture it holds packages of,
 /// which reads the configuration, the lock, the keys and that
 /// architecture's packages, and waits for nothing else.
-pub(super) fn of(lock: &Lock) -> Vec<Action> {
+pub(super) fn of(lock: &Lock, root: &str, profile: Profile) -> Vec<Action> {
     let mut actions: Vec<Action> = lock.keys.iter().map(key).collect();
     actions.extend(lock.packages.iter().map(fetch));
     let mut architectures: BTreeMap<&str, Vec<Input>> = BTreeMap::new();
@@ -103,7 +103,21 @@ pub(super) fn of(lock: &Lock) -> Vec<Action> {
             .chain(lock.keys.iter().map(|key| Input::output(&key.fetch)))
             .chain(packages)
             .collect();
-        actions.push(image(&lock.config, architecture, inputs));
+        let built = image(&lock.config, architecture, inputs);
+        if profile == Profile::Production {
+            let name = root
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("image");
+            let action = built.name.replacen("image/", "package/", 1);
+            actions.push(built.archive(
+                &action,
+                &format!("{name}-{architecture}.tar"),
+                &[&format!("oci/{architecture}")],
+            ));
+        }
+        actions.push(built);
     }
     actions
 }

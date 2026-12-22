@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/frontseat-dev/frontseat/common/record"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
@@ -66,22 +67,47 @@ func (m Manifest) Within(revision func(name string) error) error {
 	if m.State != "" && m.State != Filling && m.State != Failed {
 		return fmt.Errorf("%w: its state is none a workspace is in", record.ErrUnfit)
 	}
-	named := map[string]bool{}
+	named := map[string][]string{}
 	for _, r := range m.Repositories {
 		if err := r.Within(revision); err != nil {
 			return err
 		}
 		// A repository is one directory of the workspace, by its name:
 		// two of one name are one directory said to be two things.
-		if named[r.Name] {
+		if _, exists := named[r.Name]; exists {
 			return fmt.Errorf("%w: a repository is recorded twice, and a name is one directory of the workspace", record.ErrUnfit)
 		}
-		named[r.Name] = true
+		named[r.Name] = r.Roots
 	}
-	for _, e := range m.Known {
+	_, err := m.WithLocations(named, nil)
+	return err
+}
+
+// WithLocations checks the existing and proposed entity locations together
+// before a workspace starts fetching new repositories.
+func (m Manifest) WithLocations(named map[string][]string, added []record.Located) ([]Entity, error) {
+	seen := record.Locations{}
+	known := slices.Clone(m.Known)
+	for _, e := range known {
 		if err := e.Within(); err != nil {
-			return err
+			return nil, err
+		}
+		if _, err := seen.Add(e.Located(), named); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	for _, l := range added {
+		e := Entity{Ref: l.Ref, Repository: l.Repository, Root: l.Root}
+		if err := e.Within(); err != nil {
+			return nil, err
+		}
+		fresh, err := seen.Add(l, named)
+		if err != nil {
+			return nil, err
+		}
+		if fresh {
+			known = append(known, e)
+		}
+	}
+	return known, nil
 }

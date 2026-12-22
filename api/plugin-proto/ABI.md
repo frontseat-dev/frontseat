@@ -724,6 +724,16 @@ action that writes the version, never a test or a check: each versioned
 action is built again at every release. A prerelease its unit does not tag has no tag to give:
 `{frontseat.tag}` is then nothing in the release's own build too.
 
+A versioned build action can request `{frontseat.version:ecosystem:name}`,
+for example `{frontseat.version:maven:org.example:lib}`. The host resolves
+the project's declared requirement through the workspace graph. A catalog
+action can use requirements declared at its project root. An undeclared,
+external or missing provider fails planning. It fills
+in the planned version, the last version of a held dependency, or
+`0.0.0-dev` if the owner is outside the plan. A production action that reads
+another project’s version requires that owner in the release plan. This
+does not add an execution edge or copy any files. Publishers cannot use it.
+
 Whatever begins `{frontseat.` is the host's to read. Refused: one of
 these in an action that is not versioned; one the host does not fill,
 or that does not close; one anywhere but an argument or a value of the

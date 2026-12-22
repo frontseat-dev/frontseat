@@ -1,8 +1,9 @@
 //! What an action's command writes for the host to fill: each stands
 //! for one thing of the release the action is built for, in its
 //! arguments or in a value of its environment. A versioned action
-//! ([`crate::Action::versioned`]) is given the first four; what
-//! publishes ([`crate::Action::publishes`]) is given all eight.
+//! ([`crate::Action::versioned`]) can name its own version, tag, commit
+//! and unit, and a project's version. A publisher receives the four
+//! values of its unit and the publication inputs documented below.
 //!
 //! ```
 //! use frontseat_plugin::{placeholders, Action, Command};
@@ -29,6 +30,20 @@
 
 /// The version released: "1.4.0".
 pub const VERSION: &str = "{frontseat.version}";
+/// The release version of a declared workspace requirement's provider.
+pub fn project_version(dependency: &crate::Coordinate) -> Option<String> {
+    let ecosystem = &dependency.ecosystem;
+    let name = &dependency.name;
+    if ecosystem.contains(':')
+        || [ecosystem, name]
+            .iter()
+            .any(|s| s.is_empty() || s.contains(['{', '}']) || s.chars().any(char::is_control))
+    {
+        return None;
+    }
+    Some(format!("{{frontseat.version:{ecosystem}:{name}}}"))
+}
+
 /// The tag the release is given: "greet/v1.4.0".
 pub const TAG: &str = "{frontseat.tag}";
 /// The commit the release is planned at.
@@ -55,3 +70,18 @@ pub const PRERELEASE: &str = "{frontseat.prerelease}";
 /// the directory of the artifacts and never among them, as
 /// `{frontseat.files}/settings.xml`.
 pub const FILES: &str = "{frontseat.files}";
+
+#[test]
+fn shipping_requires_a_coordinate_that_fits_one_placeholder() {
+    let dependency = |name: &str| crate::Coordinate {
+        ecosystem: "maven".into(),
+        name: name.into(),
+    };
+    for name in ["", "foo}", "{bar", "foo\nbar"] {
+        assert!(project_version(&dependency(name)).is_none());
+    }
+    assert_eq!(
+        project_version(&dependency("example:lib")).as_deref(),
+        Some("{frontseat.version:maven:example:lib}")
+    );
+}

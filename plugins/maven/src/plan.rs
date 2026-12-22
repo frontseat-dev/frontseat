@@ -541,13 +541,6 @@ impl Stage {
     }
 }
 
-/// An action of a project with no compile of its own reads none.
-fn reads_no_compile(action: &mut Action) {
-    action
-        .inputs
-        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
-}
-
 /// The goals that run tests: Surefire's unit tests, failsafe's
 /// integration tests and Tycho's tests of a bundle.
 fn runs_tests(execution: &Execution) -> bool {
@@ -800,7 +793,14 @@ pub(crate) fn plan(
         handed: handed.clone(),
         own_fetch: root == reactor,
     };
-    let after_compile = || shape.compiles.then_some(AFTER_COMPILE);
+    // Flatten can select a consumer POM beside the source POM
+    // during process-resources. Replaying target/ alone loses
+    // that choice. Let Maven run the lifecycle in one session.
+    let flatten = own
+        .executions
+        .iter()
+        .any(|e| e.plugin == "org.codehaus.mojo:flatten-maven-plugin" && e.goal == "flatten");
+    let after_compile = || (shape.compiles && !flatten).then_some(AFTER_COMPILE);
     let target = format!("{}/", build.trim_end_matches('/'));
     let left = || {
         if own.packaging == "pom" {
@@ -844,8 +844,7 @@ pub(crate) fn plan(
             expect: expect(frontseat_plugin::kinds::TEST),
             ..Run::default()
         };
-        let mut action = actions::test(&task(true), &run, root).output(left());
-        reads_no_compile(&mut action);
+        let action = actions::test(&task(true), &run, root).output(left());
         outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
         outputs
             .entry(Stage::Package)
@@ -858,7 +857,7 @@ pub(crate) fn plan(
         // runs, so what a build checks is checked whatever it is.
         let run = Run {
             phase: VERIFIED,
-            from: if packaged {
+            from: if packaged && !flatten {
                 Some(AFTER_PACKAGE)
             } else {
                 after_compile()
@@ -874,9 +873,6 @@ pub(crate) fn plan(
         let mut action = actions::verify(&task(true), &run, build, over);
         action.outputs.retain(|o| o.path != target);
         action = action.output(left());
-        if !shape.compiles {
-            reads_no_compile(&mut action);
-        }
         outputs.insert(Stage::Verify, actions::VERIFIED);
         outputs.entry(Stage::Package).or_insert(actions::VERIFIED);
         actions.push(action);
@@ -891,11 +887,7 @@ pub(crate) fn plan(
                 from: after_compile(),
                 ..Run::default()
             };
-            let mut action = actions::test(&task(true), &run, root);
-            if !shape.compiles {
-                reads_no_compile(&mut action);
-            }
-            actions.push(action);
+            actions.push(actions::test(&task(true), &run, root));
         }
     }
     if let (Some(file), Some(packager)) = (&main_artifact, packager) {
@@ -926,7 +918,7 @@ pub(crate) fn plan(
             artifact: None,
             pom: format!("{artifact}.pom"),
             unserved: vec![own.id.clone()],
-            compiled: false,
+            mapping: None,
         };
         let run = Run {
             phase: "validate",
@@ -956,7 +948,7 @@ pub(crate) fn plan(
                 artifact: None,
                 pom: format!("{artifact}.pom"),
                 unserved: vec![own.id.clone()],
-                compiled: true,
+                mapping: None,
             };
             actions.push(actions::released(&task(true), &released, root, &release));
         }
@@ -967,7 +959,7 @@ pub(crate) fn plan(
                 artifact: Some(file.clone()),
                 pom: format!("{artifact}.pom"),
                 unserved: Vec::new(),
-                compiled: true,
+                mapping: None,
             };
             if deploy.is_err() {
                 release.unserved.push(own.id.clone());
@@ -982,6 +974,19 @@ pub(crate) fn plan(
                         release.unserved.push(parent.id.clone());
                     }
                 }
+            }
+            let mut released = released;
+            if root == reactor && model.projects.len() == 1 && own.version == "0.0.0" {
+                if reactor::project_element(repo, &manifest, &["version"])?.as_deref()
+                    == Some("${revision}")
+                {
+                    release.mapping = Some("-Drevision=");
+                } else {
+                    release.mapping = Some("-Dmojoio.versions=.=");
+                }
+            }
+            if release.mapping.is_some() {
+                released.from = None;
             }
             let package = actions::released(&task(true), &released, root, &release);
             actions.push(package);
@@ -1029,6 +1034,90 @@ pub(crate) fn plan(
                     password,
                     mirror,
                 }));
+            }
+        }
+    }
+
+    // Every step replayed across the reactor boundary must have run at
+    // the same versions as the consumer. Keep unrelated projects out of
+    // this invocation and its cache key.
+    if repo.profile()? == Profile::Production && model.projects.len() > 1 {
+        let moving: Vec<_> = model
+            .projects
+            .iter()
+            .filter(|p| p.version == "0.0.0" && (p.id == own.id || upstream.contains(&p.id)))
+            .collect();
+        let mut versions = Vec::new();
+        for member in &model.projects {
+            // mojo-io uses the deepest directory mapping. An ancestor
+            // must not silently move a fixed child or an unrelated sibling.
+            let mapped = moving.iter().any(|p| p.id == member.id);
+            if !mapped
+                && !moving.iter().any(|p| {
+                    p.path.is_empty()
+                        || member
+                            .path
+                            .strip_prefix(&p.path)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+            {
+                continue;
+            }
+            let directory = if member.path.is_empty() {
+                "."
+            } else {
+                &member.path
+            };
+            if directory != "."
+                && (!plain_output(directory)
+                    || directory.contains([',', '=', '{', '}'])
+                    || directory.trim() != directory)
+            {
+                return Err(unread(
+                    &manifest,
+                    "a versionless directory cannot be named in Maven's release version mapping",
+                ));
+            }
+            let version = if !mapped {
+                if !word(&member.version) {
+                    return Err(unread(
+                        &manifest,
+                        "a nested project needs a plain Maven version",
+                    ));
+                }
+                member.version.clone()
+            } else if member.id == own.id {
+                frontseat_plugin::placeholders::VERSION.to_owned()
+            } else {
+                let dependency = p2_unit(member).unwrap_or_else(|| coordinate(&member.id));
+                frontseat_plugin::placeholders::project_version(&dependency).ok_or_else(|| {
+                    unread(
+                        &manifest,
+                        "a dependency coordinate cannot be named in a release version",
+                    )
+                })?
+            };
+            versions.push(format!("{directory}={version}"));
+        }
+        if !versions.is_empty() {
+            // A reactor-built plugin is handed by the checkout's coordinate
+            // and predicted filename. Neither is stable across a version change.
+            let refusal = if own
+                .upstream
+                .iter()
+                .any(|u| u.why == "plugin" && moving.iter().any(|p| p.id == u.id))
+            {
+                "Maven cannot release with a versionless build plugin supplied by this reactor"
+            } else if actions::MOJO_IO_VERSION == "0.7.0" && own.version != "0.0.0" {
+                "Maven needs a mojo-io release with version mapping for a fixed project with versionless dependencies"
+            } else {
+                ""
+            };
+            let property = format!("-Dmojoio.versions={}", versions.join(","));
+            for action in &mut actions {
+                if action.as_publish().is_none() && action.as_test().is_none() {
+                    actions::map_versions(action, &property, refusal);
+                }
             }
         }
     }

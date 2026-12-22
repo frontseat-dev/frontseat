@@ -107,7 +107,10 @@ func TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame(t *testing.T) {
 			planned := func() (projectionResult, int) {
 				t.Helper()
 				before := engine.plans
-				out, err := engine.operationSelected(t.Context(), retainedTake(t, files, root), typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, nil, projectPlan, nil)
+				// The fake grid can change its answer independently of the files.
+				// Expose only Source so a settled snapshot cannot skip the grid.
+				src := struct{ Source }{retainedTake(t, files, root)}
+				out, err := engine.operationSelected(t.Context(), src, typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, nil, projectPlan, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -115,3 +115,7 @@ plugins:
 ## Catalog keys
 
 None: nothing a catalog file says reaches the plugin.
+
+## Release artifacts
+
+Each application contributes a tar of its built output in production. Library targets need their own package action.

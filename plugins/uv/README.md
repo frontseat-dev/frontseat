@@ -240,3 +240,7 @@ plugins:
 ## Catalog keys
 
 None: nothing a catalog file says reaches the plugin.
+
+## Release artifacts
+
+Production builds wheels offline with `uv build --wheel --all-packages` for a workspace with buildable members. A virtual workspace alone contributes no wheel. The wheels carry the versions from the Python projects.

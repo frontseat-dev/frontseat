@@ -95,7 +95,12 @@ fn fetch(chart: &Chart, fetched: &Fetched) -> Vec<Action> {
     actions
 }
 
-pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Vec<Action>, Error> {
+pub(crate) fn of(
+    chart: &Chart,
+    destination: &str,
+    stamp_app: bool,
+    profile: Profile,
+) -> Result<Vec<Action>, Error> {
     let mut actions = Vec::new();
     let mut inputs = vec![Input::set(CHART)];
     if let Some(fetched) = &chart.fetched {
@@ -155,7 +160,7 @@ pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Ve
     for values in &chart.ci {
         actions.extend(checks(&values.piece, &["--values", &values.file]));
     }
-    if !destination.is_empty() {
+    if profile == Profile::Production || !destination.is_empty() {
         let name = &chart.name;
         if name.starts_with(['-', '.'])
             || !name
@@ -200,6 +205,9 @@ mv "$out/$name-$version.tgz" "$archive"
                 .package()
                 .versioned(),
         );
+        if destination.is_empty() {
+            return Ok(actions);
+        }
         actions.push(
             Action::new(
                 frontseat_plugin::kinds::PUBLISH,

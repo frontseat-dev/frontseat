@@ -54,6 +54,10 @@ func TestAManifestThatNamesWhatAWorkspaceCannotHoldIsNotRead(t *testing.T) {
 		"a directory by its full path":                      {"roots: [hello]", "roots: [/etc]"},
 		"a commit that is an option":                        {"commit: 0000000000000000000000000000000000000000", "commit: --output=/tmp/written"},
 		"a commit that is a branch":                         {"commit: 0000000000000000000000000000000000000000", "commit: main"},
+		"an entity in an absent repository":                 {"repository: services", "repository: platform"},
+		"a component outside the partial checkout":          {"root: hello", "root: hello-other"},
+		"a component leaving a partial checkout":            {"root: hello", "root: hello/../gateway"},
+		"a component with conflicting locations":            {"root: hello", "root: hello\n  - ref: component:default/hello\n    repository: services\n    root: elsewhere"},
 		"an entity in a repository out of the workspace":    {"repository: services", "repository: ../elsewhere"},
 		"an entity placed out of its repository":            {"root: hello", "root: ../../elsewhere"},
 	} {

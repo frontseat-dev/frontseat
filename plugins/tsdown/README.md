@@ -84,3 +84,7 @@ plugins:
 ## Catalog keys
 
 None: nothing a catalog file says reaches the plugin.
+
+## Release artifacts
+
+Production packages the required build output directories into a tar. Optional output directories are omitted. To distribute a registry package, provide its manifest and packaging policy separately.

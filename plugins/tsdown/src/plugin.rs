@@ -241,4 +241,28 @@ mod tests {
         .refused("rewrite-not-served");
         evaluated(files(), r#"{"outDirs":["/r/app/dist"],"rewrites":[]}"#).answered();
     }
+    #[test]
+    fn production_preserves_separate_bundle_paths_and_omits_optional_directories() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Production).root("/r");
+        let outputs = left(
+            "app",
+            r#"{"outDirs":["/r/app/dist","/r/app/build"],"optionalOutDirs":["/r/app/public"]}"#,
+        );
+        let files = Files::new().with("app/package.json", PACKAGE);
+        let plan = plugin
+            .plan(&TestHost::new(files), &context, "app", &[outputs])
+            .answered();
+        let archive = plan.actions.iter().find(|a| a.is_package()).unwrap();
+        let tar = archive.command.as_ref().unwrap();
+        assert_eq!(
+            &tar.arguments[..4],
+            ["tar", "-cf", "./app-tsdown.tar", "--"]
+        );
+        let mut paths = tar.arguments[4..].to_vec();
+        paths.sort();
+        assert_eq!(paths, ["build/", "dist/"]);
+        assert_eq!(archive.inputs, [Input::output("compile")]);
+        assert_eq!(archive.outputs, [Output::required("app-tsdown.tar")]);
+    }
 }

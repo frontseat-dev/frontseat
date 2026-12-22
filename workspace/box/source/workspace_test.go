@@ -242,3 +242,53 @@ func TestAWorkspaceThatFailedToFillIsFilledByAskingAgain(t *testing.T) {
 		t.Errorf("asked again, the workspace is %v holding %d repositories (%s), want ready with both", now.State, len(now.Repositories), now.Message)
 	}
 }
+
+func TestAWorkspaceKeepsOneRepositoryForEachComponent(t *testing.T) {
+	forge, w := overForge(t)
+	both := []record.Checkout{{Name: "services", Remote: forge.Repository("services"), Ref: "main"}, {Name: "platform", Remote: forge.Repository("platform"), Ref: "main"}}
+	hello := record.Located{Ref: entity.New("", "", "hello"), Repository: "services", Root: "hello"}
+	gateway := record.Located{Ref: entity.New("", "", "gateway"), Repository: "platform", Root: "gateway"}
+	if err := w.Populate(1, both[:1], []record.Located{gateway}); err == nil {
+		t.Fatal("a component of an absent repository was accepted")
+	}
+	if err := w.Populate(1, both, []record.Located{hello, gateway, hello}); err != nil {
+		t.Fatal(err)
+	}
+	if now := settled(t, w); now.State != source.Ready {
+		t.Fatal(now)
+	}
+	moved := hello
+	moved.Repository = "platform"
+	if err := w.Populate(2, both, []record.Located{moved}); err == nil {
+		t.Fatal("a component silently changed repository")
+	}
+	if got := w.Entities(); len(got) != 2 || got[0] != hello || got[1] != gateway {
+		t.Fatal(got)
+	}
+}
+
+func TestAWorkspaceChecksTheCombinedCheckoutBeforeFetching(t *testing.T) {
+	forge, w := overForge(t)
+	first := record.Checkout{Name: "services", Remote: forge.Repository("services"), Ref: "main", Roots: []string{"other"}}
+	second := first
+	second.Roots = []string{"hello"}
+	hello := record.Located{Ref: entity.New("", "", "hello"), Repository: "services", Root: "hello/src"}
+	for _, conflict := range []record.Checkout{{Name: first.Name, Remote: first.Remote, Ref: "next"}, {Name: first.Name, Remote: forge.Repository("platform"), Ref: first.Ref}} {
+		if err := w.Populate(1, []record.Checkout{first, conflict}, nil); err == nil {
+			t.Fatal("accepted conflicting checkouts")
+		}
+	}
+	if err := w.Populate(1, []record.Checkout{first}, []record.Located{hello}); err == nil {
+		t.Fatal("accepted a missing directory")
+	}
+	// The first request widens the checkout. The second relies on that
+	// directory still being held when only the original root is requested.
+	for i, checkouts := range [][]record.Checkout{{first, second}, {first}} {
+		if err := w.Populate(int64(i+1), checkouts, []record.Located{hello}); err != nil {
+			t.Fatal(err)
+		}
+		if now := settled(t, w); now.State != source.Ready {
+			t.Fatal(now)
+		}
+	}
+}

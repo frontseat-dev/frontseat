@@ -1,29 +1,23 @@
 package evaluate
 
 import (
+	"maps"
+
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/common/record"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
-	"sort"
 )
 
 // dependsOn returns what each entity depends on, sorted as references
 // are written: the entities that own what its projects require and what
 // its actions need. Nobody writes this; it is what the source says.
 func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Located, actions []plan.Action) map[entity.Ref][]entity.Ref {
-	on := map[entity.Ref]map[entity.Ref]bool{}
-	owners := graph.Owning(entities)
+	needs := map[string][]string{}
 	depend := func(from, to string) {
-		a, owned := owners.Of(from)
-		b, held := owners.Of(to)
-		if !owned || !held || a.Ref == b.Ref {
-			return
+		if from != to {
+			needs[from] = append(needs[from], to)
 		}
-		if on[a.Ref] == nil {
-			on[a.Ref] = map[entity.Ref]bool{}
-		}
-		on[a.Ref][b.Ref] = true
 	}
 	for _, project := range projects {
 		for _, requirement := range project.Requires {
@@ -61,12 +55,7 @@ func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Locat
 			depend(action.Label.Path, need.Path)
 		}
 	}
-	out := map[entity.Ref][]entity.Ref{}
-	for ref, set := range on {
-		for other := range set {
-			out[ref] = append(out[ref], other)
-		}
-		sort.Slice(out[ref], func(i, j int) bool { return out[ref][i].String() < out[ref][j].String() })
-	}
+	out := graph.Owning(entities).Dependencies(maps.Keys(needs), needs, nil)
+	maps.DeleteFunc(out, func(_ entity.Ref, refs []entity.Ref) bool { return len(refs) == 0 })
 	return out
 }

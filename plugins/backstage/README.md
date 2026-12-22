@@ -68,7 +68,7 @@ where it was installed:
 | Action | Handed, besides its own package |
 |---|---|
 | every one | the install's `node_modules` (`javascript-install:`), and the repository's `package.json`, `tsconfig.json`, `yarn.lock`, `backstage.json`, `app-config*.yaml` and ESLint's configuration (`backstage-configuration:`) |
-| a library's or a plugin's `compile` | the repository's declarations (`backstage-types:`); its imports are left to whoever depends on it |
+| a library, plugin or CLI module's `compile` | the repository's declarations (`backstage-types:`); its imports are left to whoever depends on it |
 | an app's `compile` (`frontend`, `frontend-dynamic-container`) | the sources of every workspace package it links, at any depth (`backstage-sources:`), which it bundles |
 | a backend's `package` | those sources, and what each one's build left (`backstage-built:`), which it packs |
 | `test` | the sources of every workspace package it links, which its imports reach |
@@ -213,3 +213,15 @@ spec:
   owner: team-a
   system: examples
 ```
+
+## Release artifacts
+
+Backstage's CLI determines the build format for each role. Frontseat declares a package for every role in production.
+
+| Role | Release files |
+| --- | --- |
+| `backend` | The CLI's `bundle.tar.gz` and `skeleton.tar.gz` |
+| `frontend`, `frontend-dynamic-container` | A tar of the built `dist/` contents |
+| `cli`, `cli-module`, `web-library`, `node-library`, `common-library`, `frontend-plugin`, `frontend-plugin-module`, `backend-plugin`, `backend-plugin-module` | A Yarn `.tgz` containing the package manifest and the files Yarn selects |
+
+Yarn packs offline from the compiled workspace. It uses the manifest version, honors `files` and `publishConfig`, and can run pack hooks. Set `files` to restrict what ships. A private workspace can produce a release artifact too. Review the destination of any publisher attached to its entity. This plugin never calls a registry publish command.

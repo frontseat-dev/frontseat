@@ -783,7 +783,23 @@ pub fn planned(
     let actions = if written.is_empty() {
         Vec::new()
     } else {
-        vec![compile(command, package, &written)]
+        let compiled = compile(command, package, &written);
+        let mut actions = vec![compiled];
+        let required: Vec<_> = written
+            .iter()
+            .filter(|o| !o.optional)
+            .map(|o| o.path.as_str())
+            .collect();
+        if repo.profile()? == crate::Profile::Production && !required.is_empty() {
+            let project = root
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("bundle");
+            let file = format!("{project}-{}.tar", tool.to_ascii_lowercase());
+            actions.push(actions[0].archive(crate::kinds::PACKAGE, &file, &required));
+        }
+        actions
     };
     Ok(crate::Plan::keep(actions))
 }

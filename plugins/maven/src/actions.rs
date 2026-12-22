@@ -381,7 +381,7 @@ pub(crate) const PACKAGED: &str = "compile/package";
 /// build directory with what it packaged.
 pub(crate) fn package(task: &Task, run: &Run, build: &str) -> Action {
     task.told(PACKAGED, run, &[])
-        .inputs([Input::output(kinds::COMPILE)])
+        .inputs(run.from.map(|_| Input::output(kinds::COMPILE)))
         .output(Output::required(format!(
             "{}/",
             build.trim_end_matches('/')
@@ -399,7 +399,7 @@ pub(crate) fn test(task: &Task, run: &Run, root: &str) -> Action {
         run,
         &[&format!("-Dmojoio.testReport={report}")],
     )
-    .inputs([Input::output(kinds::COMPILE)])
+    .inputs(run.from.map(|_| Input::output(kinds::COMPILE)))
     .test_report(ResultSource::file(TEST_REPORT))
 }
 
@@ -413,7 +413,7 @@ pub(crate) const VERIFIED: &str = "compile/verify";
 /// or its package), the goals that run tests left out.
 pub(crate) fn verify(task: &Task, run: &Run, build: &str, over: &str) -> Action {
     task.told(VERIFIED, run, &[])
-        .inputs([Input::output(over)])
+        .inputs(run.from.map(|_| Input::output(over)))
         .output(Output::optional(format!(
             "{}/",
             build.trim_end_matches('/')
@@ -433,9 +433,8 @@ pub(crate) struct Release {
     pub(crate) artifact: Option<String>,
     pub(crate) pom: String,
     pub(crate) unserved: Vec<String>,
-    /// Whether the project compiles, and its package runs over what its
-    /// compile left: a POM project's runs over nothing.
-    pub(crate) compiled: bool,
+    /// The Maven property prefix for a standalone versionless release.
+    pub(crate) mapping: Option<&'static str>,
 }
 
 /// A project's package: what a release ships of the project, its main
@@ -467,9 +466,14 @@ pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) ->
     }
     let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
     let mut action = task.told(kinds::PACKAGE, run, &properties);
-    if release.compiled {
-        action = action.inputs([Input::output(kinds::COMPILE)]);
+    if let Some(prefix) = release.mapping {
+        map_versions(
+            &mut action,
+            &format!("{prefix}{}", placeholders::VERSION),
+            "",
+        );
     }
+    action = action.inputs(run.from.map(|_| Input::output(kinds::COMPILE)));
     if let Some(artifact) = &release.artifact {
         action = action.output(Output::required(join(RELEASED, artifact)));
     }
@@ -477,6 +481,30 @@ pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) ->
         .output(Output::required(join(RELEASED, &release.pom)))
         .package()
         .versioned()
+}
+
+/// Only a release supplies a mapping. The values are arguments, never
+/// shell source. A versionless dependency without a planned version must
+/// not silently become a development dependency of a released POM.
+pub(crate) fn map_versions(action: &mut Action, property: &str, refusal: &str) {
+    let command = action.command.as_mut().expect("a Maven task runs Maven");
+    command.arguments.splice(0..0, [
+        "sh".into(), "-ec".into(),
+        r#"version=$1
+property=$2
+refusal=$3
+shift 3
+if [ "$version" != 0.0.0-dev ]; then
+    if [ -n "$refusal" ]; then echo "$refusal" >&2; exit 1; fi
+    case "$property," in
+        *=0.0.0-dev,*) echo "Maven release needs a planned version for every versionless dependency: $property" >&2; exit 1 ;;
+    esac
+    set -- "$@" "$property"
+fi
+exec "$@""#.into(),
+        "maven-release".into(), placeholders::VERSION.into(), property.into(), refusal.into(),
+    ]);
+    action.versioned = true;
 }
 
 /// The deploy plugin a publish runs, by its version, so that what

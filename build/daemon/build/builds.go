@@ -365,7 +365,17 @@ func versioned(actions []plan.Action, entities []record.Located, of *versions) [
 			out = slices.Clone(actions)
 		}
 		if versioned {
-			out[i].Declared = pluginhost.FillVersion(action.Declared, version)
+			out[i].Declared = pluginhost.FillVersion(action.Declared, version, func(key string) string {
+				if provider, ok := action.VersionProviders[key]; ok && of != nil {
+					owner, found := owners.Of(path.Join(provider.Repository, provider.Root))
+					if found && owner.Repository == provider.Repository {
+						if planned, known := of.units[owner.Ref.String()]; known {
+							return planned.Version
+						}
+					}
+				}
+				return pluginhost.Development.Version
+			})
 		}
 		out[i].Fresh = moves
 	}
