@@ -651,19 +651,19 @@ func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
 // A held library and a moving application in one reactor have separate versions.
 func TestAMavenReleaseNamesTheHeldLibraryAtItsLastRelease(t *testing.T) {
 	spec := newScenario(t)
-	const version = "1.0.1"
+	const version = "0.0.0"
 	source := spec.releasable()
 	source.holdsMavenProject("consumer", version, "", `<dependencies><dependency>
   <groupId>com.example.services</groupId>
   <artifactId>lib</artifactId>
-  <version>1.0.0</version>
+  <version>0.0.0</version>
  </dependency></dependencies>`)
 	source.says("services", "consumer/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: consumer\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  dependsOn: [component:default/lib]\n  frontseat:\n    actions:\n      versions:\n        kind: package\n        versioned: true\n        command: [sh, -ec, 'echo \"$1 $2\" > versions.txt', versions, '{frontseat.version}', '{frontseat.version:maven:com.example.services:lib}']\n        outputs: [versions.txt]\n")
 	source.says("services", "lib/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: lib\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n")
 	source.says("services", "lib/pom.xml", `<project>
  <modelVersion>4.0.0</modelVersion>
  <groupId>com.example.services</groupId><artifactId>lib</artifactId>
- <version>1.0.0</version>
+ <version>0.0.0</version>
  <properties><maven.compiler.release>21</maven.compiler.release></properties></project>`)
 	source.says("services", "lib/src/main/java/example/Library.java", "package example; public class Library {}")
 	source.says("services", "pom.xml", `<project>

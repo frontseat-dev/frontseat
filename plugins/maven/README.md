@@ -54,7 +54,7 @@ A project is of the reactor whose POMs reach it: the nearest POM above
 that lists it, or an aggregator beside it (`<module>../core</module>`)
 that a POM above lists.
 
-Every project declares `fetch/mojo-io@0.7.0`, a shared fetch of mojo-io's
+Every project declares `fetch/mojo-io@0.8.0`, a shared fetch of mojo-io's
 release archive by its URL and sha256, through the grid's asset service.
 
 Planned, a project declares, as mojo-io runs one project of a reactor
@@ -175,9 +175,7 @@ With `<version>${revision}</version>` and a neutral revision, the release
 supplies `-Drevision`. Explicit revisions stay fixed.
 Maven applies this property everywhere the project uses it. Keep unrelated
 values in separate properties. For literal `0.0.0` the plugin
-requests `-Dmojoio.versions=.=<version>`. The pinned mojo-io v0.7.0 lacks
-that mapping and refuses a mismatched version before tagging. A mapping
-capable extension is required for those releases.
+requests `-Dmojoio.versions=.=<version>`. The extension maps the project version before Maven reads its model.
 
 In a reactor, a versionless module requests its own version and the versions
 of upstream versionless modules through their graph coordinates, for example
@@ -186,9 +184,7 @@ receives the mapping before Maven reads the reactor. A held library takes
 its previous version. An upstream versionless project outside the plan fails the
 release. Ordinary production builds keep the checkout versions.
 
-The pinned extension still requires matching effective versions for
-reactors. Automatic reactor mapping requires the newer extension. Fixed
-versions remain subject to Maven's version check.
+Fixed versions remain subject to Maven's version check.
 
 A release of what is not served here is refused by mojo-io as the
 `package` runs, before anything is tagged
@@ -387,7 +383,7 @@ builds wrong where a profile, a remote parent or a mojo's runtime
 property decided the build; here Maven decides.
 
 A fixed-version consumer also needs mappings for its versionless dependencies.
-The 0.7.0 pin refuses that release before Maven runs. A mapped parent leaves
+A mapped parent leaves
 nested fixed versions unchanged. Releases using versionless build plugins from
 the same reactor are refused because the plugin artifact is handed to Maven
 by its original coordinate and filename. Use a fixed build plugin version.
