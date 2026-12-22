@@ -50,17 +50,17 @@ func mavenFixture(t *testing.T) conformance.Fixture {
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "maven-project", Manifest: "app/pom.xml",
 			Actions: []*pluginv1.Action{
-				{Name: "fetch/mojo-io@0.7.0", Outputs: []*pluginv1.Output{{Path: "~/mojo-io/"}}, Files: []*pluginv1.File{{Path: "~/mojo-io/Fetch.java", Content: program}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{
-					Url: "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.7.0/mojo-io-0.7.0.tar.gz", Sha256: "ce81a3f01915c0b0a30be47a6bbff956a13a8c7149dd6ed4e020fa70f46f69c9", Into: "~/mojo-io/"}}}}},
+				{Name: "fetch/mojo-io@0.8.0", Outputs: []*pluginv1.Output{{Path: "~/mojo-io/"}}, Files: []*pluginv1.File{{Path: "~/mojo-io/Fetch.java", Content: program}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{
+					Url: "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.8.0/mojo-io-0.8.0.tar.gz", Sha256: "2d7d8899a423154034ee1d74a9c3ae34d125c790b7031f85f08fbe6737d55551", Into: "~/mojo-io/"}}}}},
 				{Name: "fetch/maven", Command: &pluginv1.Command{Arguments: append([]string{"java", "../.frontseat/home/mojo-io/Fetch.java", "../.frontseat/home"}, maven("-f", "pom.xml", "-Dmaven.repo.local=.frontseat-maven/repository",
 					"-Dmaven.ext.class.path=../.frontseat/home/mojo-io/mojo-io-maven-extension.jar:../.frontseat/home/mojo-io/mojo-io-spec.jar", "-Djava.io.tmpdir=../.frontseat/home",
 					"-Dmojoio.resolve=build", "-Dmojoio.describe=.frontseat-maven/fetched.json", "-Declipse.p2.mirrors=false", "-DforceContextQualifier=qualifier", "-b", "mojoio-describe", "validate")...)},
-					Tools: []string{"java", "maven"}, Inputs: append(pluginhosttest.SourceInputs("{pom.xml,build.properties,.classpath,feature.xml,category.xml,*.target,*.product}", ".mvn/**"), pluginhosttest.OutputInput("fetch/mojo-io@0.7.0")),
+					Tools: []string{"java", "maven"}, Inputs: append(pluginhosttest.SourceInputs("{pom.xml,build.properties,.classpath,feature.xml,category.xml,*.target,*.product}", ".mvn/**"), pluginhosttest.OutputInput("fetch/mojo-io@0.8.0")),
 					Outputs: []*pluginv1.Output{{Path: ".frontseat-maven/repository/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 				{Name: "evaluate", Command: &pluginv1.Command{Environment: map[string]string{"JAVA_TOOL_OPTIONS": `-Djava.io.tmpdir="/slot/build/action/root/.frontseat/home"`}, Arguments: maven("-o", "-f", "/slot/build/action/root/app/pom.xml",
 					"-Dmaven.repo.local=/slot/build/action/root/app/.frontseat-maven/repository",
 					mavenExtensions, "-Djava.io.tmpdir=/slot/build/action/root/.frontseat/home", "-Declipse.p2.mirrors=false", "-DforceContextQualifier=qualifier", "-Dmojoio.resolve=dependencies", "-Dmojoio.describe=/slot/build/action/root/app/.frontseat-maven.model.json", "-b", "mojoio-describe", "validate")},
-					Tools: []string{"java", "maven"}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhosttest.OutputInput("fetch/maven"), pluginhosttest.OutputInput("fetch/mojo-io@0.7.0")},
+					Tools: []string{"java", "maven"}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhosttest.OutputInput("fetch/maven"), pluginhosttest.OutputInput("fetch/mojo-io@0.8.0")},
 					Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: ".frontseat-maven.model.json"}}}}},
 			},
 		}},

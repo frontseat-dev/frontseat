@@ -1108,8 +1108,6 @@ pub(crate) fn plan(
                 .any(|u| u.why == "plugin" && moving.iter().any(|p| p.id == u.id))
             {
                 "Maven cannot release with a versionless build plugin supplied by this reactor"
-            } else if actions::MOJO_IO_VERSION == "0.7.0" && own.version != "0.0.0" {
-                "Maven needs a mojo-io release with version mapping for a fixed project with versionless dependencies"
             } else {
                 ""
             };

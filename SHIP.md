@@ -1,7 +1,7 @@
 # One way to ship
 
 Design proposal for the release-preparation worktrees. The public API, plugin
-ABI, cache trust rules and mojo-io pin are unchanged.
+ABI and cache trust rules are unchanged. The Maven plugin uses mojo-io v0.8.0.
 
 ## Caller
 
@@ -131,10 +131,10 @@ dependency. In particular, the Maven plugin currently discovers project
 edges inside a reactor. Cross-repository Maven reactors need an additional
 source handoff before Maven resolves external dependencies.
 
-## Maven boundary experiment
+## Maven version mapping
 
-The plugin currently pins mojo-io v0.7.0. The companion checkout at 5343d3e
-already supports mapping before model construction. Its VersionMappingIT
+The plugin pins mojo-io v0.8.0, which maps versions before Maven builds
+the project model. Its VersionMappingIT
 split-build case exercises the boundary between process-classes and package.
 Mapping only at package time leaves a snapshot value in a filtered resource.
 Passing the same mapping to both invocations preserves the literal protocol
@@ -144,22 +144,11 @@ within one mapping. It does not establish reuse across different mappings.
 The standalone revision grid case warms the production build, releases,
 and builds again. It checks the filtered resource, a literal protocol
 version, Maven metadata inside the JAR, the release POM and the source POM.
-The pinned extension supports a standalone project with `${revision}` set to `0.0.0`.
-A literal version requires mapping and was tested with the locally built mapping extension after
-moving temporary POM cleanup past the export of the release files. Switching
-the production pin needs a published archive and its digest.
+Maven handles standalone CI-friendly revisions. The extension maps literal
+0.0.0 project versions before the first phase that uses them. Temporary mapped
+POMs remain available through release export and are cleaned up afterwards.
 
-A project binding flatten runs its release package from source so Maven
-keeps its chosen POM. The plugin delegates POM selection to Maven.
-
-The grid case for a held library checks the versions of the consumer and
-its dependency independently. The published pin uses matching POM versions.
-The same case with versionless POMs passed using the locally built mapping
-extension. The library was held at 1.0.0 and the consumer moved to 1.0.1.
-Maven declares the whole repository as input. A change to another module
-can therefore cause a library to move when the release planner compares
-its inputs with the last release.
-
-Before switching the pin, publish and verify a mojo-io archive containing
-the mapped POM cleanup fix, update the archive digest and origin fixture,
-and run the two-module grid case with 0.0.0 inputs.
+The grid case for a held library starts with versionless POMs, then verifies
+the library at 1.0.0 and its consumer at 1.0.1. Maven declares the whole
+repository as input. A change to another module can therefore cause a library
+to move when the release planner compares inputs with the last release.
