@@ -446,6 +446,53 @@ type assembly struct {
 	analyzed []graph.Project
 }
 
+// BindVersions resolves version requests once the workspace graph is complete.
+// Catalog actions can refer to the requirements of projects at their location.
+func (e *Evaluation) BindVersions() error {
+	var projects map[string][]graph.Project
+	for i := range e.Actions {
+		action := &e.Actions[i]
+		if !action.Declared.GetVersioned() {
+			continue
+		}
+		action.VersionProviders = nil
+		var missing string
+		pluginhost.ProjectVersions(action.Declared, func(_ string, key string) {
+			if projects == nil {
+				projects = map[string][]graph.Project{}
+				for _, p := range e.Projects {
+					at := p.Path()
+					projects[at] = append(projects[at], p)
+				}
+			}
+			ecosystem, name, _ := strings.Cut(key, ":")
+			coordinate := model.Coordinate{Ecosystem: ecosystem, Name: name}
+			for _, project := range projects[action.Label.Path] {
+				if action.Label.Plugin != customPlugin && project.Plugin != action.Label.Plugin {
+					continue
+				}
+				for _, req := range project.Requires {
+					if req.Outside || req.Coordinate != coordinate {
+						continue
+					}
+					if provider, ok := e.Graph.ProvidedBy(project.Repository, req.Coordinate); ok {
+						if action.VersionProviders == nil {
+							action.VersionProviders = map[string]model.ProjectRef{}
+						}
+						action.VersionProviders[key] = provider.Ref()
+						return
+					}
+				}
+			}
+			missing = key
+		})
+		if missing != "" {
+			return &model.Mistake{Repository: action.Repository, Message: fmt.Sprintf("%s requests the version of %s without a workspace requirement and provider", action.Label, missing)}
+		}
+	}
+	return nil
+}
+
 // assemble makes of an evaluation's projects and actions what is built:
 // what each action is handed and arranged, what it reads of the others
 // and waits for, what each entity depends on, the services of tests, and
@@ -455,6 +502,11 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	var err error
 	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, a, out); err != nil {
 		return err
+	}
+	if a.analyzed != nil || len(out.Evaluations) == 0 {
+		if err := out.BindVersions(); err != nil {
+			return err
+		}
 	}
 	// A command several plugins declared for one project runs once.
 	if err := merged(out); err != nil {

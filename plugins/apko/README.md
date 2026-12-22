@@ -109,8 +109,11 @@ read is `apko.yaml` in the lock's directory.
   keeps it too. One that fails its check fails it until one of them lets it
   go; nothing here asks either to.
 - One multi-architecture index over the per-architecture layouts, a bill of
-  materials, and publishing; an image is not yet something a service can
-  start from or `ship` can publish.
+  materials, registry push and starting a service directly from the image.
 - This repository holds no apko image of its own: the plugin is proven on its
   fixture, the smallest image Wolfi makes, whose packages must stay published
   for the acceptance spec to fetch them on a grid that has not kept them.
+
+## Release artifacts
+
+Production packages the OCI layout for each architecture as a tar. Each archive contains its own `oci-layout`, index and blobs.

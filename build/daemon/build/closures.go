@@ -177,39 +177,21 @@ func (p *produced) owns(ref entity.Ref) []string {
 	return out
 }
 
+// A dependency's version can be needed even without reading its outputs.
+func (p *produced) versionOwners(at string, visit func(entity.Ref)) {
+	for _, action := range p.actions[at] {
+		for _, provider := range action.VersionProviders {
+			if owner, ok := p.owners.Of(path.Join(provider.Repository, provider.Root)); ok && owner.Repository == provider.Repository {
+				visit(owner.Ref)
+			}
+		}
+	}
+}
+
 // requires is, for each entity, the entities that own a place its own
 // places need, through any number of places no entity owns.
 func (p *produced) requires() map[entity.Ref][]entity.Ref {
-	out := map[entity.Ref][]entity.Ref{}
-	byOwner := map[entity.Ref][]string{}
-	for at := range p.actions {
-		if owner, owned := p.owners.Of(at); owned {
-			byOwner[owner.Ref] = append(byOwner[owner.Ref], at)
-		}
-	}
-	for ref, places := range byOwner {
-		seen := map[string]bool{}
-		found := map[entity.Ref]bool{}
-		queue := slices.Clone(places)
-		for _, at := range queue {
-			seen[at] = true
-		}
-		for ; len(queue) > 0; queue = queue[1:] {
-			for _, next := range p.needs[queue[0]] {
-				if seen[next] {
-					continue
-				}
-				seen[next] = true
-				if owner, owned := p.owners.Of(next); owned && owner.Ref != ref {
-					found[owner.Ref] = true
-					continue
-				}
-				queue = append(queue, next)
-			}
-		}
-		out[ref] = slices.SortedFunc(maps.Keys(found), func(a, b entity.Ref) int { return strings.Compare(a.String(), b.String()) })
-	}
-	return out
+	return p.owners.Dependencies(maps.Keys(p.actions), p.needs, p.versionOwners)
 }
 
 // closure is every place what entities own needs, transitively, theirs
@@ -217,20 +199,28 @@ func (p *produced) requires() map[entity.Ref][]entity.Ref {
 func (p *produced) closure(members []entity.Ref) []string {
 	seen := map[string]bool{}
 	var queue []string
-	for _, member := range members {
-		for _, at := range p.owns(member) {
-			if !seen[at] {
-				seen[at] = true
-				queue = append(queue, at)
+	add := func(at string) {
+		if !seen[at] {
+			seen[at] = true
+			queue = append(queue, at)
+		}
+	}
+	included := map[entity.Ref]bool{}
+	include := func(member entity.Ref) {
+		if !included[member] {
+			included[member] = true
+			for _, at := range p.owns(member) {
+				add(at)
 			}
 		}
 	}
+	for _, member := range members {
+		include(member)
+	}
 	for i := 0; i < len(queue); i++ {
+		p.versionOwners(queue[i], include)
 		for _, next := range p.needs[queue[i]] {
-			if !seen[next] {
-				seen[next] = true
-				queue = append(queue, next)
-			}
+			add(next)
 		}
 	}
 	sort.Strings(queue)
@@ -256,6 +246,11 @@ func (p *produced) inputs(at string, files func(repository string) []vcs.File) (
 			return "", err
 		}
 		fmt.Fprintf(sum, "action %s\n%d\n%s\n%d\n%s\n", action.Label, len(declared), declared, len(told), told)
+		for _, key := range slices.Sorted(maps.Keys(action.VersionProviders)) {
+			provider := action.VersionProviders[key]
+			owner, _ := p.owners.Of(path.Join(provider.Repository, provider.Root))
+			fmt.Fprintf(sum, "version %q %q %q %q %q\n", key, provider.Repository, provider.Root, provider.Plugin, owner.Ref.String())
+		}
 		for _, key := range slices.Sorted(maps.Keys(action.Environment)) {
 			fmt.Fprintf(sum, "environment %q=%q\n", key, action.Environment[key])
 		}

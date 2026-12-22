@@ -85,9 +85,10 @@ const ROLES: [&str; 12] = [
     "backend-plugin",
     "backend-plugin-module",
 ];
-/// The roles whose build bundles its declarations from `dist-types/`: the
+/// The roles whose build bundles its declarations from `dist-types/`: the CLI modules,
 /// libraries and plugins, which the CLI builds for publishing.
-const TYPED: [&str; 7] = [
+const TYPED: [&str; 8] = [
+    "cli-module",
     "web-library",
     "node-library",
     "common-library",
@@ -277,7 +278,7 @@ pub(super) fn projects(repo: &Repository, root: &str) -> Result<Vec<Project>, Er
     };
     let repository = repository_of(repo, &install.root, workspace)?;
     loadable_swc(repo, &install.root)?;
-    let mut project = package_project(root, &repository, &package, &role, &text);
+    let mut project = package_project(root, &repository, &package, &role, &text, repo.profile()?)?;
     // In either profile, as an image of the backend is built in either.
     if role == "backend" {
         production_installs(repo, &repository, &package, &mut project)?;
@@ -553,7 +554,8 @@ fn package_project(
     package: &Manifest,
     role: &str,
     text: &str,
-) -> Project {
+    profile: Profile,
+) -> Result<Project, Error> {
     let manifest = join(root, "package.json");
     let name = package.name.clone().unwrap_or_default();
     // The way up from the package to the install's root, where the CLI is.
@@ -692,7 +694,43 @@ fn package_project(
             ..Default::default()
         });
     }
-    Project {
+    let mut actions = vec![compile, lint, test];
+    if profile == Profile::Production && !backend {
+        let stem = name.trim_start_matches('@').replace('/', "-");
+        let package = if bundled {
+            actions[0].archive(
+                frontseat_plugin::kinds::PACKAGE,
+                &format!("{stem}-backstage.tar"),
+                &[BUILT],
+            )
+        } else {
+            // Yarn applies files, publishConfig and workspace ranges to the
+            // package the CLI compiled. Packing needs the workspace manifests.
+            let manifests = frontseat_plugin::javascript::manifests(&repository.name);
+            requires.push(requirement(manifests.clone(), &manifest, 1));
+            let file = format!("{stem}.tgz");
+            Action::new(
+                frontseat_plugin::kinds::PACKAGE,
+                frontseat_plugin::javascript::yarn(
+                    &["pack", "--out", &format!("./{file}")],
+                    &format!("{}/{APP_CACHE}", home_from(root)?),
+                )
+                .env("YARN_ENABLE_NETWORK", "false"),
+            )
+            .tool("node")
+            .tool("yarn")
+            .inputs([
+                Input::set("package"),
+                placed(manifests),
+                placed(installation(&repository.name)),
+                Input::output(built_by),
+            ])
+            .output(Output::required(file))
+            .package()
+        };
+        actions.push(package);
+    }
+    Ok(Project {
         root: root.into(),
         kind: "backstage-package".into(),
         name: name.clone(),
@@ -707,9 +745,9 @@ fn package_project(
         }],
         requires,
         provides,
-        actions: vec![compile, lint, test],
+        actions,
         ..Default::default()
-    }
+    })
 }
 
 /// A backend's production install, for each platform its entity ships
@@ -917,6 +955,39 @@ mod tests {
         projects(files, &[root])
             .pop()
             .unwrap_or_else(|| panic!("no project at {root}"))
+    }
+
+    #[test]
+    fn production_packages_every_backstage_role() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Production);
+        for role in super::ROLES {
+            let files = repository().with(
+                "plugins/hello/package.json",
+                format!(r#"{{"name":"@hello/common","backstage":{{"role":"{role}"}}}}"#),
+            );
+            let projects = plugin
+                .analyze(&TestHost::new(files), &context, &["plugins/hello"])
+                .projects();
+            let actions = &projects[0].actions;
+            let packages: Vec<_> = actions.iter().filter(|a| a.is_package()).collect();
+            assert_eq!(packages.len(), 1, "{role}");
+            let package = packages[0];
+            match role {
+                "backend" => assert_eq!(package.outputs.len(), 2),
+                "frontend" | "frontend-dynamic-container" => {
+                    assert_eq!(package.inputs, [Input::output("compile")])
+                }
+                _ => {
+                    assert!(package.inputs.contains(&Input::output("compile")), "{role}");
+                    assert_eq!(
+                        package.outputs,
+                        [Output::required("hello-common.tgz")],
+                        "{role}"
+                    );
+                }
+            }
+        }
     }
 
     /// The project at root of the fixture, analyzed in profile for each

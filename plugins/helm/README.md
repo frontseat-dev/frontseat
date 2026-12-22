@@ -134,7 +134,7 @@ schemas.
 
 | Option | Kind | Default | Set by | What it does |
 |---|---|---|---|---|
-| `repository` | string | `` | the repository or an entity | An OCI destination such as `oci://ghcr.io/example/charts`. Enables a versioned package and a publisher for the chart. |
+| `repository` | string | `` | the repository or an entity | An OCI destination such as `oci://ghcr.io/example/charts`. Enables OCI push and packaging in development. Production always packages the chart. |
 | `release-app-version` | bool | `false` | the repository or an entity | Set the packaged chart's appVersion to the release version. The default preserves the chart's declared appVersion. |
 
-A configured chart packages the same inputs as its template action. Helm writes the release version into the chart and the package action leaves `<chart>.tgz`. The publish action runs `helm push` with that archive in the directory of its Component's artifacts. Helm uses its registry credentials and falls back to Docker credentials. The publisher requests `HELM_REGISTRY_CONFIG` and `DOCKER_CONFIG` from the daemon’s allowed publish environment. A development build uses Frontseat's development version.
+The chart packages the same inputs as its template action. Helm writes the release version into the chart and the package action leaves `<chart>.tgz`. With a repository configured, the publish action runs `helm push` with that archive in the directory of its Component's artifacts. Helm uses its registry credentials and falls back to Docker credentials. The publisher requests `HELM_REGISTRY_CONFIG` and `DOCKER_CONFIG` from the daemon’s allowed publish environment. A development build uses Frontseat's development version.

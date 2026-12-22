@@ -96,7 +96,7 @@ impl Plugin for HelmPlugin {
                     ..Default::default()
                 }],
                 requires,
-                actions: actions::of(&chart, destination, stamp_app)?,
+                actions: actions::of(&chart, destination, stamp_app, repo.profile()?)?,
                 input_sets: vec![actions::chart_files(&chart)],
                 ..Default::default()
             }],
@@ -154,6 +154,17 @@ mod analysis_tests {
 
     fn pinned<P: Plugin>(plugin: &TestPlugin<P>) -> TestContext {
         plugin.context(Profile::Development).tool("helm", "4.3.1")
+    }
+
+    #[test]
+    fn production_ships_a_chart_without_a_registry() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Production).tool("helm", "4.3.1");
+        let host = TestHost::new(Files::new().with("web/Chart.yaml", WEB));
+        let answer = plugin.analyze(&host, &context, &["web"]).answered();
+        let actions = &answer.analyses[0].projects[0].actions;
+        assert!(actions.iter().any(|a| a.is_package() && a.versioned));
+        assert!(!actions.iter().any(|a| a.as_publish().is_some()));
     }
 
     #[test]

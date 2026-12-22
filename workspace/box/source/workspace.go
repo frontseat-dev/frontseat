@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -207,22 +208,36 @@ func (w *Workspace) Populate(generation int64, checkouts []record.Checkout, loca
 			return err
 		}
 	}
-	for _, l := range located {
-		if err := (manifest.Entity{Ref: l.Ref, Repository: l.Repository, Root: l.Root}).Within(); err != nil {
-			return err
-		}
-	}
 	w.mu.Lock()
 	if w.state == Populating {
 		w.mu.Unlock()
 		return errPopulating
 	}
 	held := append([]record.Repository(nil), w.manifest.Repositories...)
+	proposed := slices.Clone(held)
+	named := map[string][]string{}
+	for _, repo := range held {
+		named[repo.Name] = repo.Roots
+	}
 	for _, c := range checkouts {
-		if err := another(held, c); err != nil {
+		if err := another(proposed, c); err != nil {
 			w.mu.Unlock()
 			return err
 		}
+		roots, exists := named[c.Name]
+		if !exists {
+			proposed = append(proposed, record.Repository{Name: c.Name, Remote: c.Remote, Ref: c.Ref})
+			named[c.Name] = c.Roots
+		} else if len(roots) == 0 || len(c.Roots) == 0 {
+			named[c.Name] = nil
+		} else {
+			named[c.Name] = slices.Concat(roots, c.Roots)
+		}
+	}
+	known, err := w.manifest.WithLocations(named, located)
+	if err != nil {
+		w.mu.Unlock()
+		return err
 	}
 	w.generation = generation
 	if w.closed {
@@ -309,15 +324,7 @@ func (w *Workspace) Populate(generation int64, checkouts []record.Checkout, loca
 		}
 		w.mu.Lock()
 		w.manifest.Repositories = held
-		for _, found := range located {
-			known := false
-			for _, held := range w.manifest.Known {
-				known = known || held.Ref == found.Ref
-			}
-			if !known {
-				w.manifest.Known = append(w.manifest.Known, manifest.Entity{Ref: found.Ref, Repository: found.Repository, Root: found.Root})
-			}
-		}
+		w.manifest.Known = known
 		recorded := w.manifest
 		w.mu.Unlock()
 		if err := w.record(recorded); err != nil {

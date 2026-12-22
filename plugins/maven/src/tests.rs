@@ -2212,3 +2212,112 @@ fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
     let control = produced(repository(), "services/app", classified(false), |c| c).answered();
     assert!(!control.actions.iter().any(|a| a.name == "package"));
 }
+
+/// A standalone versionless must filter resources again. The mapping
+/// applies to the release package. A reactor member also maps its compile.
+#[test]
+fn a_standalone_versionless_packages_from_source_at_the_planned_version() {
+    for (version, property) in [
+        ("${revision}", "-Drevision="),
+        ("0.0.0", "-Dmojoio.versions=.="),
+    ] {
+        let files = repository().with("services/pom.xml", format!("<project><groupId>com.example.frontseat</groupId><artifactId>lib</artifactId><version>{version}</version></project>"));
+        let single = model(|m| {
+            let lib = project(m, "lib");
+            lib["version"] = "0.0.0".into();
+            lib["path"] = "".into();
+            lib["buildDirectory"] = "target".into();
+            lib["poms"] = serde_json::json!(["pom.xml"]);
+            lib["artifact"]["path"] = "target/lib-0.0.0.jar".into();
+            lib["upstream"] = serde_json::json!([]);
+            let only = lib.clone();
+            m["projects"] = serde_json::json!([only]);
+        });
+        let plan = produced(files, "services", single, |c| c).answered();
+        let package = named(&plan.actions, "package");
+        assert!(arguments(package).contains(&format!("{property}{{frontseat.version}}").as_str()));
+        assert!(!package.inputs.contains(&Input::output("compile")));
+        assert!(!arguments(package)
+            .iter()
+            .any(|a| a.starts_with("-Dmojoio.from=")));
+    }
+    let reactor = model(|m| project(m, "lib")["version"] = "0.0.0".into());
+    let plan = produced(repository(), "services/lib", reactor, |c| c).answered();
+    let package = named(&plan.actions, "package");
+    assert!(package.inputs.contains(&Input::output("compile")));
+    assert!(arguments(package).contains(&"-Dmojoio.versions=lib={frontseat.version}"));
+}
+
+#[test]
+fn a_mapped_consumer_asks_for_its_librarys_own_version() {
+    let reactor = model(|m| {
+        for path in ["lib", "app"] {
+            project(m, path)["version"] = "0.0.0".into();
+        }
+    });
+    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+    for name in ["compile", "compile/verify", "package"] {
+        let action = named(&plan.actions, name);
+        assert!(action.versioned);
+        assert!(arguments(action).contains(
+            &"-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib},app={frontseat.version}"
+        ));
+    }
+}
+
+#[test]
+fn flatten_keeps_the_selected_pom_in_each_maven_session() {
+    let reactor = model(|m| {
+        bind(
+            project(m, "app"),
+            "org.codehaus.mojo:flatten-maven-plugin",
+            "flatten",
+            Some("process-resources"),
+        );
+    });
+    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+    for name in ["compile/verify", "test", "package"] {
+        let action = named(&plan.actions, name);
+        assert!(!action.inputs.contains(&Input::output("compile")), "{name}");
+        assert!(!arguments(action)
+            .iter()
+            .any(|a| a.starts_with("-Dmojoio.from=")));
+    }
+}
+
+#[test]
+fn shipping_a_fixed_consumer_maps_its_versionless_library() {
+    let reactor = model(|m| project(m, "lib")["version"] = "0.0.0".into());
+    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+    for name in ["compile", "compile/verify", "package"] {
+        let args = arguments(named(&plan.actions, name));
+        assert!(args.contains(
+            &"-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib}"
+        ));
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("fixed project with versionless dependencies")),
+            crate::actions::MOJO_IO_VERSION == "0.7.0"
+        );
+    }
+}
+
+#[test]
+fn shipping_a_versionless_parent_preserves_nested_fixed_versions() {
+    let reactor = model(|m| project(m, "")["version"] = "0.0.0".into());
+    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+    assert!(arguments(named(&plan.actions, "package"))
+        .contains(&"-Dmojoio.versions=.={frontseat.version:maven:com.example.frontseat:parent},lib=1.0.0,app=1.0.0"));
+}
+
+#[test]
+fn shipping_a_mapped_reactor_plugin_refuses_a_stale_artifact_path() {
+    let reactor = model(|m| {
+        project(m, "lib")["version"] = "0.0.0".into();
+        needs(m, "app", LIB_ID, "plugin", Some("package"));
+    });
+    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+    assert!(arguments(named(&plan.actions, "package"))
+        .iter()
+        .any(|arg| arg.contains("versionless build plugin")));
+}

@@ -2212,6 +2212,9 @@ type Action struct {
 	//     last, where it says one (spec.frontseat.release.flavour), "1.4.0",
 	//     "33.5.0-jre", "4.2.24.Final"; at most 128 bytes of digits,
 	//     letters, dots and dashes, beginning with a digit;
+	//   - {frontseat.version:ecosystem:name}, the planned or last released version of
+	//     the workspace provider of a declared dependency coordinate.
+	//     An owner outside the plan gets "0.0.0-dev". Build actions only.
 	//   - {frontseat.tag}, the tag the release is given: "greet/v1.4.0";
 	//   - {frontseat.commit}, the commit the release is planned at;
 	//   - {frontseat.unit}, the unit released, as an entity:

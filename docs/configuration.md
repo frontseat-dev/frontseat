@@ -527,3 +527,44 @@ spec:
     release:
       grouping: independent
 ```
+
+## Choosing release files
+
+`frontseat ship` collects the files of each selected entity's package actions.
+A publisher receives those files. Adding a package can therefore change what
+an existing publisher uploads. Inspect the production outputs before shipping.
+
+Backstage packages all roles. Go and Cargo package programs, Maven packages
+its artifacts, packable .NET projects produce NuGet packages and uv produces
+wheels. Angular applications, Vite and tsdown produce archives. Helm packages
+charts and apko packages OCI layouts. See the plugin READMEs for conditions.
+
+To ship a generated schema, give the package action the output of the
+action that generates it. This Component lives in `contracts/`.
+
+```yaml
+# contracts/catalog-info.yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: contracts
+spec:
+  type: library
+  lifecycle: production
+  owner: team
+  frontseat:
+    actions:
+      generate:
+        command: [sh, generate-schema.sh]
+        inputs: [generate-schema.sh, schema.yaml]
+        outputs: [generated/schema.json]
+      schema:
+        kind: package
+        inputs: ["//contracts:custom.generate"]
+        command: [cp, generated/schema.json, schema.json]
+        outputs: [schema.json]
+```
+
+The script writes `generated/schema.json`. Only `schema.json` becomes a
+release artifact. Installation directories, test reports and compiler caches
+stay outside the artifact set unless a package action explicitly includes them.

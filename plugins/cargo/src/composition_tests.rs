@@ -332,6 +332,19 @@ fn production_compiles_in_release() {
     let (_, plan) = planned("production", &valid(), &production, "hello");
     let compile = plan.actions.iter().find(|a| a.name == "compile").unwrap();
     assert!(argues(compile, "--release"));
+    let binaries = plan
+        .actions
+        .iter()
+        .find(|a| a.name == "package/native")
+        .unwrap();
+    assert!(binaries.is_package());
+    assert_eq!(binaries.inputs, [Input::output("compile")]);
+    assert_eq!(
+        binaries.outputs,
+        [Output::required(".frontseat-cargo/ship/hello")]
+    );
+    let (_, library) = planned("production-library", &valid(), &production, "greet");
+    assert!(!library.actions.iter().any(Action::is_package));
 }
 
 /// The fixture's lock with cfg-if from a git repository: a crate cargo
@@ -1270,4 +1283,22 @@ crate-type = ["cdylib"]
             .collect::<Vec<_>>(),
         [("first.wasm", true), ("second.wasm", false)]
     );
+}
+
+#[test]
+fn shipping_native_binaries_beside_wasm_examples_uses_the_native_compile() {
+    let host = with_module("[[example]]\nname = \"first\"\ncrate-type = [\"cdylib\"]\n")
+        .with("module/src/main.rs", "fn main() {}\n");
+    let c = plugin()
+        .context(Profile::Production)
+        .tool("rust", "1.99.1")
+        .tool("rust-std-wasm32-wasip1", "1.99.1")
+        .option("wasm", frontseat_plugin::Value::Bool(true));
+    let (_, plan) = planned("native-with-examples", &host, &c, "module");
+    let package = plan
+        .actions
+        .iter()
+        .find(|a| a.name == "package/native")
+        .unwrap();
+    assert_eq!(package.inputs, [Input::output("compile/native")]);
 }

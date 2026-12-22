@@ -67,7 +67,7 @@ in the reactor, mojo-io running this project's mojos alone):
 - `compile/package`, where another project of the reactor needs it
   packaged, as a bundle of a Tycho reactor needs the bundles it
   requires, a module needs another's test-jar, and a module uses a plugin
-  its reactor builds: what Maven binds after the compile up to `package`,
+  its reactor builds: normally what Maven binds after the compile up to `package`,
   the goals that run tests left out (`-Dmojoio.from=generate-test-sources
   -Dmojoio.omit=<goals> package`), over what its compile left.
 - `compile/verify`: what `mvn verify` runs after the compile, or after
@@ -124,7 +124,7 @@ the reactor requirements came from.
 In the production profile, which a release builds, a project whose
 packaging leaves a file (its main artifact, above) also declares:
 
-- `package`, a package, versioned: what Maven binds after the compile up
+- `package`, a package, versioned: normally what Maven binds after the compile up
   to `package`, the goals that run tests left out, over what its compile
   left, as `compile/package` runs it, told the release's version
   (`-Dmojoio.release.version={frontseat.version}`). mojo-io refuses by
@@ -158,10 +158,37 @@ packaging leaves a file (its main artifact, above) also declares:
   as a variable is, is left out of what a failed publish says. A prerelease is published nowhere: the
   deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
 
-A POM versioned by Maven's CI-friendly `${revision}` is told nothing of
-it: it is built at the version it says, by every build, and a release at
-another version is refused by mojo-io's `release-version`, as a version
-written plainly is. Whoever releases it sets its `<revision>` first.
+When the effective model binds `org.codehaus.mojo:flatten-maven-plugin:flatten`,
+package, verify and test each start at the beginning of the lifecycle.
+The selected POM can live beside pom.xml, outside the saved target directory.
+Each invocation runs flatten so Maven has that POM when it needs it.
+With `updatePomFile=true`, the shipped POM comes from the flattened model.
+With `false`, Maven keeps the original project POM. The extension serializes
+the selected model, so XML formatting can change.
+
+A standalone project whose effective version is `0.0.0` packages
+from source in one Maven invocation. The release can then supply its version
+before resource filtering and compilation. An ordinary production build
+keeps the checkout version. Both use the existing offline dependency fetch.
+
+With `<version>${revision}</version>` and a neutral revision, the release
+supplies `-Drevision`. Explicit revisions stay fixed.
+Maven applies this property everywhere the project uses it. Keep unrelated
+values in separate properties. For literal `0.0.0` the plugin
+requests `-Dmojoio.versions=.=<version>`. The pinned mojo-io v0.7.0 lacks
+that mapping and refuses a mismatched version before tagging. A mapping
+capable extension is required for those releases.
+
+In a reactor, a versionless module requests its own version and the versions
+of upstream versionless modules through their graph coordinates, for example
+`{frontseat.version:maven:org.example:lib}`. Each build step that feeds the release package
+receives the mapping before Maven reads the reactor. A held library takes
+its previous version. An upstream versionless project outside the plan fails the
+release. Ordinary production builds keep the checkout versions.
+
+The pinned extension still requires matching effective versions for
+reactors. Automatic reactor mapping requires the newer extension. Fixed
+versions remain subject to Maven's version check.
 
 A release of what is not served here is refused by mojo-io as the
 `package` runs, before anything is tagged
@@ -358,3 +385,9 @@ Maven from the POMs, and refuses whatever would float. The frontseat
 archive's Maven plugin read the POMs with a model of its own, and passed
 builds wrong where a profile, a remote parent or a mojo's runtime
 property decided the build; here Maven decides.
+
+A fixed-version consumer also needs mappings for its versionless dependencies.
+The 0.7.0 pin refuses that release before Maven runs. A mapped parent leaves
+nested fixed versions unchanged. Releases using versionless build plugins from
+the same reactor are refused because the plugin artifact is handed to Maven
+by its original coordinate and filename. Use a fixed build plugin version.

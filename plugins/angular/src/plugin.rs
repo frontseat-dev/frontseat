@@ -164,7 +164,17 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             ));
         }
         if let Some(build) = project.architect.get("build") {
-            actions.push(compile(root, (name, piece), build, configuration, package)?);
+            let compiled = compile(root, (name, piece), build, configuration, package)?;
+            actions.push(compiled);
+            let compiled = actions.last().unwrap();
+            let output = &compiled.outputs[0];
+            if repo.profile()? == Profile::Production && !output.optional {
+                actions.push(compiled.archive(
+                    &format!("{}/{piece}", kinds::PACKAGE),
+                    &format!("{}-angular.tar", piece.replace('/', "-")),
+                    &[&output.path],
+                ));
+            }
         }
         if let Some(test) = project.architect.get("test") {
             actions.push(self::test((root, &path), (name, piece), test, package)?);
@@ -438,6 +448,9 @@ mod tests {
             .iter()
             .all(|action| action.inputs.contains(&Input::whole_repository())));
         let production = analyze(workspace(ANGULAR), Profile::Production);
+        let archive = production.iter().find(|a| a.is_package()).unwrap();
+        assert_eq!(archive.inputs, [Input::output("compile/web")]);
+        assert_eq!(archive.outputs, [Output::required("web-angular.tar")]);
         assert!(arguments(&production[0]).contains(&"--configuration=production".to_string()));
         let placed = ANGULAR.replace(
             r#""browser": "src/main.ts""#,

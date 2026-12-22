@@ -174,3 +174,7 @@ the lock.
 
 Specs: `specs/build/cargo_test.go`. Conformance fixture:
 `build/engine/pluginhost/cargo_test.go` over `testdata/`.
+
+## Release artifacts
+
+In production, `package/native` copies binaries from the native release build. Targets with required features are excluded. The existing WebAssembly package remains independent. Neither action publishes to crates.io.

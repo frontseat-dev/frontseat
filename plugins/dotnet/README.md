@@ -168,7 +168,7 @@ repository that locks it uses it under that licence.
   beneath /tmp, where an action may not write; on a folder it lists every
   directory above it for `.editorconfig`, `/` among them, which the
   worker's sandbox lets no action list.
-- Packaging (`dotnet pack`, `dotnet publish`) and publishing to a feed;
+- `dotnet publish` and publishing to a feed;
   the artifacts layout; a project with
   packages and no lock where every version is exact; handing a referenced
   project's build to the project that references it (each compile builds
@@ -187,3 +187,7 @@ The frontseat archive's .NET plugin chose Microsoft.Testing.Platform by the
 nearest global.json, restored offline with `RestoreLockedMode` from a store
 of the packages each lock pins, and kept the SDK quiet by its environment;
 here its own MSBuild evaluator is replaced by MSBuild's.
+
+## Release artifacts
+
+Production runs `dotnet pack` offline for a non-test project where MSBuild reports `IsPackable` for every target framework. One pack covers all frameworks. Frontseat passes the release version as `Version` and `PackageVersion`. For a graph with project references, an MSBuild import sets those properties separately for each manifest. A referenced library held at its previous release keeps that version in the consumer’s NuGet dependencies. References outside the plan keep their declared versions. Packing with references overrides the MSBuild hooks `CustomBeforeMicrosoftCommonTargets` and `CustomBeforeMicrosoftCommonCrossTargetingTargets`. Projects that rely on custom imports at those hooks need a custom package action. The package action writes files locally without pushing to a feed.

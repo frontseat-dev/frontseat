@@ -51,6 +51,7 @@ func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
 	}
 	a.Sources = pattern.CloneGroups(a.Sources)
 	a.Also = slices.Clone(a.Also)
+	a.VersionProviders = maps.Clone(a.VersionProviders)
 	a.Unchangeable = slices.Clone(a.Unchangeable)
 	a.ReadBy = slices.Clone(a.ReadBy)
 	a.References = slices.Clone(a.References)

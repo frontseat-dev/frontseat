@@ -29,6 +29,9 @@ type Action struct {
 	ProjectRoot string
 	// Declared is what the plugin said of it.
 	Declared *pluginv1.Action
+	// VersionProviders binds version placeholders to the same workspace
+	// projects that provide the declared requirements.
+	VersionProviders map[string]model.ProjectRef
 	// Context is what the plugin was told of the repository when it
 	// declared the action: the same is told it when it is asked what
 	// the action found. Nil for an action no plugin declared.

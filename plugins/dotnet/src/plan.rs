@@ -683,6 +683,7 @@ pub(crate) fn plan(
         built_for.push((framework.to_string(), piece));
     }
     let mut every = true;
+    let mut packable = repo.profile()? == Profile::Production;
     for (framework, piece) in built_for {
         let name = actions::named(actions::EVALUATE_BUILD, piece.as_deref());
         let Some(evaluated) = left(&name) else {
@@ -692,7 +693,35 @@ pub(crate) fn plan(
         let evaluated: Evaluated = serde_json::from_slice(evaluated)
             .map_err(|error| unread(manifest, &name, &error.to_string()))?;
         let built = built(repo, root, manifest, &evaluated, framework, piece)?;
+        packable &= built.test.is_none()
+            && evaluated
+                .properties
+                .get("IsPackable")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"));
         actions.extend(actions::built(repo, root, &built, &fetched)?);
+    }
+    if every && packable {
+        let mut versions = Vec::new();
+        for member in &graph.members {
+            let file = &member.manifest;
+            let version = if file == manifest {
+                frontseat_plugin::placeholders::VERSION.to_owned()
+            } else {
+                frontseat_plugin::placeholders::project_version(&project_coordinate(file))
+                    .ok_or_else(|| {
+                        Error::invalid(
+                        "invalid-version-path",
+                        manifest,
+                        format!(
+                            "The referenced project {file} cannot be named in a release version."
+                        ),
+                        "Give the project a plain repository-relative directory without braces.",
+                    )
+                    })?
+            };
+            versions.push((file.as_str(), version));
+        }
+        actions.push(actions::pack(repo, root, manifest, &fetched, &versions));
     }
     if !every {
         return Ok(frontseat_plugin::Plan::replace(

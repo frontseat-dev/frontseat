@@ -337,17 +337,23 @@ func (r *resolving) resolve(ctx context.Context, entities []entity.Ref) (Resolut
 // cloned into, and each entity in the repository so named. A remote that
 // names no such directory is refused by name.
 func (r Resolution) Named(nameOf func(remote string) string) ([]record.Checkout, []record.Located, error) {
+	names := map[string]string{}
 	var checkouts []record.Checkout
 	for _, c := range r.Checkouts {
 		name := nameOf(c.Remote)
 		if err := record.Directory(name); err != nil {
 			return nil, nil, refused(Invalid, "the catalog says an entity's source is in a repository whose address names no directory to clone it into")
 		}
+		names[c.Remote] = name
 		checkouts = append(checkouts, record.Checkout{Name: name, Remote: c.Remote, Ref: c.Ref, Roots: c.Roots})
 	}
 	located := make([]record.Located, 0, len(r.Located))
 	for _, l := range r.Located {
-		located = append(located, record.Located{Ref: l.Ref, Repository: nameOf(l.Remote), Root: l.Root})
+		name, held := names[l.Remote]
+		if !held {
+			return nil, nil, refused(Invalid, "the catalog places an entity in a repository it did not resolve")
+		}
+		located = append(located, record.Located{Ref: l.Ref, Repository: name, Root: l.Root})
 	}
 	return checkouts, located, nil
 }
