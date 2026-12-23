@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 /// installs, each relative to the root.
 pub(super) struct Install {
     pub(super) package: Package,
+    pub(super) verify_workspace: bool,
     pub(super) importers: Vec<String>,
     pub(super) copied: Vec<String>,
     pub(super) tarballs: Vec<String>,
@@ -350,6 +351,10 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         }
     }
     Ok(Some(Install {
+        verify_workspace: pnpm.starts_with("11.")
+            && !importers.is_empty()
+            && pnpmfiles.is_empty()
+            && copied.is_empty(),
         package,
         importers,
         copied,

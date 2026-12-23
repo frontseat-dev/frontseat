@@ -1,10 +1,36 @@
 package build_test
 
 import (
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
 )
+
+// pnpm / The networked action verifies the same workspace the offline
+// install sees, with lifecycle scripts suppressed even for a root hook.
+func TestPnpmVerifiesTheWorkspaceBeforeItsOfflineInstall(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.pnpmWorkspace("pnpm", "pnpm: {}")
+	workspace.remove(".pnpmfile.cjs")
+	lock := workspace.file("pnpm-lock.yaml")
+	before, after, found := strings.Cut(lock, "pnpmfileChecksum:")
+	spec.Expect(found).To(BeTrue())
+	_, rest, _ := strings.Cut(after, "\n")
+	workspace.write("pnpm-lock.yaml", before+rest)
+	workspace.write("pnpm-workspace.yaml", workspace.file("pnpm-workspace.yaml")+"\nminimumReleaseAge: 1440\n")
+	writeFailingPackageScripts(spec, workspace, "package.json", "pnpm:devPreinstall", "preinstall")
+	const fetch, install = "//:pnpm.fetch", "//:pnpm.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
+
+	// A stale member must be caught while fetching.
+	workspace.write("packages/lib/package.json", `{"name":"lib","dependencies":{"is-number":"7.0.0"}}`)
+	stale := workspace.build(of(install))
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"), stale.diagnostics())
+	spec.Expect(stale.printed(fetch)).To(ContainSubstring("ERR_PNPM_OUTDATED_LOCKFILE"))
+}
 
 // pnpm / A workspace is installed offline from the store its fetch kept,
 // as one project named by its directory where its root says no name.

@@ -27,7 +27,7 @@ install in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:pnpm.fetch` | `pnpm fetch --ignore-pnpmfile --ignore-scripts --config.registry=https://registry.npmjs.org/`, from npm's registry; retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
+| `//web:pnpm.fetch` | Fills the store from npm’s registry with scripts and pnpmfile hooks disabled. Retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
 | `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile --config.registry=https://registry.npmjs.org/` from that store; retains `node_modules/`, the root's and each package's |
 
 The install provides `javascript-install:<name>` with the root's
@@ -41,12 +41,22 @@ at the repository's root), as the npm plugin names one.
 Every action runs the pnpm `mise.toml` pins, with its store and its cache
 in the install's own directory (`--store-dir`, `--cache-dir`). A
 `packageManager` naming another pnpm is refused, so pnpm never switches
-to another. The fetch reads the lock alone, checks every archive against
-its integrity and runs nothing, neither a dependency's code nor the
-workspace's pnpmfile (`--ignore-pnpmfile`), so no code runs with a
-network; it fetches from npm's registry, which a pnpm lock does not name, and
-which every action is held to on its command line
-(`--config.registry`), since that wins over every file pnpm reads. The install runs offline from the
+to another. When pnpm 11 installs a workspace with members, the fetch
+runs `pnpm install --frozen-lockfile --ignore-pnpmfile --ignore-scripts`
+to verify the same manifests the offline install sees. Plain `pnpm fetch`
+verifies an empty project, so the offline install can ask for registry
+metadata missing from the cache. The fetch keeps only the store and cache.
+The offline action creates the installation used by other actions.
+
+With pnpm 9 or 10, a single package, a pnpmfile, or directories copied
+into the install, the fetch still uses `pnpm fetch`. The latter two need
+inputs available only offline, so pnpm 11 can still report missing
+metadata in those cases.
+
+Both fetch commands check integrity, disable lifecycle scripts and ignore
+the workspace's pnpmfile. Every action sets npm's registry with
+`--config.registry`, which takes precedence over settings in files.
+The install runs offline from the
 store, refuses a lock that no longer matches the manifests
 (`--frozen-lockfile`), and builds what pnpm builds, started by the pinned
 Node so that node-gyp is told that Node's headers (`npm_config_nodedir`)
