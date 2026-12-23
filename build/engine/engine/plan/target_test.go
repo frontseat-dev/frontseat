@@ -284,7 +284,7 @@ func TestRunningIsOneProgramAndWhatItNeeds(t *testing.T) {
 	}
 }
 
-func TestDaemonRunRefusesPreparedSourcesAndToolsByName(t *testing.T) {
+func TestDaemonRunPreservesDeclaredSourcesAndTools(t *testing.T) {
 	for _, prepared := range []string{"source", "tool"} {
 		actions, _ := programs()
 		program := &actions[len(actions)-1]
@@ -293,8 +293,8 @@ func TestDaemonRunRefusesPreparedSourcesAndToolsByName(t *testing.T) {
 		} else {
 			program.Declared.Tools = []string{"caddy"}
 		}
-		if _, _, err := Program(actions, program.Label.String()); err == nil || !strings.Contains(err.Error(), "prepared source or tools") {
-			t.Errorf("daemon run accepted %s without its preparation: %v", prepared, err)
+		if _, got, err := Program(actions, program.Label.String()); err != nil || got.HasSources() != program.HasSources() || len(got.Declared.GetTools()) != len(program.Declared.Tools) {
+			t.Errorf("daemon run lost %s: %v", prepared, err)
 		}
 	}
 }

@@ -48,7 +48,7 @@ import (
 // output, so that the grid keeps what it left as it keeps a run that
 // passed (Ended).
 func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
-	staged, err = of(ctx, snapshot, excerpts, action, provisioner, downloads, left, false, nil)
+	staged, err = of(ctx, snapshot, excerpts, action, provisioner, downloads, left, buildAction, nil)
 	sources := pluginhost.ResultSources(action.Declared)
 	if err != nil || len(sources) == 0 {
 		return staged, err
@@ -159,10 +159,24 @@ func idleAsked(action plan.Action) string {
 // what its root tells the confiner (exec.Action.Told), which the services
 // runner starts it by, told it is a program (confine.Program).
 func Program(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, bindings map[string]string) (exec.Action, error) {
-	return of(ctx, snapshot, excerpts, action, provisioner, downloads, left, true, bindings)
+	return of(ctx, snapshot, excerpts, action, provisioner, downloads, left, serviceProgram, bindings)
 }
 
-func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, program bool, exported map[string]string) (staged exec.Action, err error) {
+type destination int
+
+const (
+	buildAction destination = iota
+	serviceProgram
+	localProgram
+)
+
+// LocalProgram uses exactly the service program's input selection and placement.
+// The daemon prepares its own tool environment after materializing those inputs.
+func LocalProgram(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, left map[string]exec.Held) (exec.Action, error) {
+	return of(ctx, snapshot, excerpts, action, provisioner, nil, left, localProgram, nil)
+}
+
+func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, to destination, exported map[string]string) (staged exec.Action, err error) {
 	ctx, span := telemetry.Start(ctx, "stage")
 	defer func() {
 		span.SetAttributes(attribute.Int("inputs", len(staged.Inputs)))
@@ -448,7 +462,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	// A test with no services runs on the runner sandboxes that reach
 	// nothing, as any step of a build does: its sandbox's loopback is its
 	// own, and it listens there at any port, as Go's httptest does.
-	network := fetch || program
+	network := fetch || to != buildAction
 	runner := ""
 	if beside := action.Beside; beside != nil {
 		// What runs beside it, its services, runs on the grid's own
@@ -549,7 +563,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		}
 		platform = exec.Changing(platform)
 	}
-	staged, err = provisioner.Use(ctx, exec.Action{
+	staged = exec.Action{
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
 		// sits at its path there in the root.
@@ -569,7 +583,11 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		Fresh:            action.Fresh,
 		Observed:         observed,
 		Changes:          changes,
-	}, own, action.Declared.GetTools(), network, within)
+	}
+	if to == localProgram {
+		return staged, nil
+	}
+	staged, err = provisioner.Use(ctx, staged, own, action.Declared.GetTools(), network, within)
 	// The confiner is told the root where the action reaches no network
 	// (tools.Provisioner.Use), to run it nowhere else.
 	return staged, err

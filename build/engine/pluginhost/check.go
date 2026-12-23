@@ -1386,9 +1386,8 @@ func CheckReport(plugin string, request *pluginv1.ReportRequest, response *plugi
 var programName = regexp.MustCompile(`^run/[A-Za-z0-9._-]+$`)
 
 // checkProgram holds an action that is a program to run to what one is:
-// named for what it runs, a command whose program is where another
-// action left it, reading only what other actions left, and nothing a
-// build's action is. What a program may say that is not served yet is
+// named for what it runs, a command with declared inputs or tools
+// and no build outputs. What a program may say that is not served yet is
 // refused by name, so that nothing said is taken and ignored.
 func checkProgram(action *pluginv1.Action) error {
 	n := action.GetName()
@@ -1398,13 +1397,13 @@ func checkProgram(action *pluginv1.Action) error {
 	case !programName.MatchString(n) || strings.HasSuffix(n, "/.") || strings.HasSuffix(n, "/.."):
 		return fmt.Errorf("the action %q is a program to run, and is not named run, a slash and what it runs", n)
 	}
-	return programBody(action)
+	return programBody(action, false)
 }
 
 // programBody holds a program to what a program is, whatever it is
 // named: a plugin's program is named run/<what>, and an entity's own as
 // it is written.
-func programBody(action *pluginv1.Action) error {
+func programBody(action *pluginv1.Action, catalogInputs bool) error {
 	n := action.GetName()
 	arguments := action.GetCommand().GetArguments()
 	switch {
@@ -1414,17 +1413,16 @@ func programBody(action *pluginv1.Action) error {
 		return fmt.Errorf("the action %q is a program to run, and is handed what its project requires, which is not served yet", n)
 	case len(arguments) == 0:
 		return fmt.Errorf("the action %q is a program to run, and names no program", n)
-	case len(action.GetInputs()) == 0 && len(action.GetTools()) == 0:
-		return fmt.Errorf("the action %q is a program to run, and reads nothing: its program is what another action left", n)
+	case !catalogInputs && len(action.GetInputs()) == 0 && len(action.GetTools()) == 0:
+		return fmt.Errorf("the action %q is a program to run, and reads nothing: declare its executable input or tool", n)
 	}
-	// The program is where an action left it: beneath the project or in
-	// the action's home, by a plain path. A bare name would be found on
-	// a path, and what is there is the daemon's, not the build's.
+	// A path is relative to the project or the action's home. A bare
+	// name must come from a declared tool.
 	program := arguments[0]
 	rest := strings.TrimPrefix(program, "~/")
 	tool := len(action.GetTools()) > 0 && !strings.Contains(program, "/") && pattern.Local(program) && program != "."
 	if !tool && (!strings.Contains(program, "/") || !pattern.Local(rest) || path.Clean(rest) != rest) {
-		return fmt.Errorf("the action %q runs %q, which is not a plain path beneath the project or the action's home: a program is where another action left it", n, program)
+		return fmt.Errorf("the action %q runs %q, which is not a plain path beneath the project or the action's home: declare a tool for a bare command", n, program)
 	}
 	// A name is one a shell can export, so that it is one name and
 	// nothing else: "HOME=/x" as a name would set HOME after the host.
@@ -1447,7 +1445,9 @@ func hostSets(name string) bool { return name == "PATH" || name == "HOME" || nam
 // CheckProgram applies the program contract, but for its name, to an
 // entity's own programs, after their ordinary input and output
 // validation: an entity's own action is named as it is written.
-func CheckProgram(action *pluginv1.Action) error { return programBody(action) }
+func CheckProgram(action *pluginv1.Action, catalogInputs bool) error {
+	return programBody(action, catalogInputs)
+}
 
 // CheckFix holds a check's fix to it: a fix runs something and says
 // what it may change; what may be changed is of a fix.

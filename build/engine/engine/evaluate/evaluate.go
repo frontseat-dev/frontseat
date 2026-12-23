@@ -1313,7 +1313,7 @@ func custom(repository string, own config.Action) (plan.Action, error) {
 	// file is the name on the command line.
 	if own.Kind == config.KindProgram {
 		action.Declared.Kind = &pluginv1.Action_Program{Program: &pluginv1.Program{}}
-		if err := pluginhost.CheckProgram(action.Declared); err != nil {
+		if err := pluginhost.CheckProgram(action.Declared, len(own.Inputs) != 0); err != nil {
 			return plan.Action{}, &model.Mistake{Repository: own.Repository, File: own.File, Message: err.Error()}
 		}
 	}

@@ -708,7 +708,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	}
 	if r.running != nil {
 		runner.Deliver = func(ctx context.Context, action plan.Action, left map[string]exec.Held) error {
-			brought, err := program.Bringer{Grid: bs.answered, Kept: bs.tools, Platform: bs.platform}.Bring(ctx, snapshot.Paths[action.Repository], action, left)
+			brought, err := program.Bringer{Grid: bs.answered, Kept: bs.tools, Platform: bs.platform, Snapshot: snapshot, Tools: held.Current(), Excerpts: bs.excerpts}.Bring(ctx, snapshot.Paths[action.Repository], action, left)
 			if err != nil {
 				return err
 			}

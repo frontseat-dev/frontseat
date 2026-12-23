@@ -843,7 +843,11 @@ func (runner Runner) deliver(ctx context.Context, events Events, snapshot *sourc
 	}
 	var needs map[string]exec.Held
 	if err == nil {
-		needs, clash, err = runner.together(ctx, selected(snapshot.Tree, action, handed))
+		var inputs []schedule.Handed
+		inputs, err = runner.generated(ctx, snapshot.Tree, action, handed)
+		if err == nil {
+			needs, clash, err = runner.together(ctx, inputs)
+		}
 	}
 	if err == nil && clash == "" {
 		err = runner.Deliver(ctx, action, needs)
