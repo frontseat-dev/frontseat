@@ -445,6 +445,8 @@ struct Shape {
     packages: bool,
     runners: Vec<String>,
     osgi: bool,
+    qualifier: bool,
+    aggregates: bool,
 }
 
 fn shape(project: &ModelProject) -> Shape {
@@ -463,6 +465,10 @@ fn shape(project: &ModelProject) -> Shape {
                 shape.packages = true;
             }
             Bound::Never => continue,
+        }
+        if execution.plugin == "org.eclipse.tycho:tycho-packaging-plugin" {
+            shape.qualifier |= execution.goal == "build-qualifier";
+            shape.aggregates |= execution.goal == "build-qualifier-aggregator";
         }
         if runs_tests(execution) && !matches!(bound, Bound::Compile) {
             let goal = format!("{}:{}", execution.plugin, execution.goal);
@@ -774,33 +780,67 @@ pub(crate) fn plan(
         .filter(|u| u.id != own.id)
         .map(|u| u.id.clone())
         .collect();
-    let mut task = |after: bool| Task {
-        dependencies: if after {
-            &after_inputs
-        } else {
-            &compile_inputs
+    // Tycho's p2 metadata includes live Java objects. A feature, site or
+    // OSGi test must package its reactor units here, with writable targets.
+    let mut units = BTreeSet::new();
+    let mut omit = shape.runners.clone();
+    if shape.aggregates || shape.osgi {
+        for id in &upstream {
+            let member = projects[id.as_str()];
+            if p2_unit(member).is_none() || units.contains(id.as_str()) {
+                continue;
+            }
+            let runners = self::shape(member).runners;
+            // mojo-io reports every selected project's tests together.
+            if shape.osgi && !runners.is_empty() {
+                continue;
+            }
+            units.insert(id.as_str());
+            for goal in runners {
+                if !omit.contains(&goal) {
+                    omit.push(goal);
+                }
+            }
         }
-        .iter()
-        .map(|(id, stage)| {
-            selected.insert((*id, *stage));
-            stage.coordinate(id)
-        })
-        .collect(),
-        top: repo.root(),
-        reactor,
-        id: &own.id,
-        upstream: upstream.clone(),
-        handed: handed.clone(),
-        own_fetch: root == reactor,
+    }
+    let only = std::iter::once(own.id.as_str())
+        .chain(units.iter().copied())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut task = |name: &str| {
+        let assemble = (shape.aggregates && matches!(name, actions::PACKAGED | actions::VERIFIED))
+            || (shape.osgi && name == frontseat_plugin::kinds::TEST);
+        Task {
+            dependencies: if name != frontseat_plugin::kinds::COMPILE {
+                &after_inputs
+            } else {
+                &compile_inputs
+            }
+            .iter()
+            .filter(|(id, _)| !assemble || !units.contains(**id))
+            .map(|(id, stage)| {
+                selected.insert((*id, *stage));
+                stage.coordinate(id)
+            })
+            .collect(),
+            top: repo.root(),
+            reactor,
+            id: &own.id,
+            only: if assemble { &only } else { &own.id },
+            upstream: upstream.clone(),
+            handed: handed.clone(),
+            own_fetch: root == reactor,
+        }
     };
-    // Flatten can select a consumer POM beside the source POM
-    // during process-resources. Replaying target/ alone loses
-    // that choice. Let Maven run the lifecycle in one session.
-    let flatten = own
-        .executions
-        .iter()
-        .any(|e| e.plugin == "org.codehaus.mojo:flatten-maven-plugin" && e.goal == "flatten");
-    let after_compile = || (shape.compiles && !flatten).then_some(AFTER_COMPILE);
+    // Replaying target/ loses the consumer POM selected by flatten and
+    // the expanded version Tycho stores on the MavenProject at validate.
+    let needs_session = shape.qualifier
+        || shape.aggregates
+        || own
+            .executions
+            .iter()
+            .any(|e| e.plugin == "org.codehaus.mojo:flatten-maven-plugin" && e.goal == "flatten");
+    let after_compile = || (shape.compiles && !needs_session).then_some(AFTER_COMPILE);
     let target = format!("{}/", build.trim_end_matches('/'));
     let left = || {
         if own.packaging == "pom" {
@@ -816,7 +856,7 @@ pub(crate) fn plan(
             phase: COMPILED,
             ..Run::default()
         };
-        let mut action = actions::compile(&task(false), &run, build);
+        let mut action = actions::compile(&task(frontseat_plugin::kinds::COMPILE), &run, build);
         // A POM's compile may run what leaves nothing.
         action.outputs.retain(|o| o.path != target);
         actions.push(action.output(left()));
@@ -828,10 +868,10 @@ pub(crate) fn plan(
         let run = Run {
             phase: PACKAGED,
             from: after_compile(),
-            omit: shape.runners.clone(),
+            omit: omit.clone(),
             expect: expect(actions::PACKAGED),
         };
-        actions.push(actions::package(&task(true), &run, build));
+        actions.push(actions::package(&task(actions::PACKAGED), &run, build));
         outputs.insert(Stage::Package, actions::PACKAGED);
     }
     if shape.osgi {
@@ -844,7 +884,7 @@ pub(crate) fn plan(
             expect: expect(frontseat_plugin::kinds::TEST),
             ..Run::default()
         };
-        let action = actions::test(&task(true), &run, root).output(left());
+        let action = actions::test(&task(frontseat_plugin::kinds::TEST), &run, root).output(left());
         outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
         outputs
             .entry(Stage::Package)
@@ -857,12 +897,12 @@ pub(crate) fn plan(
         // runs, so what a build checks is checked whatever it is.
         let run = Run {
             phase: VERIFIED,
-            from: if packaged && !flatten {
+            from: if packaged && !needs_session {
                 Some(AFTER_PACKAGE)
             } else {
                 after_compile()
             },
-            omit: shape.runners.clone(),
+            omit: omit.clone(),
             expect: expect(actions::VERIFIED),
         };
         let over = if packaged {
@@ -870,7 +910,7 @@ pub(crate) fn plan(
         } else {
             frontseat_plugin::kinds::COMPILE
         };
-        let mut action = actions::verify(&task(true), &run, build, over);
+        let mut action = actions::verify(&task(actions::VERIFIED), &run, build, over);
         action.outputs.retain(|o| o.path != target);
         action = action.output(left());
         outputs.insert(Stage::Verify, actions::VERIFIED);
@@ -887,7 +927,11 @@ pub(crate) fn plan(
                 from: after_compile(),
                 ..Run::default()
             };
-            actions.push(actions::test(&task(true), &run, root));
+            actions.push(actions::test(
+                &task(frontseat_plugin::kinds::TEST),
+                &run,
+                root,
+            ));
         }
     }
     if let (Some(file), Some(packager)) = (&main_artifact, packager) {
@@ -924,7 +968,12 @@ pub(crate) fn plan(
             phase: "validate",
             ..Run::default()
         };
-        actions.push(actions::released(&task(true), &run, root, &release));
+        actions.push(actions::released(
+            &task(frontseat_plugin::kinds::PACKAGE),
+            &run,
+            root,
+            &release,
+        ));
     }
     let released = Run {
         phase: PACKAGED,
@@ -950,7 +999,12 @@ pub(crate) fn plan(
                 unserved: vec![own.id.clone()],
                 mapping: None,
             };
-            actions.push(actions::released(&task(true), &released, root, &release));
+            actions.push(actions::released(
+                &task(frontseat_plugin::kinds::PACKAGE),
+                &released,
+                root,
+                &release,
+            ));
         }
         if let Some(file) = &main_artifact {
             let extension = file.rsplit_once('.').map_or("jar", |(_, e)| e);
@@ -988,7 +1042,12 @@ pub(crate) fn plan(
             if release.mapping.is_some() {
                 released.from = None;
             }
-            let package = actions::released(&task(true), &released, root, &release);
+            let package = actions::released(
+                &task(frontseat_plugin::kinds::PACKAGE),
+                &released,
+                root,
+                &release,
+            );
             actions.push(package);
             if let Ok(Some((_, url))) = deploy {
                 let username = repo.option_str(crate::plugin::PUBLISH_USERNAME)?;

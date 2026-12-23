@@ -119,6 +119,20 @@ sees the compiler's live bundle model. The grid spec
 `TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid` opens the cached
 bundle and feature JARs through the p2 artifact index and runs a warm build.
 
+Resuming after compile lost the expanded version Tycho sets on the live
+MavenProject during validate. When either Tycho qualifier goal is bound,
+each Maven invocation that packages the project runs validate too. Held by
+`tycho_expands_the_version_in_each_packaging_session` and
+`TestATychoBundleIsTestedOnTheGridAgainstTheBundleItRequires`.
+Replaying a bundle's target directory also lost its live p2 metadata.
+Features and update sites package their upstream reactor units in the
+same Maven session. Held by `tycho_assembles_features_with_live_bundle_metadata`
+and `TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid`.
+An OSGi test also needs live p2 metadata for the bundles it loads.
+Its Maven builds required units without test runners and uses the
+outputs of those with runners, since mojo-io combines test reports.
+Held by `osgi_tests_build_required_bundles_without_running_other_projects_tests`.
+
 A Maven action receives every project of the reactor it needs, however far,
 at the stage mojo-io's model says it needs each (`upstream[].needs`),
 whichever of the project's actions it is: the model is Maven's effective

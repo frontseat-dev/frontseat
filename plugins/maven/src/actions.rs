@@ -268,14 +268,15 @@ pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
 }
 
 /// A task of a project, as mojo-io runs one: Maven over the project and
-/// the projects it needs (`-pl … -am`), running this project's mojos
-/// alone (`mojoio.only`), the others' state replayed from what their
-/// actions left, which it is handed.
+/// the projects it needs (`-pl … -am`), running the selected projects'
+/// mojos (`mojoio.only`) and replaying the others' state from their outputs.
 pub(crate) struct Task<'a> {
     pub(crate) top: &'a str,
     pub(crate) reactor: &'a str,
     /// The project as Maven names it: `groupId:artifactId`.
     pub(crate) id: &'a str,
+    /// Projects whose goals run, including any units Tycho assembles.
+    pub(crate) only: &'a str,
     /// Every project of the reactor it needs, however far (mojo-io's
     /// `upstream`): what Tycho adds while it loads and what a plugin's
     /// configuration names among them, which Maven's `-am` does not know.
@@ -320,7 +321,7 @@ impl Task<'_> {
             "-pl".into(),
             selected.join(","),
             "-am".into(),
-            format!("-Dmojoio.only={}", self.id),
+            format!("-Dmojoio.only={}", self.only),
         ]);
         if let Some(from) = run.from {
             arguments.push(format!("-Dmojoio.from={from}"));

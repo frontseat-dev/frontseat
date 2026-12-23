@@ -901,6 +901,12 @@ fn a_project_another_needs_packaged_hands_its_package() {
         needs(model, "app", LIB_ID, "dependency", Some("package"));
         project(model, "app")["packaging"] = "eclipse-plugin".into();
         project(model, "lib")["packaging"] = "eclipse-plugin".into();
+        bind(
+            project(model, "lib"),
+            "org.eclipse.tycho:tycho-packaging-plugin",
+            "build-qualifier",
+            Some("none"),
+        );
     });
     let lib = planned("services/lib", tycho.clone()).answered();
     let package = named(&lib.actions, "compile/package");
@@ -2262,6 +2268,109 @@ fn a_mapped_consumer_asks_for_its_librarys_own_version() {
         assert!(arguments(action).contains(
             &"-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib},app={frontseat.version}"
         ));
+    }
+}
+
+#[test]
+fn osgi_tests_build_required_bundles_without_running_other_projects_tests() {
+    for has_tests in [false, true] {
+        let reactor = model(|m| {
+            needs(
+                m,
+                "",
+                "com.example.frontseat:app",
+                "dependency",
+                Some("package"),
+            );
+            let lib = project(m, "lib");
+            lib["packaging"] = "eclipse-plugin".into();
+            if !has_tests {
+                without_surefire(lib);
+            }
+            let app = project(m, "app");
+            app["packaging"] = "eclipse-test-plugin".into();
+            without_surefire(app);
+            bind(
+                app,
+                "org.eclipse.tycho:tycho-surefire-plugin",
+                "test",
+                Some("integration-test"),
+            );
+        });
+        let app = planned("services/app", reactor).answered();
+        let only = if has_tests {
+            "-Dmojoio.only=com.example.frontseat:app"
+        } else {
+            "-Dmojoio.only=com.example.frontseat:app,com.example.frontseat:lib"
+        };
+        assert!(arguments(named(&app.actions, "test")).contains(&only));
+        let package = arguments(named(&app.actions, "compile/package"));
+        assert!(package.contains(&"-Dmojoio.from=generate-test-sources"));
+        assert!(package.contains(&"-Dmojoio.only=com.example.frontseat:app"));
+    }
+}
+
+#[test]
+fn tycho_assembles_features_with_live_bundle_metadata() {
+    let reactor = model(|m| {
+        needs(m, "app", LIB_ID, "dependency", Some("package"));
+        project(m, "lib")["packaging"] = "eclipse-plugin".into();
+        bind(
+            project(m, "lib"),
+            "org.eclipse.tycho:tycho-surefire-plugin",
+            "plugin-test",
+            Some("integration-test"),
+        );
+        let feature = project(m, "app");
+        feature["packaging"] = "eclipse-feature".into();
+        bind(
+            feature,
+            "org.eclipse.tycho:tycho-packaging-plugin",
+            "build-qualifier-aggregator",
+            Some("validate"),
+        );
+    });
+    let app = produced(repository(), "services/app", reactor, |c| c).answered();
+    let verify = named(&app.actions, "compile/verify");
+    assert!(arguments(verify)
+        .contains(&"-Dmojoio.only=com.example.frontseat:app,com.example.frontseat:lib"));
+    assert!(!verify
+        .inputs
+        .contains(&Input::dependency(stage(LIB_ID, "package"), "{root}")));
+    for name in ["test", "package"] {
+        assert!(arguments(named(&app.actions, name))
+            .contains(&"-Dmojoio.only=com.example.frontseat:app"));
+    }
+    assert!(arguments(verify).contains(
+        &format!("{SUREFIRE},org.eclipse.tycho:tycho-surefire-plugin:plugin-test").as_str()
+    ));
+}
+
+#[test]
+fn tycho_expands_the_version_in_each_packaging_session() {
+    for goal in ["build-qualifier", "build-qualifier-aggregator"] {
+        let reactor = model(|m| {
+            needs(m, "app", LIB_ID, "dependency", Some("package"));
+            bind(
+                project(m, "lib"),
+                "org.eclipse.tycho:tycho-packaging-plugin",
+                goal,
+                Some("validate"),
+            );
+        });
+        let lib = produced(repository(), "services/lib", reactor, |c| c).answered();
+        for name in ["compile/package", "compile/verify", "test", "package"] {
+            let action = named(&lib.actions, name);
+            assert!(
+                arguments(action)
+                    .iter()
+                    .all(|a| !a.starts_with("-Dmojoio.from=")),
+                "{goal} in {name}"
+            );
+            for earlier in ["compile", "compile/package"] {
+                assert!(!action.inputs.contains(&Input::output(earlier)));
+            }
+        }
     }
 }
 

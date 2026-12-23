@@ -60,7 +60,8 @@ release archive by its URL and sha256, through the grid's asset service.
 Planned, a project declares, as mojo-io runs one project of a reactor
 (`mvn -o -pl <it and every project it needs> -am
 -Dmojoio.only=<groupId:artifactId>`, Maven putting the projects it needs
-in the reactor, mojo-io running this project's mojos alone):
+in the reactor, mojo-io running this project's mojos alone except when
+assembling Tycho features, sites and OSGi test environments as described below):
 
 - `compile`: what its lifecycle binds up to `process-classes`. The
   action keeps the project's build directory.
@@ -199,8 +200,21 @@ alone. The address is said nowhere.
 
 ## Tycho
 
+When the Tycho packaging plugin binds `build-qualifier` or
+`build-qualifier-aggregator`, each package, verify and test action runs
+from source. Tycho sets the expanded version on the Maven project during
+`validate`, so packaging needs to run in that same Maven session.
+
+During `compile/package` and `compile/verify`, features and update sites
+also package the upstream bundles and features they need in that session.
+This repeats some compilation, but preserves
+the live p2 metadata Tycho uses to resolve the artifacts it assembles.
+
 Tycho runs a bundle’s OSGi tests in one native Maven lifecycle so its
-compiler and test runner share the in-memory bundle model. The grid
+compiler and test runner share the in-memory bundle model. It also builds
+required reactor bundles in that session when they have no test runner.
+Bundles with their own tests still supply their outputs separately, so
+their tests cannot count toward another project's report. The grid
 update-site spec opens the cached p2 indexes, bundle JAR and feature JAR,
 then builds the same reactor again from cache.
 
