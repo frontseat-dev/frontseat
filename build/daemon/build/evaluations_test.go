@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -183,6 +184,35 @@ func builtOf(t *testing.T, c clients, targets ...string) *buildv1.Build {
 		t.Fatal(err)
 	}
 	return wait(t, c.builds, created.GetBuild().GetId())
+}
+
+func TestFailedPlanningInputKeepsTheErrorBetweenSuccessfulDownloads(t *testing.T) {
+	const context = "Downloading package Example, version 1.0.0.\nerror: Unable to find a valid package version"
+	progress := strings.Repeat("Package downloaded successfully.\n", 500)
+	for _, warning := range []string{"", "warning: check your configuration"} {
+		output := map[string][]byte{"out": []byte(progress + context + "\n" + progress), "err": []byte(warning)}
+		results := map[string]*buildv1.ActionResult{
+			"fetch": {ExitCode: 1, Stdout: &buildv1.Digest{Hash: "out"}, Stderr: &buildv1.Digest{Hash: "err"}},
+		}
+		got := unrunBecause("fetch", results, output).Error()
+		if !strings.Contains(got, context) || len(got) > 4096+150 {
+			t.Fatalf("missing failure context or oversized excerpt (%d bytes): %.180s", len(got), got)
+		}
+	}
+}
+
+func TestPlanningFailureKeepsCompleteCharactersAndFallsBackToTheTail(t *testing.T) {
+	padding := strings.Repeat("界", 2000)
+	for _, want := range []string{"last line", "ERROR: bad package"} {
+		text := padding + "\n" + want
+		if want != "last line" {
+			text += "\n" + padding
+		}
+		got := saidOf([]byte(text), nil)
+		if !utf8.ValidString(got) || !strings.Contains(got, want) || len(got) > 4096+len(", and printed to standard error: ") {
+			t.Fatalf("invalid excerpt for %q (%d bytes, valid UTF-8 %t)", want, len(got), utf8.ValidString(got))
+		}
+	}
 }
 
 // The daemon tells every plugin the one root every action of its grid

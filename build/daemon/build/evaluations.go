@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/evaluate"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -53,7 +55,7 @@ type evaluationEnded struct {
 // the snapshot of the workspace's files a request reads, and says what
 // each left: the file it leaves for its own project, and the file it
 // leaves for each project it covers, each read whole from the grid. One that did not pass, or did not run, failed, and says
-// why with the end of what it printed to standard error; nothing of it is
+// why with an excerpt of its diagnostic output. Nothing of it is
 // kept (evaluate.Evaluated). What the worker saw it read of its own
 // repository is said too (Evaluated.Touched): what a Plan's requirements
 // of the repository's projects are held to.
@@ -129,23 +131,55 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	return out
 }
 
-// saidOf is the end of what an action printed to a stream, as a
-// failure says it, or nothing where it printed nothing there.
-func saidOf(stream string, printed []byte) string {
-	text := strings.TrimSpace(string(printed))
-	if text == "" {
+// A command may keep working after an error. Keep the preceding context
+// (for example, the package just requested) with its first diagnostic.
+func firstError(text []byte) int {
+	at := 0
+	for line := range bytes.Lines(text) {
+		start := bytes.TrimLeft(line, " \t")
+		if len(start) >= 6 && bytes.EqualFold(start[:5], []byte("error")) && (start[5] == ':' || start[5] == ' ') {
+			return at + len(line) - len(start)
+		}
+		at += len(line)
+	}
+	return -1
+}
+
+// Prefer stderr unless only stdout has an explicit error. Keep the
+// tail when neither stream has a diagnostic marker.
+func saidOf(stderr, stdout []byte) string {
+	stream, text := "standard error", bytes.TrimSpace(stderr)
+	at := firstError(text)
+	if at < 0 {
+		out := bytes.TrimSpace(stdout)
+		if pos := firstError(out); pos >= 0 || len(text) == 0 {
+			stream, text, at = "standard output", out, pos
+		}
+	}
+	if len(text) == 0 {
 		return ""
 	}
 	const most = 4 << 10
 	if len(text) > most {
-		text = text[len(text)-most:]
+		start := len(text) - most
+		if at >= 0 {
+			start = min(start, max(0, at-most/4))
+		}
+		end := start + most
+		for start < end && !utf8.RuneStart(text[start]) {
+			start++
+		}
+		for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		text = text[start:end]
 	}
-	return ", and printed to " + stream + ": " + text
+	return ", and printed to " + stream + ": " + string(text)
 }
 
 // unrunBecause is why an evaluation did not run: the action it reads that
 // did not pass, followed through each that was not run for another, and
-// how that one ended, with the end of what it printed, as a failed
+// how that one ended, with an excerpt of what it printed, as a failed
 // evaluation says it.
 func unrunBecause(label string, finished map[string]*buildv1.ActionResult, printed map[string][]byte) error {
 	const unsaid = "it did not run: an action it reads did not pass"
@@ -172,16 +206,9 @@ func unrunBecause(label string, finished map[string]*buildv1.ActionResult, print
 		why = fmt.Sprintf("it exited %d", result.GetExitCode())
 	}
 	why = fmt.Sprintf("it did not run: %s, which it reads, did not pass: %s", label, why)
-	for _, stream := range []struct {
-		name   string
-		digest *buildv1.Digest
-	}{{"standard error", result.GetStderr()}, {"standard output", result.GetStdout()}} {
-		if said := saidOf(stream.name, printed[stream.digest.GetHash()]); said != "" {
-			why += said
-			break
-		}
-	}
-	return errors.New(why)
+	stderr := printed[result.GetStderr().GetHash()]
+	stdout := printed[result.GetStdout().GetHash()]
+	return errors.New(why + saidOf(stderr, stdout))
 }
 
 // evaluated is what one evaluation left, as it ended.
@@ -194,7 +221,7 @@ func (bs *builds) evaluated(ctx context.Context, runner runexec.Runner, tree sou
 		if why == "" {
 			why = fmt.Sprintf("it exited %d", ended.result.GetExitCode())
 		}
-		why += saidOf("standard error", ended.done.Stderr)
+		why += saidOf(ended.done.Stderr, nil)
 		return evaluate.Evaluated{Failed: errors.New(why)}
 	}
 	read := func(output string) ([]byte, error) {
