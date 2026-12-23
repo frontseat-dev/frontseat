@@ -75,7 +75,8 @@ mod tests {
             fetch.command.as_ref().unwrap().arguments,
             [
                 "pnpm",
-                "fetch",
+                "install",
+                "--frozen-lockfile",
                 "--ignore-pnpmfile",
                 "--ignore-scripts",
                 "--config.registry=https://registry.npmjs.org/",
@@ -135,6 +136,40 @@ mod tests {
             ]
         );
         assert_eq!(install.tools, ["node", "pnpm"]);
+    }
+
+    #[test]
+    fn lock_only_fetch_is_kept_when_workspace_verification_is_unavailable() {
+        for (version, files) in [
+            ("9.0.0", workspace()),
+            ("10.0.0", workspace()),
+            (
+                "11.29.0",
+                workspace()
+                    .with("js/pnpm-lock.yaml", crate::lock::tests::COPIED)
+                    .with("js/packages/peer/package.json", r#"{"name":"peer"}"#),
+            ),
+            (
+                "11.29.0",
+                workspace().with("js/.pnpmfile.cjs", "throw Error()"),
+            ),
+            (
+                "11.29.0",
+                workspace().with(
+                    "js/pnpm-lock.yaml",
+                    "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+                ),
+            ),
+        ] {
+            let projects = TestPlugin::new(crate::served())
+                .analyze_pinning(files, &[("pnpm", version)], &["js"])
+                .projects();
+            let (fetch, _) = fetch_and_install(&projects[0]);
+            assert_eq!(
+                &fetch.command.as_ref().unwrap().arguments[..4],
+                ["pnpm", "fetch", "--ignore-pnpmfile", "--ignore-scripts"]
+            );
+        }
     }
 
     /// A workspace's root that says no name is named by its directory as

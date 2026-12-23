@@ -69,16 +69,27 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
     // each against the lock's integrity, and runs nothing: no dependency's
     // code, and no pnpmfile of the workspace's (`--ignore-pnpmfile`), runs
     // with a network. Only the store and the cache are kept.
-    let fetch = Action::new(
-        FETCH,
-        pnpm(&["fetch", "--ignore-pnpmfile", "--ignore-scripts"]),
-    )
-    .tool("node")
-    .tool("pnpm")
-    .inputs(read.clone())
-    .output(Output::optional(format!("{STORE}/")))
-    .output(Output::optional(format!("{CACHE}/")))
-    .fetch();
+    // pnpm 11 keys its verification cache by the workspace manifests.
+    // Plain fetch checks an empty project, so an offline install can
+    // demand registry metadata that fetch never saved. Check the real
+    // workspace when the fetch has all inputs for a frozen install.
+    let fetch_command = if install.verify_workspace {
+        pnpm(&[
+            "install",
+            "--frozen-lockfile",
+            "--ignore-pnpmfile",
+            "--ignore-scripts",
+        ])
+    } else {
+        pnpm(&["fetch", "--ignore-pnpmfile", "--ignore-scripts"])
+    };
+    let fetch = Action::new(FETCH, fetch_command)
+        .tool("node")
+        .tool("pnpm")
+        .inputs(read.clone())
+        .output(Output::optional(format!("{STORE}/")))
+        .output(Output::optional(format!("{CACHE}/")))
+        .fetch();
     // The install runs offline from that store, refusing a lock that no
     // longer matches the manifests. pnpm owns the layout and what it
     // builds, started by the pinned Node, so that a native module is
