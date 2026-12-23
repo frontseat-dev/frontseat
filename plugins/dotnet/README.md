@@ -43,7 +43,10 @@ A project is planned in three rounds, the first two of them evaluations:
      framework among them) at its one version, and each SDK, into the
      project's packages folder, reading those locks and the NuGet
      configuration the graph names. What it brings follows from them
-     alone. A project of the graph that has packages and no
+     alone. When a package or SDK version includes a prerelease label,
+     its download command includes `--prerelease` so NuGet accepts the
+     exact pin. Every requested version stays explicit.
+     A project of the graph that has packages and no
      `packages.lock.json` is refused by name (`no-lock`), with how to write
      one: set `RestorePackagesWithLockFile` to `true` and restore once;
    - `evaluate/build`, an evaluation: `dotnet msbuild <project> -restore
