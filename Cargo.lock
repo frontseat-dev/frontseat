@@ -436,6 +436,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-storybook"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+]
+
+[[package]]
 name = "frontseat-plugin-test"
 version = "0.0.0"
 dependencies = [

@@ -116,6 +116,7 @@ spec:
     - ./plugins/helm/catalog-info.yaml
     - ./plugins/jest/catalog-info.yaml
     - ./plugins/playwright/catalog-info.yaml
+    - ./plugins/storybook/catalog-info.yaml
     - ./plugins/maven/catalog-info.yaml
     - ./plugins/npm/catalog-info.yaml
     - ./plugins/openapi/catalog-info.yaml

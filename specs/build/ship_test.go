@@ -128,6 +128,9 @@ func TestProductionPackagesOnlyTheFilesItsToolsDistribute(t *testing.T) {
 		{"backstage-backend-plugin", "//plugins/hello-backend:backstage.package", "hello-backend.tgz", "package/dist/index.cjs.js", backstage},
 		{"vite", "//web:vite.package", "web-vite.tar", "index.html", func(s *scenario) *Workspace { return s.npmFixture("npm: {}, vite: {}, backstage: {}", "react", "vite") }},
 		{"angular", "//web:angular.package/web", "web-angular.tar", "browser/index.html", func(s *scenario) *Workspace { return s.npmWorkspace("npm: {}, angular: {}, backstage: {}", "angular") }},
+		{"storybook", "//web:storybook.package", "storybook-static.tar", "iframe.html", func(s *scenario) *Workspace {
+			return s.npmWorkspace("npm: {}, storybook: {}, backstage: {}", "storybook")
+		}},
 		{"tsdown", "//web:tsdown.package", "web-tsdown.tar", "index.mjs", func(s *scenario) *Workspace { return s.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown") }},
 		{"apko", "//app:apko.package/aarch64", "app-aarch64.tar", "oci-layout", (*scenario).apkoWorkspace},
 		{"helm", "//web:helm.package", "web.tgz", "web/Chart.yaml", (*scenario).helmWorkspace},
