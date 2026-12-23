@@ -1,0 +1,12 @@
+{
+  "name": "playwright-service",
+  "private": true,
+  "scripts": {
+    "pretest": "exit 31",
+    "test": "exit 32",
+    "posttest": "exit 33"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2"
+  }
+}

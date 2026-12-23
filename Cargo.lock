@@ -390,6 +390,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-playwright"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+]
+
+[[package]]
 name = "frontseat-plugin-pnpm"
 version = "0.0.0"
 dependencies = [
