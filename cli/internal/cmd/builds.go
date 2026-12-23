@@ -157,13 +157,21 @@ const reads = time.Minute
 // follow prints a build's events from one on, to the build's end, and
 // returns the exit code the build ended with.
 func follow(cmd *cobra.Command, build *frontseat.Build, from int64) (int, error) {
+	mode := outputMode(cmd)
 	printer := plain.Printer{Out: out}
+	if mode == "json" {
+		printer.Out = errOut
+	}
+	display := plain.Follow(out, printer, cmd.Name(), build.ID(), mode, terminalSize)
+	defer display.Close()
 	next := from
 	for e, err := range build.Events(cmd.Context(), from) {
 		if err != nil {
 			return 0, err
 		}
-		printer.Event(e)
+		if err := display.Event(e); err != nil {
+			return 0, err
+		}
 		// An action that failed is followed by what it printed, all of
 		// it: its exit code says nothing of why. One that passed stays
 		// its one line. What cannot be read is said, and the build is
@@ -175,10 +183,7 @@ func follow(cmd *cobra.Command, build *frontseat.Build, from int64) (int, error)
 			reading, cancel := context.WithTimeout(cmd.Context(), reads)
 			lines, err := frontseat.Collect(build.Logs(reading, failed.GetLabel()))
 			cancel()
-			printer.Printed(lines)
-			if err != nil {
-				printer.Unread(err)
-			}
+			display.Logs(lines, err)
 		}
 		next = e.GetSequence() + 1
 		if ended := e.GetFinished().GetBuild(); ended != nil {

@@ -274,6 +274,8 @@ type Result struct {
 	// this answer, or said nothing.
 	Started time.Time
 	Worked  time.Duration
+	// Queued is the grid's wait for a worker. Nil means unreported.
+	Queued *time.Duration
 	// Cached is whether the answer is one the grid kept from an earlier
 	// execution.
 	Cached bool

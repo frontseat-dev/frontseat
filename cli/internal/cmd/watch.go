@@ -60,7 +60,7 @@ func watched(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Bu
 	if err != nil {
 		return err
 	}
-	said("watching %s: it is built again each time a file of it changes, until interrupted", of)
+	watchNotice(cmd, "watching %s: it is built again each time a file of it changes, until interrupted", plain.Shown(of))
 	unanswered := false
 	for {
 		build, err := round(cmd, start)
@@ -88,10 +88,10 @@ func watched(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Bu
 		case err != nil:
 			unanswered = true
 			_, why := Failed(ctx, err)
-			said("the build daemon did not wait for a change (%s): building again, with the daemon there is now", why)
+			watchNotice(cmd, "the build daemon did not wait for a change (%s): building again, with the daemon there is now", plain.Shown(why))
 		default:
 			unanswered = false
-			said("%s: building again", whatChanged(changed.GetPaths()))
+			watchNotice(cmd, "%s: building again", whatChanged(changed.GetPaths()))
 		}
 	}
 }
@@ -114,7 +114,7 @@ func round(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Buil
 		if reason, _ := frontseat.Reason(err); reason != frontseat.ReasonDaemonEnding || asked == endingAsked || cmd.Context().Err() != nil {
 			return build, err
 		}
-		said("the build daemon was ending: asking the one there is now")
+		watchNotice(cmd, "the build daemon was ending: asking the one there is now")
 	}
 }
 

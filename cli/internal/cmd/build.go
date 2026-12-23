@@ -100,6 +100,7 @@ func init() {
 	profileFlag(buildCmd, &buildProfile)
 	buildCmd.Flags().BoolVar(&buildFix, "fix", false, "write what is out of step as it should be, where a build would fail and say so")
 	watchFlag(buildCmd)
+	outputFlags(buildCmd)
 }
 
 // watchFlag gives a command that builds the flag that has it build

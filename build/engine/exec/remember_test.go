@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 )
@@ -36,7 +37,7 @@ func (c *counting) Execute(_ context.Context, action exec.Action) (exec.Result, 
 	if err := c.err[action.Label]; err != nil {
 		return exec.Result{}, err
 	}
-	return exec.Result{ExitCode: c.exit[action.Label], Stdout: []byte("ran " + action.Label), Outputs: map[string]exec.Held{"out": {Digest: exec.Digest{Hash: action.Label, Size: 1}}}}, nil
+	return exec.Result{Queued: new(time.Second), ExitCode: c.exit[action.Label], Stdout: []byte("ran " + action.Label), Outputs: map[string]exec.Held{"out": {Digest: exec.Digest{Hash: action.Label, Size: 1}}}}, nil
 }
 
 func asked(t *testing.T, e exec.Executor, label string, arguments ...string) exec.Result {
@@ -56,6 +57,9 @@ func TestAnActionAnsweredForIsNotAskedAgain(t *testing.T) {
 
 	first := asked(t, kept, "//a:compile", "go", "build")
 	again := asked(t, kept, "//a:compile", "go", "build")
+	if first.Queued == nil || again.Queued != nil {
+		t.Error("only the first request should have a grid queue time")
+	}
 
 	if grid.ran["//a:compile"] != 1 {
 		t.Errorf("the grid was asked %d times; want once", grid.ran["//a:compile"])

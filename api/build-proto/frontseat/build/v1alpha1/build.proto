@@ -352,6 +352,10 @@ message ActionResult {
   // did not answer. It is set wherever the command exited 0, whatever
   // the action's outcome (an output missing, a test that failed).
   KeptResult kept = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // `queue_time` is the time from entering the grid's queue until a
+  // worker took the action. Unset for cache hits and when the grid
+  // supplied no valid, ordered pair of timestamps. Zero is a measurement.
+  google.protobuf.Duration queue_time = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // KeptResult is where the grid's cache keeps an action's result.

@@ -692,7 +692,11 @@ type ActionResult struct {
 	// command, run for this build, exited other than 0, and where the grid
 	// did not answer. It is set wherever the command exited 0, whatever
 	// the action's outcome (an output missing, a test that failed).
-	Kept          *KeptResult `protobuf:"bytes,16,opt,name=kept,proto3" json:"kept,omitempty"`
+	Kept *KeptResult `protobuf:"bytes,16,opt,name=kept,proto3" json:"kept,omitempty"`
+	// `queue_time` is the time from entering the grid's queue until a
+	// worker took the action. Unset for cache hits and when the grid
+	// supplied no valid, ordered pair of timestamps. Zero is a measurement.
+	QueueTime     *durationpb.Duration `protobuf:"bytes,17,opt,name=queue_time,json=queueTime,proto3" json:"queue_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -835,6 +839,13 @@ func (x *ActionResult) GetRewrites() []*Rewrite {
 func (x *ActionResult) GetKept() *KeptResult {
 	if x != nil {
 		return x.Kept
+	}
+	return nil
+}
+
+func (x *ActionResult) GetQueueTime() *durationpb.Duration {
+	if x != nil {
+		return x.QueueTime
 	}
 	return nil
 }
@@ -2725,7 +2736,7 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\x10actions_executed\x18\x01 \x01(\x05B\x04\xe2A\x01\x03R\x0factionsExecuted\x12@\n" +
 	"\vworker_time\x18\x02 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\n" +
 	"workerTime\x12<\n" +
-	"\twall_time\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\bwallTime\"\xb7\a\n" +
+	"\twall_time\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\bwallTime\"\xf7\a\n" +
 	"\fActionResult\x12\x1a\n" +
 	"\x05label\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05label\x12@\n" +
 	"\x06entity\x18\x02 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x06entity\x12\x18\n" +
@@ -2747,7 +2758,9 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\x06stderr\x18\r \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\x06stderr\x12K\n" +
 	"\vdiagnostics\x18\x0e \x03(\v2#.frontseat.type.v1alpha1.DiagnosticB\x04\xe2A\x01\x03R\vdiagnostics\x12C\n" +
 	"\brewrites\x18\x0f \x03(\v2!.frontseat.build.v1alpha1.RewriteB\x04\xe2A\x01\x03R\brewrites\x12>\n" +
-	"\x04kept\x18\x10 \x01(\v2$.frontseat.build.v1alpha1.KeptResultB\x04\xe2A\x01\x03R\x04kept\"{\n" +
+	"\x04kept\x18\x10 \x01(\v2$.frontseat.build.v1alpha1.KeptResultB\x04\xe2A\x01\x03R\x04kept\x12>\n" +
+	"\n" +
+	"queue_time\x18\x11 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\tqueueTime\"{\n" +
 	"\n" +
 	"KeptResult\x12 \n" +
 	"\binstance\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\binstance\x12K\n" +
@@ -2971,56 +2984,57 @@ var file_frontseat_build_v1alpha1_build_proto_depIdxs = []int32{
 	38, // 20: frontseat.build.v1alpha1.ActionResult.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
 	9,  // 21: frontseat.build.v1alpha1.ActionResult.rewrites:type_name -> frontseat.build.v1alpha1.Rewrite
 	8,  // 22: frontseat.build.v1alpha1.ActionResult.kept:type_name -> frontseat.build.v1alpha1.KeptResult
-	45, // 23: frontseat.build.v1alpha1.KeptResult.action_digest:type_name -> frontseat.build.v1alpha1.Digest
-	46, // 24: frontseat.build.v1alpha1.Rewrite.location:type_name -> frontseat.type.v1alpha1.SourceLocation
-	3,  // 25: frontseat.build.v1alpha1.Rewrite.kind:type_name -> frontseat.build.v1alpha1.Rewrite.Kind
-	45, // 26: frontseat.build.v1alpha1.Rewrite.content:type_name -> frontseat.build.v1alpha1.Digest
-	40, // 27: frontseat.build.v1alpha1.CreateBuildRequest.profile:type_name -> frontseat.type.v1alpha1.Profile
-	4,  // 28: frontseat.build.v1alpha1.CreateBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 29: frontseat.build.v1alpha1.DescribeBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 30: frontseat.build.v1alpha1.ListBuildsResponse.builds:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 31: frontseat.build.v1alpha1.CancelBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 32: frontseat.build.v1alpha1.WaitBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	29, // 33: frontseat.build.v1alpha1.StreamBuildEventsResponse.events:type_name -> frontseat.build.v1alpha1.BuildEvent
-	7,  // 34: frontseat.build.v1alpha1.ListBuildActionsResponse.actions:type_name -> frontseat.build.v1alpha1.ActionResult
-	47, // 35: frontseat.build.v1alpha1.StreamBuildLogsResponse.lines:type_name -> frontseat.type.v1alpha1.LogLine
-	26, // 36: frontseat.build.v1alpha1.WaitSourceChangedResponse.source_changed:type_name -> frontseat.build.v1alpha1.SourceChanged
-	39, // 37: frontseat.build.v1alpha1.BuildEvent.time:type_name -> google.protobuf.Timestamp
-	30, // 38: frontseat.build.v1alpha1.BuildEvent.stage_changed:type_name -> frontseat.build.v1alpha1.BuildEvent.StageChanged
-	31, // 39: frontseat.build.v1alpha1.BuildEvent.planned:type_name -> frontseat.build.v1alpha1.BuildEvent.Planned
-	33, // 40: frontseat.build.v1alpha1.BuildEvent.action_started:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionStarted
-	34, // 41: frontseat.build.v1alpha1.BuildEvent.action_finished:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionFinished
-	35, // 42: frontseat.build.v1alpha1.BuildEvent.patched:type_name -> frontseat.build.v1alpha1.BuildEvent.Patched
-	37, // 43: frontseat.build.v1alpha1.BuildEvent.finished:type_name -> frontseat.build.v1alpha1.BuildEvent.Finished
-	36, // 44: frontseat.build.v1alpha1.BuildEvent.started_over:type_name -> frontseat.build.v1alpha1.BuildEvent.StartedOver
-	2,  // 45: frontseat.build.v1alpha1.BuildEvent.StageChanged.stage:type_name -> frontseat.build.v1alpha1.Build.Stage
-	32, // 46: frontseat.build.v1alpha1.BuildEvent.Planned.actions:type_name -> frontseat.build.v1alpha1.BuildEvent.PlannedAction
-	42, // 47: frontseat.build.v1alpha1.BuildEvent.PlannedAction.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	7,  // 48: frontseat.build.v1alpha1.BuildEvent.ActionFinished.result:type_name -> frontseat.build.v1alpha1.ActionResult
-	4,  // 49: frontseat.build.v1alpha1.BuildEvent.Finished.build:type_name -> frontseat.build.v1alpha1.Build
-	10, // 50: frontseat.build.v1alpha1.BuildService.CreateBuild:input_type -> frontseat.build.v1alpha1.CreateBuildRequest
-	12, // 51: frontseat.build.v1alpha1.BuildService.DescribeBuild:input_type -> frontseat.build.v1alpha1.DescribeBuildRequest
-	14, // 52: frontseat.build.v1alpha1.BuildService.ListBuilds:input_type -> frontseat.build.v1alpha1.ListBuildsRequest
-	16, // 53: frontseat.build.v1alpha1.BuildService.CancelBuild:input_type -> frontseat.build.v1alpha1.CancelBuildRequest
-	18, // 54: frontseat.build.v1alpha1.BuildService.WaitBuild:input_type -> frontseat.build.v1alpha1.WaitBuildRequest
-	20, // 55: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:input_type -> frontseat.build.v1alpha1.StreamBuildEventsRequest
-	22, // 56: frontseat.build.v1alpha1.BuildService.ListBuildActions:input_type -> frontseat.build.v1alpha1.ListBuildActionsRequest
-	24, // 57: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:input_type -> frontseat.build.v1alpha1.StreamBuildLogsRequest
-	27, // 58: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:input_type -> frontseat.build.v1alpha1.WaitSourceChangedRequest
-	11, // 59: frontseat.build.v1alpha1.BuildService.CreateBuild:output_type -> frontseat.build.v1alpha1.CreateBuildResponse
-	13, // 60: frontseat.build.v1alpha1.BuildService.DescribeBuild:output_type -> frontseat.build.v1alpha1.DescribeBuildResponse
-	15, // 61: frontseat.build.v1alpha1.BuildService.ListBuilds:output_type -> frontseat.build.v1alpha1.ListBuildsResponse
-	17, // 62: frontseat.build.v1alpha1.BuildService.CancelBuild:output_type -> frontseat.build.v1alpha1.CancelBuildResponse
-	19, // 63: frontseat.build.v1alpha1.BuildService.WaitBuild:output_type -> frontseat.build.v1alpha1.WaitBuildResponse
-	21, // 64: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:output_type -> frontseat.build.v1alpha1.StreamBuildEventsResponse
-	23, // 65: frontseat.build.v1alpha1.BuildService.ListBuildActions:output_type -> frontseat.build.v1alpha1.ListBuildActionsResponse
-	25, // 66: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:output_type -> frontseat.build.v1alpha1.StreamBuildLogsResponse
-	28, // 67: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:output_type -> frontseat.build.v1alpha1.WaitSourceChangedResponse
-	59, // [59:68] is the sub-list for method output_type
-	50, // [50:59] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	41, // 23: frontseat.build.v1alpha1.ActionResult.queue_time:type_name -> google.protobuf.Duration
+	45, // 24: frontseat.build.v1alpha1.KeptResult.action_digest:type_name -> frontseat.build.v1alpha1.Digest
+	46, // 25: frontseat.build.v1alpha1.Rewrite.location:type_name -> frontseat.type.v1alpha1.SourceLocation
+	3,  // 26: frontseat.build.v1alpha1.Rewrite.kind:type_name -> frontseat.build.v1alpha1.Rewrite.Kind
+	45, // 27: frontseat.build.v1alpha1.Rewrite.content:type_name -> frontseat.build.v1alpha1.Digest
+	40, // 28: frontseat.build.v1alpha1.CreateBuildRequest.profile:type_name -> frontseat.type.v1alpha1.Profile
+	4,  // 29: frontseat.build.v1alpha1.CreateBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 30: frontseat.build.v1alpha1.DescribeBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 31: frontseat.build.v1alpha1.ListBuildsResponse.builds:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 32: frontseat.build.v1alpha1.CancelBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 33: frontseat.build.v1alpha1.WaitBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	29, // 34: frontseat.build.v1alpha1.StreamBuildEventsResponse.events:type_name -> frontseat.build.v1alpha1.BuildEvent
+	7,  // 35: frontseat.build.v1alpha1.ListBuildActionsResponse.actions:type_name -> frontseat.build.v1alpha1.ActionResult
+	47, // 36: frontseat.build.v1alpha1.StreamBuildLogsResponse.lines:type_name -> frontseat.type.v1alpha1.LogLine
+	26, // 37: frontseat.build.v1alpha1.WaitSourceChangedResponse.source_changed:type_name -> frontseat.build.v1alpha1.SourceChanged
+	39, // 38: frontseat.build.v1alpha1.BuildEvent.time:type_name -> google.protobuf.Timestamp
+	30, // 39: frontseat.build.v1alpha1.BuildEvent.stage_changed:type_name -> frontseat.build.v1alpha1.BuildEvent.StageChanged
+	31, // 40: frontseat.build.v1alpha1.BuildEvent.planned:type_name -> frontseat.build.v1alpha1.BuildEvent.Planned
+	33, // 41: frontseat.build.v1alpha1.BuildEvent.action_started:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionStarted
+	34, // 42: frontseat.build.v1alpha1.BuildEvent.action_finished:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionFinished
+	35, // 43: frontseat.build.v1alpha1.BuildEvent.patched:type_name -> frontseat.build.v1alpha1.BuildEvent.Patched
+	37, // 44: frontseat.build.v1alpha1.BuildEvent.finished:type_name -> frontseat.build.v1alpha1.BuildEvent.Finished
+	36, // 45: frontseat.build.v1alpha1.BuildEvent.started_over:type_name -> frontseat.build.v1alpha1.BuildEvent.StartedOver
+	2,  // 46: frontseat.build.v1alpha1.BuildEvent.StageChanged.stage:type_name -> frontseat.build.v1alpha1.Build.Stage
+	32, // 47: frontseat.build.v1alpha1.BuildEvent.Planned.actions:type_name -> frontseat.build.v1alpha1.BuildEvent.PlannedAction
+	42, // 48: frontseat.build.v1alpha1.BuildEvent.PlannedAction.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	7,  // 49: frontseat.build.v1alpha1.BuildEvent.ActionFinished.result:type_name -> frontseat.build.v1alpha1.ActionResult
+	4,  // 50: frontseat.build.v1alpha1.BuildEvent.Finished.build:type_name -> frontseat.build.v1alpha1.Build
+	10, // 51: frontseat.build.v1alpha1.BuildService.CreateBuild:input_type -> frontseat.build.v1alpha1.CreateBuildRequest
+	12, // 52: frontseat.build.v1alpha1.BuildService.DescribeBuild:input_type -> frontseat.build.v1alpha1.DescribeBuildRequest
+	14, // 53: frontseat.build.v1alpha1.BuildService.ListBuilds:input_type -> frontseat.build.v1alpha1.ListBuildsRequest
+	16, // 54: frontseat.build.v1alpha1.BuildService.CancelBuild:input_type -> frontseat.build.v1alpha1.CancelBuildRequest
+	18, // 55: frontseat.build.v1alpha1.BuildService.WaitBuild:input_type -> frontseat.build.v1alpha1.WaitBuildRequest
+	20, // 56: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:input_type -> frontseat.build.v1alpha1.StreamBuildEventsRequest
+	22, // 57: frontseat.build.v1alpha1.BuildService.ListBuildActions:input_type -> frontseat.build.v1alpha1.ListBuildActionsRequest
+	24, // 58: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:input_type -> frontseat.build.v1alpha1.StreamBuildLogsRequest
+	27, // 59: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:input_type -> frontseat.build.v1alpha1.WaitSourceChangedRequest
+	11, // 60: frontseat.build.v1alpha1.BuildService.CreateBuild:output_type -> frontseat.build.v1alpha1.CreateBuildResponse
+	13, // 61: frontseat.build.v1alpha1.BuildService.DescribeBuild:output_type -> frontseat.build.v1alpha1.DescribeBuildResponse
+	15, // 62: frontseat.build.v1alpha1.BuildService.ListBuilds:output_type -> frontseat.build.v1alpha1.ListBuildsResponse
+	17, // 63: frontseat.build.v1alpha1.BuildService.CancelBuild:output_type -> frontseat.build.v1alpha1.CancelBuildResponse
+	19, // 64: frontseat.build.v1alpha1.BuildService.WaitBuild:output_type -> frontseat.build.v1alpha1.WaitBuildResponse
+	21, // 65: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:output_type -> frontseat.build.v1alpha1.StreamBuildEventsResponse
+	23, // 66: frontseat.build.v1alpha1.BuildService.ListBuildActions:output_type -> frontseat.build.v1alpha1.ListBuildActionsResponse
+	25, // 67: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:output_type -> frontseat.build.v1alpha1.StreamBuildLogsResponse
+	28, // 68: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:output_type -> frontseat.build.v1alpha1.WaitSourceChangedResponse
+	60, // [60:69] is the sub-list for method output_type
+	51, // [51:60] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_build_proto_init() }

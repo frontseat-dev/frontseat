@@ -25,6 +25,55 @@ server's message, the reason it refused by (`[WORKSPACE_NOT_FOUND]`,
 listed with each call in the API's contract), and what to do where the
 command line knows.
 
+## Following a build or test
+
+`frontseat build` and `frontseat test` show progress in place on a terminal.
+The display shows elapsed time, the fraction of actions complete and the
+longest active actions first. Active time includes waiting for the grid
+and checking its cache. The percentage counts actions, so a single slow
+action can keep a build near 100% for some time.
+
+Pending actions are split into those ready to start and those waiting
+on dependencies. Once the whole plan is available, the wait before
+dispatch runs from the last prerequisite finishing to the action
+starting. The summary names the longest such wait of at least a second.
+Dispatch can lead to a cache lookup or to work on the grid.
+
+When workers report execution times, the summary shows their sum and
+divides it by wall time to estimate the average number of workers
+executing actions for this build. Missing timings contribute nothing.
+This measures the work of this build. It does not measure the grid's
+total capacity.
+
+The grid queue line shows the average time from entering the queue to
+a worker taking the action, the number of measurements and the longest
+wait. These numbers arrive as actions finish. Cache hits and actions
+with missing or out-of-order timestamps contribute no measurement.
+A zero wait counts. If the grid combines requests for one execution,
+the queue time starts with the first request. After a restart the
+queue summary covers the last attempt. Use `frontseat build actions BUILD` for the wait
+on each action or read `actionFinished.result.queueTime` in JSON.
+
+| Option | Output |
+|---|---|
+| `--output auto` (default) | Live on a terminal at least 48 columns wide and 5 rows high. Plain in a pipe, a file or a smaller terminal. |
+| `--output plain` | Planning, plan size and a progress line every 15 seconds, including the longest active action when there is one. Use this for CI jobs that allocate a terminal. |
+| `--verbose` | Every completed action, including cache hits and reported grid queue times. |
+| `--quiet` | Failures, diagnostics, changes, restart notices and the summary. |
+| `--output json` | One protobuf JSON `BuildEvent` per line on stdout. Failed action logs and watch notices go to stderr. |
+
+Choose at most one of `--verbose`, `--quiet` and `--output json`.
+With `--watch`, each round has its own progress and result. In JSON,
+the `finished` event ends a round. The command's exit codes stay the same.
+
+Failures remain in the terminal history. The summary counts actions,
+including for `test`. A worker executes an action, the grid can answer
+from cache, or the daemon can perform a check itself. After a restart,
+the execution cost includes earlier attempts. Use the build ID to
+inspect the details, for example `frontseat build actions BUILD` and
+`frontseat build logs BUILD LABEL`. An action with no result yet is
+listed as pending. `frontseat build events BUILD` replays the full log.
+
 ## What a command that builds asks
 
 `build`, `test`, `generate`, `run`, `query` and `ship` work on what is

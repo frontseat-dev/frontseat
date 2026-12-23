@@ -58,6 +58,10 @@ one that reads only the repository it is for. `frontseat credential
 list` lists yours by host, and `frontseat credential delete github.com`
 lets go of it.
 
+Build and test show live progress on a terminal. Use `--verbose` to see
+every action, `--output plain` for periodic CI updates or `--output json`
+to consume [build events](docs/command-line.md#following-a-build-or-test).
+
 ## When something goes wrong
 
 - **`frontseat: command not found`.** mise is not activated in this

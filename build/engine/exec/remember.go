@@ -681,6 +681,7 @@ func (r *Remembering) define(defined definition, key string, asked uint64) {
 // cachedAgain is an answer kept from an earlier execution, and of no
 // worker's for this one.
 func cachedAgain(result Result) Result {
+	result.Queued = nil
 	result.Cached, result.Started, result.Worked, result.Duration = true, time.Time{}, 0, 0
 	return result
 }

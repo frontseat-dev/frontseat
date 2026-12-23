@@ -48,4 +48,5 @@ func init() {
 	onlyFlag(testCmd, &testOnly)
 	profileFlag(testCmd, &testProfile)
 	watchFlag(testCmd)
+	outputFlags(testCmd)
 }

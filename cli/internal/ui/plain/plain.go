@@ -84,6 +84,8 @@ func (p *Printer) Event(e *buildv1.BuildEvent) {
 func (p Printer) Action(result *buildv1.ActionResult) {
 	took := result.GetDuration().AsDuration().Round(time.Millisecond)
 	switch result.GetOutcome() {
+	case buildv1.Outcome_OUTCOME_UNSPECIFIED:
+		fmt.Fprintf(p.Out, "pending %s\n", shown(result.GetLabel()))
 	case buildv1.Outcome_OUTCOME_PASSED:
 		// One the grid answered from what it kept is said to be: it did
 		// not run for this build.
@@ -115,6 +117,9 @@ func (p Printer) Action(result *buildv1.ActionResult) {
 	}
 	// What a check found, each where it found it; and what it changed,
 	// where the run was asked to fix.
+	if q := result.GetQueueTime(); result.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED && q.IsValid() && q.AsDuration() >= 0 {
+		fmt.Fprintf(p.Out, "        grid queue  %s\n", q.AsDuration().Round(time.Millisecond))
+	}
 	p.found(result.GetDiagnostics(), result.GetMessage())
 	for _, change := range result.GetRewrites() {
 		did := map[bool]string{true: "wrote", false: "would write"}[change.GetApplied()]
@@ -148,6 +153,10 @@ func (p Printer) finished(build *buildv1.Build) {
 	fmt.Fprintf(p.Out, "%s  %s  passed %d, failed %d, errored %d, built %d, skipped %d%s  in %s\n",
 		shown(build.GetId()), Ended(build.GetExitCode()), c.GetPassed(), c.GetFailed(), c.GetErrored(), build.GetCost().GetActionsExecuted(), c.GetSkipped(), more,
 		build.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
+	p.details(build)
+}
+
+func (p Printer) details(build *buildv1.Build) {
 	if build.GetFailure() != "" {
 		fmt.Fprintln(p.Out, shown(build.GetFailure()))
 	}

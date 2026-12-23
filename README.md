@@ -24,6 +24,10 @@ AI is changing how software gets written. Frontseat changes how it gets built.
 
 Get started at [frontseat.dev](https://www.frontseat.dev).
 
+`frontseat build` and `frontseat test` show live progress in your terminal.
+See [build output](docs/command-line.md#following-a-build-or-test) for CI logs,
+per-action details and JSON events.
+
 Everything a repository writes for Frontseat is in the [configuration reference](docs/configuration.md).
 
 ## Community

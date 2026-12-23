@@ -2,8 +2,8 @@
 // cobra-cli lays an application out. A workspace command asks the
 // control plane; a command that builds asks the build daemon of where
 // it is run, which is this program again (daemon.go), started by the
-// command line for itself and holding the build's state. What a command
-// prints is plain lines, in a terminal or not.
+// command line for itself and holding the build's state. Build and test show live progress
+// on a terminal and periodic lines in a pipe.
 package cmd
 
 import (

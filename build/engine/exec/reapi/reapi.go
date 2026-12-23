@@ -442,6 +442,10 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 		result.Started = ran.GetExecutionStartTimestamp().AsTime()
 		result.Worked = ran.GetExecutionCompletedTimestamp().AsTime().Sub(result.Started)
 	}
+	if !cached {
+		ran := done.GetExecutionMetadata()
+		result.Queued = queueTime(ran.GetQueuedTimestamp(), ran.GetWorkerStartTimestamp())
+	}
 	if held := done.GetStdoutDigest(); held.GetSizeBytes() > 0 {
 		result.StdoutHeld = exec.Digest{Hash: held.GetHash(), Size: held.GetSizeBytes()}
 	}
@@ -478,6 +482,19 @@ func parts(ctx context.Context, ran *repb.ExecutedActionMetadata) {
 	telemetry.Lapse(ctx, "grid.fetch", when(ran.GetInputFetchStartTimestamp()), when(ran.GetInputFetchCompletedTimestamp()))
 	telemetry.Lapse(ctx, "grid.execute", when(ran.GetExecutionStartTimestamp()), when(ran.GetExecutionCompletedTimestamp()))
 	telemetry.Lapse(ctx, "grid.upload", when(ran.GetOutputUploadStartTimestamp()), when(ran.GetOutputUploadCompletedTimestamp()))
+}
+
+// queueTime keeps a measured zero distinct from an absent timestamp
+// or a worker clock behind the scheduler's.
+func queueTime(queued, taken *timestamppb.Timestamp) *time.Duration {
+	if !queued.IsValid() || !taken.IsValid() {
+		return nil
+	}
+	wait := taken.AsTime().Sub(queued.AsTime())
+	if wait < 0 || !queued.AsTime().Add(wait).Equal(taken.AsTime()) {
+		return nil
+	}
+	return &wait
 }
 
 // when is the time a worker said, or none where it said none.

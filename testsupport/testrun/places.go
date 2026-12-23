@@ -28,8 +28,9 @@ type Places struct {
 }
 
 // StackAtOnce is how many tests of every program on this machine use
-// the local stack at once.
-const StackAtOnce = 6
+// the local stack at once. At six, concurrent fixture setups blocked the
+// gateway database and PostgreSQL sometimes had no socket by its deadline.
+const StackAtOnce = 3
 
 // stack is the machine's places of the local stack: lock files in a
 // directory every program of this user on this machine names alike,

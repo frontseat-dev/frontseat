@@ -376,6 +376,18 @@ the change that fixes it.
   before the look. A cost: a file a build read whose disk says it
   changed at a time still to come is read again whole about twice a
   second while a wait lasts.
+- Build and test progress uses the build's own events. The terminal
+  display and plain CI log keep failures visible, `--verbose` keeps
+  every action and `--output json` keeps stdout for events alone
+  (`TestBuildAndTestReportProgressWithoutBuryingFailures`,
+  `TestProgressShowsTheLongestActionAndForgetsItOnRestart`,
+  `TestProgressSeparatesDependencyWaitFromDispatchAndWorkerTime`,
+  `TestAReadyActionRequiresSuccessfulDependencies`,
+  `TestGridWaitIsShownOnlyWhereReported`,
+  `TestGridQueueTimeRequiresOrderedTimestamps`,
+  `TestGridQueueTimeBelongsOnlyToThisExecution`,
+  `TestJSONPreservesLabelsWithoutTerminalControls` and
+  `TestBudgetOfProgressOnACacheHit`).
 - **Tools come from mise and are pinned nowhere else.** Never name a tool
   and a version to `mise exec`; after any mise command, `git status --short
   mise.lock`.

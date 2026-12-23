@@ -449,3 +449,20 @@ func TestARunsPartsAreRecordedWhereItFailedAndNotWhereTheGridAnsweredFromItsCach
 		})
 	}
 }
+
+func TestGridQueueTimeBelongsOnlyToThisExecution(t *testing.T) {
+	for _, cached := range []bool{true, false} {
+		grid := served(t, &reapitest.Keeping{Cached: cached})("frontseat/b")
+		result, err := grid.Execute(context.Background(), anAction(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cached {
+			if result.Queued != nil {
+				t.Error("cache hit carried the original queue time")
+			}
+		} else if result.Queued == nil || *result.Queued != time.Millisecond {
+			t.Error("missing grid's one millisecond queue time")
+		}
+	}
+}

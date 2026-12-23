@@ -34,7 +34,11 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 	t.Parallel()
 	started := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 
-	ran := serve(t, answering{as: func(r *exec.Result) { r.Started, r.Worked, r.Duration = started, 2*time.Second, time.Minute }}, oneModule(t), true)
+	queued := 3 * time.Second
+	ran := serve(t, answering{as: func(r *exec.Result) {
+		r.Started, r.Worked, r.Duration = started, 2*time.Second, time.Minute
+		r.Queued = &queued
+	}}, oneModule(t), true)
 	run := wait(t, ran.builds, create(t, ran.builds).GetId())
 	listed, err := ran.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
 	if err != nil {
@@ -44,6 +48,9 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 		t.Fatalf("the run has %d actions, want the module's six and the standard library's two", len(listed.GetActions()))
 	}
 	for _, action := range listed.GetActions() {
+		if action.GetQueueTime().AsDuration() != queued {
+			t.Errorf("%s queue time %v, want %s", action.GetLabel(), action.GetQueueTime(), queued)
+		}
 		if !action.GetStartTime().AsTime().Equal(started) {
 			t.Errorf("%s started at %v, want when its worker says, %v", action.GetLabel(), action.GetStartTime().AsTime(), started)
 		}
@@ -54,13 +61,16 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 		t.Errorf("the workers' time is %v, want the sixteen seconds they worked", got)
 	}
 
-	kept := serve(t, answering{as: func(r *exec.Result) { r.Cached = true }}, oneModule(t), true)
+	kept := serve(t, answering{as: func(r *exec.Result) { r.Cached = true; r.Queued = &queued }}, oneModule(t), true)
 	run = wait(t, kept.builds, create(t, kept.builds).GetId())
 	listed, err = kept.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range listed.GetActions() {
+		if action.GetQueueTime() != nil {
+			t.Errorf("cache hit %s had queue time", action.GetLabel())
+		}
 		if action.GetStartTime() != nil {
 			t.Errorf("%s was answered from a cache and started at %v, want no start", action.GetLabel(), action.GetStartTime().AsTime())
 		}

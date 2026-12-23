@@ -754,6 +754,9 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// How long it worked is the worker's to say, too.
 	if provenance == buildv1.Provenance_PROVENANCE_EXECUTED {
 		result.WorkerTime = durationpb.New(done.Worked)
+		if done.Queued != nil {
+			result.QueueTime = durationpb.New(*done.Queued)
+		}
 	}
 	// When it started is the worker's to say; one answered from a cache
 	// started nowhere.
