@@ -207,7 +207,7 @@ func (d *Display) Event(e *buildv1.BuildEvent) error {
 			}
 			fallthrough
 		case buildv1.Outcome_OUTCOME_PASSED, buildv1.Outcome_OUTCOME_SKIPPED:
-			if len(r.GetDiagnostics()) == 0 && len(r.GetRewrites()) == 0 {
+			if len(r.GetDiagnostics()) == 0 && len(r.GetRewrites()) == 0 && !warning(r) {
 				return nil
 			}
 		}

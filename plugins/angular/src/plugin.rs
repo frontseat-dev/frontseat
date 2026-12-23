@@ -87,6 +87,7 @@ impl Plugin for Angular {
             return Ok(Analysis::default());
         }
         let cli = Cli {
+            member: &package,
             installation: &member.installation,
             prefix: &member.up,
             prefer_local: local,
@@ -136,6 +137,7 @@ impl Plugin for Angular {
 }
 
 struct Cli<'a> {
+    member: &'a Package,
     installation: &'a Package,
     prefix: &'a str,
     prefer_local: bool,
@@ -267,6 +269,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         repo,
         root,
         &Cli {
+            member: package,
             installation: package,
             prefix: "",
             prefer_local: false,
@@ -317,6 +320,9 @@ fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec
         if let Some(test) = project.architect.get("test") {
             actions.push(self::test((root, &path), (name, piece), test, package)?);
         }
+    }
+    if !actions.is_empty() {
+        actions.extend(crate::assets::check(repo, root, package.member));
     }
     Ok(actions)
 }
@@ -503,6 +509,56 @@ mod tests {
 
     fn arguments(action: &Action) -> Vec<String> {
         action.command.as_ref().unwrap().arguments.clone()
+    }
+
+    #[test]
+    fn a_copy_before_ng_build_is_a_warning_until_declared() {
+        let files = || {
+            workspace(ANGULAR)
+            .with("app/package.json", r#"{"name":"ui","scripts":{"build":"node build.js && node scripts/copy-assets.js && ng build","prebuild":"node ./scripts/copy-assets.js"},"devDependencies":{"@angular/cli":"22"}}"#)
+            .with("app/scripts/copy-assets.js", "fs.cpSync(input, 'src/assets/platform');")
+        };
+        let actions = analyze(files(), Profile::Development);
+        let lint = actions
+            .iter()
+            .find(|a| a.name == "lint/assets")
+            .expect("check asset staging");
+        assert!(matches!(lint.kind, Some(ActionKind::Check(_))));
+        assert_eq!(lint.inputs.len(), 1);
+        assert_eq!(actions.len(), 3);
+        let unrelated = files().with(
+            "app/catalog-info.yaml",
+            r#"spec:
+  frontseat:
+    actions:
+      other:
+        command: [node, scripts/copy-assets.js]
+        inputs: ["src/assets/**"]
+      stage:
+        command: [node, stage.js]
+        generates:
+          - output: staged/
+            into: src/assets
+"#,
+        );
+        assert_eq!(analyze(unrelated, Profile::Development).len(), 3);
+        let declared = files().with(
+            "app/catalog-info.yaml",
+            r#"kind: Component
+spec:
+  frontseat:
+    actions:
+      stage:
+        command: [sh, -ec, "node scripts/copy-assets.js && mv src/assets staged"]
+        inputs: [scripts/copy-assets.js]
+        outputs: [staged/]
+        generates:
+          - output: staged/
+            into: src/assets
+            files: ["platform/**"]
+"#,
+        );
+        assert_eq!(analyze(declared, Profile::Development).len(), 2);
     }
 
     #[test]

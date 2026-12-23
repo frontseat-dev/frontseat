@@ -76,6 +76,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| Successful checks lost advisory log messages. Returning the message as a finding failed the build. | Keep a leading warning from a successful check as log text, including on cache hits. Held by `TestAnAngularAssetCopyWarnsWithoutFailing` and `TestACachedCheckCanWarnWithoutFailing`. |
 | During a skip cascade, the CLI briefly counted actions whose dependencies had failed as ready. | Only outcomes the scheduler accepts release a dependency (`TestAReadyActionRequiresSuccessfulDependencies`). |
 | A build in progress showed ERROR for each action with no result yet. | The daemon lists an unfinished action with an unspecified outcome. The CLI prints pending for it and ERROR for an actual error (`TestUnfinishedActionIsNotAnError`). |
 | A build used defaults when its Component named a missing System or its System named a missing Domain. | An unresolved membership fails the affected build and stays visible in catalog queries. An independent Component builds, and adding the missing parent repairs the same session (`TestABuildRequiresItsDeclaredCatalogParents`). |

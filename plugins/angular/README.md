@@ -88,8 +88,8 @@ name may, or begins with `-`, which `ng` would read as an option, and two
 whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
 (`project-name-not-served`); an `outputPath` out of the package, at
 its own directory or in its `node_modules`, where nothing the build leaves
-would be kept (`output-outside-not-served`). No script of the package is
-read: each application is built as `angular.json` says. An `angular.json` that is no JSON the
+would be kept (`output-outside-not-served`). Each application is built as
+`angular.json` says. An `angular.json` that is no JSON the
 CLI reads is refused as `invalid-json`. The actions require exactly one matching
 installation at the package or pnpm workspace root (`missing-installation`).
 
@@ -100,6 +100,43 @@ was not tried.
 
 A workspace `ng new` writes names npm in `packageManager`, which the `npm`
 plugin takes for npm's, and installs.
+
+## Asset-copy warnings
+
+`ng build` skips npm lifecycle hooks and any commands surrounding it in
+a package script. An application can compile and still lack files at runtime.
+Frontseat checks direct `node copy*assets*.js` calls, including local paths
+and `.mjs` or `.cjs` files, in `prebuild`, `build` and `build:ci`.
+`angular.lint/assets` reads the scripts as text. It warns when it sees a
+copy operation and a reference to `src/assets`. It never executes the
+scripts. This heuristic can miss indirect invocations or report a copy
+from the directory. A local catalog action in the block form below silences
+the warning when its command names the script and its `generates`
+section targets the asset directory. Backstage validates the actual declaration.
+
+Prefer Angular's `assets` for inputs within the workspace. For external
+files in a custom webpack build, configure `copy-webpack-plugin`. To keep
+an existing copier, declare a custom build action in the Component. This
+example assumes a script that reads shared icons, accepts an output path,
+and writes an `icons` subdirectory there.
+
+```yaml
+spec:
+  frontseat:
+    actions:
+      copy-assets:
+        command: [node, scripts/copy-assets.js, .generated-assets]
+        tools: [node]
+        inputs: [scripts/copy-assets.js, "/shared/icons/**", "//Source:pnpm.install"]
+        outputs: [.generated-assets/]
+        generates:
+          - output: .generated-assets/
+            into: src/assets
+            files: ["icons/**"]
+```
+
+A warning leaves the build passing. Review the asset paths before changing
+the build. Frontseat cannot infer a copier's inputs or destination safely.
 
 ## Prior art
 
@@ -134,7 +171,8 @@ plugins:
 
 ## Catalog keys
 
-None: nothing a catalog file says reaches the plugin.
+No Angular-specific keys. The asset check looks for a local Backstage
+action as described above.
 
 ## Release artifacts
 

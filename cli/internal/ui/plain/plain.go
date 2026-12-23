@@ -80,6 +80,10 @@ func (p *Printer) Event(e *buildv1.BuildEvent) {
 	}
 }
 
+func warning(result *buildv1.ActionResult) bool {
+	return result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED && strings.HasPrefix(result.GetMessage(), "warning: ")
+}
+
 // Action writes what one action did, as a build's event of it says.
 func (p Printer) Action(result *buildv1.ActionResult) {
 	took := result.GetDuration().AsDuration().Round(time.Millisecond)
@@ -87,6 +91,10 @@ func (p Printer) Action(result *buildv1.ActionResult) {
 	case buildv1.Outcome_OUTCOME_UNSPECIFIED:
 		fmt.Fprintf(p.Out, "pending %s\n", shown(result.GetLabel()))
 	case buildv1.Outcome_OUTCOME_PASSED:
+		if warning(result) {
+			fmt.Fprintf(p.Out, "%s  | %s\n", shown(result.GetLabel()), shown(result.GetMessage()))
+			break
+		}
 		// One the grid answered from what it kept is said to be: it did
 		// not run for this build.
 		cached := ""
