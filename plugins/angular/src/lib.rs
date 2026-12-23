@@ -3,7 +3,7 @@
 //! holds.
 mod plugin;
 
-frontseat_plugin::serve!(plugin::ANGULAR);
+frontseat_plugin::serve!(plugin::Angular);
 
 #[cfg(test)]
 frontseat_plugin_test::readme_says_the_options!();
