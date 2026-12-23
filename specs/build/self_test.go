@@ -61,6 +61,7 @@ func TestBuildsThisRepositorySModulesAndAPIFromItsCommittedConfiguration(t *test
 		"//plugins/npm:cargo.compile", "//plugins/npm:cargo.package/wasm32-wasip1",
 		"//plugins/jest:cargo.compile", "//plugins/jest:cargo.package/wasm32-wasip1",
 		"//plugins/playwright:cargo.compile", "//plugins/playwright:cargo.package/wasm32-wasip1",
+		"//plugins/storybook:cargo.compile", "//plugins/storybook:cargo.package/wasm32-wasip1",
 		"//specs:catalog.depends-on", "//cli:catalog.depends-on",
 		"//build/engine:catalog.depends-on", "//stack:catalog.depends-on",
 	))

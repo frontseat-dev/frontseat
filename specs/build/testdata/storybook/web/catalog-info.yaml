@@ -1,0 +1,15 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: web
+spec:
+  type: website
+  lifecycle: experimental
+  owner: team
+  frontseat:
+    actions:
+      verify:
+        kind: check
+        command: [node, -e, "const fs = require('node:fs'); for(const file of ['index.html','iframe.html']) fs.accessSync('storybook-static/'+file); require('node:assert').ok(require('./storybook-static/index.json').entries['demo-button--primary'])"]
+        tools: [node]
+        inputs: [":storybook.compile"]
