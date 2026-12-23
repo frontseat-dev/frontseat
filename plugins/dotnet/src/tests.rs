@@ -344,6 +344,29 @@ fn evaluated(properties: &[(&str, &str)], compile: &[&str]) -> Vec<u8> {
     .unwrap()
 }
 
+#[test]
+fn a_prerelease_pin_enables_prerelease_downloads_without_changing_versions() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    for (version, prerelease) in [("4.5.3-dev.8", true), ("4.5.3", false)] {
+        let lock = TESTS_LOCK
+            .replace("4.5.3", version)
+            .replace("MSTest.TestFramework", "test-package");
+        let host = TestHost::new(repository().with("tests/Lib.Tests/packages.lock.json", lock));
+        let planned = plugin
+            .plan(
+                &host,
+                &context,
+                "tests/Lib.Tests",
+                &[left("tests/Lib.Tests", "evaluate/restore", tests_graph())],
+            )
+            .answered();
+        let args = arguments(named(&planned.actions, "fetch/packages"));
+        assert!(args.contains(&format!("test-package@{version}").as_str()));
+        assert_eq!(args.contains(&"--prerelease"), prerelease);
+    }
+}
+
 /// Once its restore graph is said, a project fetches each package the
 /// lock of every project of the graph pins and each MSBuild downloads
 /// whole, reading those locks and the NuGet configuration the graph names

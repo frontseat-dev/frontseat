@@ -264,12 +264,19 @@ fn download(
     into: &str,
     inputs: &[String],
 ) -> Action {
-    let arguments: Vec<String> = [DOTNET, "package", "download"]
+    let mut arguments: Vec<String> = [DOTNET, "package", "download"]
         .into_iter()
         .map(String::from)
         .chain(packages)
-        .chain(["-o".into(), into.trim_end_matches('/').into()])
         .collect();
+    // NuGet filters out prereleases even for an exact id@version.
+    if arguments.iter().any(|arg| {
+        arg.split_once('@')
+            .is_some_and(|(_, version)| version.split('+').next().unwrap_or_default().contains('-'))
+    }) {
+        arguments.push("--prerelease".into());
+    }
+    arguments.extend(["-o".into(), into.trim_end_matches('/').into()]);
     Action::new(name, quiet(Command::new(arguments)))
         .tool(DOTNET)
         .inputs(inputs.iter().map(Input::source))
