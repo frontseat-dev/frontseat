@@ -44,6 +44,33 @@ mise stop             # from your own shell: bring the local stack down
 
 `mise tasks` lists every task with what it does.
 
+### Using a NuGet mirror on the local grid
+
+After `mise run build`, start the stack with a reachable HTTPS NuGet V3
+service index. For example, a native Artifact Keeper NuGet remote can
+serve this URL.
+
+```sh
+dist/bin/frontseat-stack up --nuget-source https://packages.example.org/nuget/nuget-proxy/v3/index.json
+```
+
+Use a DNS name and a plain path, without credentials, query parameters
+or fragments. The URL is visible in container arguments. The grid must
+trust the server certificate. The stack adds the host and port to the
+fetch workers' allowed destinations. Use a mirror that serves registration
+and package URLs on that origin.
+
+Fetch actions receive a NuGet machine configuration that enables
+`nuget-proxy` and disables the default `nuget.org` source. Explicit
+sources and repository overrides such as `<clear/>` still apply.
+Package source mappings for public packages must include `nuget-proxy`.
+Use a trusted mirror serving identical packages. Switching mirrors keeps
+cached fetch results. This flag changes defaults and leaves existing egress destinations in place.
+It does not install a mirror. Start the stack again without the flag to
+restore its defaults.
+
+### Working in a workspace
+
 A workspace fetches your branch from its remote and never reads your
 checkout, so push before you open it. Where the remote asks for a
 credential to fetch from, as a private fork does, give the control plane

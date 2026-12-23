@@ -25,6 +25,9 @@ type Init struct {
 	// State is the stack's one state directory (/var/lib/frontseat): the
 	// container's one volume.
 	State string
+	// Config holds the worker settings and the pool's egress host list.
+	Config      string
+	NuGetSource string
 	// Runtime is frontseat's runtime directory (/run/user/<uid>), which
 	// its Podman keeps its socket in.
 	Runtime string
@@ -80,6 +83,9 @@ func (i Init) Run(program []string) error {
 	}
 	if err := i.lay(); err != nil {
 		return fmt.Errorf("laying out %s: %w", i.State, err)
+	}
+	if err := i.nuget(); err != nil {
+		return fmt.Errorf("configuring NuGet: %w", err)
 	}
 	if err := i.Gateway.write(); err != nil {
 		return fmt.Errorf("writing the gateway's configuration: %w", err)

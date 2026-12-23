@@ -186,4 +186,5 @@ ENV PATH=/opt/frontseat/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
     S6_KEEP_ENV=1 S6_BEHAVIOUR_IF_STAGE2_FAILS=2 S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0
 # frontseat-stack init delegates cgroups and lays out the state while it
 # is the only process, then becomes s6-overlay's /init.
-ENTRYPOINT ["/opt/frontseat/bin/frontseat-stack", "init", "/init"]
+ENTRYPOINT ["/opt/frontseat/bin/frontseat-stack", "init"]
+CMD ["/init"]

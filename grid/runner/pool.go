@@ -43,7 +43,8 @@ type Pool struct {
 	Image string
 	// BB is the directory of the gateway's host holding the runner and the
 	// confiners, bound into each at /bb.
-	BB string
+	BB          string
+	nugetConfig string
 	// Slots is the worker's directory of the gateway's host holding each
 	// slot's, by its number from one, bound into its sandbox at /slot: the
 	// image's working directory is OpenShell's own to keep.
@@ -101,6 +102,12 @@ func (p Pool) Record(slot int) driver.Sandbox {
 	}
 	if slot > p.Count-p.Egress {
 		record.Egress = driver.Egress{Listed: true}
+		if p.nugetConfig != "" {
+			record.Volumes = append(record.Volumes, driver.Volume{
+				Name: "nuget", Kind: driver.Host, Source: p.nugetConfig,
+				Path: "/etc/opt/NuGet/Config", ReadOnly: true,
+			})
+		}
 		for _, host := range p.Hosts {
 			record.Egress.Rules = append(record.Egress.Rules, driver.Rule{Host: host, HTTP: true})
 		}
@@ -143,10 +150,30 @@ func KeepPool(ctx context.Context, gateway, identity string, p Pool) error {
 	return p.Run(ctx)
 }
 
+// Linux NuGet reads machine settings here without any change to the
+// environment the worker gives an action. Init owns the file for the
+// lifetime of the pool.
+func (p *Pool) loadNuGet() error {
+	dir := filepath.Join(p.BB, "NuGet", "Config")
+	_, err := os.Stat(filepath.Join(dir, "nuget.config"))
+	if errors.Is(err, os.ErrNotExist) {
+		p.nugetConfig = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.nugetConfig = dir
+	return nil
+}
+
 // Run keeps the pool until ctx ends, then deletes what it made.
 func (p Pool) Run(ctx context.Context) error {
 	if p.Count < 1 || p.Egress < 0 || p.Egress > p.Count {
 		return errors.New("a pool has one slot or more, and no more egress slots than slots")
+	}
+	if err := p.loadNuGet(); err != nil {
+		return err
 	}
 	// Where the worker dials each slot's runner: this program's, root's,
 	// to write, and bound into no sandbox.

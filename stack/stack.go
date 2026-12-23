@@ -67,6 +67,8 @@ type Stack struct {
 	// Plugins is the directory holding the plugins the box holds, each
 	// a <name>.wasm (dist/plugins, which mise run build makes).
 	Plugins string
+	// NuGetSource optionally replaces the default NuGet feed for fetches.
+	NuGetSource string
 	// Log is where it says what it does.
 	Log io.Writer
 
@@ -84,6 +86,9 @@ type Stack struct {
 // Up brings the stack up from this checkout, running the box built from
 // it, and lays out the owner's token where the command line finds it.
 func (s Stack) Up(ctx context.Context) error {
+	if _, err := nugetHost(s.NuGetSource); err != nil {
+		return err
+	}
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
@@ -120,7 +125,11 @@ func (s Stack) Up(ctx context.Context) error {
 		return err
 	}
 	c := Container{Name: Name, Image: image, Volume: Volume, Publish: true, Labels: map[string]string{checkoutLabel: here}}
-	if _, err := s.run(ctx, c.Arguments(profile)...); err != nil {
+	args := c.Arguments(profile)
+	if s.NuGetSource != "" {
+		args = append(args, "--nuget-source", s.NuGetSource, "/init")
+	}
+	if _, err := s.run(ctx, args...); err != nil {
 		return err
 	}
 	if err := s.give(ctx, built); err != nil {
