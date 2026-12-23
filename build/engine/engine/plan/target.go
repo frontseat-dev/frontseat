@@ -331,9 +331,9 @@ func distance(a, b string) int {
 	return previous[len(b)]
 }
 
-// Program returns what running a program does: the action a target
-// names, exactly as it is printed, which must be a program, and what
-// runs for it, the program last, each after all it needs.
+// Program selects a program by its full label, by name within an exact
+// project, or by project alone where only one program is available.
+// It returns the program last, after everything it needs.
 //
 // A target that names no action, or one that is no program, is a
 // model.Mistake that says what can be run.
@@ -342,14 +342,31 @@ func Program(actions []Action, target string) (runs []Action, program Action, er
 		return nil, Action{}, err
 	}
 	var programs []string
+	var matches []int
+	rest, absolute := strings.CutPrefix(target, "//")
+	project, name, named := strings.Cut(rest, ":")
 	found := -1
 	for i, action := range actions {
+		label := action.Label.String()
 		if action.IsProgram() {
-			programs = append(programs, action.Label.String())
+			programs = append(programs, label)
+			if absolute && action.Label.Path == project && (!named || action.Label.Name == name) {
+				matches = append(matches, i)
+			}
 		}
-		if action.Label.String() == target {
+		if label == target {
 			found = i
 		}
+	}
+	if found < 0 && len(matches) > 0 {
+		if len(matches) > 1 {
+			var choices []string
+			for _, i := range matches {
+				choices = append(choices, actions[i].Label.String())
+			}
+			return nil, Action{}, &model.Mistake{Message: target + " matches multiple programs", Help: offered(choices)}
+		}
+		found = matches[0]
 	}
 	switch {
 	case found < 0:

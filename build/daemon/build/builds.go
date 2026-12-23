@@ -642,8 +642,13 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			var run plan.Action
 			// A program that reaches a project that could not be
 			// planned is refused; any other runs.
-			if err = evaluated.ReachesUnplanned(r.state.GetTargets()[:1]); err == nil {
-				needed, run, err = plan.Program(evaluated.Actions, r.state.GetTargets()[0])
+			target := r.state.GetTargets()[0]
+			needed, run, err = plan.Program(evaluated.Actions, target)
+			if err == nil {
+				target = run.Label.String()
+			}
+			if problem := evaluated.ReachesUnplanned([]string{target}); problem != nil {
+				err = problem
 			}
 			if err == nil {
 				err = evaluated.NeedsUnplanned(needed)
