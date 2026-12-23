@@ -426,3 +426,29 @@ func ranUntilSlotOneIsMade(t *testing.T, p Pool, d *held) {
 		t.Fatal(err)
 	}
 }
+
+func TestOnlyFetchSlotsMountConfiguredNuGetSettings(t *testing.T) {
+	p := pool(nil, nil)
+	p.BB = t.TempDir()
+	dir := filepath.Join(p.BB, "NuGet", "Config")
+	for _, configured := range []bool{false, true} {
+		if configured {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "nuget.config"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.loadNuGet(); err != nil {
+			t.Fatal(err)
+		}
+		for slot := 1; slot <= p.Count; slot++ {
+			volumes := p.Record(slot).Volumes
+			want := driver.Volume{Name: "nuget", Kind: driver.Host, Source: dir, Path: "/etc/opt/NuGet/Config", ReadOnly: true}
+			if slices.Contains(volumes, want) != (configured && slot == 3) {
+				t.Errorf("configured %t, slot %d got %v", configured, slot, volumes)
+			}
+		}
+	}
+}

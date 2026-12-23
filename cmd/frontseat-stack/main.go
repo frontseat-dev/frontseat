@@ -2,11 +2,11 @@
 // checkout, and builds the box and the stack's image, each by a word:
 //
 //	frontseat-stack ready                          whether this checkout may bring the stack up (mise start, before it builds)
-//	frontseat-stack up [--plugins DIR]             the stack, from this checkout, running the box built from it (mise start)
+//	frontseat-stack up [--plugins DIR] [--nuget-source URL]  the stack from this checkout (mise start)
 //	frontseat-stack down                           the stack, whichever checkout started it, from anywhere (mise stop)
 //	frontseat-stack box [--tag T] [--plugins DIR]  the box image, printing its tag of its content (mise run build)
 //	frontseat-stack image [--box B] [--tag T]      the stack's one image (stack/image), on the box, printing its tag of its content
-//	frontseat-stack init PROGRAM...                the stack container's first process: readies it, then becomes PROGRAM
+//	frontseat-stack init [--nuget-source URL] PROGRAM...  prepares the container, then becomes PROGRAM
 //
 // The stack's control plane is another program, frontseat-server.
 package main
@@ -36,9 +36,10 @@ var words = map[string]func(arguments []string) int{
 	},
 	"up": func(arguments []string) int {
 		options := flag.NewFlagSet("frontseat-stack up", flag.ContinueOnError)
+		feed := options.String("nuget-source", "", "HTTPS NuGet V3 index URL for grid fetches, without credentials")
 		plugins := options.String("plugins", "dist/plugins", "the directory holding the plugins the box holds, each a <name>.wasm (mise run build makes them)")
 		return checkout(options, arguments, func(ctx context.Context, root string) error {
-			return stack.Stack{Root: root, Plugins: *plugins, Log: os.Stderr}.Up(ctx)
+			return stack.Stack{Root: root, Plugins: *plugins, NuGetSource: *feed, Log: os.Stderr}.Up(ctx)
 		})
 	},
 	// Down asks nothing of a checkout: it stops the stack by its name,
@@ -86,11 +87,14 @@ var words = map[string]func(arguments []string) int{
 	// container while it is its only process and becomes the program it
 	// is told (s6-overlay's /init), returning only where it could not.
 	"init": func(arguments []string) int {
-		if len(arguments) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: frontseat-stack init PROGRAM [ARGUMENTS...]")
+		options := flag.NewFlagSet("frontseat-stack init", flag.ContinueOnError)
+		i := stack.ContainerInit()
+		options.StringVar(&i.NuGetSource, "nuget-source", "", "HTTPS NuGet V3 index URL for grid fetches")
+		if err := options.Parse(arguments); err != nil || options.NArg() == 0 {
+			fmt.Fprintln(os.Stderr, "usage: frontseat-stack init [--nuget-source URL] PROGRAM [ARGUMENTS...]")
 			return 2
 		}
-		fmt.Fprintln(os.Stderr, "frontseat-stack init:", stack.ContainerInit().Run(arguments))
+		fmt.Fprintln(os.Stderr, "frontseat-stack init:", i.Run(options.Args()))
 		return 1
 	},
 	"box": func(arguments []string) int {

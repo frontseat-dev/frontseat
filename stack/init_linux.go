@@ -49,6 +49,7 @@ func ContainerInit() Init {
 	return Init{
 		Cgroups:   "/sys/fs/cgroup",
 		State:     "/var/lib/frontseat",
+		Config:    "/etc/frontseat",
 		Runtime:   "/run/user/1000",
 		Frontseat: Owner{UID: 1000, GID: 1000},
 		BB:        Owner{UID: 1001, GID: 1001},
