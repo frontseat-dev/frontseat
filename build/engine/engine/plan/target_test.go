@@ -253,6 +253,36 @@ func TestNoTargetOfABuildPointsAtAProgram(t *testing.T) {
 	}
 }
 
+func TestRunSelectsOneProgramInTheExactProject(t *testing.T) {
+	actions, _ := programs()
+	add := func(project, plugin, name string) {
+		actions = append(actions, Action{
+			Label:    model.Label{Path: project, Plugin: plugin, Name: name},
+			Declared: &pluginv1.Action{Name: name, Kind: &pluginv1.Action_Program{Program: &pluginv1.Program{}}},
+		})
+	}
+	add("services/greet/sub", "custom", "serve")
+	check := func(target, want string) {
+		t.Helper()
+		runs, got, err := Program(actions, target)
+		if err != nil || got.Label.String() != want || len(runs) == 0 || runs[len(runs)-1].Label != got.Label {
+			t.Fatalf("run %s got %s, %v, want %s", target, got.Label, err, want)
+		}
+	}
+	check("//services/greet", "//services/greet:go.run/greet")
+	add("services/greet", "custom", "serve")
+	check("//services/greet:serve", "//services/greet:custom.serve")
+	check("//services/greet:run/greet", "//services/greet:go.run/greet")
+	add("services/greet", "web", "serve")
+	for _, target := range []string{"//services/greet", "//services/greet:serve"} {
+		_, _, err := Program(actions, target)
+		if err == nil || !strings.Contains(err.Error(), "//services/greet:custom.serve") || !strings.Contains(err.Error(), "//services/greet:web.serve") || strings.Contains(err.Error(), "/sub") {
+			t.Fatalf("ambiguous %s got %v", target, err)
+		}
+	}
+	check("//services/greet:web.serve", "//services/greet:web.serve")
+}
+
 // Running is one program, by its label, and what it needs before it.
 func TestRunningIsOneProgramAndWhatItNeeds(t *testing.T) {
 	actions, _ := programs()

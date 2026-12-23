@@ -364,7 +364,9 @@ spec:
         inputs: [main.js, "src/**"]
 ```
 
-Run `frontseat run //app:custom.serve -- --port 8080`. The daemon starts
+Run `frontseat run //app -- --port 8080`. If the project has several
+programs, use `frontseat run //app:serve -- --port 8080`. The full
+label `//app:custom.serve` always selects this action. The daemon starts
 the command in a temporary copy of the declared inputs and appends
 `--port 8080` as separate arguments. Interrupting the command stops the
 program. Start another run to pick up edits to the checkout.

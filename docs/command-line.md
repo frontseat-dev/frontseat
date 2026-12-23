@@ -4,6 +4,17 @@
 does. This page holds what a program that runs `frontseat` relies on:
 how it ends.
 
+## Running a program
+
+Use `frontseat run //app` when the project at `app` has one program.
+Programs in subdirectories belong to their own projects. When several
+programs match, Frontseat lists the choices and starts none.
+
+Use `frontseat run //app:server` to select a program by name. If two
+plugins provide that name, use a full label such as `//app:custom.server`.
+An exact full label always takes precedence. These shortcuts apply only
+to `run`. Service references still use full action names.
+
 ## Exit codes
 
 | Code | Meaning |

@@ -19,10 +19,9 @@ var runCmd = &cobra.Command{
 	Short: "Build a program of the workspace and run it",
 	Long: `Build a program of the workspace and run it where the build
 daemon runs: in the workspace's sandbox, where the command is run in
-one, else on this machine. A program is an action a plugin says is one, named as it is
-printed:
-
-  //services/greeter:go.run/greeter
+one, else on this machine. Use //app when that project has one program.
+When it has several, name one with //app:server. If plugins share a
+name, use the full label printed by Frontseat.
 
 Everything after the program is given to the program, with or without
 --; a flag of this command is written before the program. A program
@@ -31,8 +30,8 @@ printed. The command
 prints the build, then what the program prints, and exits with the
 program's exit code. Interrupted, or where it can follow the program no
 longer, it stops the program.`,
-	Example: `  frontseat run //services/greeter:go.run/greeter
-  frontseat run //services/greeter:go.run/greeter --name world
+	Example: `  frontseat run //services/greeter
+  frontseat run //app:server -- --port 8080
   frontseat run --profile production //services/greeter:go.run/greeter`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

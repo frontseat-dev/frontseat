@@ -11,8 +11,8 @@ import (
 
 // RunRequest is a program to build and run.
 type RunRequest struct {
-	// Target is the program, an action a plugin says is one, named as it
-	// is printed: //services/greeter:go.run/greeter.
+	// Target selects a project with one program (//app), a program by
+	// name (//app:server), or a full action label (//app:custom.server).
 	Target string
 	// Arguments are what the program is given.
 	Arguments []string
