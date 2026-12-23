@@ -1356,29 +1356,21 @@ pub struct SharedFetch {
 /// may leave too. It says nothing more.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SharedBuild {}
-/// Program is the kind of a program to run, and no step of a build: no
-/// build runs it, and a run (RunService of the build API) runs it and
-/// nothing else. Its command is the program and what it is given first;
-/// whoever runs it gives the rest. It runs where the build daemon runs
-/// (in the workspace's sandbox, for a daemon in one), in its project's
-/// directory there, until it ends or is stopped. What it reads is what its inputs name of what other
-/// actions left (the output inputs "compile" and "~/go/bin/"), brought
-/// from the grid: a run builds those first, as any build does. Its
-/// program is named by where one of them left it, beneath the project or
-/// in the action's home ("~/go/bin/greeter"), never a program of the
-/// system's.
+/// Program is a command to start with RunService or as a service beside
+/// a test. A build can prepare its inputs. Only a run or test starts it.
+/// A plugin names it run/<name> using letters, digits and "._-" for the
+/// name. It leaves no outputs.
 ///
-/// It is named "run/" and what it runs, in letters, digits and "._-":
-/// run/greeter. It leaves nothing.
+/// RunService starts it where the daemon runs, with the caller's arguments
+/// after the declared arguments, until it exits or is stopped. Its inputs
+/// can include declared sources, generated files and outputs of other
+/// actions. A path names an executable beneath the project or in the
+/// action's home ("~/go/bin/greeter"). A bare name must resolve inside a
+/// prepared mise tool. Worker outputs require a matching host platform.
+/// A run with no worker outputs can use pinned host tools.
 ///
-/// A Component's service for tests (spec.frontseat.service.program)
-/// prepares declared source, input sets, generated inputs and pinned
-/// tools through the ordinary action preparation path. A bare executable
-/// must resolve inside those prepared mise installations. RunService in
-/// the daemon still accepts artifact-only programs and refuses source and
-/// tools. Ports, readiness, endpoints and API bindings belong to the
-/// catalog's service. The program's environment is its command's: what
-/// runs is the command.
+/// A test service runs on the grid. Ports, readiness, endpoints and API
+/// bindings belong to the catalog's service.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Program {}
 /// Package is the kind of an action that makes what its project ships: a

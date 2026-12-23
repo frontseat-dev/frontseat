@@ -347,6 +347,51 @@ spec:
         inherit-environment: [GH_TOKEN]
 ```
 
+#### Running a program locally
+
+A plugin and a custom action can both offer a program. For example,
+with Node pinned in `mise.toml` and `mise.lock`, add this action to a
+Component in `app/catalog-info.yaml`.
+
+```yaml
+spec:
+  frontseat:
+    actions:
+      serve:
+        kind: program
+        command: [node, main.js]
+        tools: [node]
+        inputs: [main.js, "src/**"]
+```
+
+Run `frontseat run //app:custom.serve -- --port 8080`. The daemon starts
+the command in a temporary copy of the declared inputs and appends
+`--port 8080` as separate arguments. Interrupting the command stops the
+program. Start another run to pick up edits to the checkout.
+
+A bare command must come from the declared tools. A path such as
+`bin/serve` must name an executable in the staged files. An executable
+script can also declare tools for its interpreter. A .NET project can
+use `command: [dotnet, run, --project, Greeter.csproj]`, `tools: [dotnet]`
+and inputs for its project, source, lock and configuration files.
+
+The daemon runs the program with its own user's permissions. The
+temporary directory keeps writes to staged files out of the checkout.
+It provides no security isolation. Run only trusted programs and tools.
+
+- With matching platforms, the daemon brings the tools from the grid.
+- With different platforms, a program that reads worker outputs is
+  refused. For a source or tool command, run `mise install` in the
+  repository on the daemon host first. The grid still prepares the
+  environment. Both platforms need lock entries and the tool must have
+  the same version and compatible installation layout on each. Frontseat
+  checks the host pin and uses that exact version directory in the
+  local mise installation. It trusts the installed files and does not
+  reverify their contents against the archive checksum.
+- A program used as a test service still runs on the grid with its own
+  readiness checks and service bindings. A local run starts only the
+  requested program.
+
 ### `service`
 
 How an entity is started beside the tests of the Components that

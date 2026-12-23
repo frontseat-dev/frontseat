@@ -777,8 +777,10 @@ say is a program, as the Go plugin does for each directory that says
 - **Its program comes from preparation**: `arguments[0]` is a plain path
   beneath the project, `~/…` in the action's home, or a bare name resolved
   only within prepared mise tools. Its inputs and tools are brought from the
-  grid before a test service starts. Daemon `RunService` serves programs
-  reading built artifacts alone and refuses source/tool preparation by name.
+  grid before a test service starts. Daemon `RunService` stages declared
+  source and generated inputs in a temporary directory. Worker-built
+  inputs require the worker platform. Without them a program can use
+  the daemon platform's installed versions of the same locked tools.
 - **It leaves nothing.**
 - **Refused by name**: dependency inputs. What runs is the command, and
   its environment is the command's; ports, readiness, endpoints and

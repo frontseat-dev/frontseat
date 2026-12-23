@@ -357,9 +357,6 @@ func Program(actions []Action, target string) (runs []Action, program Action, er
 	case !actions[found].IsProgram():
 		return nil, Action{}, &model.Mistake{Message: target + " is a step of a build, and no program", Help: helped("frontseat build "+target, offered(programs))}
 	}
-	if actions[found].HasSources() || len(actions[found].Declared.GetTools()) > 0 {
-		return nil, Action{}, &model.Mistake{Message: fmt.Sprintf("%s needs prepared source or tools: this program is supported for test services, not for frontseat run", target)}
-	}
 	return With(actions, []Action{actions[found]}), actions[found], nil
 }
 

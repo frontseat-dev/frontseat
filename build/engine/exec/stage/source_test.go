@@ -92,7 +92,7 @@ func TestATestsRepositoryIsSaidByNothingElse(t *testing.T) {
 		} {
 			action := plan.Action{Declared: &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Command: &pluginv1.Command{Arguments: []string{"true"}}}}
 			exported := given(&action)
-			_, err := of(t.Context(), snapshot, nil, action, installed(), nil, nil, false, exported)
+			_, err := of(t.Context(), snapshot, nil, action, installed(), nil, nil, buildAction, exported)
 			switch {
 			case name == SourceVariable && (err == nil || !strings.Contains(err.Error(), "sets "+SourceVariable+" itself")):
 				t.Errorf("a test given %s by %s was not refused as what its runner sets: %v", name, way, err)

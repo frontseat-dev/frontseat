@@ -1,11 +1,7 @@
-// Package program runs a program a run asked for where the daemon
-// is. A program is no action of the grid: a worker has no address and
-// runs what it runs to an end. What the program is made of is built on
-// the grid, as any build builds it; it is then brought here by its
-// digest, and started here, where the build daemon runs (in the
-// workspace's sandbox, which confines it, for a daemon in one), with the
-// environment its plugin gives it and nothing of the daemon's. It runs until it ends or is stopped, and what was
-// brought for it is removed then.
+// Package program runs a program where the build daemon runs. Each run
+// gets a fresh directory with its declared sources, tools and any outputs
+// brought from the grid. The directory is removed when the program exits
+// or the caller stops it.
 package program
 
 import (
@@ -27,7 +23,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	execport "github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/here"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/stage"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/common/confine"
 )
@@ -42,6 +41,9 @@ type Bringer struct {
 	// Platform is the workers' platform: what they built runs here only
 	// where the daemon is on the same.
 	Platform map[string]string
+	Snapshot *source.Snapshot
+	Tools    *tools.Provisioner
+	Excerpts plan.Excerpter
 }
 
 // Brought is a program brought here, ready to start.
@@ -71,8 +73,11 @@ func (b Bringer) Bring(ctx context.Context, repository string, action plan.Actio
 	if !action.IsProgram() || len(arguments) == 0 {
 		return nil, fmt.Errorf("%s is no program", label)
 	}
-	if err := tools.RunsHere(label+" was built for the workers'", b.Platform); err != nil {
-		return nil, err
+	prepared := action.HasSources() || len(action.Declared.GetTools()) > 0
+	if !prepared || len(left) != 0 {
+		if err := tools.RunsHere(label+" was built for the workers'", b.Platform); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.MkdirAll(b.Kept, 0o755); err != nil {
 		return nil, err
@@ -91,6 +96,20 @@ func (b Bringer) Bring(ctx context.Context, repository string, action plan.Actio
 	root := filepath.Join(dir, "root")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
+	}
+	var staged execport.Action
+	if prepared {
+		if b.Snapshot == nil || b.Tools == nil {
+			return nil, fmt.Errorf("%s needs its source snapshot and tool provisioner", label)
+		}
+		staged, err = stage.LocalProgram(ctx, b.Snapshot, b.Excerpts, action, b.Tools, left)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeInputs(ctx, root, staged); err != nil {
+			return nil, fmt.Errorf("%s: %w", label, err)
+		}
+		left = staged.Held
 	}
 	// What is brought is named by the grid, and by what a plugin said an
 	// action leaves: each place is held to being beneath the root before
@@ -113,12 +132,17 @@ func (b Bringer) Bring(ctx context.Context, repository string, action plan.Actio
 		if !filepath.IsLocal(filepath.FromSlash(at)) {
 			return nil, fmt.Errorf("%s is handed something at %q, which is not beneath its root", label, at)
 		}
-		if !held.Directory {
+		if !prepared && !held.Directory {
 			return nil, fmt.Errorf("%s reads the file %s another action left: a program is brought directories, and one file alone is not served yet", label, at)
 		}
 		into := filepath.Join(root, filepath.FromSlash(at))
 		if err := os.MkdirAll(filepath.Dir(into), 0o755); err != nil {
 			return nil, err
+		}
+		if prepared {
+			if _, err := os.Lstat(into); !os.IsNotExist(err) {
+				return nil, fmt.Errorf("%s: output %s overlaps a program input", label, at)
+			}
 		}
 		if err := b.Grid.Materialize(ctx, held, into); err != nil {
 			return nil, fmt.Errorf("%s: what it reads at %s could not be brought: %w", label, at, err)
@@ -126,24 +150,40 @@ func (b Bringer) Bring(ctx context.Context, repository string, action plan.Actio
 	}
 	home, tmp := filepath.Join(root, filepath.FromSlash(tools.Home)), filepath.Join(dir, "tmp")
 	directory := filepath.Join(root, filepath.FromSlash(repository), filepath.FromSlash(action.ProjectRoot))
+	if prepared {
+		directory = filepath.Join(root, filepath.FromSlash(staged.WorkingDirectory))
+	}
 	for _, each := range []string{home, tmp, directory} {
 		if err := os.MkdirAll(each, 0o755); err != nil {
 			return nil, err
 		}
 	}
-	// The program is where another action left it, in the home or
-	// beneath the project, and nowhere else: followed through whatever
-	// links lead to it, it is a file of what was brought.
-	named := arguments[0]
-	at := filepath.Join(directory, filepath.FromSlash(named))
-	if rest, inHome := strings.CutPrefix(named, "~/"); inHome {
-		at = filepath.Join(home, filepath.FromSlash(rest))
-	}
-	program, err := within(root, at)
-	if err != nil {
-		return nil, fmt.Errorf("%s runs %s, which nothing it reads left: %w", label, named, err)
-	}
 	environment := append(tools.Local(home, tmp), tools.Assignments(action.Declared.GetCommand().GetEnvironment())...)
+	var program string
+	if prepared {
+		environment, program, err = (here.Runner{Grid: b.Grid, Tools: b.Tools, Kept: b.Kept}).Ready(ctx, b.Snapshot, here.Asked{
+			What: label, Label: label, Repository: repository, Tools: action.Declared.GetTools(),
+			Variables: staged.Environment, Command: action.Declared.GetCommand(), Given: action.Environment,
+			Root: root, Scratch: dir, Program: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if program == "" {
+		// The program is a declared input, in the home or
+		// beneath the project, and nowhere else: followed through whatever
+		// links lead to it, it is a file of what was brought.
+		named := arguments[0]
+		at := filepath.Join(directory, filepath.FromSlash(named))
+		if rest, inHome := strings.CutPrefix(named, "~/"); inHome {
+			at = filepath.Join(home, filepath.FromSlash(rest))
+		}
+		program, err = within(root, at)
+		if err != nil {
+			return nil, fmt.Errorf("%s runs %s, which nothing it reads left: %w", label, named, err)
+		}
+	}
 	return &Brought{
 		Label: label, dir: dir, program: program,
 		arguments: slices.Clone(arguments[1:]), directory: directory, environment: environment,

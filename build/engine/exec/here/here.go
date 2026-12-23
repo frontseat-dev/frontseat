@@ -1,11 +1,8 @@
-// Package here makes a command ready to run where the daemon is: a
-// check's fix, or what publishes a release, neither of which is an
-// action of the grid. It runs with the tools an action of the grid runs
-// with, brought from the grid by their digests, and with the
-// environment mise gives for them, as mise said it on the grid, placed
-// here; nothing of the daemon's own environment reaches it but what its
-// caller hands it by name. Where the daemon runs is what confines it:
-// the workspace's sandbox, for a daemon in one.
+// Package here prepares fixes, publishes and programs where the daemon
+// runs. The grid supplies the mise environment and tools. A program
+// without worker outputs can use matching pinned installations on a
+// different host platform. The caller chooses what else to pass through
+// from the daemon's environment.
 package here
 
 import (
@@ -36,6 +33,9 @@ type Runner struct {
 
 // Asked is a command to make ready.
 type Asked struct {
+	// Program lays out the repository at the root and can use pinned
+	// host installations when the worker runs on another platform.
+	Program bool
 	// What is what runs, as a mistake names it: "the fix of //a:b";
 	// Label the label of its action alone.
 	What, Label string
@@ -66,11 +66,14 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 	// is asked once for both, by one action (stage). What mise names
 	// beneath that root is beneath the repository here.
 	read, laid := filepath.Join(snapshot.Root, filepath.FromSlash(repository)), filepath.Join(root, filepath.FromSlash(repository))
-	// The tools, as the grid holds them, where mise keeps its own. They
-	// are the workers' tools, built for the workers' platform: a daemon
-	// on another platform cannot run them, and says so rather than run
-	// something else.
+	if asked.Program {
+		laid = root
+	}
+	// Fixes and publishes still use the grid's exact tool trees.
 	data, home, tmp := filepath.Join(asked.Scratch, "mise"), filepath.Join(asked.Scratch, "home"), filepath.Join(asked.Scratch, "tmp")
+	if asked.Program {
+		home = filepath.Join(root, filepath.FromSlash(tools.Home))
+	}
 	for _, dir := range []string{data, home, tmp} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, "", err
@@ -84,7 +87,13 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 	}
 	installs := map[string]string{}
 	if len(named) > 0 {
-		if err := tools.RunsHere(asked.What+" runs with "+strings.Join(named, " and ")+", the workers'", r.Tools.Platform); err != nil {
+		var localLock []byte
+		if asked.Program && tools.PlatformName(r.Tools.Platform) != tools.DaemonPlatform() {
+			localLock, err = snapshot.Content(filepath.Join(read, "mise.lock"))
+			if err != nil {
+				return nil, "", err
+			}
+		} else if err := tools.RunsHere(asked.What+" runs with "+strings.Join(named, " and ")+", the workers'", r.Tools.Platform); err != nil {
 			return nil, "", err
 		}
 		for _, tool := range named {
@@ -92,11 +101,16 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 			if err != nil {
 				return nil, "", err
 			}
-			kept, err := r.materialize(ctx, tree)
+			var kept string
+			if localLock != nil {
+				kept, installed, err = tools.NativeInstall(localLock, tool, installed)
+			} else {
+				kept, err = r.materialize(ctx, tree)
+			}
 			if err != nil {
 				return nil, "", fmt.Errorf("the tool %s: %w", tool, err)
 			}
-			if err := os.MkdirAll(filepath.Join(data, "installs"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(data, "installs", installed)), 0o755); err != nil {
 				return nil, "", err
 			}
 			if err := os.Symlink(kept, filepath.Join(data, "installs", installed)); err != nil {
@@ -137,10 +151,15 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 	if len(command.GetArguments()) == 0 {
 		return nil, "", fmt.Errorf("%s runs nothing", asked.What)
 	}
+	// A program named by a path is resolved inside the staged root by
+	// the caller, even when its interpreter needs tools on PATH.
+	if asked.Program && strings.Contains(command.GetArguments()[0], "/") {
+		return env, "", nil
+	}
 	// A program is looked for among the tools it names, as it is where
 	// it names none: a tool its environment reads is installed for that
 	// alone.
-	program, err = found(command.GetArguments()[0], env, data, len(asked.Tools) > 0)
+	program, err = found(command.GetArguments()[0], env, installs, len(asked.Tools) > 0)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", asked.What, err)
 	}
@@ -173,7 +192,7 @@ func withTools(env, given []string, installs map[string]string) ([]string, error
 // its directories, executable, and nowhere else. One that runs with tools
 // runs a program of theirs: one found in the system's directories by the
 // same name is not it, and is refused.
-func found(name string, env []string, data string, withTools bool) (string, error) {
+func found(name string, env []string, installs map[string]string, withTools bool) (string, error) {
 	if strings.Contains(name, string(os.PathSeparator)) {
 		return "", fmt.Errorf("the program %q is named by a path: a program is named as its tools or the system provide it", name)
 	}
@@ -189,7 +208,12 @@ func found(name string, env []string, data string, withTools bool) (string, erro
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 			continue
 		}
-		if withTools && !beneath(filepath.Join(data, "installs"), at) {
+		if withTools {
+			for _, install := range installs {
+				if _, err := exec.Within(install, at); err == nil {
+					return at, nil
+				}
+			}
 			return "", fmt.Errorf("the program %s is %s, which is not of the tools it was given", name, at)
 		}
 		return at, nil
