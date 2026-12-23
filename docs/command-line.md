@@ -33,6 +33,11 @@ longest active actions first. Active time includes waiting for the grid
 and checking its cache. The percentage counts actions, so a single slow
 action can keep a build near 100% for some time.
 
+A successful check can print a warning on the first line of standard
+error. The display includes that line when it begins with `warning: `
+and fits in 4096 bytes, including on a cache hit. The build still passes.
+A check that exits unsuccessfully or reports a finding still fails.
+
 Pending actions are split into those ready to start and those waiting
 on dependencies. Once the whole plan is available, the wait before
 dispatch runs from the last prerequisite finishing to the action

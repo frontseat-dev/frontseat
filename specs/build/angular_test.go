@@ -136,3 +136,25 @@ func TestAngularAndTypeScriptEachBuildTheirOwnConfigurations(t *testing.T) {
 	spec.Expect(bad.outcome()).To(Equal("BUILD_FAILURE"), bad.diagnostics())
 	spec.Expect(bad.printed(check)).To(ContainSubstring("TS2322"))
 }
+
+// Angular / A copy into src/assets outside Angular is advisory even when
+// the grid answers from its cache. Reading the copier never executes it.
+func TestAnAngularAssetCopyWarnsWithoutFailing(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	w := spec.npmWorkspace("npm: {}, angular: {}", "angular")
+	w.write("web/package.json", strings.Replace(w.file("web/package.json"), `"build": "ng build"`, `"build": "node scripts/copy-assets.js && ng build"`, 1))
+	const script = "web/scripts/copy-assets.js"
+	const check = "//web:angular.lint/assets"
+	w.write(script, "throw Error('do not run');\nfs.cpSync(input, 'src/assets/icons');\n")
+	for range 2 {
+		built := w.build(of(check))
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+		spec.Expect(built.saysOf(check)).To(ContainSubstring("warning: scripts/copy-assets.js"))
+		spec.Expect(built.saysOf(check)).To(ContainSubstring("generates"))
+	}
+	w.write(script, "fs.cpSync(input, 'dist/icons');\n")
+	clean := w.build(of(check))
+	spec.Expect(clean.outcome()).To(Equal("SUCCESS"), clean.diagnostics())
+	spec.Expect(clean.saysOf(check)).To(BeEmpty())
+}

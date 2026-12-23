@@ -3,6 +3,7 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -799,6 +800,14 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_PASSED, "wrote "+changed(action, proposals)
 	default:
 		result.Outcome = buildv1.Outcome_OUTCOME_PASSED
+	}
+	// Preserve a leading warning from a successful check as log text.
+	// A plugin's findings and nonzero exits still fail the check above.
+	if action.IsCheck() && result.Outcome == buildv1.Outcome_OUTCOME_PASSED && result.Message == "" {
+		line, _, _ := bytes.Cut(done.Stderr, []byte("\n"))
+		if len(line) <= 4096 && bytes.HasPrefix(line, []byte("warning: ")) {
+			result.Message = strings.ToValidUTF8(strings.TrimSuffix(string(line), "\r"), "?")
+		}
 	}
 	// What the checkout leaves out on purpose was neither compared nor
 	// written, and is said.

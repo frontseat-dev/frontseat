@@ -176,3 +176,16 @@ func TestGridWaitAverageCannotWrap(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestACachedCheckCanWarnWithoutFailing(t *testing.T) {
+	for _, mode := range []string{"plain", "quiet", "live"} {
+		var b bytes.Buffer
+		d := Follow(&b, Printer{Out: &b}, "build", "build_1", mode, func() (int, int) { return 80, 24 })
+		r := &buildv1.ActionResult{Label: "//web:angular.lint/assets", Outcome: buildv1.Outcome_OUTCOME_PASSED, Provenance: buildv1.Provenance_PROVENANCE_GRID_CACHE, Message: "warning: missing assets\u001b"}
+		err := d.Event(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: r}}})
+		d.Close()
+		if err != nil || !strings.Contains(b.String(), "warning: missing assets") || strings.Contains(b.String(), r.Message) || strings.Contains(b.String(), "FAILED") {
+			t.Fatalf("%s: %v %q", mode, err, b.String())
+		}
+	}
+}
