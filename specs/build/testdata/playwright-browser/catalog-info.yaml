@@ -1,0 +1,54 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: web}
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  dependsOn: [resource:browser, resource:app]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata: {name: app}
+spec:
+  type: service
+  owner: team
+  frontseat:
+    service:
+      as: container
+      image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      arguments: [sh, -ec, "echo '<button onclick=this.textContent=42>hello</button>' > /tmp/index.html && exec httpd -f -p 7000 -h /tmp"]
+      ports: {http: 7000}
+      ready: [{http: {port: http, path: /}}]
+      exports: {BASE_URL: "http://{host}:{port.http}"}
+      writable: [/tmp]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata: {name: browser}
+spec:
+  type: service
+  owner: team
+  dependsOn: [resource:app]
+  frontseat:
+    service:
+      as: container
+      image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+      arguments:
+        - /bin/sh
+        - -ec
+        - |
+          # Only load the trusted inline page above with Chromium sandboxing off.
+          export HOME=/tmp
+          for bin in /ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell /ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell
+          do
+            if [ -x "$bin" ]; then
+              exec "$bin" --no-sandbox --no-zygote --disable-gpu --disable-dev-shm-usage --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=/tmp/profile
+            fi
+          done
+          echo "Playwright Chromium headless shell missing" >&2
+          exit 1
+      ports: {chrome: 9222}
+      ready: [{port: chrome}]
+      exports: {BROWSER_URL: "http://{host}:{port.chrome}"}
+      writable: [/tmp]

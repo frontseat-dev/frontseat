@@ -60,3 +60,19 @@ test('failed', () => { throw Error('intentional Playwright failure') });
 	spec.Expect(failure.outcomeOf(test)).To(Equal("failed"), failure.diagnostics())
 	spec.Expect(failure.printed(test)).To(ContainSubstring("intentional Playwright failure"))
 }
+
+// Playwright / Chromium reaches the application from a separate Resource.
+// The API-only fixture shares the package lock and needs no browser image.
+func TestPlaywrightDrivesChromiumInAResource(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.pnpmWorkspace("playwright", "pnpm: {}, playwright: {}, backstage: {}, container: {}", "playwright", "backstage", "container")
+	spec.copied("testdata/playwright-browser", workspace.directory)
+	const test = "//:playwright.test"
+	const script = "tests/greeter.spec.ts"
+	workspace.write(script, workspace.file(script)+"\n// "+nonce(spec)+"\n")
+	first := workspace.tested(test)
+	spec.Expect(first.outcomeOf(test)).To(Equal("passed"), "%s\n%s", first.diagnostics(), first.printed(test))
+	spec.Expect(first.cameFrom(test)).To(Equal("executed"))
+	workspace.tested(test).ranNothingSince(first)
+}

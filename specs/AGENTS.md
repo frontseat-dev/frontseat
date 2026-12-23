@@ -7,6 +7,7 @@ not trust that you would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| Chromium failed while starting its zygote process, and the HTTP readiness probe could not identify a ready browser. | Start the trusted fixture with `--no-zygote`, check its TCP port and prove a real page interaction in `TestPlaywrightDrivesChromiumInAResource`. |
 | A Playwright assertion diff inserted terminal colors inside a string, so the service spec missed the response it saw. | Assert on the fixture's own line with the received text. `TestPlaywrightReachesItsResourceAndKeepsTheResultByTheService` checks the changed response after reusing the original result. |
 | The control for a missing catalog parent selected a program that imported the affected module. | In `TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName`, hello belongs to the system with the missing domain. The kiosk programs import greet and can still be released. |
 | An empty Vitest suite received an earlier grid result because the source made unique for the run was never read. | `TestAVitestRunOfNoTestFileIsIdle` makes the Vite configuration unique and checks that the first invocation executes and the second reuses the idle result. |

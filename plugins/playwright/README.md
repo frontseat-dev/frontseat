@@ -1,9 +1,8 @@
 # Playwright Test
 
-Run API tests and other browser-free Playwright suites in a package that
-declares `@playwright/test` directly and owns its installation. This first
-slice exercises a standalone pnpm package against an HTTP service on the
-grid. Browser provisioning is a separate step in the design below.
+Run Playwright suites in a package that declares `@playwright/test`
+directly and owns its installation. API tests can use an HTTP Resource
+alone. A browser test can also connect to Chromium in a separate Resource.
 
 ```yaml
 # frontseat.yaml
@@ -87,12 +86,41 @@ external state does not belong in a cacheable suite. A service's definition,
 program or image, and the test inputs affect reuse. A mutable deployment
 behind a constant URL would change without changing that key.
 
-## Browser design and remaining work
+## Chromium as a test Resource
+
+The [browser fixture](../../specs/build/testdata/playwright-browser/catalog-info.yaml)
+declares a small HTTP application and a Chromium Resource that depends on
+it. The suite depends on both. The browser and the suite each need a
+route to the application. The fixture uses distinct ports so both see
+the same application URL. The browser exposes its Chrome DevTools Protocol
+endpoint on loopback. Frontseat checks its TCP port because Chromium
+rejects the HTTP probe’s `Host: service` header. The
+[test](../../specs/build/testdata/playwright-browser/tests/greeter.spec.ts)
+connects with `chromium.connectOverCDP`, opens a page, clicks a button
+and checks that the page changed.
+
+The image tag matches the client in the pnpm lock. Its digest pins the
+multi-platform index so each worker selects its own Linux image. Update
+both together. On a slow connection, prefetch the image into a running
+local stack before the test if the worker times out pulling it.
+
+```sh
+docker exec --user frontseat frontseat-stack podman pull mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+mise run go:test -- -count=1 -run '^TestPlaywrightDrivesChromiumInAResource$' ./specs/build/
+```
+
+This fixture disables Chromium's internal sandbox inside the isolated
+Resource and loads only trusted inline test HTML. Keep the debugging
+endpoint private to the test. Do not use this configuration for untrusted
+pages. Suites that use Playwright's default local browser launch need
+explicit connection setup. This example covers Chromium over CDP only.
+
+## Remaining work
 
 * Keep browser-free suites independent of browser images and downloads.
   Tests run offline with their declared services. Never run
   `playwright install` during a test.
-* For browser tests, the first candidate is a separate Resource running a
+* For native Playwright fixtures, investigate a Resource running a
   compatible Playwright server. Pin its image by digest and align the
   server and browser revisions with the locked client. Supply the service's
   WebSocket address in `use.connectOptions.wsEndpoint`. Give the browser
