@@ -1,11 +1,10 @@
 # Angular
 
 The `angular` plugin builds and tests the projects of an Angular workspace
-as the Angular CLI builds and tests them, with the CLI the package's own
-installation holds. Node is a mise tool; the CLI, its builders, TypeScript,
+as the Angular CLI builds and tests them, with the CLI from the package or
+its pnpm workspace. Node is a mise tool. The CLI, its builders, TypeScript,
 Vitest and the native modules of the worker's platform come from the
-package's lock, installed by a package-manager plugin (`npm`, or `yarn` for
-a workspace's root).
+installation's lock, installed by `npm`, `pnpm` or `yarn`.
 
 ```yaml
 plugins:
@@ -13,9 +12,19 @@ plugins:
   angular: {}
 ```
 
-A package whose `package.json` names `@angular/cli` among its own
-dependencies, and that holds an `angular.json`, is a project of kind
-`angular-workspace`. For each project `angular.json` names, its actions are:
+A package with `angular.json` and a dependency on `@angular/cli` is an
+`angular-workspace`. With `pnpm: {}` beside `angular: {}`, a member listed
+under `importers` in the nearest pnpm lock can also use the root's CLI.
+For example, if `Source/pnpm-lock.yaml` lists `apps/web`, the install at
+`Source` serves `Source/apps/web/angular.json`. Run `frontseat build
+Source/apps/web/` or `frontseat test Source/apps/web/` to select that member.
+
+The CLI runs from the member directory. A directly declared member CLI
+takes precedence when installed there. Otherwise the plugin runs the root
+launcher, including when pnpm hoists the CLI. A nested installation uses
+its own lock. A package outside the importer list needs its own installation.
+
+For each project `angular.json` names, the actions are:
 
 | Action | What it does |
 |---|---|
@@ -81,8 +90,8 @@ whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
 its own directory or in its `node_modules`, where nothing the build leaves
 would be kept (`output-outside-not-served`). No script of the package is
 read: each application is built as `angular.json` says. An `angular.json` that is no JSON the
-CLI reads is refused as `invalid-json`. The actions require the package's
-own installation at its own root (`missing-installation`).
+CLI reads is refused as `invalid-json`. The actions require exactly one matching
+installation at the package or pnpm workspace root (`missing-installation`).
 
 A production build whose `index.html` links fonts the CLI inlines
 (`optimization.fonts`, Google's fonts that `ng add @angular/material`
@@ -100,6 +109,17 @@ statically, takes `outputPath` or `dist/<project>` as the output, and hashes
 the project's files; moon runs `ng build` with hand-written inputs. Here
 `angular.json` is read as Nx reads it, and what the CLI read is seen rather
 than hashed.
+
+### Shared installations
+
+| Source checkout | What Frontseat uses |
+|---|---|
+| Pants `511d4a7de5`, `src/python/pants/backend/javascript/nodejs_project.py` and Nx `995f5ba0f9`, `packages/nx/src/plugins/package-json/create-nodes.ts` | Pants groups members under a Node project. Nx reads pnpm workspace patterns. Keep each member addressable within one install. |
+| rules_js `272208f`, `npm/private/pnpm.bzl` | Its v9 converter reads lock importers. Use the same membership as the pnpm install. |
+| pnpm `c7c97c30d`, `exec/plugin-commands-script-runners/src/exec.ts` and Angular CLI `f1ac88214d`, `packages/angular/cli/src/utilities/config.ts` | pnpm searches local bins and Angular finds configuration from the project directory. Keep that directory when invoking a shared CLI. |
+| moon `97113e0783`, `crates/task/src/task_options.rs` and bob `b7a57f2`, `pkg/cmdutil/run.go` | moon defaults to project scope and bob sets the command directory explicitly. Keep outputs relative to the member. |
+| Bazel `94776af184`, `LocalSpawnRunner.java`, rules_go `f9689452`, `go/private/context.bzl`, and rules_rust `d46392a`, `rust/private/rustc.bzl` | Bazel provides an execution root. The rules manage tool paths such as GOPATH and CARGO_MANIFEST_DIR. Resolve the installation inside the action root. |
+| Buck2 `903bfd7`, `prelude/js/js_library.bzl`, Please `1419d4aa`, `src/build/build_step.go`, and please-js `e630204`, `build_defs/javascript.build_defs` | Buck2 passes JS dependencies through providers. Please stages inputs and please-js sets NODE_PATH there. Require the installation as an explicit input and check where it was placed. |
 
 ## Options
 

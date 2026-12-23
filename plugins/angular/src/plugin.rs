@@ -1,12 +1,12 @@
 use frontseat_plugin::javascript::{self, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{beneath, join, up_from};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// The plugin: an Angular workspace, built and tested by the Angular CLI.
-pub(crate) const ANGULAR: Runner = Runner {
+const ANGULAR: Runner = Runner {
     name: "angular",
     tool: "The Angular CLI",
     kind: "angular-workspace",
@@ -16,6 +16,131 @@ pub(crate) const ANGULAR: Runner = Runner {
     test_report: Some(frontseat_plugin::reports::junit),
     options: Vec::new,
 };
+
+pub(crate) struct Angular;
+
+struct Member {
+    installation: Package,
+    up: String,
+}
+
+// Only a locked importer receives links from pnpm. Read just the keys in
+// pnpm's two-space layout, as the pnpm plugin does for large locks.
+fn member(repo: &Repository, root: &str) -> Result<Option<Member>, Error> {
+    if root.is_empty() || repo.read(&join(root, "angular.json"))?.is_none() {
+        return Ok(None);
+    }
+    let Some(install) = javascript::install_of(repo, root)? else {
+        return Ok(None);
+    };
+    let Some(relative) = beneath(&install.root, root) else {
+        return Ok(None);
+    };
+    if install.manager != javascript::Manager::Pnpm {
+        return Ok(None);
+    }
+    let Some(lock) = repo.text(&join(&install.root, javascript::PNPM_LOCK))? else {
+        return Ok(None);
+    };
+    let mut importers = false;
+    let listed = lock.lines().any(|line| {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            return false;
+        }
+        if !line.starts_with(' ') {
+            importers = line.starts_with("importers:");
+        }
+        importers
+            && line
+                .strip_prefix("  ")
+                .filter(|key| !key.starts_with(' '))
+                .and_then(|key| key.rsplit_once(':'))
+                .is_some_and(|(key, _)| key.trim().trim_matches(['\'', '"']) == relative)
+    });
+    if !listed {
+        return Ok(None);
+    }
+    let Some(package) = repo.json::<Package>(&join(&install.root, "package.json"))? else {
+        return Ok(None);
+    };
+    Ok(Some(Member {
+        installation: package.value.at(&install.root),
+        up: up_from(relative)?,
+    }))
+}
+
+impl Plugin for Angular {
+    fn describe(&self) -> Description {
+        ANGULAR.describe()
+    }
+
+    fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
+        let Some(member) = member(repo, root)? else {
+            return ANGULAR.analyze(repo, root);
+        };
+        let Some(package) = repo.json::<Package>(&join(root, "package.json"))? else {
+            return Ok(Analysis::default());
+        };
+        let package = package.value.at(root);
+        let local = package.depends_on("@angular/cli");
+        if !local && !member.installation.depends_on("@angular/cli") {
+            return Ok(Analysis::default());
+        }
+        let cli = Cli {
+            installation: &member.installation,
+            prefix: &member.up,
+            prefer_local: local,
+            builder: if package.depends_on("@angular/build") {
+                &package
+            } else {
+                &member.installation
+            },
+        };
+        let actions = workspace_actions(repo, root, &cli)?;
+        if actions.is_empty() {
+            return Ok(Analysis::default());
+        }
+        let mut analysis =
+            javascript::runs_installed(root, member.installation, ANGULAR.kind, actions);
+        analysis.projects[0].name = package.name.unwrap_or_default();
+        Ok(analysis)
+    }
+
+    fn arrange(
+        &self,
+        repo: &Repository,
+        root: &str,
+        actions: &[String],
+        handed: &[Handoff],
+    ) -> Result<Vec<File>, Error> {
+        let Some(member) = member(repo, root)? else {
+            return ANGULAR.arrange(repo, root, actions, handed);
+        };
+        let manifest = join(root, "package.json");
+        let expected = member.installation.requires_installation(&manifest);
+        if matches!(handed, [one] if one.coordinate == expected.coordinate && one.into == member.up.trim_end_matches('/'))
+        {
+            return Ok(Vec::new());
+        }
+        Err(Error::invalid(
+            "missing-installation",
+            &manifest,
+            "The Angular CLI requires the pnpm installation at the workspace root",
+            "List pnpm beside angular and install the workspace from its lock.",
+        ))
+    }
+
+    fn test_result(&self, report: &ToolReport, exit_code: i32) -> Result<TestResult, Error> {
+        ANGULAR.test_result(report, exit_code)
+    }
+}
+
+struct Cli<'a> {
+    installation: &'a Package,
+    prefix: &'a str,
+    prefer_local: bool,
+    builder: &'a Package,
+}
 
 /// The builders of an application the plugin builds: Angular's own, by
 /// either of its packages.
@@ -138,6 +263,19 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     if !package.depends_on("@angular/cli") {
         return Ok(Vec::new());
     }
+    workspace_actions(
+        repo,
+        root,
+        &Cli {
+            installation: package,
+            prefix: "",
+            prefer_local: false,
+            builder: package,
+        },
+    )
+}
+
+fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec<Action>, Error> {
     let path = join(root, "angular.json");
     let Some(workspace) = javascript::jsonc::<Workspace>(repo, &path)? else {
         return Ok(Vec::new());
@@ -184,8 +322,18 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
 }
 
 /// The CLI, `ng`, as the package's installation holds it.
-fn ng(name: String, arguments: Vec<String>, package: &Package) -> Action {
-    javascript::observed(name, javascript::entry("ng", arguments), package)
+fn ng(name: String, arguments: Vec<String>, package: &Cli) -> Action {
+    let mut command = javascript::entry("ng", arguments);
+    command.arguments[0].insert_str(0, package.prefix);
+    // A hoisted install can place even a directly declared CLI at
+    // the root. Pass both paths and every CLI argument as data.
+    if package.prefer_local {
+        const SELECT: &str = r#"if [ -x node_modules/.bin/ng ]; then exec node_modules/.bin/ng "$@"; fi; exec "$0" "$@""#;
+        command
+            .arguments
+            .splice(0..0, ["sh", "-c", SELECT].map(String::from));
+    }
+    javascript::observed(name, command, package.installation)
 }
 
 /// The compile of a project: `ng build <project>`, in the configuration
@@ -203,7 +351,7 @@ fn compile(
     (name, piece): (&str, &str),
     build: &Target,
     configuration: &str,
-    package: &Package,
+    package: &Cli,
 ) -> Result<Action, Error> {
     let mut arguments = vec!["build".to_string(), name.to_string()];
     let chosen: Vec<&str> = if build.configurations.contains_key(configuration) {
@@ -242,7 +390,7 @@ fn test(
     (root, path): (&str, &str),
     (name, piece): (&str, &str),
     test: &Target,
-    package: &Package,
+    package: &Cli,
 ) -> Result<Action, Error> {
     let named = format!("{}/{piece}", kinds::TEST);
     let runner = test
@@ -275,7 +423,7 @@ fn test(
     }
     // The builder writes its report to a file from 21 on: a range of an
     // older major can install no release that does.
-    if let Some(major) = lowest_major(package).filter(|major| *major < REPORTS_FROM) {
+    if let Some(major) = lowest_major(package.builder).filter(|major| *major < REPORTS_FROM) {
         return Ok(Action::refused(
             named,
             ActionKind::Test(Default::default()),
@@ -355,6 +503,102 @@ mod tests {
 
     fn arguments(action: &Action) -> Vec<String> {
         action.command.as_ref().unwrap().arguments.clone()
+    }
+
+    #[test]
+    fn pnpm_members_use_the_install_at_the_locked_root() {
+        let files = |member: &str| {
+            Files::new()
+                .with("source/package.json", PACKAGE)
+                .with(
+                    "source/pnpm-lock.yaml",
+                    "lockfileVersion: '9.0'\nimporters:\n  .:\n  'apps/ui': {}\n",
+                )
+                .with("source/apps/ui/package.json", member)
+                .with("source/apps/ui/angular.json", ANGULAR)
+                .with("source/other/package.json", r#"{"name":"other"}"#)
+                .with("source/other/angular.json", ANGULAR)
+        };
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let root = "source/apps/ui";
+        for (member, local) in [
+            (r#"{"name":"ui"}"#, false),
+            (
+                r#"{"name":"ui","dependencies":{"@angular/cli":"22"}}"#,
+                true,
+            ),
+        ] {
+            let host = TestHost::new(files(member));
+            let projects = plugin
+                .analyze(&host, &context, &[root, "source/other"])
+                .projects();
+            assert_eq!(projects.len(), 1);
+            let project = &projects[0];
+            assert_eq!(project.name, "ui");
+            assert_eq!(project.root, root);
+            assert_eq!(project.actions.len(), 2);
+            for action in &project.actions {
+                let args = arguments(action);
+                if local {
+                    assert_eq!(args[..2], ["sh", "-c"]);
+                }
+                assert_eq!(
+                    args[if local { 3 } else { 0 }],
+                    "../../node_modules/.bin/ng"
+                );
+            }
+            let coordinate = frontseat_plugin::javascript::installation("web");
+            assert_eq!(project.requires[0].coordinate.as_ref(), Some(&coordinate));
+            let handed = |into: &str| Handoff {
+                coordinate: Some(coordinate.clone()),
+                into: into.into(),
+            };
+            let actions = ["compile/web", "test/web"];
+            plugin
+                .arrange(&host, &context, root, &actions, &[handed("../..")])
+                .answered();
+            for wrong in [
+                vec![],
+                vec![handed(".")],
+                vec![Handoff {
+                    coordinate: Some(frontseat_plugin::javascript::installation("ui")),
+                    ..handed("../..")
+                }],
+                vec![handed("../../other")],
+                vec![handed("../.."), handed("../..")],
+            ] {
+                plugin
+                    .arrange(&host, &context, root, &actions, &wrong)
+                    .refused("missing-installation");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_nearest_pnpm_lock_can_supply_the_cli() {
+        let files = || {
+            workspace(ANGULAR)
+                .with("app/package.json", r#"{"name":"ui"}"#)
+                .with("package.json", PACKAGE)
+                .with("pnpm-lock.yaml", "importers: # members\n  app: {}\n")
+        };
+        let actions = analyze(files(), Profile::Development);
+        assert_eq!(arguments(&actions[0])[0], "../node_modules/.bin/ng");
+        assert!(analyze(
+            files().with("app/pnpm-lock.yaml", "importers:\n  .: {}\n"),
+            Profile::Development
+        )
+        .is_empty());
+        // An unlisted package declaring its own CLI still needs its own install.
+        let actions = analyze(
+            workspace(ANGULAR).with("package.json", PACKAGE).with(
+                "pnpm-lock.yaml",
+                "importers:\n  other: {}\npackages:\n  app: {}\n",
+            ),
+            Profile::Development,
+        );
+        assert_eq!(arguments(&actions[0])[0], "node_modules/.bin/ng");
     }
 
     /// Each project of a workspace is built by `ng build`, in the
