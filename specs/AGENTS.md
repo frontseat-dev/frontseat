@@ -7,6 +7,7 @@ not trust that you would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| A Playwright assertion diff inserted terminal colors inside a string, so the service spec missed the response it saw. | Assert on the fixture's own line with the received text. `TestPlaywrightReachesItsResourceAndKeepsTheResultByTheService` checks the changed response after reusing the original result. |
 | The control for a missing catalog parent selected a program that imported the affected module. | In `TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName`, hello belongs to the system with the missing domain. The kiosk programs import greet and can still be released. |
 | An empty Vitest suite received an earlier grid result because the source made unique for the run was never read. | `TestAVitestRunOfNoTestFileIsIdle` makes the Vite configuration unique and checks that the first invocation executes and the second reuses the idle result. |
 | A spec matched a list of log lines as one string, and refused the expected compiler error before checking the rest. | Read the client function's return type before choosing a matcher, and assert a returned line's text (`TestRetainedWorkspaceRevalidatesOptionsAndRecoversAfterMalformedSettings`). |
