@@ -201,5 +201,6 @@ Max address space unlimited unlimited bytes
 its root is on fuse
 its temporary directory is on btrfs
 -- left
+its shared memory is writable and clean
 its temporary directory is empty as it starts
 a process another left: none

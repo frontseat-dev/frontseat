@@ -156,6 +156,13 @@ const Program = "--program"
 // action writes its own temporary directory alone.
 const PrivateTmp = "--private-tmp"
 
+// PrivateSHM is passed only by a runner with an exclusive /dev/shm
+// mount which it clears between actions. It takes no path from a client.
+const PrivateSHM = "--private-shm"
+
+// SharedMemory is the Linux POSIX shared memory mount.
+const SharedMemory = "/dev/shm"
+
 // Run is frontseat-confine: it runs the command it is told, or says why it
 // could not and exits 127, as a shell does for a command it cannot run.
 func Run() {
@@ -198,11 +205,12 @@ func Main(args []string) error {
 // command runs, the request's environment, as data, whether the command
 // is a service's program, and the command.
 type told struct {
-	root, up    string
-	environment []string
-	program     bool
-	private     bool
-	command     []string
+	root, up     string
+	environment  []string
+	program      bool
+	private      bool
+	sharedMemory bool
+	command      []string
 }
 
 // toldBy reads what frontseat-confine is told after "run". Nothing it
@@ -226,6 +234,10 @@ func toldBy(args []string) (told, error) {
 		rest = rest[1:]
 		if each == Program {
 			t.program = true
+			continue
+		}
+		if each == PrivateSHM {
+			t.sharedMemory = true
 			continue
 		}
 		if each == PrivateTmp {
@@ -402,7 +414,7 @@ func start(t told) error {
 	if t.private {
 		writes = temporaries
 	}
-	if err := confineTo(a.root, writes); err != nil {
+	if err := confineTo(a.root, writes, t.sharedMemory); err != nil {
 		a.leave()
 		return err
 	}
@@ -981,7 +993,7 @@ func Landlock() (int, error) {
 // is the runner sandbox's to say (an offline slot reaches nothing); a rule
 // of Landlock's names ports, and would take the loopback a test serves
 // itself on with the rest.
-func confineTo(root, temporary string) error {
+func confineTo(root, temporary string, sharedMemory bool) error {
 	top, below, _ := strings.Cut(strings.TrimPrefix(root, "/"), "/")
 	if top == "" || below == "" {
 		return fmt.Errorf("an action's root is %s: below a directory of the system's, never one itself", root)
@@ -1030,6 +1042,15 @@ func confineTo(root, temporary string) error {
 		{filepath.Join(filepath.Dir(root), "stderr"), output},
 	} {
 		if err := allow(ruleset, rule.path, rule.allowed); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if sharedMemory {
+		// Only regular shared memory objects. No executable, device,
+		// socket, link or cross-directory rename rights are needed.
+		const removeFile = 1 << 5
+		const makeReg = 1 << 8
+		if err := allow(ruleset, SharedMemory, (accessReadFile|accessWriteFile|accessReadDir|accessTruncate|removeFile|makeReg)&handled); err != nil {
 			return err
 		}
 	}

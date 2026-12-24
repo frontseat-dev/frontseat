@@ -340,3 +340,15 @@ func TestAPodmanOrDockerGatewayBindsAsBeforeAndAClaimIsGivenWholeOverKubernetes(
 		t.Error("a driver over podman was made with a claim")
 	}
 }
+
+func TestOnlyRunnerPolicyAddsPrivateSharedMemory(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		p, err := (&Driver{config: Config{Private: true, PrivateSHM: enabled}}).policy(driver.Sandbox{Egress: driver.Egress{Block: true}}, fetched{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(p.Filesystem.ReadWrite, "/dev/shm") != enabled {
+			t.Fatal(p.Filesystem.ReadWrite)
+		}
+	}
+}

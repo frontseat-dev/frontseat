@@ -452,3 +452,13 @@ func TestOnlyFetchSlotsMountConfiguredNuGetSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestPooledActionsGetPrivateSharedMemory(t *testing.T) {
+	p := pool(&held{}, mounted("/var/lib/frontseat/worker", nil))
+	for _, slot := range []int{2, 3} {
+		record := p.Record(slot)
+		if !slices.Contains(record.Arguments, "--private-shm") {
+			t.Errorf("%s has no private shared memory", record.ID)
+		}
+	}
+}

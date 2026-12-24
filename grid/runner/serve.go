@@ -53,6 +53,10 @@ type Confined struct {
 	// an action write all of it, and the runner empties it whole between
 	// two actions. What starts the runner says it, never a request.
 	PrivateTemporaries bool
+	// PrivateSHM asserts that the runtime gives this runner an exclusive
+	// shared memory mount. Never set from an action or its environment.
+	PrivateSHM bool
+	shm        string
 
 	// one runs one action at a time.
 	one sync.Mutex
@@ -85,7 +89,60 @@ type Confined struct {
 // system lets it execute: where either is not so, it says so here, by
 // name, and not at its first action. A refusal repeats no path.
 func (r *Confined) Hold() error {
+	if r.PrivateSHM {
+		if err := checkSharedMemory(); err != nil {
+			return err
+		}
+		r.shm = confine.SharedMemory
+	}
 	return r.hold(ground{from: "/", runner: uint32(os.Geteuid()), descriptor: descriptor})
+}
+
+// The launcher guarantees an exclusive IPC namespace. Refuse to take
+// ownership of an existing directory or a populated mount by mistake.
+func checkSharedMemory() error {
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
+	if !privateMount(string(mounts)) {
+		return errors.New("private shared memory requires a dedicated noexec tmpfs at /dev/shm")
+	}
+	entries, err := os.ReadDir(confine.SharedMemory)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return errors.New("private shared memory is not empty at runner startup")
+	}
+	return nil
+}
+
+func privateMount(mounts string) bool {
+	found := false
+	for line := range strings.SplitSeq(mounts, "\n") {
+		left, right, ok := strings.Cut(line, " - ")
+		fields := strings.Fields(left)
+		if !ok || len(fields) < 6 {
+			continue
+		}
+		if strings.HasPrefix(fields[4], confine.SharedMemory+"/") {
+			return false
+		}
+		if fields[4] != confine.SharedMemory {
+			continue
+		}
+		if found || fields[3] != "/" || !strings.HasPrefix(right, "tmpfs ") {
+			return false
+		}
+		for _, option := range []string{"rw", "nodev", "nosuid", "noexec"} {
+			if !strings.Contains(","+fields[5]+",", ","+option+",") {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
 }
 
 // ground is what a runner holds its confiner against: the directory its
@@ -313,6 +370,9 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 	// action's own, whatever it is, a confiner's path among it: it runs
 	// inside this one.
 	var options []string
+	if r.shm != "" {
+		options = append(options, confine.PrivateSHM)
+	}
 	if r.PrivateTemporaries {
 		options = append(options, confine.PrivateTmp)
 	}
@@ -341,6 +401,15 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 // by the next. What it could not remove it says, by the directory.
 func (r *Confined) clear() error {
 	end()
+	return r.clearFiles()
+}
+
+func (r *Confined) clearFiles() error {
+	if r.shm != "" {
+		if err := confine.Clear(r.shm, true); err != nil {
+			return err
+		}
+	}
 	temporaries := r.Temporaries
 	if temporaries == "" {
 		temporaries = confine.Temporaries

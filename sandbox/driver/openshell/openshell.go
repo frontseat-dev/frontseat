@@ -73,6 +73,8 @@ type Config struct {
 	// that runs one action after another, as a runner sandbox of the grid
 	// does, then keeps nothing of one for the next.
 	Private bool
+	// PrivateSHM permits the runner to manage its private tmpfs.
+	PrivateSHM bool
 }
 
 // Claim is a persistent volume claim of the gateway's Kubernetes
@@ -503,6 +505,9 @@ func (d *Driver) policy(record driver.Sandbox, ruled fetched) (*client.SandboxPo
 		// nothing else: what is bound in follows.
 		policy.Filesystem.IncludeWorkdir = false
 		policy.Filesystem.ReadWrite = []string{"/dev/null", "/dev/zero", "/dev/full"}
+		if d.config.PrivateSHM {
+			policy.Filesystem.ReadWrite = append(policy.Filesystem.ReadWrite, "/dev/shm")
+		}
 		// The authority OpenShell's proxy inspects what it lets through
 		// with, which what reaches the network is to trust.
 		policy.Filesystem.ReadOnly = append(policy.Filesystem.ReadOnly, "/run/openshell-supervisor-ca")

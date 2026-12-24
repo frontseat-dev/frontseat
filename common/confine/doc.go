@@ -29,8 +29,13 @@
 // to (stage's network property). Within it, the program confines the
 // action by Landlock before running it (confineTo), since one sandbox
 // runs one action after another: an action writes its own root, the
-// output files beside it and the devices that keep nothing, and nothing
-// else of the slot. OpenShell refuses a sandbox made in one of its own;
+// output files beside it, its temporaries and the devices that keep
+// nothing. With --private-shm it can also create regular files on a
+// noexec tmpfs at /dev/shm. The launcher must give each runner an
+// exclusive mount. The runner checks its flags and initial contents,
+// then empties it before and after each action. Mount flags alone
+// cannot prove exclusivity. Never enable this on a shared mount.
+// OpenShell refuses a sandbox made in one of its own;
 // Landlock makes none. The program stays the command's parent, a
 // subreaper, and kills whatever the command left running once it ends
 // (supervise), so that nothing of one action runs into the next.

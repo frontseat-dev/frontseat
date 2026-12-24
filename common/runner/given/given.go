@@ -340,6 +340,10 @@ echo "-- mounts"
 echo "its root is on $(stat -f -c %T .)"
 echo "its temporary directory is on $(stat -f -c %T "$TMPDIR")"
 echo "-- left"
+object=/dev/shm/frontseat-left
+[ ! -e "$object" ] && printf 'probe' > "$object" && [ "$(cat "$object")" = probe ] &&
+  : > "$object" && [ ! -s "$object" ] && rm "$object" && : > "$object" || exit 1
+echo "its shared memory is writable and clean"
 if [ -z "$(ls -A "$TMPDIR")" ]; then echo "its temporary directory is empty as it starts"; else echo "its temporary directory holds what another left"; fi
 left=none; for each in /proc/[0-9]*; do if read -r name < "$each/comm" 2>/dev/null && [ "$name" = sleep ]; then left=one; fi; done
 echo "a process another left: $left"
