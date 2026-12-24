@@ -53,7 +53,7 @@ const PNPMFILES: [&str; 2] = [".pnpmfile.cjs", ".pnpmfile.mjs"];
 
 /// The settings of an `.npmrc`, beyond those `pnpm-workspace.yaml` may
 /// hold too, that say who pnpm is to a registry or where its hooks are:
-/// not served, since a fetch reaches npm's registry alone, as itself,
+/// not served, since fetch uses the configured npm registry,
 /// and the plugin gives pnpm the pnpmfile pnpm-workspace.yaml names.
 const NPMRC_UNSERVED: [&str; 7] = [
     "username",
@@ -189,8 +189,8 @@ fn beneath_root(file: &str, path: &str) -> Result<String, Error> {
 
 /// The settings of `pnpm-workspace.yaml` that change where pnpm fetches
 /// from, how it is let through or who it says it is, or where the store
-/// and what it installs are: not served, since a fetch reaches npm's
-/// registry alone, as itself, and the install leaves `node_modules`. The
+/// and what it installs are: not served, since fetch uses the configured npm
+/// registry and the install leaves `node_modules`. The
 /// registry is held on the command line too, which wins over every file;
 /// these are what that cannot hold: what a proxy or an address of this
 /// machine lets through, a Node pnpm would fetch and run itself

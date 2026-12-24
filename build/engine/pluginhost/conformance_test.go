@@ -34,7 +34,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"dotnet":            dotnetFixture(t),
 		"gib":               gibFixture(t),
 		"uv":                uvFixture(),
-		"pnpm":              pnpmFixture(),
+		"pnpm":              pnpmFixture(t),
 		"pytest":            pytestFixture(),
 		"maven":             mavenFixture(t),
 		"postgres":          postgresFixture(t),
