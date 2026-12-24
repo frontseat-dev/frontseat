@@ -134,6 +134,11 @@ func Dial(ctx context.Context, config Config) (*Grid, error) {
 		c.Close()
 		return nil, unanswered(ctx, config, shaken, err)
 	}
+	// REAPI zero means unlimited. The SDK copies it literally and then
+	// starts one upload goroutine per blob. Keep its normal batch size.
+	if c.MaxBatchSize == 0 {
+		c.MaxBatchSize = client.DefaultMaxBatchSize
+	}
 	if !capabilities.GetExecutionCapabilities().GetExecEnabled() {
 		c.Close()
 		return nil, fmt.Errorf("reapi: the grid at %s executes nothing for the daemon's own instance (grid.instance)", config.Address)
