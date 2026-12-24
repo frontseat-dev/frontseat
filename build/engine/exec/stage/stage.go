@@ -238,7 +238,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		if !committed[file] && !action.AcceptsSnapshot(action.Repository, file) {
 			continue
 		}
-		inputs = append(inputs, path.Join(own, file))
+		// Snapshot names are already relative to the root of this
+		// repository. Reuse the strings across actions.
+		inputs = append(inputs, file)
 	}
 	// What its own groups select of the checkout that it is not given,
 	// where another action leaves files or generates source, is refused,

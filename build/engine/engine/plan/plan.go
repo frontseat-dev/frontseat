@@ -40,6 +40,8 @@ type Action struct {
 	// repository-relative base. Plugin inputs keep the project as their
 	// base; catalog test inputs keep their Component's directory.
 	Sources []pattern.Group
+	// Whole says Sources includes the whole repository requested by the plugin.
+	Whole bool
 	// References are the inputs that name what other actions left, as
 	// written; Resolve turns them into Reads and Needs.
 	References []Reference

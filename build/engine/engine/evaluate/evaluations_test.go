@@ -796,6 +796,9 @@ func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 	if err != nil || len(grid.rounds) != 2 {
 		t.Fatalf("%v, evaluated %v, want two rounds", err, grid.labelled())
 	}
+	if !grid.rounds[0][0].Whole || !grid.rounds[1][0].Whole {
+		t.Error("both rounds need the whole repository")
+	}
 	if first := grid.rounds[0][0]; slices.Contains(first.Needs, label("app", "fetch/packages")) {
 		t.Errorf("the control: the first evaluation needs %v, and the Plan's fetch was not yet declared", first.Needs)
 	}

@@ -1687,6 +1687,7 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		// What an action given the whole repository is given of it is
 		// known once every action of the repository is (givenWhole).
 		if pluginhost.WholeRepositoryOf(declared) != nil {
+			action.Whole = true
 			out.planningState().wholeIn[repository] = true
 		}
 		if declared.GetEvaluate() != nil {
