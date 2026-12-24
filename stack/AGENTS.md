@@ -10,6 +10,7 @@ you would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| NuGet can silently skip a package source without advisory data. | A configured mirror is also an explicit audit source on fetch workers (`TestNuGetSourceReachesOnlyTheStackItWasRequestedFor`). |
 | A new .NET home overrides a machine feed named nuget.org. A setting kept under /bb can also survive a stack replacement. | Give the mirror its own key, disable the SDK default for fetches and remove stale configuration on the next unconfigured startup. Validate the URL before replacing the stack (`TestNuGetSourceReachesOnlyTheStackItWasRequestedFor`, `TestInvalidNuGetSourceLeavesRunningStackAlone`). |
 | A grid ran another checkout's build, or kept running after its worktree was removed. | The stack runs the images built from the checkout that started it, which its container is labelled with (`frontseat.dev/checkout`); `mise start` refuses a stack another checkout started (`frontseat-stack ready`, `TestAStackAnotherCheckoutStartedIsRefusedBeforeAnythingIsBuilt`), and `mise stop` stops whichever is up. `docker inspect frontseat-stack --format '{{index .Config.Labels "frontseat.dev/checkout"}}'` names the checkout. |
 | The worker kept its cache in a directory OrbStack holds in memory, sized past what it had, and builds failed with no word of why. | What the stack keeps is on its one volume (`frontseat-stack`), and nothing of the machine is mounted; when builds fail together and say nothing, read `docker logs frontseat-stack` and `docker exec frontseat-stack df` first. |

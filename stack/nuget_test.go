@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,19 @@ func TestNuGetSourceReachesOnlyTheStackItWasRequestedFor(t *testing.T) {
 	content := read(t, cfg)
 	if !strings.Contains(content, testFeed) || !strings.Contains(content, `key="nuget.org" value="true"`) {
 		t.Fatalf("NuGet configuration %s", content)
+	}
+	var cfgXML struct {
+		Audit []struct {
+			Key      string `xml:"key,attr"`
+			Value    string `xml:"value,attr"`
+			Protocol string `xml:"protocolVersion,attr"`
+		} `xml:"auditSources>add"`
+	}
+	if err := xml.Unmarshal([]byte(content), &cfgXML); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfgXML.Audit) != 1 || cfgXML.Audit[0].Key != "nuget-proxy" || cfgXML.Audit[0].Value != testFeed || cfgXML.Audit[0].Protocol != "3" {
+		t.Fatalf("unexpected audit sources: %+v", cfgXML.Audit)
 	}
 	if got := read(t, hostFile); strings.Count(got, "packages.example.org:8443") != 1 || !strings.Contains(got, "api.nuget.org:443") {
 		t.Fatalf("egress hosts %q", got)
