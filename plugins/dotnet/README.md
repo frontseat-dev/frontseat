@@ -204,6 +204,13 @@ Production runs `dotnet pack` offline for a non-test project where MSBuild repor
 
 ## Strict NuGet audits
 
+Frontseat omits the package audit when the entire evaluated restore
+graph has no package dependencies, locked packages or explicit package
+downloads. The NuGet format 1 graph must identify the requested root,
+include matching framework tables and resolve every project reference.
+Packages supplied by a local feed still count. An incomplete graph
+does not qualify. This leaves the project's warning policy unchanged.
+
 When a project makes an enabled NuGet audit warning an error, the
 plugin runs `dotnet restore` on a generated project with exact versions
 from that project's lock. It reads the package folder from

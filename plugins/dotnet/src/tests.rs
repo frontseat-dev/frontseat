@@ -1466,3 +1466,101 @@ fn a_runtime_lock_can_reuse_only_versions_covered_by_the_framework_audit() {
     plan(runtime, "Runtime.Only", "4.5.3").refused("audit-not-served");
     plan("net9.0", id, "4.5.3").refused("audit-not-served");
 }
+
+#[test]
+fn a_strict_audit_needs_no_packages_only_for_a_complete_package_free_graph() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository().without("src/Lib/packages.lock.json"));
+    let plan = |host: &TestHost, input| {
+        let strict = tweaked(input, "src/Lib/Lib.csproj", |p| {
+            p["restore"]["warningProperties"] = serde_json::json!({"allWarningsAsErrors": true});
+            p["restore"]["restoreAuditProperties"] =
+                serde_json::json!({"enableAudit": "true", "auditMode": "all"});
+        });
+        plugin.plan(
+            host,
+            &context,
+            "src/Lib",
+            &[left("src/Lib", "evaluate/restore", strict)],
+        )
+    };
+    let bare = graph(&[("src/Lib", "Lib.csproj", "Lib", &[], &[], &[])]);
+    let empty = TestHost::new(repository());
+    for h in [&host, &empty] {
+        let answer = plan(h, bare.clone()).answered();
+        assert_eq!(answer.actions.len(), 1);
+        assert_eq!(answer.actions[0].name, "evaluate/build");
+    }
+    let missing = tweaked(bare.clone(), "src/Lib/Lib.csproj", |p| {
+        p.as_object_mut().unwrap().remove("frameworks");
+    });
+    plan(&host, missing).refused("audit-not-served");
+    for pointer in ["/format", "/restore", "/restore/absent"] {
+        let mut input: serde_json::Value = serde_json::from_slice(&bare).unwrap();
+        match pointer {
+            "/restore/absent" => input["restore"]["absent"] = serde_json::json!({}),
+            _ => *input.pointer_mut(pointer).unwrap() = serde_json::Value::Null,
+        }
+        plan(&host, serde_json::to_vec(&input).unwrap()).refused("audit-not-served");
+    }
+    let missing = tweaked(bare.clone(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["frameworks"]["net10.0"]
+            .as_object_mut()
+            .unwrap()
+            .remove("projectReferences");
+    });
+    plan(&host, missing).refused("audit-not-served");
+    let mismatch = tweaked(bare.clone(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["frameworks"]["net10.0"]["projectReferences"]
+            [format!("{ROOT}/src/Lib/Lib.csproj")] =
+            serde_json::json!({"projectPath": "missing.csproj"});
+    });
+    plan(&host, mismatch).refused("audit-not-served");
+    let unresolved = graph(&[(
+        "src/Lib",
+        "Lib.csproj",
+        "Lib",
+        &["other/Other.csproj"],
+        &[],
+        &[],
+    )]);
+    plan(&host, unresolved).refused("audit-not-served");
+    let referenced = graph(&[
+        (
+            "tests/Lib.Tests",
+            "Lib.Tests.csproj",
+            "Lib.Tests",
+            &[],
+            &[],
+            &[],
+        ),
+        (
+            "src/Lib",
+            "Lib.csproj",
+            "Lib",
+            &["tests/Lib.Tests/Lib.Tests.csproj"],
+            &[],
+            &[],
+        ),
+    ]);
+    let referenced = tweaked(referenced, "tests/Lib.Tests/Lib.Tests.csproj", |p| {
+        p["restore"]["sources"] = serde_json::json!({format!("{ROOT}/feed"): {}});
+    });
+    let no_lock = TestHost::new(repository().without("tests/Lib.Tests/packages.lock.json"));
+    plan(&no_lock, referenced.clone()).answered();
+    let local =
+        TestHost::new(repository().with("feed/mstest.testframework.4.5.3.nupkg", "package"));
+    plan(&local, referenced).refused("audit-not-served");
+    let package = graph(&[("src/Lib", "Lib.csproj", "Lib", &[], &["A"], &[])]);
+    plan(&empty, package).refused("audit-not-served");
+    let download = graph(&[(
+        "src/Lib",
+        "Lib.csproj",
+        "Lib",
+        &[],
+        &[],
+        &[("A", "[1.0.0]")],
+    )]);
+    plan(&host, download).refused("audit-not-served");
+}
