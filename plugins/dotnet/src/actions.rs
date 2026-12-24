@@ -252,12 +252,53 @@ pub(crate) fn fetch_packages(download: &Download) -> Action {
     action
 }
 
+pub(crate) const SHARED_PACKAGES: &str = ".frontseat-nuget";
+
+pub(crate) fn shared_package(
+    name: &str,
+    id: &str,
+    version: &str,
+    hash: &str,
+    global: Option<frontseat_plugin::File>,
+) -> Result<Action, Error> {
+    let into = join(
+        &frontseat_plugin::repository::home_from("")?,
+        SHARED_PACKAGES,
+    );
+    let output = format!("~/{SHARED_PACKAGES}/{id}/{version}/");
+    Ok(Action {
+        command: Some(download_command(
+            std::iter::once(format!("{id}@{version}")),
+            &into,
+        )),
+        tools: vec![DOTNET.into()],
+        // NuGet checks the package against its lock during offline restore.
+        // Include its content hash in the fetch input tree as well: a
+        // changed pin must never reuse bytes fetched for the old lock.
+        ..Action::shared_fetch(name, [output])
+            .files(global)
+            .file(frontseat_plugin::File {
+                path: "nuget.contentHash".into(),
+                content: hash.as_bytes().to_vec(),
+                ..Default::default()
+            })
+    })
+}
+
 fn download(
     name: &str,
     packages: impl Iterator<Item = String>,
     into: &str,
     inputs: &[String],
 ) -> Action {
+    Action::new(name, download_command(packages, into))
+        .tool(DOTNET)
+        .inputs(inputs.iter().map(Input::source))
+        .output(Output::required(into))
+        .fetch()
+}
+
+fn download_command(packages: impl Iterator<Item = String>, into: &str) -> Command {
     let mut arguments: Vec<String> = [DOTNET, "package", "download"]
         .into_iter()
         .map(String::from)
@@ -271,11 +312,7 @@ fn download(
         arguments.push("--prerelease".into());
     }
     arguments.extend(["-o".into(), into.trim_end_matches('/').into()]);
-    Action::new(name, quiet(Command::new(arguments)))
-        .tool(DOTNET)
-        .inputs(inputs.iter().map(Input::source))
-        .output(Output::required(into))
-        .fetch()
+    quiet(Command::new(arguments))
 }
 
 /// The evaluation of the project's restore graph: MSBuild writes the
@@ -647,7 +684,13 @@ pub(crate) fn audit(
     errors: &[&str],
     web: bool,
     index: usize,
+    shared: &[String],
 ) -> Action {
+    let source = if shared.is_empty() {
+        "$(MSBuildThisFileDirectory)packages/0".to_owned()
+    } else {
+        format!("$(HOME)/{SHARED_PACKAGES}")
+    };
     let project = format!("{KEPT}/audit.csproj");
     let (name, marker) = if index == 0 {
         ("fetch/audit".to_string(), "audited".to_string())
@@ -665,7 +708,7 @@ pub(crate) fn audit(
     <WarningsNotAsErrors></WarningsNotAsErrors>
     <RestoreIgnoreFailedSources>false</RestoreIgnoreFailedSources>
     <RestoreAdditionalProjectSources></RestoreAdditionalProjectSources>
-    <RestoreSources>$(MSBuildThisFileDirectory)packages/0</RestoreSources>
+    <RestoreSources>{source}</RestoreSources>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors>{}</WarningsAsErrors>
@@ -710,7 +753,11 @@ pub(crate) fn audit(
         ])),
     )
     .tool(DOTNET)
-    .inputs([Input::output(FETCH_PACKAGES)])
+    .inputs(if shared.is_empty() {
+        vec![Input::output(FETCH_PACKAGES)]
+    } else {
+        shared.iter().map(Input::output).collect()
+    })
     .file(frontseat_plugin::File {
         path: project,
         content: xml.into_bytes(),

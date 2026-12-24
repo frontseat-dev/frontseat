@@ -37,10 +37,20 @@ A project is planned in three rounds, the first two of them evaluations:
      whole, without restoring. It is given the whole repository and the
      SDKs fetched, and is kept by what MSBuild was seen to read.
 2. **Plan**, given the restore graph, declares
-   - `fetch/packages`, a fetch: `dotnet package download` of every package
-     the lock of each project of the graph pins, each package MSBuild
-     downloads whole (`PackageDownload`, a targeting pack of an older
-     framework among them) at its one version, and each SDK, into the
+   - `fetch/nuget/<scope>/<id>@<version>` for packages shared across
+     projects using one worker feed. Each action runs `dotnet package
+     download` for one exact pin and leaves its extracted directory.
+     The scope identifies the SDK selection file. The action key includes
+     its contents and the NuGet lock content hash. Each project receives
+     only its restore graph's packages. NuGet verifies the pins again
+     during the offline locked restore.
+   - `fetch/packages` for any remaining downloads. An SDK can request
+     an extra runtime pack through `PackageDownload`. Only that pack
+     needs a project fetch when the locked packages can be shared.
+     Graphs requiring repository configuration, local or multiple feeds,
+     or locks without usable content hashes keep their packages together
+     in this action. It runs `dotnet package download` for the remaining
+     exact package and SDK versions, downloading them into the
      project's packages folder, reading those locks and the NuGet
      configuration the graph names. What it brings follows from them
      alone. When a package or SDK version includes a prerelease label,
@@ -183,8 +193,8 @@ repository that locks it uses it under that licence.
   packages and no lock where every version is exact; handing a referenced
   project's build to the project that references it (each compile builds
   what it references itself).
-- Each fetch downloads the packages of its own project's graph: two
-  projects that lock one package fetch it twice.
+- Project-specific `fetch/packages` actions can still retrieve overlapping
+  packages when NuGet configurations or download requirements differ.
 
 ## Prior art
 
@@ -213,8 +223,8 @@ does not qualify. This leaves the project's warning policy unchanged.
 
 When a project makes an enabled NuGet audit warning an error, the
 plugin runs `dotnet restore` on a generated project with exact versions
-from that project's lock. It reads the package folder from
-`fetch/packages`. Repository project files, targets and NuGet settings
+from that project's lock. It reads the shared packages or the project's
+`fetch/packages` folder. Repository project files, targets and NuGet settings
 are absent from this check. The generated project includes the ASP.NET
 Core shared framework when the evaluated project uses it.
 
