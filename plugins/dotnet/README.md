@@ -99,9 +99,11 @@ compile writes the same bytes wherever it runs, with no path mapped. An
 evaluation writes MSBuild's errors to standard error by MSBuild's own file
 logger, which is what is said where it fails.
 
-No apphost is written beside a program (`UseAppHost=false`): the SDK writes
-one through memory it maps by `shm_open`, beneath `/dev/shm`, which an
-action may not write, and the build would fail (MSB4018).
+MSBuild decides whether to write a native launcher (apphost), as required
+for self-contained executables. The SDK maps memory through `shm_open`
+on the worker's private `/dev/shm` mount. For Microsoft.Testing.Platform,
+the plugin passes MSBuild's evaluated `NetCoreRoot` as `DOTNET_ROOT` so
+the launcher can find the runtime installed with the pinned SDK.
 
 What the plugin keeps beneath a project is in `.frontseat-dotnet/` (its
 packages folders, its restore graph) and `.frontseat-dotnet.evaluation.json`,

@@ -597,7 +597,6 @@ fn a_project_restored_is_compiled_and_tested() {
             "-p:RestoreLockedMode=true",
             "-p:RestoreForceEvaluate=false",
             "-p:UseSharedCompilation=false",
-            "-p:UseAppHost=false",
             "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0"
         ]
     );
@@ -1143,6 +1142,33 @@ fn a_test_of_the_testing_platform_runs_as_dotnet_test_runs_it() {
     assert_eq!(arguments(named(&planned.actions, "test"))[1], "test");
 }
 
+#[test]
+fn the_testing_platform_apphost_finds_the_evaluated_sdk() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository());
+    let plan = planned_whole(
+        &host,
+        &context,
+        evaluated(
+            &[
+                (
+                    "RunCommand",
+                    "/slot/build/action/root/tests/Lib.Tests/bin/Lib.Tests",
+                ),
+                ("NetCoreRoot", "/slot/build/action/root/sdk/"),
+            ],
+            &[],
+        ),
+    )
+    .answered();
+    let command = named(&plan.actions, "test").command.as_ref().unwrap();
+    assert!(command
+        .environment
+        .iter()
+        .any(|(key, value)| key == "DOTNET_ROOT" && value == "/slot/build/action/root/sdk/"));
+}
+
 /// A project of the graph whose NuGet audit would fail its restore, which
 /// a restore offline does not audit, is refused by name, as NuGet makes a
 /// warning an error; one whose audit only warns is planned.
@@ -1274,6 +1300,20 @@ fn pack_plan(packable: &str, test: &str) -> Answer {
             &[],
         ),
     )
+}
+
+#[test]
+fn msbuild_decides_whether_a_project_needs_an_apphost() {
+    let plan = pack_plan("true", "false").answered();
+    for action in &plan.actions {
+        assert!(
+            !arguments(action)
+                .iter()
+                .any(|arg| arg.starts_with("-p:UseAppHost=")),
+            "{}",
+            action.name
+        );
+    }
 }
 
 #[test]

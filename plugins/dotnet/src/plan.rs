@@ -945,6 +945,7 @@ fn built<'a>(
         piece,
         output,
         intermediates,
+        net_core_root: property("NetCoreRoot").to_owned(),
         test,
         run,
     })
