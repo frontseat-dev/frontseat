@@ -224,4 +224,4 @@ folder for the graph. A runtime target such as `net10.0/win-x86`
 can repeat packages at versions already covered by `net10.0`. An additional
 runtime package, a different version, another framework or separate feeds
 requiring multiple folders cause the planner to refuse the strict audit.
-Warning-only
+Warning-only policies do not schedule this additional check.
