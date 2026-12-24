@@ -86,6 +86,8 @@ struct GraphReferences {
 
 #[derive(Debug, Default, Deserialize)]
 struct GraphFramework {
+    #[serde(rename = "frameworkReferences", default)]
+    references: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     dependencies: BTreeMap<String, serde_json::Value>,
     #[serde(rename = "downloadDependencies", default)]
@@ -223,8 +225,12 @@ fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeSet<(String, Stri
     let Some(read) = repo.json::<Lock>(lock)? else {
         return Ok(None);
     };
+    Ok(Some(versions(&read.value, lock)?))
+}
+
+fn versions(read: &Lock, lock: &str) -> Result<BTreeSet<(String, String)>, Error> {
     let mut pinned = BTreeSet::new();
-    for packages in read.value.dependencies.values() {
+    for packages in read.dependencies.values() {
         for (id, entry) in packages {
             if entry.kind == "Project" {
                 continue;
@@ -243,7 +249,7 @@ fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeSet<(String, Stri
             pinned.insert((id.clone(), version));
         }
     }
-    Ok(Some(pinned))
+    Ok(pinned)
 }
 
 /// What restoring the project brings, as its restore graph says it: each
@@ -481,18 +487,9 @@ fn normal_version(version: &str) -> Option<String> {
     })
 }
 
-/// A project of the graph whose NuGet audit would fail its restore is
-/// refused by name: an offline restore reaches no source that says what
-/// is vulnerable, so it audits nothing, and would pass where a restore
-/// online fails. Its audit fails the restore where it is on (NuGetAudit,
-/// which NuGet takes for on unless it says false or disable) and one of
-/// its warnings, NU1901 (low) to NU1904 (critical), at or above its level
-/// (NuGetAuditLevel, low where it says none), is one NuGet makes an
-/// error: not left out (NoWarn), and every warning made one
-/// (TreatWarningsAsErrors) but those that are not (WarningsNotAsErrors),
-/// or it among WarningsAsErrors (NuGet's `WarningPropertiesCollection`).
-/// Where its audit only warns, nothing of it fails the restore.
-fn audited(member: &Member) -> Result<(), Error> {
+/// Advisory severities that fail the project's restore, after NuGet's
+/// level, exclusions and warning promotion rules.
+fn audit_errors(member: &Member) -> Vec<&'static str> {
     let restore = &member.graph.restore;
     fn said<'a>(of: &'a serde_json::Value, name: &str) -> Option<&'a str> {
         of.get(name).and_then(|v| v.as_str())
@@ -501,7 +498,7 @@ fn audited(member: &Member) -> Result<(), Error> {
         !said.eq_ignore_ascii_case("false") && !said.eq_ignore_ascii_case("disable")
     });
     if !enabled {
-        return Ok(());
+        return Vec::new();
     }
     let level = match said(&restore.audit, "auditLevel").map(str::trim) {
         Some(level) if level.eq_ignore_ascii_case("moderate") => 1,
@@ -524,26 +521,72 @@ fn audited(member: &Member) -> Result<(), Error> {
         .get("allWarningsAsErrors")
         .and_then(|v| v.as_bool())
         == Some(true);
-    let failing: Vec<&str> = ["NU1901", "NU1902", "NU1903", "NU1904"]
-        .into_iter()
-        .skip(level)
-        .filter(|code| {
-            !among("noWarn", code)
-                && ((all && !among("warnNotAsError", code)) || among("warnAsError", code))
-        })
-        .collect();
-    if failing.is_empty() {
-        return Ok(());
+    let fails = |code: &str| {
+        !among("noWarn", code)
+            && ((all && !among("warnNotAsError", code)) || among("warnAsError", code))
+    };
+    let mut errors = vec!["NU1900", "NU1905"];
+    errors.extend(
+        ["NU1901", "NU1902", "NU1903", "NU1904"]
+            .into_iter()
+            .skip(level)
+            .filter(|code| fails(code)),
+    );
+    if errors.len() == 2 && !fails("NU1900") && !fails("NU1905") {
+        errors.clear();
     }
-    Err(Error::not_served(
-        "audit",
-        format!(
-            "NuGet's audit would fail the project's restore ({} made errors), and a restore offline audits nothing",
-            failing.join(", ")
-        ),
-    )
-    .at(&member.manifest)
-    .help("Leave NuGet's audit warnings warnings (WarningsNotAsErrors NU1901 to NU1904), or set NuGetAudit to false and audit apart."))
+    errors
+}
+
+/// Each project has its own warning policy and resolved versions. Give
+/// each strict project its own restore against the shared package folder.
+fn strict_audits(
+    repo: &Repository,
+    graph: &Graph,
+    restored: &Restored,
+) -> Result<Vec<Action>, Error> {
+    let mut audits = Vec::new();
+    for member in &graph.members {
+        let errors = audit_errors(member);
+        if errors.is_empty() {
+            continue;
+        }
+        let audit = &member.graph.restore.audit;
+        let unsupported = || {
+            Error::not_served("audit", "NuGet warnings are errors and this restore graph cannot be audited offline")
+            .at(&member.manifest)
+            .help("A strict audit needs one net10.0 lock target per project, one package folder, audit mode all without advisory suppressions and a configured NuGet mirror.")
+        };
+        if !restored.folders.is_empty()
+            || restored.downloads.len() != 1
+            || restored.downloads[0].group != 0
+            || member.graph.frameworks.len() != 1
+            || !audit
+                .get("auditMode")
+                .and_then(|m| m.as_str())
+                .is_some_and(|m| m.eq_ignore_ascii_case("all"))
+            || audit.get("suppressedAdvisories").is_some()
+        {
+            return Err(unsupported());
+        }
+        let target = member
+            .graph
+            .frameworks
+            .get("net10.0")
+            .ok_or_else(unsupported)?;
+        let lock = lock_of(repo, member)?;
+        let read = repo.json::<Lock>(&lock)?.ok_or_else(unsupported)?;
+        if read.value.dependencies.len() != 1 || !read.value.dependencies.contains_key("net10.0") {
+            return Err(unsupported());
+        }
+        let pinned = versions(&read.value, &lock)?;
+        if pinned.is_empty() {
+            return Err(unsupported());
+        }
+        let web = target.references.contains_key("Microsoft.AspNetCore.App");
+        audits.push(actions::audit(&pinned, &errors, web, audits.len()));
+    }
+    Ok(audits)
 }
 
 /// The line of a file where it first holds `needle`, or its first.
@@ -618,10 +661,9 @@ pub(crate) fn plan(
                 "the graph does not hold the project",
             )
         })?;
-    for member in &graph.members {
-        audited(member)?;
-    }
-    let Restored { downloads, folders } = restored(repo, root, manifest, &graph)?;
+    let restored = restored(repo, root, manifest, &graph)?;
+    let audits = strict_audits(repo, &graph, &restored)?;
+    let Restored { downloads, folders } = restored;
     let mut fetched = Fetched {
         sources: folders.into_iter().collect(),
         ..Fetched::default()
@@ -681,6 +723,12 @@ pub(crate) fn plan(
             &fetched,
         )?);
         built_for.push((framework.to_string(), piece));
+    }
+    // Only executable build actions depend on the live check. Planning
+    // and its offline evaluations never execute the audit.
+    for audit in audits {
+        fetched.fetches.push(audit.name.clone());
+        actions.push(audit);
     }
     let mut every = true;
     let mut packable = repo.profile()? == Profile::Production;
