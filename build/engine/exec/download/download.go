@@ -48,6 +48,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/access"
@@ -204,6 +205,21 @@ func (c *Client) Forget() {
 // answered names content by its digest, which is the sha256 itself, the
 // grid's store being addressed by it.
 func (c *Client) Fetch(ctx context.Context, url, sum string) (exec.Digest, error) {
+	return c.fetch(ctx, url, sum, nil)
+}
+
+// FetchSince asks the asset service for mutable content retrieved at or
+// after cutoff. Only concurrent requests with the same cutoff may share
+// an answer here. The service controls reuse across calls.
+func (c *Client) FetchSince(ctx context.Context, url string, cutoff time.Time) (exec.Digest, error) {
+	oldest := timestamppb.New(cutoff)
+	if !cutoff.After(time.Unix(0, 0)) || !oldest.IsValid() {
+		return exec.Digest{}, fmt.Errorf("%s: invalid asset freshness cutoff", site(url))
+	}
+	return c.fetch(ctx, url, "", oldest)
+}
+
+func (c *Client) fetch(ctx context.Context, url, sum string, oldest *timestamppb.Timestamp) (exec.Digest, error) {
 	proxied, err := c.proxied(url)
 	if err != nil {
 		return exec.Digest{}, err
@@ -213,12 +229,15 @@ func (c *Client) Fetch(ctx context.Context, url, sum string) (exec.Digest, error
 	digest, known := c.answered[key]
 	forgotten := c.forgotten
 	c.mu.Unlock()
-	if known {
+	if known && oldest == nil {
 		return digest, nil
 	}
 	// A flight begun before everything was let go is not joined after:
 	// what is asked after is asked afresh.
 	flightKey := fmt.Sprintf("%d\x00%s", forgotten, key)
+	if oldest != nil {
+		flightKey = fmt.Sprintf("since:%d:%d:%s", oldest.Seconds, oldest.Nanos, flightKey)
+	}
 	// The ask is one flight for everyone who waits on it, so it runs on
 	// no waiter's context: a waiter that goes away leaves the others
 	// their answer, and each waits only as long as its own context lets
@@ -239,7 +258,7 @@ func (c *Client) Fetch(ctx context.Context, url, sum string) (exec.Digest, error
 		asking, stop := context.WithCancel(flight)
 		defer stop()
 		defer context.AfterFunc(c.open, stop)()
-		return c.ask(asking, url, proxied, sum, key, forgotten)
+		return c.ask(asking, url, proxied, sum, key, forgotten, oldest)
 	})
 	select {
 	case <-ctx.Done():
@@ -254,12 +273,13 @@ func (c *Client) Fetch(ctx context.Context, url, sum string) (exec.Digest, error
 
 // ask asks the service for one thing, and remembers what it answered,
 // unless everything was let go while it asked.
-func (c *Client) ask(ctx context.Context, url, proxied, sum, key string, forgotten int) (exec.Digest, error) {
+func (c *Client) ask(ctx context.Context, url, proxied, sum, key string, forgotten int, oldest *timestamppb.Timestamp) (exec.Digest, error) {
 	request := &remoteasset.FetchBlobRequest{
-		InstanceName:   c.instance,
-		Timeout:        durationpb.New(fetchWithin),
-		Uris:           []string{proxied},
-		DigestFunction: remoteexecution.DigestFunction_SHA256,
+		OldestContentAccepted: oldest,
+		InstanceName:          c.instance,
+		Timeout:               durationpb.New(fetchWithin),
+		Uris:                  []string{proxied},
+		DigestFunction:        remoteexecution.DigestFunction_SHA256,
 	}
 	if sum != "" {
 		raw, err := hex.DecodeString(sum)
@@ -296,7 +316,7 @@ func (c *Client) ask(ctx context.Context, url, proxied, sum, key string, forgott
 	digest := exec.Digest{Hash: answer.GetBlobDigest().GetHash(), Size: answer.GetBlobDigest().GetSizeBytes()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.forgotten != forgotten {
+	if oldest != nil || c.forgotten != forgotten {
 		return digest, nil
 	}
 	if c.answered == nil {

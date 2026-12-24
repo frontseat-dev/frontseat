@@ -656,3 +656,39 @@ func TestAnAssetServiceThatCannotBeAskedOverTLSIsSaidSo(t *testing.T) {
 		t.Errorf("an asset service of the authorities named: %v", err)
 	}
 }
+
+func TestARefreshAsksTheGridForContentSinceTheCutoffEvenAfterAnEarlierAnswer(t *testing.T) {
+	s := &service{by: map[string]*remoteexecution.Digest{proxied: {Hash: sum, SizeBytes: 1}}}
+	c := serve(t, s, rewrites)
+	if _, err := c.Fetch(t.Context(), public, ""); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Now().Add(-time.Minute)
+	for _, hash := range []string{strings.Repeat("ab", 32), strings.Repeat("cd", 32)} {
+		s.mu.Lock()
+		s.by[proxied] = &remoteexecution.Digest{Hash: hash, SizeBytes: 2}
+		s.mu.Unlock()
+		got, err := c.FetchSince(t.Context(), public, cutoff)
+		if err != nil || got.Hash != hash {
+			t.Fatalf("refresh = %v, %v, want %s", got, err, hash)
+		}
+	}
+	asked := s.requests()
+	if len(asked) != 3 || asked[0].OldestContentAccepted != nil {
+		t.Fatalf("requests = %v", asked)
+	}
+	for _, q := range asked[1:] {
+		if !q.OldestContentAccepted.AsTime().Equal(cutoff) || q.Uris[0] != proxied || len(q.Qualifiers) != 0 {
+			t.Fatalf("refresh request = %v", q)
+		}
+	}
+	s.mu.Lock()
+	s.refuse = map[string]*status.Status{proxied: {Code: int32(codes.Unavailable), Message: "feed down"}}
+	s.mu.Unlock()
+	if _, err := c.FetchSince(t.Context(), public, cutoff); err == nil || !strings.Contains(err.Error(), "feed down") {
+		t.Fatalf("failed refresh = %v", err)
+	}
+	if _, err := c.FetchSince(t.Context(), public, time.Time{}); err == nil {
+		t.Fatal("accepted missing cutoff")
+	}
+}
