@@ -1393,3 +1393,36 @@ fn strict_project_references_keep_their_own_audit_policy() {
         assert_eq!(audit.inputs, [Input::output("fetch/packages")]);
     }
 }
+
+#[test]
+fn a_runtime_lock_can_reuse_only_versions_covered_by_the_framework_audit() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let graph = tweaked(tests_graph(), "tests/Lib.Tests/Lib.Tests.csproj", |p| {
+        p["restore"]["warningProperties"] = serde_json::json!({"allWarningsAsErrors":true});
+        p["restore"]["restoreAuditProperties"] = serde_json::json!({"auditMode":"all"});
+    });
+    let plan = |target: &str, id: &str, version: &str| {
+        let mut lock: serde_json::Value = serde_json::from_str(TESTS_LOCK).unwrap();
+        lock["dependencies"][target] =
+            serde_json::json!({(id):{"type":"Transitive","resolved":version}});
+        let host = TestHost::new(
+            repository().with("tests/Lib.Tests/packages.lock.json", lock.to_string()),
+        );
+        plugin.plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[left("tests/Lib.Tests", "evaluate/restore", graph.clone())],
+        )
+    };
+    let runtime = "net10.0/win-x86";
+    let id = "MSTest.TestFramework";
+    let planned = plan(runtime, id, "4.5.3").answered();
+    let audit = named(&planned.actions, "fetch/audit");
+    let xml = std::str::from_utf8(&audit.files[0].content).unwrap();
+    assert_eq!(xml.matches("Include=\"MSTest.TestFramework\"").count(), 1);
+    plan(runtime, id, "4.5.4").refused("audit-not-served");
+    plan(runtime, "Runtime.Only", "4.5.3").refused("audit-not-served");
+    plan("net9.0", id, "4.5.3").refused("audit-not-served");
+}
