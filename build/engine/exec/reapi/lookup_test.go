@@ -569,3 +569,13 @@ func leftInATree(t *testing.T, grid *reapitest.Keeping, file *repb.Digest) *repb
 	}
 	return &repb.ActionResult{OutputDirectories: []*repb.OutputDirectory{{Path: "out/tree", TreeDigest: grid.Holds(tree)}}}
 }
+
+func TestSmallUploadsRespectTheGridsBatchLimit(t *testing.T) {
+	for _, limit := range []int64{0, 1} {
+		k := &reapitest.Keeping{BatchLimit: limit}
+		executed(t, served(t, k)("frontseat/p"), anAction(t))
+		if got := k.BatchedUpload(); got != (limit == 0) {
+			t.Errorf("grid limit %d, batched upload = %v", limit, got)
+		}
+	}
+}

@@ -81,6 +81,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| A grid announcing zero for the REAPI batch limit triggered an upload goroutine per missing blob. Use the SDK default for an unlimited grid and respect positive limits. | `TestSmallUploadsRespectTheGridsBatchLimit` |
 | Every whole-repository evaluation retained another full input tree while waiting for tools and workers. Count these actions in every planning round before taking a grid slot and check cancellation before dispatch. | `TestWholeRepositoryActionsLeaveRoomForOtherWork`, `TestAPlanDeclaresTheFetchOfWhatItsProjectRestores`, `TestCanceledActionsNeverStart` |
 | Successful checks lost advisory log messages. Returning the message as a finding failed the build. | Keep a leading warning from a successful check as log text, including on cache hits. Held by `TestAnAngularAssetCopyWarnsWithoutFailing` and `TestACachedCheckCanWarnWithoutFailing`. |
 | During a skip cascade, the CLI briefly counted actions whose dependencies had failed as ready. | Only outcomes the scheduler accepts release a dependency (`TestAReadyActionRequiresSuccessfulDependencies`). |

@@ -62,7 +62,8 @@ type Keeping struct {
 	// worker attaches the reference of its record.
 	Attached []*anypb.Any
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	batched bool
 	// refuses is what its cache answers when asked of an instance, by
 	// the instance (Refuse).
 	refuses  map[string]codes.Code
@@ -398,8 +399,20 @@ func (b byDigest) FindMissingBlobs(ctx context.Context, request *repb.FindMissin
 	return response, nil
 }
 
+// BatchedUpload reports whether one upload carried several blobs.
+func (k *Keeping) BatchedUpload() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.batched
+}
+
 func (b byDigest) BatchUpdateBlobs(ctx context.Context, request *repb.BatchUpdateBlobsRequest) (*repb.BatchUpdateBlobsResponse, error) {
 	request.InstanceName = b.InstanceName
+	if len(request.GetRequests()) > 1 {
+		b.grid.mu.Lock()
+		b.grid.batched = true
+		b.grid.mu.Unlock()
+	}
 	response, err := b.CAS.BatchUpdateBlobs(ctx, request)
 	for _, each := range response.GetResponses() {
 		if each.GetStatus().GetCode() == int32(codes.OK) {
