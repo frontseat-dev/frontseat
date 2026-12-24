@@ -81,6 +81,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| Every whole-repository evaluation retained another full input tree while waiting for tools and workers. Count these actions in every planning round before taking a grid slot and check cancellation before dispatch. | `TestWholeRepositoryActionsLeaveRoomForOtherWork`, `TestAPlanDeclaresTheFetchOfWhatItsProjectRestores`, `TestCanceledActionsNeverStart` |
 | Successful checks lost advisory log messages. Returning the message as a finding failed the build. | Keep a leading warning from a successful check as log text, including on cache hits. Held by `TestAnAngularAssetCopyWarnsWithoutFailing` and `TestACachedCheckCanWarnWithoutFailing`. |
 | During a skip cascade, the CLI briefly counted actions whose dependencies had failed as ready. | Only outcomes the scheduler accepts release a dependency (`TestAReadyActionRequiresSuccessfulDependencies`). |
 | A build in progress showed ERROR for each action with no result yet. | The daemon lists an unfinished action with an unspecified outcome. The CLI prints pending for it and ERROR for an actual error (`TestUnfinishedActionIsNotAnError`). |

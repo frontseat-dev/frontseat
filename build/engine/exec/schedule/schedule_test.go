@@ -2,10 +2,13 @@ package schedule
 
 import (
 	"context"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -144,5 +147,50 @@ func TestARunThatIsOverReachesNothingMore(t *testing.T) {
 
 	if got := sorted(r.ran); got != "compile" || len(r.skipped) != 0 {
 		t.Errorf("ran %q and skipped %q, want compile alone and nothing said of package", got, r.skipped)
+	}
+}
+
+func TestWholeRepositoryActionsLeaveRoomForOtherWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limit := runtime.GOMAXPROCS(0)
+		actions := []plan.Action{action("small")}
+		for i := range limit + 2 {
+			a := action(strconv.Itoa(i))
+			a.Whole = true
+			actions = append(actions, a)
+		}
+		started := make(chan string, len(actions))
+		release := make(chan struct{})
+		r := &recorder{each: func(name string) { started <- name; <-release }}
+		go All(t.Context(), actions, len(actions), r)
+		synctest.Wait()
+		count := len(started)
+		small := false
+		for range count {
+			if <-started == "small" {
+				small = true
+			}
+		}
+		close(release)
+		synctest.Wait()
+		if !small || count != limit+1 || len(r.ran) != len(actions) {
+			t.Errorf("started %d including small=%v, finished %d of %d", count, small, len(r.ran), len(actions))
+		}
+	})
+}
+
+func TestCanceledActionsNeverStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var actions []plan.Action
+	for i := range 128 {
+		a := action(strconv.Itoa(i))
+		a.Whole = true
+		actions = append(actions, a)
+	}
+	r := &recorder{}
+	All(ctx, actions, len(actions), r)
+	if len(r.ran) != 0 {
+		t.Errorf("started %d canceled actions", len(r.ran))
 	}
 }

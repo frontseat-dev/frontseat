@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"runtime"
 	"sync"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -80,6 +81,10 @@ func All(ctx context.Context, actions []plan.Action, atOnce int, runner Runner) 
 	}
 	tasks := traceTasks(ctx, actions)
 	free := make(chan struct{}, atOnce)
+	// Each whole-repository action retains its input tree while waiting
+	// for tools and the grid. Bound those trees by local parallelism.
+	// Wait before taking a grid slot so smaller actions can still run.
+	whole := make(chan struct{}, min(atOnce, runtime.GOMAXPROCS(0)))
 	var running sync.WaitGroup
 	for _, action := range actions {
 		running.Add(1)
@@ -108,10 +113,21 @@ func All(ctx context.Context, actions []plan.Action, atOnce int, runner Runner) 
 					handed = append(handed, Handed{From: need, Left: theirs.Left})
 				}
 			}
+			if action.Whole {
+				select {
+				case whole <- struct{}{}:
+					defer func() { <-whole }()
+				case <-ctx.Done():
+					return
+				}
+			}
 			select {
 			case free <- struct{}{}:
 				defer func() { <-free }()
 			case <-ctx.Done():
+				return
+			}
+			if ctx.Err() != nil {
 				return
 			}
 			mine.Ending = runner.Run(ctx, action, handed)
