@@ -30,6 +30,18 @@ for (const [env, expected] of [
     });
 }
 
+test("a pinned pnpm never checks the registry for a newer CLI during workspace verification", t => {
+    const run = fixture(t);
+    const result = run({}, "--frozen-lockfile", "--ignore-pnpmfile", "--ignore-scripts");
+    assert.equal(result.status, 0, result.stderr);
+    const args = result.stdout.split("\n");
+    assert.ok(args.includes("--frozen-lockfile"));
+    assert.ok(args.includes("--config.update-notifier=false"));
+    const offline = run({}, "--offline", "--frozen-lockfile");
+    assert.equal(offline.status, 0, offline.stderr);
+    assert.ok(!offline.stdout.includes("update-notifier"));
+});
+
 test("invalid registries fail before pnpm runs without printing secrets", t => {
     const run = fixture(t);
     for (const value of ["https://secret@mirror/", "https://mirror/?secret", "https://mirror/#secret", "file:///secret", "secret"]) {

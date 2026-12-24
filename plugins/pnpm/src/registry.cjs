@@ -21,6 +21,8 @@ if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.p
     !/^https?:\/\//i.test(value) || /[?#\s\\]/.test(value)) {
     throw new Error("pnpm requires an HTTP(S) registry without credentials, query or fragment");
 }
+// mise pins the CLI. Only the online install checks for a newer pnpm.
+if (!offline && args[0] === "install") args.push("--config.update-notifier=false");
 const ran = spawnSync("pnpm", [...args, "--config.registry=" + url.href], { stdio: "inherit" });
 if (ran.error) throw ran.error;
 if (ran.signal) process.kill(process.pid, ran.signal);
