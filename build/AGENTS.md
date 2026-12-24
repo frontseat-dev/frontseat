@@ -81,6 +81,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| The SDK allocated a 10 MiB reader for each tiny source file. Set the reader size once before clients run, and exercise both batched and exact-boundary streaming uploads with changed content. | `TestAFileOfTheSameSizeIsNotSentAsSomethingElse` |
 | A grid announcing zero for the REAPI batch limit triggered an upload goroutine per missing blob. Use the SDK default for an unlimited grid and respect positive limits. | `TestSmallUploadsRespectTheGridsBatchLimit` |
 | Every whole-repository evaluation retained another full input tree while waiting for tools and workers. Count these actions in every planning round before taking a grid slot and check cancellation before dispatch. | `TestWholeRepositoryActionsLeaveRoomForOtherWork`, `TestAPlanDeclaresTheFetchOfWhatItsProjectRestores`, `TestCanceledActionsNeverStart` |
 | Successful checks lost advisory log messages. Returning the message as a finding failed the build. | Keep a leading warning from a successful check as log text, including on cache hits. Held by `TestAnAngularAssetCopyWarnsWithoutFailing` and `TestACachedCheckCanWarnWithoutFailing`. |

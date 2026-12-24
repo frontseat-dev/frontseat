@@ -24,8 +24,10 @@ func TestAFileOfTheSameSizeIsNotSentAsSomethingElse(t *testing.T) {
 	for name, size := range map[string]int{"small": 64, "large": 6 << 20} {
 		t.Run(name, func(t *testing.T) {
 			unique := strconv.FormatInt(time.Now().UnixNano(), 10)
-			was := unique + " was " + strings.Repeat("a", size)
-			is := unique + " is! " + strings.Repeat("b", size)
+			// Make the large file an exact multiple of the stream chunk size.
+			padding := size - len(unique) - len(" was ")
+			was := unique + " was " + strings.Repeat("a", padding)
+			is := unique + " is! " + strings.Repeat("b", padding)
 			dir := root(t, map[string]string{"greeting.txt": is})
 			action := reading(dir, []string{"greeting.txt"}, said{filepath.Join(dir, "greeting.txt"): was}, "head -c 40 greeting.txt")
 			done, err := grid.Execute(context.Background(), action)
