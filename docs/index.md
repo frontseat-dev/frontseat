@@ -25,6 +25,8 @@ frontseat test               # run its tests on the grid
 
 ## Where the reference is
 
+- [Dependency downloads](dependency-downloads.md) describes what Frontseat
+  shares across projects and how to test it without a registry mirror.
 - **Configuration**: everything a repository writes for Frontseat, in
   `frontseat.yaml` and under `spec.frontseat` of its catalog files, is
   in the [configuration reference](configuration.md).

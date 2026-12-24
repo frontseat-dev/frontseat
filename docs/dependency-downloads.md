@@ -1,0 +1,85 @@
+# Dependency downloads
+
+Frontseat should download an immutable dependency once for all authorized
+consumers that can use the same result, even when they talk directly to the
+original registry. A mirror is optional. Count requests at the origin when
+testing this property. A warm mirror can hide duplicate client downloads.
+
+## What Frontseat shares today
+
+- Within one repository and plugin, projects can declare the same
+  [shared fetch](../sdk/plugin/README.md#share-a-dependency-across-projects)
+  during analysis or planning. Identical declarations with the same name
+  become one action. Conflicting declarations are rejected.
+- The grid can reuse an identical cacheable action across builds. Different
+  actions that run package managers can still download the same bytes.
+  Storing identical outputs by digest saves space after the transfer.
+- For downloads through the [asset client](../build/engine/exec/download/download.go),
+  concurrent requests for the same URL and checksum share one answer in
+  that client. A request with a freshness cutoff has separate rules.
+  Package managers making their own HTTP requests do not use this client.
+
+### Plugin audit
+
+The table covers dependency preparation. Tool installation, publishing,
+service startup and container runtime image caches have separate lifecycles.
+
+| Plugin | Work Frontseat can reuse | Where overlap remains |
+|---|---|---|
+| [go](../plugins/go/src/actions.rs) | Locked module files and archives as separate shared fetches | Distinct module identities or incompatible locks |
+| [cargo](../plugins/cargo/src/actions.rs) | Individual checksummed crates when the lock supports it | Git or alternative registries can require a whole-lock fetch |
+| [apko](../plugins/apko/src/actions.rs) | Locked APKs by architecture with verification of the locked parts | Different package locations or declarations |
+| [dotnet](../plugins/dotnet/src/plan.rs) | Exact hashed NuGet pins for eligible graphs using one worker feed | Project configurations, multiple sources, incomplete pins and extra runtime packs |
+| [maven](../plugins/maven/src/actions.rs) | Shared mojo-io release and one repository fetch per reactor | Separate reactors can resolve the same JARs and POMs |
+| [pnpm](../plugins/pnpm/src/actions.rs), [yarn](../plugins/yarn/src/actions.rs) | One fetch per workspace | Independent locks can fetch the same archive |
+| [npm](../plugins/npm/src/actions.rs) | One fetch per installation | Overlapping packages in different installations |
+| [uv](../plugins/uv/src/actions.rs) | Workspace resolution and cache preparation | Independent workspaces can download the same wheel |
+| [helm](../plugins/helm/src/actions.rs) | Chart-specific `repositories.yaml` prepared offline | Each chart fetches its own dependencies |
+| [gib](../plugins/gib/src/actions.rs) | A project fetch for a pinned base and platform | Other projects can pull the same base |
+| [backstage](../plugins/backstage/src/packages.rs) | Production Yarn cache per application and platform | Independent production installations |
+| angular, esbuild, jest, playwright, storybook, tsdown, typescript, vite, pytest | Consume installations prepared by another plugin | Fix repeated downloads in the owning package manager |
+| buf, container, crossplane, github, openapi, openapi-generator, postgres, release | No separate package-manager fetch identified in the plugin actions | Check tool, service and release traffic separately |
+
+## Rules for extending sharing
+
+Keep registry selection, source mappings, authentication and verification
+with the native tool. Respect its configuration precedence. If a plugin
+cannot honor a private source, report that limitation before attempting
+a public lookup. Some plugins still restrict custom registries, including
+pnpm and Yarn.
+
+Share the smallest immutable input the tool can consume safely. Keep
+workspace linking, platform selection, scripts and native compilation
+under the tool's control. For pnpm, adding a local tarball to the store
+may still cause a download by registry identity. Replacing a registry
+resolution with a file URL can fail lockfile verification. Preserve the
+original lock and the package manager's supply-chain checks.
+
+Before sharing across configurations, account for the effective source,
+package identity, integrity, toolchain, platform and authorization scope.
+Worker settings can change independently of the action key. Isolate cache
+access across trust domains and verify access before reuse. Keep credentials
+out of action inputs, keys, logs and outputs. Where isolation or identity
+cannot be established, keep fetches separate. Advisory checks retain their
+own freshness requirements.
+
+## Acceptance test without a mirror
+
+Use a counting origin with no caching proxy, separate empty native stores
+and a fresh grid cache. Give two projects different locks that both pin
+one archive. Run through Frontseat and count archive bodies separately
+from metadata, authorization, checksums, retries and audit requests.
+
+| Scenario | Required result for the shared archive |
+|---|---|
+| Concurrent cold builds within the same authorized grid cache | One successful transfer, both consumers verify and install |
+| Warm build with empty native stores | No new transfer while the verified result is retained |
+| Only an unrelated dependency changes | No new transfer for the unchanged pin |
+| Offline installation after fetch | Both installations succeed without network access or credentials |
+| Different origin, changed integrity or incompatible target | Re-evaluate eligibility and reject mismatched content |
+| Private dependency, then unauthorized consumer with the same lock | No disclosure from cache and no public fallback |
+| Interrupted download | No partial result is published and a retry can succeed |
+
+Run the matrix with a public origin and a credentialed origin. Repeat with
+a mirror to check routing separately. A passing mirror test alone does
+not establish Frontseat's download count.
