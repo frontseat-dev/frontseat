@@ -1564,3 +1564,86 @@ fn a_strict_audit_needs_no_packages_only_for_a_complete_package_free_graph() {
     )]);
     plan(&host, download).refused("audit-not-served");
 }
+
+#[test]
+fn plans_share_only_packages_pinned_for_the_worker_feed() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let lock = |byte: &str| TESTS_LOCK.replace("\"x\"", &format!("\"{}AA==\"", byte.repeat(84)));
+    let graph = graph(&[(
+        "src/Lib",
+        "Lib.csproj",
+        "Lib",
+        &[],
+        &["MSTest.TestFramework"],
+        &[],
+    )]);
+    let bare = tweaked(graph.clone(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["configFilePaths"] = serde_json::json!(["/etc/opt/NuGet/Config/nuget.config"]);
+        p["restore"]["warningProperties"] = serde_json::json!({"allWarningsAsErrors": true});
+        p["restore"]["restoreAuditProperties"] =
+            serde_json::json!({"enableAudit":"true","auditMode":"all"});
+    });
+    let plan = |pin: String, bytes: Vec<u8>, configured: bool| {
+        let mut files = repository().with("src/Lib/packages.lock.json", pin);
+        if !configured {
+            files = files.without("nuget.config");
+        }
+        let host = TestHost::new(files);
+        plugin
+            .plan(
+                &host,
+                &context,
+                "src/Lib",
+                &[left("src/Lib", "evaluate/restore", bytes)],
+            )
+            .answered()
+    };
+    let answer = plan(lock("A"), bare.clone(), false);
+    let fetch = answer
+        .actions
+        .iter()
+        .find(|a| a.as_shared_fetch().is_some())
+        .expect("shared fetch after evaluation");
+    assert!(fetch.inputs.is_empty());
+    assert!(arguments(fetch).contains(&"mstest.testframework@4.5.3"));
+    for name in ["evaluate/build", "fetch/audit"] {
+        assert!(named(&answer.actions, name)
+            .inputs
+            .contains(&Input::output(&fetch.name)));
+    }
+    let changed = plan(lock("B"), bare.clone(), false);
+    let other = changed
+        .actions
+        .iter()
+        .find(|a| a.as_shared_fetch().is_some())
+        .unwrap();
+    assert_ne!(fetch.files, other.files);
+    assert!(answer.actions.iter().all(|a| a.name != "fetch/packages"));
+    let runtime = tweaked(bare.clone(), "src/Lib/Lib.csproj", |p| {
+        p["frameworks"]["net10.0"]["downloadDependencies"] =
+            serde_json::json!([{"name":"Runtime.Pack", "version":"[10.0.0]"}]);
+    });
+    let mixed = plan(lock("A"), runtime, false);
+    let remaining = arguments(named(&mixed.actions, "fetch/packages"));
+    assert!(remaining.contains(&"Runtime.Pack@10.0.0"));
+    assert!(!remaining
+        .iter()
+        .any(|a| a.to_lowercase().contains("mstest")));
+    for dependency in [fetch.name.as_str(), "fetch/packages"] {
+        assert!(named(&mixed.actions, "evaluate/build")
+            .inputs
+            .contains(&Input::output(dependency)));
+    }
+    let extra = tweaked(bare.clone(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["sources"]["https://second.example/v3/index.json"] = serde_json::json!({});
+    });
+    for local in [
+        plan(lock("A"), graph, true),
+        plan(TESTS_LOCK.into(), bare, false),
+        plan(lock("A"), extra, false),
+    ] {
+        assert!(named(&local.actions, "fetch/packages").is_fetch());
+        assert!(local.actions.iter().all(|a| a.as_shared_fetch().is_none()));
+    }
+}

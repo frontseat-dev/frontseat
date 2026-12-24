@@ -111,6 +111,8 @@ struct Lock {
 
 #[derive(Debug, Deserialize)]
 struct Locked {
+    #[serde(rename = "contentHash", default)]
+    hash: Option<String>,
     #[serde(rename = "type")]
     kind: String,
     #[serde(default)]
@@ -322,6 +324,10 @@ fn restored(
         .find(|m| m.manifest == manifest)
         .map(|m| m.graph.restore.sources.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
+    let mut hashes = BTreeMap::new();
+    let mut share = graph.complete
+        && own_sources.len() == 1
+        && (own_sources[0].starts_with("https://") || own_sources[0].starts_with("http://"));
     let mut groups: Vec<(Vec<String>, BTreeSet<String>, BTreeSet<String>)> =
         vec![(own_sources, BTreeSet::new(), BTreeSet::new())];
     for member in &graph.members {
@@ -336,8 +342,16 @@ fn restored(
         let (_, packages, inputs) = &mut groups[at];
         let lock = lock_of(repo, member)?;
         let frameworks = member.graph.frameworks.values();
-        match locked(repo, &lock)? {
-            Some(pinned) => {
+        share = share
+            && at == 0
+            && member.graph.restore.config_file_paths.iter().all(|config| {
+                of_repository(repo, manifest, config)
+                    .map_or(true, |at| at.starts_with(".frontseat/"))
+            });
+        match repo.json::<Lock>(&lock)? {
+            Some(read) => {
+                let pinned = versions(&read.value, &lock)?;
+                share = share && collect_hashes(&read.value, &mut hashes);
                 packages.extend(pinned.iter().map(|(id, version)| format!("{id}@{version}")));
                 inputs.insert(lock);
             }
@@ -398,6 +412,7 @@ fn restored(
         && !any_packages
         && groups.iter().all(|(_, packages, _)| packages.is_empty());
     let mut restored = Restored {
+        hashes: if share { hashes } else { BTreeMap::new() },
         package_free,
         ..Restored::default()
     };
@@ -457,11 +472,88 @@ fn restored(
     Ok(restored)
 }
 
+/// Collect lock identities before making one package store for this
+/// restore. A lock can repeat the same pin in several target frameworks.
+fn collect_hashes(lock: &Lock, hashes: &mut BTreeMap<String, String>) -> bool {
+    for packages in lock.dependencies.values() {
+        for (id, entry) in packages {
+            if entry.kind == "Project" {
+                continue;
+            }
+            let (Some(version), Some(hash)) = (&entry.resolved, &entry.hash) else {
+                return false;
+            };
+            let key = format!("{id}@{version}").to_ascii_lowercase();
+            if hashes.get(&key).is_some_and(|known| known != hash) {
+                return false;
+            }
+            hashes.entry(key).or_insert_with(|| hash.clone());
+        }
+    }
+    true
+}
+
+/// Only share the worker's NuGet configuration. A repository config,
+/// local feed or partial pin needs the project fetch.
+fn shared_packages(
+    repo: &Repository,
+    global: Option<&(String, project::GlobalJson)>,
+    hashes: &BTreeMap<String, String>,
+) -> Result<Vec<Action>, Error> {
+    let (scope, file) = if let Some((path, _)) = global {
+        let Some(content) = repo.read(path)? else {
+            return Ok(Vec::new());
+        };
+        // Bound the copies carried by this Plan to the host's file limit.
+        if content
+            .len()
+            .saturating_mul(hashes.len())
+            .saturating_add(hashes.values().map(String::len).sum::<usize>())
+            > 1 << 20
+        {
+            return Ok(Vec::new());
+        }
+        (
+            frontseat_plugin::checksum::hex(path.as_bytes()),
+            Some(frontseat_plugin::File {
+                path: "global.json".into(),
+                content,
+                ..Default::default()
+            }),
+        )
+    } else {
+        ("default".into(), None)
+    };
+    let mut actions = Vec::new();
+    for (pin, hash) in hashes {
+        let Some((id, version)) = pin.split_once('@') else {
+            return Ok(Vec::new());
+        };
+        let name = format!("fetch/nuget/{scope}/{pin}");
+        if name.len() > 1024
+            || id.contains('+')
+            || normal_version(version).as_deref() != Some(version)
+            || frontseat_plugin::checksum::decode(&format!("sha512-{hash}"), "sha512", 64).is_none()
+        {
+            return Ok(Vec::new());
+        }
+        actions.push(actions::shared_package(
+            &name,
+            id,
+            version,
+            hash,
+            file.clone(),
+        )?);
+    }
+    Ok(actions)
+}
+
 /// What restoring the project brings: the fetches, and the folders of
 /// the repository another project's sources name, which its restore
 /// reads where they are.
 #[derive(Default)]
 struct Restored {
+    hashes: BTreeMap<String, String>,
     package_free: bool,
     downloads: Vec<Download>,
     folders: BTreeSet<String>,
@@ -607,6 +699,7 @@ fn strict_audits(
     repo: &Repository,
     graph: &Graph,
     restored: &Restored,
+    shared: &[String],
 ) -> Result<Vec<Action>, Error> {
     let mut audits = Vec::new();
     if restored.package_free {
@@ -650,7 +743,7 @@ fn strict_audits(
             return Err(unsupported());
         }
         let web = target.references.contains_key("Microsoft.AspNetCore.App");
-        audits.push(actions::audit(&pinned, &errors, web, audits.len()));
+        audits.push(actions::audit(&pinned, &errors, web, audits.len(), shared));
     }
     Ok(audits)
 }
@@ -728,16 +821,26 @@ pub(crate) fn plan(
             )
         })?;
     let restored = restored(repo, root, manifest, &graph)?;
-    let audits = strict_audits(repo, &graph, &restored)?;
+    let mut looked = project::Above::default();
+    let global = project::global_json(repo, root, &mut looked)?;
+    let mut actions = if !restored.hashes.is_empty() && looked.nuget_configs(repo, root)?.is_empty()
+    {
+        shared_packages(repo, global.as_ref(), &restored.hashes)?
+    } else {
+        Vec::new()
+    };
+    let shared: Vec<_> = actions.iter().map(|a| a.name.clone()).collect();
+    let audits = strict_audits(repo, &graph, &restored, &shared)?;
     let Restored {
-        downloads, folders, ..
+        mut downloads,
+        folders,
+        hashes,
+        ..
     } = restored;
     let mut fetched = Fetched {
         sources: folders.into_iter().collect(),
         ..Fetched::default()
     };
-    let mut looked = project::Above::default();
-    let global = project::global_json(repo, root, &mut looked)?;
     if !project::sdks_of(
         repo,
         std::slice::from_ref(&manifest.to_string()),
@@ -749,11 +852,27 @@ pub(crate) fn plan(
         fetched.folders.push(actions::sdks());
         fetched.fetches.push(actions::FETCH_SDKS.to_string());
     }
-    let mut actions = Vec::new();
+    if !shared.is_empty() {
+        fetched.folders.push(join(
+            &frontseat_plugin::repository::home_from(root)?,
+            actions::SHARED_PACKAGES,
+        ));
+        fetched.fetches.extend(shared);
+        // The SDK can request additional runtime packs without lock
+        // hashes. Keep only those in the project fetch. The strict audit
+        // above reads all the pinned packages from the shared store.
+        for download in &mut downloads {
+            download
+                .packages
+                .retain(|pin| !hashes.contains_key(&pin.to_ascii_lowercase()));
+        }
+    }
     for download in &downloads {
-        fetched.folders.push(actions::packages(download.group));
-        fetched.fetches.push(download.name());
-        actions.push(actions::fetch_packages(download));
+        if !download.packages.is_empty() {
+            fetched.folders.push(actions::packages(download.group));
+            fetched.fetches.push(download.name());
+            actions.push(actions::fetch_packages(download));
+        }
     }
     // The frameworks the project builds for, as NuGet restores it: one,
     // whether it names it by TargetFramework or TargetFrameworks, or
