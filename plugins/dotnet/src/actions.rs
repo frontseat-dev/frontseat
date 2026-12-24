@@ -133,11 +133,6 @@ pub(crate) struct Fetched {
 /// These are global properties (`-p:`), which no project file,
 /// Directory.Build.props or response file sets otherwise; the compiler
 /// runs in the build's own process.
-///
-/// No apphost is written beside a program: the SDK writes one through
-/// memory it maps by shm_open, beneath /dev/shm, which the confiner gives
-/// an action no write to, and the build fails (MSB4018, "Access to the
-/// path is denied"). A test runs its program with `dotnet exec` instead.
 fn offline(mut command: Command, at: &At, fetched: &Fetched) -> Command {
     let restored = at.root(&restored());
     // The sources: the folders of the repository another project's
@@ -161,7 +156,6 @@ fn offline(mut command: Command, at: &At, fetched: &Fetched) -> Command {
         // to (RestoreForceEvaluate), and the lock no longer holds it.
         "-p:RestoreForceEvaluate=false".to_string(),
         "-p:UseSharedCompilation=false".to_string(),
-        "-p:UseAppHost=false".to_string(),
     ]);
     if !fetched.folders.is_empty() {
         let folders: Vec<String> = fetched.folders.iter().map(|f| at.root(f)).collect();
@@ -336,7 +330,7 @@ const ONE_NODE: &str = "-maxCpuCount:1";
 const ERRORS_TO_STDERR: &str = "-flp:LogFile=/dev/stderr;ErrorsOnly";
 
 /// What the build's evaluation asks MSBuild of the project once restored.
-pub(crate) const PROPERTIES: [&str; 12] = [
+pub(crate) const PROPERTIES: [&str; 13] = [
     "IsPackable",
     "TargetFramework",
     "TargetPath",
@@ -345,6 +339,7 @@ pub(crate) const PROPERTIES: [&str; 12] = [
     "OutputType",
     "IsTestProject",
     "IsTestingPlatformApplication",
+    "NetCoreRoot",
     "RunCommand",
     "RunArguments",
     "RunWorkingDirectory",
@@ -515,6 +510,7 @@ pub(crate) struct Built<'a> {
     pub(crate) output: String,
     pub(crate) intermediates: String,
     pub(crate) test: Option<Runner>,
+    pub(crate) net_core_root: String,
     /// How a test of Microsoft.Testing.Platform runs, as `dotnet test`
     /// runs it: its program and arguments (RunCommand, RunArguments) and
     /// where, beneath the project (RunWorkingDirectory; the project's own
@@ -595,6 +591,11 @@ pub(crate) fn built(
             Runner::Platform => {
                 let (arguments, directory) = built.run.clone().unwrap_or_default();
                 let mut command = Command::new(arguments);
+                // A native test launcher needs the SDK's runtime location
+                // when the tool is installed outside the system directories.
+                if !built.net_core_root.is_empty() {
+                    command = command.env("DOTNET_ROOT", built.net_core_root.clone());
+                }
                 command.arguments.extend([
                     "--no-banner".to_string(),
                     "--results-directory".to_string(),
