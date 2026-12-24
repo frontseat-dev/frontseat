@@ -34,6 +34,8 @@ pub(crate) fn project_coordinate(manifest: &str) -> Coordinate {
 /// it: what this plugin reads of it.
 #[derive(Debug, Deserialize)]
 struct RestoreGraph {
+    format: Option<u32>,
+    restore: Option<BTreeMap<String, serde_json::Value>>,
     projects: BTreeMap<String, GraphProject>,
 }
 
@@ -81,7 +83,7 @@ struct LockProperties {
 #[derive(Debug, Default, Deserialize)]
 struct GraphReferences {
     #[serde(rename = "projectReferences", default)]
-    project_references: BTreeMap<String, serde_json::Value>,
+    project_references: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -143,6 +145,7 @@ struct Member<'a> {
 /// The restore graph a project's first evaluation left, read: each
 /// project it holds, the project itself among them.
 struct Graph<'a> {
+    complete: bool,
     members: Vec<Member<'a>>,
 }
 
@@ -190,7 +193,38 @@ fn graph_of<'a>(
             graph: project,
         });
     }
-    Ok(Graph { members })
+    // NuGet format 1 names the roots and references by unique name.
+    // A missing references table is different from an explicit empty one.
+    let complete = graph.format == Some(1)
+        && graph.restore.as_ref().is_some_and(|roots| {
+            roots.keys().all(|key| graph.projects.contains_key(key))
+                && roots.keys().any(|key| {
+                    graph.projects.get(key).is_some_and(|p| {
+                        of_repository(repo, manifest, &p.restore.project_path)
+                            .ok()
+                            .as_deref()
+                            == Some(manifest)
+                    })
+                })
+        })
+        && graph.projects.values().all(|project| {
+            !project.frameworks.is_empty()
+                && project
+                    .frameworks
+                    .keys()
+                    .eq(project.restore.frameworks.keys())
+                && project.restore.frameworks.values().all(|framework| {
+                    framework.project_references.as_ref().is_some_and(|refs| {
+                        refs.iter().all(|(key, reference)| {
+                            graph.projects.get(key).is_some_and(|target| {
+                                reference.get("projectPath").and_then(|v| v.as_str())
+                                    == Some(target.restore.project_path.as_str())
+                            })
+                        })
+                    })
+                })
+        });
+    Ok(Graph { members, complete })
 }
 
 /// Where NuGet keeps a project's lock: where the project says, or
@@ -358,7 +392,15 @@ fn restored(
             }
         }
     }
-    let mut restored = Restored::default();
+    // Check before filtering local feeds. A package already in the
+    // repository still needs an audit, even when nothing is fetched.
+    let package_free = graph.complete
+        && !any_packages
+        && groups.iter().all(|(_, packages, _)| packages.is_empty());
+    let mut restored = Restored {
+        package_free,
+        ..Restored::default()
+    };
     for (group, (sources, mut packages, locks)) in groups.into_iter().enumerate() {
         if packages.is_empty() {
             continue;
@@ -420,6 +462,7 @@ fn restored(
 /// reads where they are.
 #[derive(Default)]
 struct Restored {
+    package_free: bool,
     downloads: Vec<Download>,
     folders: BTreeSet<String>,
 }
@@ -566,6 +609,9 @@ fn strict_audits(
     restored: &Restored,
 ) -> Result<Vec<Action>, Error> {
     let mut audits = Vec::new();
+    if restored.package_free {
+        return Ok(audits);
+    }
     for member in &graph.members {
         let errors = audit_errors(member);
         if errors.is_empty() {
@@ -683,7 +729,9 @@ pub(crate) fn plan(
         })?;
     let restored = restored(repo, root, manifest, &graph)?;
     let audits = strict_audits(repo, &graph, &restored)?;
-    let Restored { downloads, folders } = restored;
+    let Restored {
+        downloads, folders, ..
+    } = restored;
     let mut fetched = Fetched {
         sources: folders.into_iter().collect(),
         ..Fetched::default()
@@ -807,10 +855,13 @@ pub(crate) fn plan(
             .iter()
             .filter(|m| {
                 m.graph.restore.frameworks.values().any(|f| {
-                    f.project_references.keys().any(|r| {
-                        of_repository(repo, manifest, r).ok().as_deref()
-                            == Some(member.manifest.as_str())
-                    })
+                    f.project_references
+                        .iter()
+                        .flat_map(|refs| refs.keys())
+                        .any(|r| {
+                            of_repository(repo, manifest, r).ok().as_deref()
+                                == Some(member.manifest.as_str())
+                        })
                 })
             })
             .min_by_key(|m| m.manifest != manifest)
