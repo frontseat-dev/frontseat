@@ -78,6 +78,9 @@ func (i Init) nuget() error {
   <packageSources>
     <add key="nuget-proxy" value="` + i.NuGetSource + `" protocolVersion="3" />
   </packageSources>
+  <auditSources>
+    <add key="nuget-proxy" value="` + i.NuGetSource + `" protocolVersion="3" />
+  </auditSources>
   <disabledPackageSources>
     <add key="nuget.org" value="true" />
   </disabledPackageSources>

@@ -63,6 +63,10 @@ and package URLs on that origin.
 Fetch actions receive a NuGet machine configuration that enables
 `nuget-proxy` and disables the default `nuget.org` source. Explicit
 sources and repository overrides such as `<clear/>` still apply.
+The mirror is also an explicit NuGet audit source. Verify that its V3
+index advertises `VulnerabilityInfo/6.7.0` before rollout. Clients that
+audit with this source report NU1905 if the feed lacks advisory data.
+This setting alone does not run an audit during an offline build.
 Package source mappings for public packages must include `nuget-proxy`.
 Use a trusted mirror serving identical packages. Switching mirrors keeps
 cached fetch results. This flag changes defaults and leaves existing egress destinations in place.
