@@ -7,6 +7,7 @@ not trust that you would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| The MSTest and VSTest fixtures cleared the worker’s NuGet sources, so a grid that only reaches its mirror could not fetch even locked packages. | Inherit the worker’s feeds in both fixtures. Run `TestATestProjectOfMSTestSdkTestsTheLibraryItReferencesOnTheGrid` and `TestAVSTestProjectRunsItsTestsAndOneOfNoTestFails` on a grid with only the mirror enabled. |
 | Chromium failed while starting its zygote process, and the HTTP readiness probe could not identify a ready browser. | Start the trusted fixture with `--no-zygote`, check its TCP port and prove a real page interaction in `TestPlaywrightDrivesChromiumInAResource`. |
 | A Playwright assertion diff inserted terminal colors inside a string, so the service spec missed the response it saw. | Assert on the fixture's own line with the received text. `TestPlaywrightReachesItsResourceAndKeepsTheResultByTheService` checks the changed response after reusing the original result. |
 | The control for a missing catalog parent selected a program that imported the affected module. | In `TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName`, hello belongs to the system with the missing domain. The kiosk programs import greet and can still be released. |
