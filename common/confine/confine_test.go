@@ -1077,7 +1077,7 @@ func TestAnActionWritesItsOutputByItsDevices(t *testing.T) {
 // what confines the action is the directory it is in.
 func TestAnActionsRootIsBelowADirectoryOfTheSystems(t *testing.T) {
 	for _, root := range []string{"/", "/slot"} {
-		if err := confineTo(root, os.TempDir()); err == nil || !strings.Contains(err.Error(), "below a directory") {
+		if err := confineTo(root, os.TempDir(), false); err == nil || !strings.Contains(err.Error(), "below a directory") {
 			t.Errorf("a root at %s was taken: %v", root, err)
 		}
 	}
@@ -1492,5 +1492,27 @@ func TestACommandIsStartedWithNoDescriptorItsConfinerHolds(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "parent holds /") {
 		t.Errorf("the control: the confiner holds nothing at its descriptor 3: %s", out)
+	}
+}
+
+func TestSharedMemoryNeedsTheRunnerOption(t *testing.T) {
+	if _, err := toldBy([]string{"/action/root", ".", "--private-shm=1", "--", "true"}); err == nil {
+		t.Fatal("a request variable enabled shared memory")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("Landlock is Linux only")
+	}
+	root := actionRoot(t)
+	file := filepath.Join("/dev/shm", "frontseat-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	defer os.Remove(file)
+	for _, options := range [][]string{nil, {PrivateTmp}, {PrivateSHM}} {
+		toldIn(t, root, encoded(t, valid()))
+		line := Command(self(t), root, ".", nil, []string{"/bin/sh", "-c", `set -C; echo ok > "$1"`, "sh", file}, options...)
+		run := exec.Command(line[0], line[1:]...)
+		run.Dir = root
+		run.Env = []string{"FRONTSEAT_ACTION_TEST=1", "FRONTSEAT_ACTION_TEST_TEMPORARIES=" + temporaries}
+		if out, err := run.CombinedOutput(); (err == nil) != slices.Contains(options, PrivateSHM) {
+			t.Fatalf("options %v: %v %s", options, err, out)
+		}
 	}
 }

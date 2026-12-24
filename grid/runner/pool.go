@@ -86,7 +86,7 @@ func (p Pool) Record(slot int) driver.Sandbox {
 		ID:    idOf(slot),
 		Image: p.Image,
 		// Its /tmp is its slot's alone, which no other sandbox holds.
-		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/slot/listen", "--build", "/slot/build", "--private-temporaries"},
+		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/slot/listen", "--build", "/slot/build", "--private-temporaries", "--private-shm"},
 		Labels:    map[string]string{slotLabel: strconv.Itoa(slot)},
 		Volumes: []driver.Volume{
 			{Name: "bb", Kind: driver.Host, Source: p.BB, Path: "/bb", ReadOnly: true},
@@ -140,7 +140,7 @@ func (p Pool) temporary(slot int) string {
 // are read every two seconds, their mounts by the kernel's unique mount id
 // (mountOf).
 func KeepPool(ctx context.Context, gateway, identity string, p Pool) error {
-	d, err := openshell.New(openshell.Config{Address: gateway, Identity: identity, Compute: "podman", Private: true})
+	d, err := openshell.New(openshell.Config{Address: gateway, Identity: identity, Compute: "podman", Private: true, PrivateSHM: true})
 	if err != nil {
 		return err
 	}

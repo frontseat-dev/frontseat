@@ -395,9 +395,9 @@ func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
 		&sandboxv1.Volume{Name: "action", Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: a.paths.directory, Path: path.Join("/worker/build", a.paths.directory)},
 		a.ownVolume("hidden", "hidden", path.Join("/worker/build", a.paths.root, testservice.RuntimeDirectory), true),
 		a.ownVolume("runner", "test", "/runner", false), a.ownVolume("temporaries", "temporaries", "/tmp", false), a.bbVolume())
-	specs = append(specs, &sandboxv1.SandboxSpec{Image: a.r.image, Wrapper: append(routes, "--"), Volumes: volumes, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
+	specs = append(specs, &sandboxv1.SandboxSpec{Image: a.r.image, Wrapper: append(routes, "--"), Volumes: volumes, Writable: []string{"/dev/shm"}, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
 		// Its /tmp is this attempt's alone, which runs this action alone.
-		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build", "--private-temporaries"}})
+		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build", "--private-temporaries", "--private-shm"}})
 	return specs, nil
 }
 

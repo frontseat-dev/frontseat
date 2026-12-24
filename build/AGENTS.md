@@ -13,6 +13,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| A tool using POSIX shared memory failed on the grid. A shared writable mount would let one action read or remove another's files. | Supply a dedicated noexec tmpfs per runner, opt in only at launch and empty it between actions. Check with `TestPrivateSharedMemoryRequiresADedicatedMount`, `TestRunnerClearsOnlyPrivateSharedMemory`, `TestSharedMemoryNeedsTheRunnerOption` and `TestWhatAnActionIsGivenIsWhatTheRecordSays`. |
 | A cached download could outlive a requested freshness cutoff. | A refresh asks the asset service with its cutoff, sharing only concurrent requests with that cutoff and propagating failure (`TestARefreshAsksTheGridForContentSinceTheCutoffEvenAfterAnEarlierAnswer`). |
 | A NuGet fetch failed early, then successful downloads displaced the error in the planning diagnostic. | Keep the first explicit error with nearby context within the existing output limit. Fall back to the tail for unmarked output. `TestFailedPlanningInputKeepsTheErrorBetweenSuccessfulDownloads` and `TestPlanningFailureKeepsCompleteCharactersAndFallsBackToTheTail`. |
 | A run required the plugin name even when a project had only one program. | Match only the exact project, preserve full labels and refuse ambiguous choices (`TestRunSelectsOneProgramInTheExactProject`). |

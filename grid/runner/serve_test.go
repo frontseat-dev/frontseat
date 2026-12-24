@@ -461,3 +461,60 @@ func TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole(t *
 		}
 	}
 }
+
+func TestRunnerClearsOnlyPrivateSharedMemory(t *testing.T) {
+	outside := t.TempDir()
+	kept := filepath.Join(outside, "kept")
+	if err := os.WriteFile(kept, []byte("kept"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	shm := t.TempDir()
+	link := filepath.Join(shm, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	r := &Confined{Temporaries: t.TempDir()}
+	if err := r.clearFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatal(err)
+	}
+	r.shm = shm
+	if err := r.clearFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("shared memory survived cleanup")
+	}
+	if got, err := os.ReadFile(kept); err != nil || string(got) != "kept" {
+		t.Fatal("followed link outside shared memory")
+	}
+	if err := os.WriteFile(filepath.Join(shm, "stale"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.clearFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(shm); err != nil || len(entries) > 0 {
+		t.Fatal("left a file for the next action")
+	}
+	r.shm = kept
+	if err := r.clearFiles(); err == nil {
+		t.Fatal("accepted failed cleanup")
+	}
+}
+
+func TestPrivateSharedMemoryRequiresADedicatedMount(t *testing.T) {
+	const mount = "22 21 0:50 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw"
+	if !privateMount(mount) {
+		t.Fatal("dedicated mount refused")
+	}
+	for _, bad := range []string{"", mount + "\n" + mount, mount + "\n23 22 0:51 / /dev/shm/nested rw - tmpfs shm rw",
+		strings.Replace(mount, "rw,", "ro,", 1), strings.Replace(mount, "noexec", "exec", 1),
+		strings.Replace(mount, "tmpfs", "ext4", 1), strings.Replace(mount, " / ", " /sub ", 1)} {
+		if privateMount(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
