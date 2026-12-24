@@ -1,5 +1,5 @@
 //! The actions of a .NET project and the commands they run, each with
-//! the .NET SDK the repository pins. Every action that runs MSBuild runs
+//! the .NET SDK the repository pins. Every action that evaluates repository MSBuild files runs
 //! at the grid's one root, observed and given the whole repository, as
 //! MSBuild reads whatever its imports, wildcards and conditions lead to;
 //! and offline: the packages a fetch left are its packages folder and its
@@ -635,4 +635,86 @@ pub(crate) fn built(
         actions.push(test);
     }
     Ok(actions)
+}
+
+/// Audit exactly the versions in one target's lock. No project, imported
+/// targets or NuGet configuration from the repository enters this fetch.
+/// The worker supplies the advisory source. Only the previously downloaded
+/// packages can satisfy restore, even if the machine also lists package feeds.
+pub(crate) fn audit(
+    pinned: &BTreeSet<(String, String)>,
+    errors: &[&str],
+    web: bool,
+    index: usize,
+) -> Action {
+    let project = format!("{KEPT}/audit.csproj");
+    let (name, marker) = if index == 0 {
+        ("fetch/audit".to_string(), "audited".to_string())
+    } else {
+        (format!("fetch/audit/{index}"), format!("audited-{index}"))
+    };
+    let mut xml = format!(
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RestoreConfigFile>/etc/opt/NuGet/Config/nuget.config</RestoreConfigFile>
+    <RestoreConfigFile Condition="Exists('/nuget/NuGet/Config/nuget.config')">/nuget/NuGet/Config/nuget.config</RestoreConfigFile>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <NoWarn></NoWarn>
+    <WarningsNotAsErrors></WarningsNotAsErrors>
+    <RestoreIgnoreFailedSources>false</RestoreIgnoreFailedSources>
+    <RestoreAdditionalProjectSources></RestoreAdditionalProjectSources>
+    <RestoreSources>$(MSBuildThisFileDirectory)packages/0</RestoreSources>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors>{}</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+"#,
+        errors.join(";")
+    );
+    // .NET 10 prunes packages supplied by this shared framework.
+    if web {
+        xml.push_str("    <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n");
+    }
+    // Both fields passed package_word. Neither can contain XML or
+    // MSBuild expressions. Exact ranges prevent version substitution.
+    for (id, version) in pinned {
+        xml.push_str(&format!(
+            "    <PackageReference Include=\"{id}\" Version=\"[{version}]\" />\n"
+        ));
+    }
+    xml.push_str(&format!(r#"  </ItemGroup>
+  <Target Name="CheckMirror" BeforeTargets="Restore">
+    <XmlPeek XmlInputPath="$(RestoreConfigFile)" Query="/configuration/auditSources/add[count(../add)=1 and @value=/configuration/packageSources/add/@value]/@value">
+      <Output TaskParameter="Result" ItemName="AuditFeed" />
+    </XmlPeek>
+    <Error Condition="'@(AuditFeed)' == ''" Text="Configure the worker's NuGet mirror as the audit source." />
+  </Target>
+  <Target Name="RequireAudit" AfterTargets="Restore">
+    <Error Condition="'$(RestoreProjectsAuditedCount)' != '1'" Text="NuGet did not audit the locked packages." />
+    <WriteLinesToFile File="$(MSBuildThisFileDirectory){marker}" Lines="$(RestoreProjectsAuditedCount)" Overwrite="true" />
+  </Target>
+</Project>
+"#));
+    Action::new(
+        name,
+        quiet(Command::new([
+            DOTNET,
+            "restore",
+            &project,
+            "--force",
+            "--no-http-cache",
+            ONE_NODE,
+        ])),
+    )
+    .tool(DOTNET)
+    .inputs([Input::output(FETCH_PACKAGES)])
+    .file(frontseat_plugin::File {
+        path: project,
+        content: xml.into_bytes(),
+        ..Default::default()
+    })
+    .output(Output::required(format!("{KEPT}/{marker}")))
+    .fresh_fetch()
 }

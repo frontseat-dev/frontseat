@@ -49,6 +49,11 @@ A project is planned in three rounds, the first two of them evaluations:
      A project of the graph that has packages and no
      `packages.lock.json` is refused by name (`no-lock`), with how to write
      one: set `RestorePackagesWithLockFile` to `true` and restore once;
+   - `fetch/audit` for a strict NuGet policy. Each additional strict
+     project in the graph gets a separate check (`fetch/audit/1`, etc.).
+     A build runs these checks before compilation, including on a cache
+     hit for the packages or compiled output. Planning stays offline
+     after package retrieval. See [Strict NuGet audits](#strict-nuget-audits).
    - `evaluate/build`, an evaluation: `dotnet msbuild <project> -restore
      -t:GetTargetPath;ComputeRunArguments -getProperty:… -getItem:…
      -getResultOutputFile:…`,
@@ -139,8 +144,8 @@ None: nothing a catalog file says reaches the plugin.
   `OutDir` above it).
 - `outside-the-repository-not-served`: the project compiles or references a
   file outside its repository, or MSBuild names one in its restore graph.
-- `audit-not-served`: a project of the restore graph whose NuGet audit would
-  make one of its warnings (NU1901 to NU1904) an error.
+- `audit-not-served` for a strict project outside the supported
+  [NuGet audit settings](#strict-nuget-audits).
 - `vstest-project-under-testing-platform`: a test project of VSTest where
   global.json chooses Microsoft.Testing.Platform.
 - `unrunnable-test-application`: a test of Microsoft.Testing.Platform whose
@@ -194,3 +199,27 @@ here its own MSBuild evaluator is replaced by MSBuild's.
 ## Release artifacts
 
 Production runs `dotnet pack` offline for a non-test project where MSBuild reports `IsPackable` for every target framework. One pack covers all frameworks. Frontseat passes the release version as `Version` and `PackageVersion`. For a graph with project references, an MSBuild import sets those properties separately for each manifest. A referenced library held at its previous release keeps that version in the consumer’s NuGet dependencies. References outside the plan keep their declared versions. Packing with references overrides the MSBuild hooks `CustomBeforeMicrosoftCommonTargets` and `CustomBeforeMicrosoftCommonCrossTargetingTargets`. Projects that rely on custom imports at those hooks need a custom package action. The package action writes files locally without pushing to a feed.
+
+## Strict NuGet audits
+
+When a project makes an enabled NuGet audit warning an error, the
+plugin runs `dotnet restore` on a generated project with exact versions
+from that project's lock. It reads the package folder from
+`fetch/packages`. Repository project files, targets and NuGet settings
+are absent from this check. The generated project includes the ASP.NET
+Core shared framework when the evaluated project uses it.
+
+Configure the worker's NuGet mirror as its single explicit audit source
+and as a package source. The local stack accepts `--nuget-source`.
+The check reads the worker's machine configuration and requires NuGet
+to report one audited project. A missing or mismatched source, NU1900,
+NU1905 or an advisory at a severity the project treats as an error
+blocks compilation. NuGet writes the audited count as the required
+output. Each check runs fresh, even when the package folder is cached.
+The mirror controls how recently it refreshed advisory data.
+
+Supported strict projects have one `net10.0` lock target with packages,
+audit mode `all`, no advisory suppressions and a single shared package
+folder for the graph. Multiple targets, runtime-specific locks and
+separate feeds that require multiple folders are refused. Warning-only
+policies do not schedule this additional check.

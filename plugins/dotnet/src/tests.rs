@@ -1178,7 +1178,7 @@ fn a_project_whose_audit_would_fail_its_restore_is_refused_by_name() {
     )
     .answered();
     plan(
-        serde_json::json!({"allWarningsAsErrors": true, "warnNotAsError": ["NU1901", "NU1902", "NU1903", "NU1904"]}),
+        serde_json::json!({"allWarningsAsErrors": true, "warnNotAsError": ["NU1900", "NU1901", "NU1902", "NU1903", "NU1904", "NU1905"]}),
         on.clone(),
     )
     .answered();
@@ -1305,5 +1305,91 @@ fn shipping_a_library_preserves_its_references_own_versions() {
     ] {
         let key = env.iter().find(|(_, v)| *v == version).unwrap().0;
         assert_eq!(xml.contains(&format!("'$({key})' != '0.0.0-dev'")), guarded);
+    }
+}
+
+#[test]
+fn a_strict_restore_checks_the_locked_packages_before_compiling() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository());
+    let graph = graph(&[(
+        "tests/Lib.Tests",
+        "Lib.Tests.csproj",
+        "Lib.Tests",
+        &[],
+        &["MSTest.TestFramework"],
+        &[],
+    )]);
+    let graph = tweaked(graph, "tests/Lib.Tests/Lib.Tests.csproj", |p| {
+        p["frameworks"]["net10.0"]["frameworkReferences"] =
+            serde_json::json!({"Microsoft.AspNetCore.App": {}});
+        p["restore"]["warningProperties"] =
+            serde_json::json!({"allWarningsAsErrors": true, "warnNotAsError":["NU1901"]});
+        p["restore"]["restoreAuditProperties"] =
+            serde_json::json!({"enableAudit":"true", "auditMode":"all"});
+    });
+    let planned = plugin
+        .plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[
+                left("tests/Lib.Tests", "evaluate/build", evaluated(&[], &[])),
+                left("tests/Lib.Tests", "evaluate/restore", graph),
+            ],
+        )
+        .answered();
+    let audit = named(&planned.actions, "fetch/audit");
+    assert!(matches!(&audit.kind, Some(frontseat_plugin::ActionKind::Fetch(f)) if f.fresh));
+    assert_eq!(audit.inputs, [Input::output("fetch/packages")]);
+    assert_eq!(
+        audit.outputs,
+        [Output::required(".frontseat-dotnet/audited")]
+    );
+    let xml = std::str::from_utf8(&audit.files[0].content).unwrap();
+    assert!(xml.contains("FrameworkReference Include=\"Microsoft.AspNetCore.App\""));
+    assert!(xml.contains("RestoreProjectsAuditedCount"));
+    assert!(xml.contains("/configuration/auditSources/add"));
+    assert!(xml.contains("Include=\"MSTest.TestFramework\" Version=\"[4.5.3]\""));
+    assert!(xml.contains("NU1900;NU1905;NU1902;NU1903;NU1904"));
+    assert!(!xml.contains("NU1901"));
+    assert!(named(&planned.actions, "compile")
+        .inputs
+        .contains(&Input::output("fetch/audit")));
+    assert!(!named(&planned.actions, "evaluate/build")
+        .inputs
+        .contains(&Input::output("fetch/audit")));
+}
+
+#[test]
+fn strict_project_references_keep_their_own_audit_policy() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository().with("src/Lib/packages.lock.json", TESTS_LOCK));
+    let mut graph = tests_graph();
+    for (path, code) in [
+        ("src/Lib/Lib.csproj", "NU1900"),
+        ("tests/Lib.Tests/Lib.Tests.csproj", "NU1904"),
+    ] {
+        graph = tweaked(graph, path, |p| {
+            p["restore"]["warningProperties"] = serde_json::json!({"warnAsError":[code]});
+            p["restore"]["restoreAuditProperties"] = serde_json::json!({"auditMode":"all"});
+        });
+    }
+    let planned = plugin
+        .plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[left("tests/Lib.Tests", "evaluate/restore", graph)],
+        )
+        .answered();
+    let first = named(&planned.actions, "fetch/audit");
+    let second = named(&planned.actions, "fetch/audit/1");
+    assert_ne!(first.outputs, second.outputs);
+    assert_ne!(first.files[0].content, second.files[0].content);
+    for audit in [first, second] {
+        assert_eq!(audit.inputs, [Input::output("fetch/packages")]);
     }
 }
