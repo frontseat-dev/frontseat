@@ -2295,7 +2295,7 @@ type Action struct {
 	// one, is another action, and an observed action is kept by what of
 	// them its tool read, as by any file it is given.
 	//
-	// Only a build, a package, a check that has no fix, a shared fetch and
+	// Only a build, a package, a check that has no fix, a fresh fetch, a shared fetch and
 	// what publishes are given files; any other that is, and a check with
 	// a fix, which runs where the checkout is and not where its files are
 	// written, is refused. What publishes is given its files in a directory
@@ -3056,7 +3056,10 @@ func (x *Check) GetRewrites() []string {
 // parent POMs and BOMs a Maven module inherits. An evaluation has no
 // network, and one whose tool cannot resolve them fails.
 type Fetch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Run even when the inputs match a prior success. Use for current
+	// information such as advisories. Leave package downloads cacheable.
+	Fresh         bool `protobuf:"varint,1,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3089,6 +3092,13 @@ func (x *Fetch) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Fetch.ProtoReflect.Descriptor instead.
 func (*Fetch) Descriptor() ([]byte, []int) {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *Fetch) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
+	}
+	return false
 }
 
 // SharedFetch is the kind of a fetch that belongs to no project: a fetch
@@ -6105,8 +6115,9 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"Y\n" +
 	"\x05Check\x124\n" +
 	"\x03fix\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\x03fix\x12\x1a\n" +
-	"\brewrites\x18\x02 \x03(\tR\brewrites\"\a\n" +
-	"\x05Fetch\"P\n" +
+	"\brewrites\x18\x02 \x03(\tR\brewrites\"\x1d\n" +
+	"\x05Fetch\x12\x14\n" +
+	"\x05fresh\x18\x01 \x01(\bR\x05fresh\"P\n" +
 	"\vSharedFetch\x12A\n" +
 	"\tdownloads\x18\x02 \x03(\v2#.frontseat.plugin.v1alpha1.DownloadR\tdownloads\"\r\n" +
 	"\vSharedBuild\"\t\n" +

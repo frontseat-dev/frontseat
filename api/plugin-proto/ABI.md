@@ -17,11 +17,14 @@ or host imports of its own.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
+ABI 49 adds `Fetch.fresh`. A host must execute such a fetch even when
+its inputs are unchanged. An older host could reuse a stale audit result.
+
 ## The module's functions
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 48. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 49. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -573,7 +576,7 @@ directory or its home before it runs, and part of what it is, as its
 command is. They are what the plugin computed for its tool to read, as
 the import configuration a compiler is given for one package, or what a
 shared fetch is told of the lock entry it fetches. Only a build, a
-package, a check with no fix and a shared fetch are told files.
+package, a check with no fix, a fresh fetch, a shared fetch and what publishes are told files.
 
 A shared build (ABI 36) is a step of a build that belongs to no
 project, as a shared fetch is a fetch that belongs to none: it reads no

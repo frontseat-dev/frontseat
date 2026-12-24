@@ -340,7 +340,14 @@ impl Action {
     /// reaches outside its sandbox.
     #[must_use]
     pub fn fetch(mut self) -> Self {
-        self.kind = Some(ActionKind::Fetch(Fetch {}));
+        self.kind = Some(ActionKind::Fetch(Fetch { fresh: false }));
+        self
+    }
+
+    /// Fetch current information such as advisories on every run.
+    #[must_use]
+    pub fn fresh_fetch(mut self) -> Self {
+        self.kind = Some(ActionKind::Fetch(Fetch { fresh: true }));
         self
     }
 
@@ -423,7 +430,7 @@ impl Action {
     /// It is what the plugin computed for its tool to read, as the
     /// import configuration a compiler is given for one package, or
     /// what a shared fetch is told of the lock entry it fetches. Only a
-    /// build, a package, a check with no fix, a shared fetch and what
+    /// build, a package, a check with no fix, a fresh fetch, a shared fetch and what
     /// publishes are given files; what publishes finds its own in
     /// [`crate::placeholders::FILES`]:
     ///

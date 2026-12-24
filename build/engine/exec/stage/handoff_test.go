@@ -328,3 +328,18 @@ func TestAFetchOfWhatItsLockHoldsWholeLeavesItsFilesAndReachesNothing(t *testing
 func networked(staged exec.Action) bool {
 	return staged.Platform[exec.NetworkProperty] == exec.Egress
 }
+
+func TestOnlyAFetchAskingForCurrentDataIsFresh(t *testing.T) {
+	snapshot := sourcetest.Taken(t, nil)
+	for _, fresh := range []bool{false, true} {
+		action := plan.Action{Declared: &pluginv1.Action{
+			Name:    "fetch/advisories",
+			Command: &pluginv1.Command{Arguments: []string{"audit"}},
+			Kind:    &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{Fresh: fresh}},
+		}}
+		_, staged := fetching(t, snapshot, action)
+		if staged.Fresh != fresh {
+			t.Fatalf("fetch with fresh=%t staged with fresh=%t", fresh, staged.Fresh)
+		}
+	}
+}

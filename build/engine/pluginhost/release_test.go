@@ -42,7 +42,7 @@ func releaseFixture() conformance.Fixture {
 	}
 	return conformance.Fixture{
 		Name: "release",
-		ABI:  48, Description: &pluginv1.DescribeResponse{Name: "release", Release: &pluginv1.ReleaseRoles{
+		ABI:  49, Description: &pluginv1.DescribeResponse{Name: "release", Release: &pluginv1.ReleaseRoles{
 			Branchings: []string{"release-flow", "trunk"}, Versionings: []string{"conventional-commits"},
 		}},
 		Branches: []conformance.BranchCase{

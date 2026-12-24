@@ -201,3 +201,16 @@ func TestAnEvaluationFillsADirectoryOfItsProjectForItsPlan(t *testing.T) {
 		t.Error("a directory above what it leaves for a project it covers was not refused")
 	}
 }
+
+func TestAFreshFetchCanReadAGeneratedManifest(t *testing.T) {
+	for _, fresh := range []bool{true, false} {
+		action := &pluginv1.Action{Name: "fetch/audit", Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{Fresh: fresh}}, Files: []*pluginv1.File{{Path: "audit.csproj"}}}
+		if _, err := checkFiles(action); (err == nil) != fresh {
+			t.Fatalf("fresh=%t, generated manifest error: %v", fresh, err)
+		}
+		action.Files[0].Path = "../audit.csproj"
+		if _, err := checkFiles(action); err == nil {
+			t.Fatal("accepted a generated file outside the project")
+		}
+	}
+}

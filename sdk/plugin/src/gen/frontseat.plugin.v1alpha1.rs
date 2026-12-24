@@ -1035,7 +1035,7 @@ pub struct Action {
     /// one, is another action, and an observed action is kept by what of
     /// them its tool read, as by any file it is given.
     ///
-    /// Only a build, a package, a check that has no fix, a shared fetch and
+    /// Only a build, a package, a check that has no fix, a fresh fetch, a shared fetch and
     /// what publishes are given files; any other that is, and a check with
     /// a fix, which runs where the checkout is and not where its files are
     /// written, is refused. What publishes is given its files in a directory
@@ -1303,7 +1303,12 @@ pub struct Check {
 /// parent POMs and BOMs a Maven module inherits. An evaluation has no
 /// network, and one whose tool cannot resolve them fails.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct Fetch {}
+pub struct Fetch {
+    /// Run even when the inputs match a prior success. Use for current
+    /// information such as advisories. Leave package downloads cacheable.
+    #[prost(bool, tag = "1")]
+    pub fresh: bool,
+}
 /// SharedFetch is the kind of a fetch that belongs to no project: a fetch
 /// of one thing a lock holds, the same whichever project of the
 /// repository locks it alike. It reads no source, is handed nothing and
