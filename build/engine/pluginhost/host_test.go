@@ -514,8 +514,10 @@ func TestAModuleBuiltForAnotherABIIsRefusedByItsNumber(t *testing.T) {
 		}
 	}
 
-	if _, err := loadModule(t, speaking(pluginhost.MaxABI)); err == nil || !strings.Contains(err.Error(), "Describe: the module answered nothing") {
-		t.Errorf("ABI %d: err = %v, want it asked what it is, and answering nothing", pluginhost.MaxABI, err)
+	for _, abi := range []uint32{pluginhost.MinABI, pluginhost.MaxABI} {
+		if _, err := loadModule(t, speaking(abi)); err == nil || !strings.Contains(err.Error(), "Describe: the module answered nothing") {
+			t.Errorf("ABI %d: err = %v, want it asked what it is, and answering nothing", abi, err)
+		}
 	}
 	if got := load(t).ABI; got != pluginhost.MaxABI {
 		t.Errorf("the SDK's plugin says ABI %d, want %d", got, pluginhost.MaxABI)

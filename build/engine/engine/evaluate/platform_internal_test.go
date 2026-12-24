@@ -58,7 +58,7 @@ func TestAnActionRunsOnAPlatformItsProjectIsShippedFor(t *testing.T) {
 	} {
 		found := graph.Project{Repository: "lab", Root: "web", Plugin: "yarn", Kind: "yarn", Name: "web", Platforms: c.context.GetPlatforms()}
 		project := &pluginv1.Project{Root: "web", Kind: "yarn", Name: "web", Actions: []*pluginv1.Action{c.action}}
-		err := admit(found, project, false, c.context, &Evaluation{}, false)
+		err := admit(found, project, false, c.context, &Evaluation{}, 0)
 		switch {
 		case c.says == "" && err != nil:
 			t.Errorf("%s: refused, %v", name, err)

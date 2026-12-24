@@ -1489,7 +1489,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 
 					AlwaysArranged: project.GetAlwaysArranged(),
 				}
-				if err := admit(found, project, plugin.Description.GetGeneratesSources(), requests[i].GetContext(), out, false); err != nil {
+				if err := admit(found, project, plugin.Description.GetGeneratesSources(), requests[i].GetContext(), out, 0); err != nil {
 					return err
 				}
 			}
@@ -1506,12 +1506,9 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 // from the build's actions (Evaluations): it is what runs before its
 // project is planned, and it is always observed.
 //
-// A project planned is admitted again (planned): its shared actions are
-// those its Analyze declared, which a Plan declares none of
-// (CheckPlan), and which were taken when it was found, alike or first,
-// and kept since (Evaluation.shared). They are not taken again: each
-// would be encoded again to be found alike to itself.
-func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation, planned bool) error {
+// CheckPlan puts Analyze's actions first. Their shared declarations are
+// already in the copy of analysis. Admit only the new ones each round.
+func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation, analyzed int) error {
 	name, repository := found.Plugin, found.Repository
 	project = pluginhost.Lowered(project)
 	sets := map[string][]*pluginv1.Input{}
@@ -1597,14 +1594,14 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		})
 	}
 	out.Projects = append(out.Projects, found)
-	for _, declared := range project.GetActions() {
+	for index, declared := range project.GetActions() {
 		// A platform an action runs on is one its project is shipped for,
 		// as its plugin was told; a shared action says none.
 		if err := pluginhost.CheckPlatform("the action "+declared.GetName(), declared, context.GetPlatforms()); err != nil {
 			return fmt.Errorf("plugin %s: %s: %w", name, project.GetRoot(), err)
 		}
 		if pluginhost.IsShared(declared) {
-			if planned {
+			if index < analyzed {
 				continue
 			}
 			if err := out.share(repository, name, project.GetRoot(), declared); err != nil {

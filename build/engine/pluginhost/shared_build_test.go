@@ -55,8 +55,8 @@ func TestASharedBuildIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	} {
 		refused(t, name, "go", roots, sharedBuilding, change)
 	}
-	// A Plan declares none: what belongs to no project is Analyze's to
-	// say. The control is the same Plan without it.
+	// Only Analyze declares a shared build. The control is the same
+	// Plan without it.
 	planned := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
 	if _, err := pluginhost.CheckPlan("evaluating", handing(), planned); err != nil {
 		t.Fatalf("the control Plan was refused: %v", err)

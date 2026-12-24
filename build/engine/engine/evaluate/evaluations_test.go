@@ -448,7 +448,7 @@ func TestAPlanIsAskedByWhatItsEvaluationsLeft(t *testing.T) {
 
 // Plan adds to the project Analyze found, and finds nothing new: there
 // is no field of its answer for a project or an entity, and an action of
-// a name the project has, a shared fetch, and an
+// a name the project has and an
 // absolute path where a path is read or left, as one of the root an
 // evaluation left, are refused by name. The control is an observed
 // compile told MSBuild's switches, which begin with a slash, and the
@@ -468,7 +468,7 @@ func TestAPlanAddsToItsProjectAndReadsNoAbsolutePath(t *testing.T) {
 		says   string
 	}{
 		"an action the project has":    {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{dotnet("app", "App", true).GetActions()[0]}}, "fetch"},
-		"a shared fetch":               {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil), shared}}, "shared fetch"},
+		"a shared fetch":               {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhosttest.OutputInput(shared.Name)), shared}}, ""},
 		"an input of the worker's":     {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhost.SourceInput("/worker/build/1a2b/root/app/**"))}}, "/worker/build/1a2b/root/app/**"},
 		"an input of the root":         {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhost.SourceInput("/slot/build/action/root/app/**"))}}, "/slot/build/action/root/app/**"},
 		"what it leaves, the worker's": {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{leaves("/worker/build/1a2b/root/app/bin/")}}, "/worker/build/1a2b/root/app/bin/"},
@@ -1185,4 +1185,92 @@ func plansAReactor(t *testing.T, directory string, files []EvaluatedFile) []*plu
 		t.Fatalf("not planned: %v", err)
 	}
 	return *asked
+}
+
+func TestPlansShareOnlyIdenticalFetches(t *testing.T) {
+	const name = "fetch/nuget/tiny@1.0.0"
+	for _, different := range []bool{false, true} {
+		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+			arg := "same"
+			if different {
+				arg = asked.GetRoot()
+			}
+			fetch := &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"download", arg}}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/tiny/1.0.0/"}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, compile(asked.GetRoot(), nil, pluginhosttest.OutputInput(name))}}
+		}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
+		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")})
+		if different {
+			if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), "lib") {
+				t.Errorf("want both conflicting owners, got %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, readers := 0, 0
+		for _, a := range out.Actions {
+			if a.Label == label("", name) {
+				n++
+			}
+			if a.Name() == "compile" && slices.Contains(a.Needs, label("", name)) {
+				readers++
+			}
+		}
+		if n != 1 || readers != 2 {
+			t.Fatalf("got %d fetches, %d readers: %v", n, readers, labels(out.Actions))
+		}
+	}
+}
+
+func TestAPlannedSharedFetchIsUnambiguousBeforeEvaluation(t *testing.T) {
+	const name = "fetch/nuget/tiny@1.0.0"
+	for _, mode := range []string{"same", "changed", "collision", "replaced", "indirect"} {
+		t.Run(mode, func(t *testing.T) {
+			projects := []*pluginv1.Project{dotnet("app", "App", true)}
+			if mode == "collision" {
+				root := dotnet("", "Root", false)
+				root.Manifest = "root.csproj"
+				root.WorkspaceFiles = nil
+				root.Actions[0].Name = name
+				root.Actions[0].Inputs = nil
+				projects = append(projects, root)
+			}
+			round := 0
+			out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+				round++
+				arg := "same"
+				if round > 1 && mode == "changed" {
+					arg = "different"
+				}
+				fetch := &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"download", arg}}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/tiny/"}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}
+				if (mode == "replaced" || mode == "indirect") && round > 1 {
+					fetch.Kind = &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}
+				}
+				restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"restore"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput(name)}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/result.txt")}}}
+				if mode == "indirect" {
+					group := &pluginv1.Action{Name: "fetch/group", Command: &pluginv1.Command{Arguments: []string{"group"}}, Inputs: []*pluginv1.Input{pluginhosttest.OutputInput(name)}, Outputs: []*pluginv1.Output{{Path: "group/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}}
+					restored.Inputs[1] = pluginhosttest.OutputInput(group.Name)
+					return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, group, restored, compile("app", nil, pluginhosttest.OutputInput(name))}}
+				}
+				return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, restored, compile("app", nil, pluginhosttest.OutputInput(name))}}
+			}, projects...)
+			grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("app", "evaluate/restored"): evaluatedOf("{}")})
+			if mode == "replaced" || mode == "indirect" {
+				if err != nil || len(grid.rounds) != 3 {
+					t.Errorf("changed producer must rerun evaluation: %v, %v", err, grid.labelled())
+				}
+				return
+			}
+			if mode == "same" {
+				if err != nil || len(grid.rounds) != 2 {
+					t.Fatalf("same fetch: %v, rounds %v", err, grid.labelled())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), name) || mode == "collision" && len(grid.rounds) > 1 {
+				t.Errorf("want refusal naming fetch before use, got %v, rounds %v", err, grid.labelled())
+			}
+		})
+	}
 }

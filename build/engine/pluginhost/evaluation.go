@@ -258,10 +258,10 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 // the project's interface (PlannedInterface): Analyze's requirements and
 // what it provides, kept as they are; or the Plan's, in place of
 // Analyze's, which are not taken, so that a Plan that replaces them with
-// none provides and requires none. A Plan that says neither is refused. Each action is held as
-// one Analyze declares is; one of a name the project has already, a
-// shared fetch and what publishes are refused, and so is a path that is
-// absolute, where one is read or left. Which projects of the workspace
+// none provides and requires none. A Plan that says neither is refused.
+// Shared fetches follow the same checks as in Analyze. A shared build,
+// an action name already declared by the project and an absolute path
+// for an input or output are refused. Which projects of the workspace
 // it may name, and which further evaluations it may declare, are held
 // where the workspace is known (evaluate).
 func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanResponse) (*pluginv1.Project, error) {
@@ -306,10 +306,7 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 		return nil, wrong("it says neither that it keeps what Analyze said the project provides and needs, nor what replaces it")
 	}
 	for _, action := range answer.GetActions() {
-		switch {
-		case action.GetSharedFetch() != nil:
-			return nil, wrong("the action %s is a shared fetch: a Plan declares none, as the repository's lock says them", action.GetName())
-		case action.GetSharedBuild() != nil:
+		if action.GetSharedBuild() != nil {
 			return nil, wrong("the action %s is a shared build: a Plan declares none, as Analyze declares what belongs to no project", action.GetName())
 		}
 	}

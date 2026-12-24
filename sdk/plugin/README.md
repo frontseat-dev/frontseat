@@ -129,9 +129,28 @@ cargo build --release --target wasm32-wasip1
 
 The module is `target/wasm32-wasip1/release/<crate>.wasm`.
 
+## Share a dependency across projects
+
+Use `Action::shared_fetch` in `Analyze` for dependencies already known,
+or in `Plan` (ABI 50) once the tool has resolved them. Declare only
+dependencies the project needs. Each round returns its full set of
+planned fetches. Within one repository and plugin, identical declarations
+of the same name produce one action. The name must keep the same meaning
+across projects and rounds. Conflicting declarations fail planning.
+
+A shared fetch can download a verified asset or run a pinned tool.
+Supply the immutable pin and any required configuration as action
+inputs using `Action::file` or `Download`. Never include credentials.
+It cannot read a project directory. Give it a distinct output under
+`~/` and pass `Input::output` with its name to each consumer. Preserve
+source policies and platform differences. When resolution depends on
+project files, keep a project fetch. Keep installs that link a workspace
+or run scripts local to that project and offline. Use `fresh_fetch`
+for live checks such as advisory lookups.
+
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABI 49. A plugin
+The host in this checkout loads Wasm plugins built for ABIs 49 and 50. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.
