@@ -13,6 +13,7 @@ would not make the mistake.
 
 | The mistake | The check |
 |---|---|
+| A cached download could outlive a requested freshness cutoff. | A refresh asks the asset service with its cutoff, sharing only concurrent requests with that cutoff and propagating failure (`TestARefreshAsksTheGridForContentSinceTheCutoffEvenAfterAnEarlierAnswer`). |
 | A NuGet fetch failed early, then successful downloads displaced the error in the planning diagnostic. | Keep the first explicit error with nearby context within the existing output limit. Fall back to the tail for unmarked output. `TestFailedPlanningInputKeepsTheErrorBetweenSuccessfulDownloads` and `TestPlanningFailureKeepsCompleteCharactersAndFallsBackToTheTail`. |
 | A run required the plugin name even when a project had only one program. | Match only the exact project, preserve full labels and refuse ambiguous choices (`TestRunSelectsOneProgramInTheExactProject`). |
 | Local runs rejected declared tools and sources even though a service could already use them. | Stage the same inputs for either use. Resolve a bare command only in its tools and keep worker outputs on a matching platform. `TestLocalProgramStagesItsDeclaredSources`, `TestLocalProgramRunsWithItsPinnedTools`, `TestNativeInstallRequiresAnExactHostPin` and `TestAProgramBuiltForAnotherPlatformIsNotRun`. |
