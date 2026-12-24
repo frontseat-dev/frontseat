@@ -220,6 +220,8 @@ The mirror controls how recently it refreshed advisory data.
 
 Supported strict projects have one `net10.0` lock target with packages,
 audit mode `all`, no advisory suppressions and a single shared package
-folder for the graph. Multiple targets, runtime-specific locks and
-separate feeds that require multiple folders are refused. Warning-only
-policies do not schedule this additional check.
+folder for the graph. A runtime target such as `net10.0/win-x86`
+can repeat packages at versions already covered by `net10.0`. An additional
+runtime package, a different version, another framework or separate feeds
+requiring multiple folders cause the planner to refuse the strict audit.
+Warning-only

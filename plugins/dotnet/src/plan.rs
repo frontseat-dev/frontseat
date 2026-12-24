@@ -538,6 +538,26 @@ fn audit_errors(member: &Member) -> Vec<&'static str> {
     errors
 }
 
+/// A runtime target can repeat a subset of the framework's packages.
+/// The framework audit covers it only when every package and version
+/// is already present. Never merge a new runtime dependency into the
+/// framework restore, which could change NuGet's resolution.
+fn covered_by_framework(lock: &Lock) -> bool {
+    let Some(base) = lock.dependencies.get("net10.0") else {
+        return false;
+    };
+    lock.dependencies.iter().all(|(target, packages)| {
+        target == "net10.0"
+            || (target.strip_prefix("net10.0/").is_some_and(package_word)
+                && packages.iter().all(|(id, entry)| {
+                    entry.kind == "Project"
+                        || base.get(id).is_some_and(|original| {
+                            original.kind != "Project" && original.resolved == entry.resolved
+                        })
+                }))
+    })
+}
+
 /// Each project has its own warning policy and resolved versions. Give
 /// each strict project its own restore against the shared package folder.
 fn strict_audits(
@@ -555,7 +575,7 @@ fn strict_audits(
         let unsupported = || {
             Error::not_served("audit", "NuGet warnings are errors and this restore graph cannot be audited offline")
             .at(&member.manifest)
-            .help("A strict audit needs one net10.0 lock target per project, one package folder, audit mode all without advisory suppressions and a configured NuGet mirror.")
+            .help("A strict audit needs a net10.0 lock covering every runtime package version, one package folder, audit mode all without advisory suppressions and a configured NuGet mirror.")
         };
         if !restored.folders.is_empty()
             || restored.downloads.len() != 1
@@ -576,7 +596,7 @@ fn strict_audits(
             .ok_or_else(unsupported)?;
         let lock = lock_of(repo, member)?;
         let read = repo.json::<Lock>(&lock)?.ok_or_else(unsupported)?;
-        if read.value.dependencies.len() != 1 || !read.value.dependencies.contains_key("net10.0") {
+        if !covered_by_framework(&read.value) {
             return Err(unsupported());
         }
         let pinned = versions(&read.value, &lock)?;
