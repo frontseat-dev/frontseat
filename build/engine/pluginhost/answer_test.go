@@ -899,3 +899,21 @@ func TestAProjectsNameAndKindAreHeldToWhatIsPrinted(t *testing.T) {
 func noTestsBy(code int32) *pluginv1.TestReport {
 	return &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}, NoTestsExitCode: code}
 }
+
+// The same shared declarations work in either phase for any plugin.
+// Plan cannot use a project input to change what a shared fetch reads.
+func TestAnyPluginCanPlanSharedCommandsAndDownloads(t *testing.T) {
+	for _, fixture := range []*pluginv1.AnalyzeResponse{shared(), downloading()} {
+		fetch := lastAction(fixture)
+		planned := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
+		planned.Actions[0].Inputs = append(planned.Actions[0].Inputs, pluginhosttest.OutputInput(fetch.Name))
+		planned.Actions = append(planned.Actions, fetch)
+		if _, err := pluginhost.CheckPlan("example", analyzedRequiring(), planned); err != nil {
+			t.Fatalf("%s: %v", fetch.Name, err)
+		}
+		fetch.Inputs = []*pluginv1.Input{pluginhost.SourceInput("project.lock")}
+		if _, err := pluginhost.CheckPlan("example", analyzedRequiring(), planned); err == nil {
+			t.Errorf("%s was allowed to read a project lock directly", fetch.Name)
+		}
+	}
+}

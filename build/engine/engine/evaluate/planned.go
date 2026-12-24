@@ -163,12 +163,15 @@ func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin,
 
 // planner plans the projects of one evaluation, round by round.
 type planner struct {
-	src      Source
-	plugins  []*pluginhost.Plugin
-	answers  asking
-	out      *Evaluation
-	evaluate Evaluator
-	st       *basis
+	// A later Plan cannot change a fetch an evaluation already read.
+	rootFetches map[model.Label]*pluginv1.Action
+	fetches     map[model.Label][]model.Label
+	src         Source
+	plugins     []*pluginhost.Plugin
+	answers     asking
+	out         *Evaluation
+	evaluate    Evaluator
+	st          *basis
 
 	plans  map[model.ProjectRef]*planAnswer
 	failed map[model.ProjectRef]string
@@ -217,6 +220,8 @@ type planAnswer struct {
 // ran is an evaluation as it ran: what it was declared as, encoded
 // (planner.encoded), and the sources it was given, and what it left.
 type ran struct {
+	needs    []model.Label
+	fetches  map[model.Label][]model.Label
 	declared []byte
 	sources  []pattern.Group
 	left     Evaluated
@@ -235,6 +240,7 @@ func newPlanner(src Source, plugins []*pluginhost.Plugin, answers asking, out *E
 // covers is an evaluation that covers a project, and the file it leaves
 // for it: its own (shard empty) or a shard of it.
 type covers struct {
+	retired    bool
 	evaluation plan.Action
 	shard      string
 }
@@ -259,9 +265,10 @@ func (p *planner) covering(e *Evaluation) func(model.ProjectRef) []covers {
 		}
 	}
 	by := map[model.ProjectRef][]covers{}
-	for _, evaluation := range candidates {
+	for i, evaluation := range candidates {
+		retired := i >= len(e.Evaluations)
 		own := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, evaluation.Label.Plugin)
-		by[own] = append(by[own], covers{evaluation: evaluation})
+		by[own] = append(by[own], covers{retired: retired, evaluation: evaluation})
 		// A project it says it covers, other than its own, by the root
 		// as it is written there; each once.
 		var shards []string
@@ -269,7 +276,7 @@ func (p *planner) covering(e *Evaluation) func(model.ProjectRef) []covers {
 			if root := cover.GetRoot(); root != own.Root && !slices.Contains(shards, root) {
 				shards = append(shards, root)
 				ref := model.ProjectRef{Repository: evaluation.Repository, Root: root, Plugin: evaluation.Label.Plugin}
-				by[ref] = append(by[ref], covers{evaluation: evaluation, shard: root})
+				by[ref] = append(by[ref], covers{retired: retired, evaluation: evaluation, shard: root})
 			}
 		}
 	}
@@ -299,6 +306,15 @@ func (p *planner) run(ctx context.Context) error {
 		if err := handEvaluations(ctx, p.src, p.plugins, p.answers, p.st.assembly, fresh); err != nil {
 			return err
 		}
+		p.fetches = nil
+		for _, action := range fresh.Actions {
+			if action.Declared.GetFetch() != nil {
+				if p.fetches == nil {
+					p.fetches = make(map[model.Label][]model.Label)
+				}
+				p.fetches[action.Label] = action.Needs
+			}
+		}
 		var due []plan.Action
 		dueAlready := map[model.Label]bool{}
 		covering := p.covering(fresh)
@@ -307,7 +323,7 @@ func (p *planner) run(ctx context.Context) error {
 				continue
 			}
 			for _, each := range covering(ref) {
-				if !dueAlready[each.evaluation.Label] && p.due(each.evaluation) {
+				if !dueAlready[each.evaluation.Label] && p.due(each) {
 					dueAlready[each.evaluation.Label] = true
 					due = append(due, each.evaluation)
 				}
@@ -335,7 +351,7 @@ func (p *planner) run(ctx context.Context) error {
 				}
 			}
 			for _, evaluation := range due {
-				p.ran[evaluation.Label] = &ran{declared: p.encoded(evaluation.Declared), sources: pattern.CloneGroups(evaluation.Sources), left: left[evaluation.Label]}
+				p.ran[evaluation.Label] = &ran{needs: slices.Clone(evaluation.Needs), fetches: p.fetchInputs(evaluation.Needs), declared: p.encoded(evaluation.Declared), sources: pattern.CloneGroups(evaluation.Sources), left: left[evaluation.Label]}
 				if !slices.ContainsFunc(p.st.analyzed.Evaluations, func(a plan.Action) bool { return a.Label == evaluation.Label }) {
 					p.furtherRan[evaluation.Label] = evaluation
 				}
@@ -411,13 +427,54 @@ func endless(due []plan.Action) error {
 	return &model.Mistake{Repository: due[0].Repository, Message: fmt.Sprintf("Plans declared evaluations to run in a round past the %d there are, and are refused: %s", EvaluationRounds, strings.Join(named, "; "))}
 }
 
+// fetchInputs records resolved edges through project fetches. A name
+// may resolve to a shared fetch in one round and a local one in another,
+// even when the evaluation reads the same intermediate fetch both times.
+// Shared fetches have no inputs and their declarations are fixed.
+func (p *planner) fetchInputs(needs []model.Label) map[model.Label][]model.Label {
+	var inputs map[model.Label][]model.Label
+	var visit func([]model.Label)
+	visit = func(labels []model.Label) {
+		for _, label := range labels {
+			edges, ok := p.fetches[label]
+			if !ok {
+				continue
+			}
+			if _, seen := inputs[label]; seen {
+				continue
+			}
+			if inputs == nil {
+				inputs = make(map[model.Label][]model.Label)
+			}
+			inputs[label] = slices.Clone(edges)
+			visit(edges)
+		}
+	}
+	visit(needs)
+	return inputs
+}
+
 // due says whether an evaluation is to run: it has not, or not as it is
 // declared and given now: another declaration or other sources are
 // another run of it. It is asked of every evaluation each round, and
 // makes nothing.
-func (p *planner) due(evaluation plan.Action) bool {
+func (p *planner) due(c covers) bool {
+	// A retired evaluation still supplies its result to Plan, even
+	// when its fetches are no longer in the graph.
+	if c.retired {
+		return false
+	}
+	evaluation := c.evaluation
 	had := p.ran[evaluation.Label]
-	return had == nil || !bytes.Equal(had.declared, p.encoded(evaluation.Declared)) ||
+	if had == nil {
+		return true
+	}
+	for label, edges := range had.fetches {
+		if now, ok := p.fetches[label]; !ok || !slices.Equal(edges, now) {
+			return true
+		}
+	}
+	return !slices.Equal(had.needs, evaluation.Needs) || !bytes.Equal(had.declared, p.encoded(evaluation.Declared)) ||
 		!slices.EqualFunc(had.sources, evaluation.Sources, func(a, b pattern.Group) bool {
 			return a.Directory == b.Directory && slices.Equal(a.Patterns, b.Patterns)
 		})
@@ -446,8 +503,8 @@ func (p *planner) fresh() (*Evaluation, error) {
 	// with what analysis declared of it, and admitted again as its Plan
 	// says, in the planner's order: what is left of analysis keeps its
 	// order, and what each Plan says follows it, as if each were taken
-	// out and admitted in turn. What a Plan admits is of its own project
-	// alone (CheckPlan), so no project's taking out reaches another's.
+	// out and admitted in turn. Shared fetches survive removal of a
+	// project and are merged from the current answers below.
 	at := make(map[model.ProjectRef]int, len(e.Projects))
 	for i := len(e.Projects) - 1; i >= 0; i-- {
 		at[e.Projects[i].Ref()] = i
@@ -497,7 +554,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 		})
 		found := p.st.projects[ref]
 		before, evaluations := len(e.Actions), len(e.Evaluations)
-		if err := admit(base, answered.merged, found.generates, found.context, &e, true); err != nil {
+		if err := admit(base, answered.merged, found.generates, found.context, &e, len(found.project.GetActions())); err != nil {
 			return nil, err
 		}
 		// A further evaluation reads no checkout copy of what a producer
@@ -542,6 +599,32 @@ func (p *planner) fresh() (*Evaluation, error) {
 			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
 		}
 	}
+	// Resolve indexes actions by label. Check before an evaluation
+	// can use a shared fetch in place of a root project's own action.
+	if len(e.shared) > 0 {
+		labels := make(map[model.Label]bool, len(e.Actions)+len(e.Evaluations))
+		if err := distinct(labels, e.Actions); err != nil {
+			return nil, err
+		}
+		if err := distinct(labels, e.Evaluations); err != nil {
+			return nil, err
+		}
+	}
+	// At the root a project fetch and shared fetch resolve to the
+	// same label. Changing between them must also invalidate the plan.
+	for _, a := range e.Actions {
+		if a.Label.Path != a.Repository || (a.Declared.GetSharedFetch() == nil && a.Declared.GetFetch() == nil) {
+			continue
+		}
+		if p.rootFetches == nil {
+			p.rootFetches = make(map[model.Label]*pluginv1.Action)
+		}
+		first := p.rootFetches[a.Label]
+		if first != nil && (first.GetSharedFetch() != nil || a.Declared.GetSharedFetch() != nil) && !proto.Equal(first, a.Declared) {
+			return nil, &model.Mistake{Message: fmt.Sprintf("%s is declared differently across planning rounds", a.Label)}
+		}
+		p.rootFetches[a.Label] = a.Declared
+	}
 	if err := resolve(&e, func(ref plan.Reference) []string { return evaluatedAt(e.Evaluations, ref) }); err != nil {
 		return nil, err
 	}
@@ -572,7 +655,7 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			continue
 		}
 		covering := coverage(ref)
-		if len(covering) == 0 || slices.ContainsFunc(covering, func(c covers) bool { return p.due(c.evaluation) }) {
+		if len(covering) == 0 || slices.ContainsFunc(covering, func(c covers) bool { return p.due(c) }) {
 			continue
 		}
 		request, encoded, touched, err := p.request(ref, covering)
