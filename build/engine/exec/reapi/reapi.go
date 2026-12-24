@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/balancer"
+	"github.com/bazelbuild/remote-apis-sdks/go/pkg/chunker"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/client"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/command"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
@@ -47,6 +48,12 @@ import (
 	"github.com/frontseat-dev/frontseat/common/runner/given"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 )
+
+func init() {
+	// The SDK allocates this buffer per file, even for tiny batched inputs.
+	// It also bounds ByteStream chunks. Set it once before any client starts.
+	chunker.IOBufferSize = 64 << 10
+}
 
 // Config says which grid.
 type Config struct {
