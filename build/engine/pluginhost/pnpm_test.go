@@ -97,7 +97,7 @@ func pnpmFixture(t *testing.T) conformance.Fixture {
 	}
 	return arrangingNothing(context, conformance.Fixture{
 		Name: "pnpm",
-		ABI:  48, Description: &pluginv1.DescribeResponse{Name: "pnpm", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		ABI:  49, Description: &pluginv1.DescribeResponse{Name: "pnpm", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: pnpmSource(),
 		Absent: files{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": pnpmLock, "app/package.json": `{"name":"web"}`}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},

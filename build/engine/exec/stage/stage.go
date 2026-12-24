@@ -580,7 +580,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		Arguments:        arguments,
 		Environment:      environment,
 		Platform:         platform,
-		Fresh:            action.Fresh,
+		Fresh:            action.Fresh || action.Declared.GetFetch().GetFresh(),
 		Observed:         observed,
 		Changes:          changes,
 	}

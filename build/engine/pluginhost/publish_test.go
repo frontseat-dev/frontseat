@@ -129,7 +129,7 @@ func TestAnActionThatPublishesIsGivenFilesOfItsOwnDirectoryAlone(t *testing.T) {
 	above.Files = []*pluginv1.File{{Path: "../settings.xml", Content: []byte("<settings/>")}}
 	refusedAs(t, "a file above its directory", CheckFiles(above), `which is not a file of its own directory`)
 	test := &pluginv1.Action{Name: "t", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Files: settings}
-	refusedAs(t, "a test given files", CheckFiles(test), "only a build, a package, a check with no fix, a shared fetch and what publishes are given files")
+	refusedAs(t, "a test given files", CheckFiles(test), "only a build, a package, a check with no fix, a fresh fetch, a shared fetch and what publishes are given files")
 }
 
 // An action that publishes names a prerelease where an argument, or a

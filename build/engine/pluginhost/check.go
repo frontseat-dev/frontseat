@@ -1021,7 +1021,7 @@ func who(action *pluginv1.Action) string {
 }
 
 // checkFiles holds an action's own files (Action.files) to the
-// contract: only a build, a package, a check with no fix, a shared fetch
+// contract: only a build, a package, a check with no fix, a fresh fetch, a shared fetch
 // and what publishes are given any; each is a file of the action's own
 // directory or of its home (what publishes has none: its own directory
 // is {frontseat.files}), never above it nor where the host places what
@@ -1041,8 +1041,12 @@ func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 		if action.GetCheck().GetFix() != nil {
 			return nil, fmt.Errorf("%s is given files and has a fix, which runs where the checkout is, where none of them is written: only a check with no fix is given files", named)
 		}
+	case *pluginv1.Action_Fetch:
+		if !action.GetFetch().GetFresh() {
+			return nil, fmt.Errorf("%s is given files, and is a cacheable fetch", named)
+		}
 	default:
-		return nil, fmt.Errorf("%s is given files, and is %s: only a build, a package, a check with no fix, a shared fetch and what publishes are given files", named, kindOf(action))
+		return nil, fmt.Errorf("%s is given files, and is %s: only a build, a package, a check with no fix, a fresh fetch, a shared fetch and what publishes are given files", named, kindOf(action))
 	}
 	seen := make(map[string]bool, len(files))
 	size := 0
