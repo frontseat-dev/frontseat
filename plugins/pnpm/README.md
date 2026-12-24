@@ -123,6 +123,24 @@ the copied directory's own files are given.
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
 
+### Sharing a native store across workspaces
+
+With the pnpm 11 executable from `testsupport/testpins/testdata/pnpm` on
+`PATH`, run `node --test plugins/pnpm/store.test.cjs`. This experiment
+uses a loopback registry that counts requests and has no proxy cache.
+Two workspaces each lock one common package and one distinct package.
+With empty stores the common archive is downloaded twice. A separate
+`pnpm fetch` for the common package followed by a private copy of that
+store for each workspace reduces this to one download. Each workspace
+still verifies its own lock online. Fresh offline installs get only the
+manifests, workspace configuration, lock, store and cache. A changed
+integrity pin fails offline.
+
+The test supplies the common lock explicitly. Frontseat currently analyzes
+each workspace independently. Automatic selection of common pins and
+delivery of this store on the grid remain open. Scanning every other
+lock during each analysis would invalidate unrelated projects.
+
 ## What is refused
 
 What pnpm reads and the plugin does not build yet is refused
