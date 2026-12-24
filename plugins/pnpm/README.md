@@ -27,8 +27,8 @@ install in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:pnpm.fetch` | Fills the store from npm’s registry with scripts and pnpmfile hooks disabled. Retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
-| `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile --config.registry=https://registry.npmjs.org/` from that store; retains `node_modules/`, the root's and each package's |
+| `//web:pnpm.fetch` | Fills the store from the configured npm registry with scripts and pnpmfile hooks disabled. Retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
+| `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile` from that store; retains `node_modules/`, the root's and each package's |
 
 The install provides `javascript-install:<name>` with the root's
 `node_modules/` and each package's, as the Yarn plugin provides a Yarn
@@ -54,8 +54,17 @@ inputs available only offline, so pnpm 11 can still report missing
 metadata in those cases.
 
 Both fetch commands check integrity, disable lifecycle scripts and ignore
-the workspace's pnpmfile. Every action sets npm's registry with
+the workspace's pnpmfile. Fetch uses `PNPM_CONFIG_REGISTRY`, then
+`npm_config_registry`, defaulting to `https://registry.npmjs.org/`.
+Use a registry URL without credentials, query or fragment. Fetch saves
+that URL in `.pnpm-cache/frontseat-registry` because pnpm keys its
+verification metadata by registry. Both commands pin it with
 `--config.registry`, which takes precedence over settings in files.
+A repository's mise environment can override worker defaults. Absolute
+tarball URLs in a lockfile still name their original host. Restrict
+network access to the mirror on the grid to enforce that destination.
+Run `node --test plugins/pnpm/registry.test.cjs` to check registry selection.
+
 The install runs offline from the
 store, refuses a lock that no longer matches the manifests
 (`--frozen-lockfile`), and builds what pnpm builds, started by the pinned

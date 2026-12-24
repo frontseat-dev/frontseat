@@ -12,6 +12,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
 // pnpmLock is a workspace's lock as pnpm 9 and later write it: app, which links
@@ -74,10 +75,15 @@ func pnpmSource() files {
 	}
 }
 
-func pnpmFixture() conformance.Fixture {
+func pnpmFixture(t *testing.T) conformance.Fixture {
+	t.Helper()
+	launch, err := testmodule.Read("plugins/pnpm/src/registry.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	context := pnpmContext()
 	pnpm := func(arguments ...string) []string {
-		return append(append([]string{"pnpm"}, arguments...), "--config.registry=https://registry.npmjs.org/", "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
+		return append(append([]string{"node", "--input-type=commonjs", "-e", string(launch)}, arguments...), "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
 	}
 	read := []*pluginv1.Input{
 		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("pnpm-lock.yaml"),

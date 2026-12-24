@@ -74,12 +74,14 @@ mod tests {
         assert_eq!(
             fetch.command.as_ref().unwrap().arguments,
             [
-                "pnpm",
+                "node",
+                "--input-type=commonjs",
+                "-e",
+                include_str!("registry.cjs"),
                 "install",
                 "--frozen-lockfile",
                 "--ignore-pnpmfile",
                 "--ignore-scripts",
-                "--config.registry=https://registry.npmjs.org/",
                 "--store-dir",
                 ".pnpm-store",
                 "--cache-dir",
@@ -91,11 +93,13 @@ mod tests {
         assert_eq!(
             command.arguments[3..],
             [
-                "pnpm",
+                "node",
+                "--input-type=commonjs",
+                "-e",
+                include_str!("registry.cjs"),
                 "install",
                 "--offline",
                 "--frozen-lockfile",
-                "--config.registry=https://registry.npmjs.org/",
                 "--store-dir",
                 ".pnpm-store",
                 "--cache-dir",
@@ -166,8 +170,8 @@ mod tests {
                 .projects();
             let (fetch, _) = fetch_and_install(&projects[0]);
             assert_eq!(
-                &fetch.command.as_ref().unwrap().arguments[..4],
-                ["pnpm", "fetch", "--ignore-pnpmfile", "--ignore-scripts"]
+                &fetch.command.as_ref().unwrap().arguments[4..7],
+                ["fetch", "--ignore-pnpmfile", "--ignore-scripts"]
             );
         }
     }
