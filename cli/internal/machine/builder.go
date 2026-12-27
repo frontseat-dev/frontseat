@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/build/daemon/life"
+	"github.com/frontseat-dev/frontseat/build/daemon/lifecycle"
 	"github.com/frontseat-dev/frontseat/sdk/go/bearer"
 )
 
@@ -29,11 +29,6 @@ type Builder struct {
 	Address, Token string
 	Log            string
 }
-
-// ErrNoSettings is a machine, or a workspace's sandbox, that was told
-// nothing of how it builds: there is no file of settings, and so no
-// build daemon. Whoever asked says which it is, and how it is told.
-var ErrNoSettings = errors.New("nothing was told of the grid to build on: there is no file of build settings")
 
 // ErrBusy is a directory whose build daemon is not the one this command
 // would start and has something in hand, a build, a run or a release:
@@ -67,16 +62,14 @@ type begun struct {
 // daemon of them is made of. A test stands in for both.
 var (
 	spawn      = detached
-	identified = life.Read
+	identified = lifecycle.Read
 )
 
 // BuildDaemon returns the build daemon of a directory, starting one
 // where none serves: each directory has its own, in a state directory
-// that is that directory's alone, beneath the command line's outside a
-// sandbox and beneath the sandbox's inside one, where its settings are
-// those the sandbox's supervisor wrote (keeps). One that serves is taken
+// under the CLI configuration directory. A daemon is reused only
 // where it is the daemon this command would start: made of this program,
-// of the settings as they are now and of what they load (life.Made), for
+// of the settings as they are now and of what they load (lifecycle.Made), for
 // this directory, with what a publish may be given as it is here. Any
 // other is asked to stop, and another is started; one that has something
 // in hand is not stopped, and the command ends (ErrBusy).
@@ -85,7 +78,7 @@ var (
 // lock of its state directory is held, which a daemon lets go of by
 // ending, however it ends; what it says there is an address of the
 // loopback and a token a daemon mints; and it gives its own answer to
-// its own call there (life.HelloPath). So a file a daemon that died
+// its own call there (lifecycle.HelloPath). So a file a daemon that died
 // left names no daemon, and whatever has its port since is told no
 // token.
 //
@@ -93,26 +86,14 @@ var (
 // daemon it wants serves, the context ends or two minutes have passed:
 // it takes a daemon another command started meanwhile, and says at once
 // what a daemon it started printed where that one ended without serving.
-func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, error) {
-	where, err := keeps(inside)
+func BuildDaemon(ctx context.Context, directory string) (Builder, error) {
+	where, err := keeps()
 	if err != nil {
 		return Builder{}, err
 	}
-	settings := where.settings
-	found, err := os.Lstat(settings)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Builder{}, ErrNoSettings
-	}
+	settings, err := where.settingsFile()
 	if err != nil {
 		return Builder{}, err
-	}
-	// It says which grid a token is sent to and which plugins run, and
-	// so is its person's alone to write, as where the control plane is
-	// (Server). In a sandbox it is the supervisor's, the same user.
-	if file, dir := open(settings, found); file {
-		return Builder{}, fmt.Errorf("%s can be written by others (%s), or is no file: it says what a build runs and where its grid's token is sent, so it is yours alone (chmod 600)", settings, found.Mode().Perm())
-	} else if dir {
-		return Builder{}, fmt.Errorf("%s can be written by others: it holds what a build runs and where its grid's token is sent, so it is yours alone (chmod 700)", filepath.Dir(settings))
 	}
 	read, err := identified(settings)
 	if err != nil {
@@ -123,14 +104,14 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 		return Builder{}, err
 	}
 	state := where.of(directory)
-	want := life.Info{Version: read.Made.Program, Settings: read.Made.Settings, Directory: directory, Environment: life.Environment(read.Settings.Given)}
+	want := lifecycle.Info{Version: read.Made.Program, Settings: read.Made.Settings, Directory: directory, Environment: lifecycle.Environment(read.Settings.Given)}
 	waited, done := context.WithTimeout(ctx, startsWithin)
 	defer done()
 	var (
 		// child is the daemon this command started and still waits for,
 		// and asked the daemon it asked to stop, by what it said of itself.
 		child *begun
-		asked life.Info
+		asked lifecycle.Info
 		// rival is whether another daemon than the one wanted held the
 		// directory while child was there to take it: child may have
 		// lost it to that one, which may have ended since.
@@ -141,7 +122,7 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 		// directory: one that lost it to another daemon ended after that
 		// one took it.
 		over := child != nil && ended(child)
-		said, held, err := life.Living(state)
+		said, held, err := lifecycle.Living(state)
 		if held && over {
 			// It lost the directory to another daemon, which is no
 			// failure: that one is looked at as any is.
@@ -154,12 +135,12 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 		case held && said == asked:
 			// The daemon asked to stop, which has not ended yet.
 		case held && differs(said, want) == "":
-			if ask(waited, http.MethodGet, said, life.HelloPath) == http.StatusNoContent {
+			if ask(waited, http.MethodGet, said, lifecycle.HelloPath) == http.StatusNoContent {
 				return Builder{Address: said.Address, Token: said.Token, Log: filepath.Join(state, logFile)}, nil
 			}
 		case held:
 			rival = rival || child != nil
-			switch ask(waited, http.MethodPost, said, life.StopPath) {
+			switch ask(waited, http.MethodPost, said, lifecycle.StopPath) {
 			case http.StatusNoContent:
 				asked = said
 			case http.StatusConflict:
@@ -178,7 +159,7 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 		case child != nil:
 			return Builder{}, fmt.Errorf("the build daemon ended as it was started: %s (all it said is in %s)", child.printed(), filepath.Join(state, logFile))
 		default:
-			if child, err = spawn(life.Options{Directory: directory, State: state, Settings: settings, Compiled: where.compiled(), Version: want.Version}); err != nil {
+			if child, err = spawn(lifecycle.Options{Directory: directory, State: state, Settings: settings, Compiled: where.compiled(), Version: want.Version}); err != nil {
 				return Builder{}, fmt.Errorf("starting the build daemon: %w", err)
 			}
 		}
@@ -214,7 +195,7 @@ func ended(child *begun) bool {
 
 // differs says in what a daemon is not the one a command would start,
 // by what each is and never by a value; "" where it is that daemon.
-func differs(said, want life.Info) string {
+func differs(said, want lifecycle.Info) string {
 	var in []string
 	for what, same := range map[string]bool{
 		"the program":                    said.Version == want.Version,
@@ -258,7 +239,7 @@ var asking = &http.Client{CheckRedirect: bearer.Unfollowed, Transport: &http.Tra
 // ask asks a daemon one thing with its token, and returns the status it
 // answered with, or 0 where it did not answer: one that is gone, or
 // ending, which may close the connection it was asked on.
-func ask(ctx context.Context, method string, said life.Info, path string) int {
+func ask(ctx context.Context, method string, said lifecycle.Info, path string) int {
 	ctx, done := context.WithTimeout(ctx, 5*time.Second)
 	defer done()
 	request, err := http.NewRequestWithContext(ctx, method, "http://"+said.Address+path, nil)
@@ -282,7 +263,7 @@ func ask(ctx context.Context, method string, said life.Info, path string) int {
 // where that is more than logLimit, in their place: the file is the
 // daemons' own, in the state directory this command keeps for them. The
 // command waits for it only for as long as it runs itself.
-func detached(o life.Options) (*begun, error) {
+func detached(o lifecycle.Options) (*begun, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -353,4 +334,61 @@ func printedFrom(log string, from int64) string {
 	}
 	raw, _ := io.ReadAll(io.LimitReader(file, most))
 	return strings.TrimSpace(string(raw))
+}
+
+type kept struct{ settings, state string }
+
+func keeps() (kept, error) {
+	root, err := lifecycle.ConfigDirectory()
+	if err != nil {
+		return kept{}, err
+	}
+	return kept{settings: filepath.Join(root, "build.yaml"), state: filepath.Join(root, "build")}, nil
+}
+
+func (where kept) settingsFile() (string, error) {
+	settings := where.settings
+	parent := filepath.Dir(settings)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", err
+	}
+	dir, err := os.Lstat(parent)
+	if err != nil {
+		return "", err
+	}
+	if !mine(dir) || !dir.IsDir() || dir.Mode().Perm()&0022 != 0 {
+		return "", fmt.Errorf("%s can be written by others or is not your directory (chmod 700)", parent)
+	}
+	found, err := os.Lstat(settings)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		settings = ""
+	case err != nil:
+		return "", err
+	case !mine(found) || !found.Mode().IsRegular() || found.Mode().Perm()&0022 != 0:
+		return "", fmt.Errorf("%s can be written by others (%s), or is no file: it says what a build runs and where its grid's token is sent, so it is yours alone (chmod 600)", settings, found.Mode().Perm())
+	}
+
+	return settings, nil
+}
+
+// Environment describes the selected executor without starting a daemon.
+func Environment() (mode string, platform map[string]string, err error) {
+	where, err := keeps()
+	if err != nil {
+		return "", nil, err
+	}
+	file, err := where.settingsFile()
+	if err != nil {
+		return "", nil, err
+	}
+	loaded, err := identified(file)
+	if err != nil {
+		return "", nil, err
+	}
+	mode = "local"
+	if loaded.Settings.Grid.Address != "" {
+		mode = "remote"
+	}
+	return mode, loaded.Settings.Platform, nil
 }

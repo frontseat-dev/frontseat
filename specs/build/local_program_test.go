@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 
 	. "github.com/onsi/gomega"
 )
@@ -94,7 +94,7 @@ func (w *Workspace) localProgram(label string) *buildv1.Run {
 	spec.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run, err := w.daemon().Run(ctx, frontseat.RunRequest{Target: label, Arguments: []string{"two words"}})
+	run, err := w.daemon().Run(ctx, buildclient.RunRequest{Target: label, Arguments: []string{"two words"}})
 	spec.Expect(err).NotTo(HaveOccurred())
 	defer func() { _, _ = run.Cancel(context.Background()) }()
 	done, err := run.Wait(ctx)

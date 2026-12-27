@@ -41,12 +41,12 @@ pub(super) fn installed(install: &Install) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn of(install: &Install) -> Vec<Action> {
+pub(super) fn of(repo: &Repository, install: &Install) -> Vec<Action> {
     // What pnpm reads to install: the manifests, the lock, the workspace's
     // settings, its .npmrc, the patches its patchedDependencies apply and
     // the tarballs of the workspace a package depends on by `file:`,
     // which the fetch checks by their integrity and the install reads.
-    let read: Vec<Input> = ["package.json", "pnpm-lock.yaml"]
+    let mut read: Vec<Input> = ["package.json", "pnpm-lock.yaml"]
         .into_iter()
         .map(String::from)
         .chain(
@@ -57,14 +57,22 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         .chain(install.npmrc.then(|| ".npmrc".to_string()))
         .chain(install.patches.iter().map(String::as_str).map(literal))
         .chain(install.tarballs.iter().map(String::as_str).map(literal))
-        .chain(
-            install
-                .importers
-                .iter()
-                .map(|importer| join(&literal(importer), "package.json")),
-        )
         .map(Input::source)
         .collect();
+    // pnpm fetch ignores member manifests, but takes configuration from
+    // the root manifest. Frozen installs validate all importers.
+    let common = read.len();
+    read.extend(
+        install
+            .importers
+            .iter()
+            .map(|importer| Input::source(join(&literal(importer), "package.json"))),
+    );
+    let fetch_inputs = if install.verify_workspace {
+        &read[..]
+    } else {
+        &read[..common]
+    };
     // pnpm fetches every package the lock names into its store, checking
     // each against the lock's integrity, and runs nothing: no dependency's
     // code, and no pnpmfile of the workspace's (`--ignore-pnpmfile`), runs
@@ -86,7 +94,7 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
     let fetch = Action::new(FETCH, fetch_command)
         .tool("node")
         .tool("pnpm")
-        .inputs(read.clone())
+        .inputs(fetch_inputs.iter().cloned())
         .output(Output::optional(format!("{STORE}/")))
         .output(Output::optional(format!("{CACHE}/")))
         .fetch();
@@ -147,11 +155,14 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         .into_iter()
         .chain(beside.into_iter().map(Input::source))
         .collect();
-    let install = frontseat_plugin::javascript::install_action(
+    let offline_install = frontseat_plugin::javascript::install_action(
         offline,
         &["node", "pnpm"],
         read,
         installed(install),
     );
-    vec![fetch, install]
+    install.archives.actions(
+        fetch,
+        frontseat_plugin::javascript::native_install(repo, offline_install),
+    )
 }

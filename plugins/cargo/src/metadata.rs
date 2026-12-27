@@ -4,8 +4,9 @@
 //! as are cargo's to say; nothing here says them again.
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, up_from, Evaluation};
+use frontseat_plugin::repository::{beneath, join, plain, up_from, Evaluation};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 use crate::actions::RUST;
 use crate::plugin::CONFIGURATION;
@@ -15,9 +16,9 @@ pub(super) const EVALUATION: &str = frontseat_plugin::kinds::EVALUATE;
 
 /// The evaluation of a package: `cargo metadata` of its workspace, of
 /// the workspace's members alone (`--no-deps`), so that it resolves
-/// nothing and reads no crate: it is given the whole repository, since
-/// cargo reads above the package, and is kept by what cargo was seen to
-/// read of it. It runs in the package's directory, so that cargo finds
+/// nothing and reads no crate. Keep directory membership and target
+/// paths for Cargo's glob and target discovery, without source bodies.
+/// It runs in the package's directory, so that cargo finds
 /// its workspace as it does for every action.
 pub(super) fn evaluate() -> Action {
     asking(EVALUATION.into(), &[])
@@ -42,9 +43,22 @@ fn asking(name: String, more: &[&str]) -> Action {
         .tool(RUST)
         .evaluate(ResultSource::stdout())
         .inputs(
-            [Input::whole_repository()]
-                .into_iter()
-                .chain(CONFIGURATION.iter().copied().map(Input::source)),
+            [Input::repository_discovery(
+                Vec::new(),
+                // Cargo can include arbitrary TOML configuration files.
+                [
+                    "**",
+                    "!**/*.toml",
+                    "!**/.cargo/config",
+                    "!**/Cargo.lock",
+                    "!**/mise.lock",
+                    "!**/rust-toolchain",
+                ]
+                .map(String::from)
+                .to_vec(),
+            )]
+            .into_iter()
+            .chain(CONFIGURATION.iter().copied().map(Input::source)),
         )
 }
 
@@ -75,6 +89,7 @@ struct Printed {
 
 #[derive(Deserialize)]
 struct Package {
+    name: String,
     id: String,
     manifest_path: String,
     dependencies: Vec<Dependency>,
@@ -139,25 +154,56 @@ fn unread(manifest: &str, why: &str) -> Error {
     )
 }
 
-/// A path cargo printed, as a path of the repository: beneath the one
-/// root every action runs at.
-fn within(repo: &Repository, manifest: &str, path: &str) -> Result<String, Error> {
-    let at_root = repo.root().trim_end_matches('/');
+// Cargo prints canonical paths. Do not normalize a path across a boundary.
+fn canonical_relative(path: &str) -> bool {
+    !path.contains('\0') && plain(path) && !path.split('/').any(|part| part == ".")
+}
+
+// Cargo rejects duplicate member names (workspace/workspace.rs at 25a58ceed).
+// On a worker with a private directory, the requested member's manifest
+// locates the repository even when the workspace itself is nested.
+fn worker_root(printed: &Printed, name: &str, manifest: &str) -> Result<String, Error> {
+    let mut members = printed.packages.iter().filter(|p| p.name == name);
+    let Some(member) = members.next() else {
+        return Err(unread(manifest, "it names no package of this manifest"));
+    };
+    if members.next().is_some() {
+        return Err(unread(manifest, "it repeats the package name"));
+    }
+    member
+        .manifest_path
+        .strip_suffix(manifest)
+        .and_then(|prefix| prefix.strip_suffix('/'))
+        .filter(|dir| dir.strip_prefix('/').is_some_and(canonical_relative))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            unread(
+                manifest,
+                "the package manifest is not at its repository path",
+            )
+        })
+}
+
+fn within(at_root: &str, manifest: &str, path: &str) -> Result<String, Error> {
     if path == at_root {
         return Ok(String::new());
     }
-    beneath(at_root, path).map(str::to_string).ok_or_else(|| {
-        unread(
-            manifest,
-            &format!("it names {path}, outside the repository"),
-        )
-    })
+    beneath(at_root, path)
+        .filter(|relative| canonical_relative(relative))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            unread(
+                manifest,
+                &format!("it names {path}, outside the repository"),
+            )
+        })
 }
 
 /// Reads what the package's evaluation left; none where it has not run.
 pub(super) fn read(
     repo: &Repository,
     root: &str,
+    name: &str,
     evaluations: &[Evaluation],
 ) -> Result<Option<Said>, Error> {
     let manifest = join(root, "Cargo.toml");
@@ -169,36 +215,58 @@ pub(super) fn read(
     };
     let printed: Printed = serde_json::from_slice(&evaluation.content)
         .map_err(|error| unread(&manifest, &error.to_string()))?;
-    let workspace = within(repo, &manifest, &printed.workspace_root)?;
+    let dynamic;
+    let at_root = if repo.root().is_empty() {
+        dynamic = worker_root(&printed, name, &manifest)?;
+        &dynamic
+    } else {
+        repo.root().trim_end_matches('/')
+    };
+    let workspace = within(at_root, &manifest, &printed.workspace_root)?;
     // The directory of every member, and the package's own.
-    let mut members = Vec::new();
+    let mut members = BTreeSet::new();
+    let mut remaining = BTreeSet::new();
+    for id in printed.workspace_members {
+        if !remaining.insert(id) {
+            return Err(unread(&manifest, "it repeats a workspace member ID"));
+        }
+    }
     let mut own = None;
     for package in printed.packages {
-        let at = within(repo, &manifest, &package.manifest_path)?;
-        let Some(directory) = at.strip_suffix("Cargo.toml") else {
+        if !remaining.remove(&package.id) {
+            return Err(unread(
+                &manifest,
+                "the package is not a unique workspace member",
+            ));
+        }
+        let at = within(at_root, &manifest, &package.manifest_path)?;
+        let (directory, file) = at.rsplit_once('/').unwrap_or(("", &at));
+        if file != "Cargo.toml" {
             return Err(unread(
                 &manifest,
                 "it names a manifest that is no Cargo.toml",
             ));
-        };
-        members.push(directory.trim_end_matches('/').to_string());
-        if at == manifest {
+        }
+        if !members.insert(directory.to_string()) {
+            return Err(unread(&manifest, "it repeats a member manifest"));
+        }
+        if at == manifest && package.name == name {
             own = Some(package);
         }
     }
     let Some(own) = own else {
         return Err(unread(&manifest, "it names no package of this manifest"));
     };
-    let others = printed
-        .workspace_members
-        .iter()
-        .any(|member| *member != own.id);
+    if !remaining.is_empty() {
+        return Err(unread(&manifest, "a workspace member has no package"));
+    }
+    let others = members.len() > 1;
     let mut by_path: Vec<ByPath> = Vec::new();
     for dependency in own.dependencies {
         let Some(path) = dependency.path else {
             continue;
         };
-        let at = within(repo, &manifest, &path).map_err(|_| {
+        let at = within(at_root, &manifest, &path).map_err(|_| {
             Error::invalid(
                 "dependency-outside-repository",
                 &manifest,
@@ -222,6 +290,20 @@ pub(super) fn read(
                 .help("Use a single path for that crate, or distinct package names for the two paths."));
             }
             continue;
+        }
+        if repo.root().is_empty() {
+            // The host tracks this exact read, including on a cached Plan.
+            let provider = crate::manifest::read(repo, &at)?.and_then(|read| read.manifest.package);
+            if provider.as_ref().map(|package| &package.name) != Some(&dependency.name) {
+                return Err(unread(
+                    &manifest,
+                    &format!(
+                        "{} does not declare package {}",
+                        join(&at, "Cargo.toml"),
+                        dependency.name
+                    ),
+                ));
+            }
         }
         by_path.push(ByPath {
             at,

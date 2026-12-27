@@ -7,7 +7,10 @@ const FETCH: &str = frontseat_plugin::kinds::FETCH;
 pub(super) const INSTALL: &str = "install";
 pub(super) const INSTALLED: &str = "node_modules/";
 
-pub(super) fn of() -> Vec<Action> {
+pub(super) fn of(
+    repo: &Repository,
+    archives: &frontseat_plugin::javascript::Archives,
+) -> Vec<Action> {
     // npm ci checks the native lock's SRI. `npm cache add URL` cannot be
     // told that SRI, so fetching one URL that way would lose the check.
     // Only the cache survives; no dependency code runs with a network.
@@ -44,5 +47,8 @@ pub(super) fn of() -> Vec<Action> {
         .output(Output::optional(INSTALLED));
     // npm may omit every dependency for this platform, or have none to
     // install. It owns that decision; absent optional outputs stay absent.
-    vec![fetch, install]
+    archives.actions(
+        fetch,
+        frontseat_plugin::javascript::native_install(repo, install),
+    )
 }

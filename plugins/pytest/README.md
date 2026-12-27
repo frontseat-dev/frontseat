@@ -22,7 +22,10 @@ plugin's install would install,
 uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable --dry-run --no-cache --output-format json
 ```
 
-given the whole repository, offline, keeping nothing. Where uv's answer
+using the lock, project manifests, local distributions and settings
+up to the repository root. With `[tool.uv.workspace]`, uv also receives
+the workspace tree so it can validate directories matched by member
+globs. The dry run is offline and keeps no environment. Where uv's answer
 installs pytest, the suite's test is planned; pytest locked only for an
 extra nothing asks for, for a group uv does not install by default or
 for another platform is not installed, and the suite has no test. The
@@ -36,11 +39,9 @@ given the whole repository and the workspace's install,
 `python-install:<name>`, which the uv plugin provides, at its own root.
 The test sets `VIRTUAL_ENV` to the installed environment and prepends its
 `bin` directory to `PATH`. Tests and their child processes use that
-environment. The test is observed: it is kept by what pytest
-is seen to read, and a change to a file it never touches does not run it again. What
-pytest walks as it collects is what it touches, so a workspace whose
-tests are beneath a few directories says so (`testpaths`), and a change
-elsewhere runs nothing again.
+environment. On standard REAPI, changing any file in the test's repository
+input can invalidate it. Setting `testpaths` limits collection but does
+not limit which files a test can open.
 
 The install builds the workspace's projects into wheels, so a test
 imports what a project ships, from the environment, and not its source
@@ -71,13 +72,11 @@ before uv is asked. What uv answers is read in the schema it calls
 `preview`, as uv 0.9.19 to 0.13.10 write it: an answer in another is
 refused as `unsupported-uv`, and one that is no such report, or says
 no changes, as `unread-evaluation`. A package uv says it installs or
-reinstalls is installed; one it uninstalls is not. A test given services is not observed,
-since nothing is recorded where it runs beside them: it is kept by the
-whole repository.
+reinstalls is installed; one it uninstalls is not.
 
 A configuration file above the workspace's root is read as pytest finds
 it, walking up from where it runs, since the test is given the whole
-repository and is kept by what pytest is seen to read.
+repository.
 
 Not served yet: a suite smaller than the workspace, and a test
 framework other than pytest.

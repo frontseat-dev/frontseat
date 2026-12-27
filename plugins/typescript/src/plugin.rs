@@ -522,11 +522,11 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         // What tsc --showConfig lists is what the configuration includes,
         // what is generated into the package among it: a configuration
         // whose source is all generated is compiled too.
-        (true, None) => Ok(vec![javascript::evaluation(
+        (true, None) => Ok(vec![javascript::path_evaluation(repo,root,
             EVALUATED,
-            (SHOW, projects),
+            (&javascript::angular_program(SHOW), projects),
             package,
-        )
+        )?
         .inputs([Input::set(javascript::SOURCE)])]),
     }
 }

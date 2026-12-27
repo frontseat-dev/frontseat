@@ -22,6 +22,16 @@ import "google/api/field_behavior.proto";
 // Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
 // ending: it is asked again, of the daemon there is then.
 service GraphService {
+  // ListPlannedActions reads declarations without executing the selected actions.
+  //
+  // ### Errors
+  // - INVALID_ARGUMENT: invalid page token (PAGE_TOKEN_INVALID) or configuration (PROFILE_UNKNOWN) or filter (SELECTION_INVALID).
+  // - FAILED_PRECONDITION: source errors (SOURCE_MISTAKEN) or unavailable checkout (WORKSPACE_NOT_READY).
+  // - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+  rpc ListPlannedActions(ListPlannedActionsRequest) returns (ListPlannedActionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // ListEntities returns the workspace's entities, each with the
   // repository and the directories it governs, and what it depends on,
   // a page at a time, in the order of their references. A page token
@@ -345,4 +355,40 @@ message ListGeneratorConfigurationsResponse {
   repeated GeneratorConfiguration generator_configurations = 1;
   // `next_page_token` asks for the page after this one; empty on the last.
   string next_page_token = 2;
+}
+
+// ListPlannedActionsRequest selects actions in the current checkout.
+message ListPlannedActionsRequest {
+  // Entity, path or action selectors. Empty selects the checkout.
+  repeated string targets = 1;
+  // Maximum number of declarations to return.
+  int32 page_size = 2;
+  // Continuation from the preceding page.
+  string page_token = 3;
+  // Build configuration, development by default.
+  frontseat.type.v1alpha1.Profile config = 4;
+  // Restrict the result to checks matching these criteria.
+  RuleFilter rules = 5;
+}
+
+// ListPlannedActionsResponse is a page of declarations.
+message ListPlannedActionsResponse {
+  // Selected declarations in plan order.
+  repeated PlannedAction actions = 1;
+  // Continuation token, empty on the last page.
+  string next_page_token = 2;
+}
+
+// PlannedAction describes a build step without exposing its environment.
+message PlannedAction {
+  // Canonical action address.
+  string label = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Declared source patterns, relative to the repository.
+  repeated string inputs = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Output paths relative to the project.
+  repeated string outputs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Required action labels.
+  repeated string dependencies = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Effective rule, absent for ordinary actions.
+  Rule rule = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

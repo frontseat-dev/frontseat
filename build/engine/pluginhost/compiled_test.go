@@ -11,7 +11,7 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // A plugin is compiled once in a process: a host made after another

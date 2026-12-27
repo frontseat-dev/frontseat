@@ -31,20 +31,8 @@ impl Plugin for CargoPlugin {
     fn describe(&self) -> Description {
         Description {
             name: "cargo".into(),
-            // What cargo reads, and not what it writes: a target
-            // directory is cargo's, whatever it holds.
-            interests: [
-                "**/Cargo.toml",
-                "**/Cargo.lock",
-                "**/*.rs",
-                "**/rustfmt.toml",
-                "**/.rustfmt.toml",
-                "**/clippy.toml",
-                "**/.clippy.toml",
-                "!**/target/**",
-            ]
-            .map(str::to_string)
-            .to_vec(),
+            // Discover package and workspace manifests outside Cargo's output tree.
+            interests: vec!["**/Cargo.toml".into(), "!**/target/**".into()],
             options: vec![
                 PluginOption::new(WASM, frontseat_plugin::Value::Bool(false)).entity_settable(),
             ],
@@ -183,7 +171,7 @@ impl Plugin for CargoPlugin {
         let Some(found) = Found::of(repo, root)? else {
             return Ok(Plan::keep(Vec::new()));
         };
-        let Some(mut said) = crate::metadata::read(repo, root, evaluations)? else {
+        let Some(mut said) = crate::metadata::read(repo, root, &found.name, evaluations)? else {
             return Ok(Plan::keep(Vec::new()));
         };
         if !said.complete {

@@ -11,8 +11,14 @@ workspace's root is found as cargo finds it (`package.workspace`, else
 the nearest manifest above with a `[workspace]` table that does not
 exclude it), only to know the lock its crates are fetched from. What
 else the package is, cargo says: an evaluation, `evaluate`, runs `cargo
-metadata --no-deps` in the package's directory, given the whole
-repository and its Cargo configuration. The package is planned from what Cargo printed. Cargo
+metadata --no-deps` in the package's directory, with repository paths and
+Cargo configuration. The metadata action can use empty placeholders for
+`.rs`, `.md` and `.txt` files. Cargo still sees target paths, README
+files and directories matched by workspace globs. Cargo prints absolute paths.
+On a worker with a dynamic directory, the plugin locates the repository
+by matching the unique workspace member name and its exact manifest path.
+It checks all reported members and path dependencies against that root.
+On a fixed worker, the host supplies the root directly. Cargo
 says whether the package is a member (one that is not is refused in
 cargo's words), where its workspace's root is (one other than the lock's
 is refused, `workspace-unlike-cargo`), what it depends on by path, which
@@ -40,19 +46,10 @@ lock holds crates of crates.io alone is built in place: cargo runs in
 the workspace as the repository holds it, every member's manifest and
 the lock as they are, and resolves the workspace whole, as it does to
 write the lock, whichever package it builds; the package is the one of
-the directory it runs in. Each such action is given the whole
-repository and kept by what cargo, and what it runs, were seen to read
-of it, as every action that reaches no network is: every member's manifest, the files that tell
-cargo a member's targets, the lock, and what the package's build
-reads. So a change to another member's manifest, or to
-the file at the root of one of its targets (`src/lib.rs`,
-`src/main.rs`), runs the package's actions again, and a change to
-another file of it does not. Only a worker that sees what an action
-touches runs such an action (`observe=v1`): on a grid that holds a
-root and has none, the package is refused by name, and is not run
-unobserved; on a grid that holds no root, it is kept by the whole
-repository. A test given services is not observed, and is kept by the
-whole repository. Otherwise, before any action, the plugin writes the
+the directory it runs in. Each such action receives the whole
+repository because macros and build scripts can read files outside the
+package. On standard REAPI any change in that input can invalidate it.
+Otherwise, before any action, the plugin writes the
 workspace manifest narrowed to the packages present: the package and
 the dependencies it was handed, each at its own root.
 
@@ -167,7 +164,7 @@ chosen per build are outside the plugin's scope. A git dependency, or
 one from a registry other than crates.io, has the whole lock fetched by
 cargo; a registry other than crates.io is not fetched crate by crate,
 since its download address is not in the lock. This repository's own crates are built by it
-(`specs/build/self_test.go`): the plugin SDK's contract types are
+(`specs/checkout/self_test.go`): the plugin SDK's contract types are
 committed (`sdk/plugin/src/gen`), so its build runs no build script and
 reads nothing outside the package. Each action compiles its dependencies from
 the lock.

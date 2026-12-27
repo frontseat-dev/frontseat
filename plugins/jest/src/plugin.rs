@@ -106,9 +106,12 @@ impl Plugin for JestPlugin {
         // installation made from a different manifest, lock or tool pin.
         let installation = frontseat_plugin::javascript::installation(&package.install_name(root));
         if !frontseat_plugin::suite::handed_its_own(actions, handed, &installation) {
-            return Err(Error::invalid("missing-installation", &manifest,
+            return Err(Error::invalid(
+                "missing-installation",
+                &manifest,
                 "Jest requires the installed dependencies of this package at its own root",
-                "Enable the npm plugin beside jest; the current adapter serves standalone npm installations."));
+                "Enable the npm plugin beside jest; the current adapter serves standalone npm installations.",
+            ));
         }
         Ok(Vec::new())
     }
@@ -230,24 +233,9 @@ mod tests {
             })
         );
         assert!(test.command.is_some());
-        let ran = |report: &str| {
-            plugin
-                .test_result(&context, "app", "test", 0, report.as_bytes())
-                .answered()
-                .test
-                .unwrap()
-        };
+        let ran = |report: &str| plugin.test_result(&context, "app", "test", 0, report.as_bytes());
         let none = r#"{"numFailedTests":0,"numPassedTests":0,"numRuntimeErrorTestSuites":0,"testResults":[],"wasInterrupted":false}"#;
-        assert_eq!(
-            ran(none),
-            TestResult {
-                executed: 0,
-                complete: true
-            }
-        );
-        assert_eq!(
-            ran(&none.replace(r#"Tests":0,"numR"#, r#"Tests":1,"numR"#)).executed,
-            1
-        );
+        ran(none).assert_executed(0);
+        ran(&none.replace(r#"Tests":0,"numR"#, r#"Tests":1,"numR"#)).assert_executed(1);
     }
 }

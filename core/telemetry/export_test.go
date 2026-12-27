@@ -3,7 +3,7 @@ package telemetry_test
 import (
 	"bytes"
 	"context"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"

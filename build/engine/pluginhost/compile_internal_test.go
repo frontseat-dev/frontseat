@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"github.com/tetratelabs/wazero"
 )
 

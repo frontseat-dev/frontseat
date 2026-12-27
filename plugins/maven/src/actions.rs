@@ -7,7 +7,7 @@
 //! project's executions against what its upstream projects' actions left
 //! (`mojoio.only`), from a phase (`mojoio.from`), leaving goals out
 //! (`mojoio.omit`). Every action but the fetch runs
-//! at the grid's one root, observed and given the whole repository, and
+//! with the whole repository and
 //! offline (`-o`): the repository the fetch left is Maven's local
 //! repository, which an offline build reads and does not write, and
 //! where Tycho finds the p2 repositories it cached (`.cache/tycho`).
@@ -102,10 +102,28 @@ fn temporaries(home: &str) -> String {
 
 /// Supply the directory when the JVM starts, including JVMs a test forks.
 fn offline_maven(arguments: Vec<String>, top: &str) -> Command {
-    mvn(arguments).env(
-        "JAVA_TOOL_OPTIONS",
-        format!("-Djava.io.tmpdir=\"{}\"", join(top, HOME)),
-    )
+    let home = join(top, HOME);
+    let mut command = mvn(arguments);
+    if home.starts_with('/') {
+        return command.env("JAVA_TOOL_OPTIONS", format!("-Djava.io.tmpdir=\"{home}\""));
+    }
+    // A forked JVM can start in a different directory. Resolve the
+    // action home here, before Maven or its plugins change directories.
+    command.arguments.splice(
+        0..0,
+        [
+            "sh".into(),
+            "-ec".into(),
+            r#"home=$(cd "$1" && pwd -P)
+shift
+export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=\"$home\""
+exec "$@" "-Djava.io.tmpdir=$home""#
+                .into(),
+            "maven".into(),
+            home,
+        ],
+    );
+    command
 }
 
 /// mojo-io's jars, as Maven is told where its extensions are, beneath
@@ -208,7 +226,29 @@ pub(crate) fn fetch(root: &str, projects: &[(String, String)], parents: &[String
         .fetch()
 }
 
-/// A reactor's root as an action held to the grid's root names it.
+/// Plain workers choose their own execution directory on every run.
+pub(crate) fn top(repo: &Repository, root: &str) -> Result<String, Error> {
+    if repo.root().is_empty() {
+        let up = frontseat_plugin::repository::up_from(root)?;
+        Ok(up.trim_end_matches('/').to_owned())
+    } else {
+        Ok(repo.root().to_owned())
+    }
+}
+
+/// Maven starts in the module, but mojo-io resolves its file options
+/// from the reactor selected by -f.
+pub(crate) fn mojo_path(top: &str, reactor: &str, path: &str) -> String {
+    if top.starts_with('/') {
+        join(top, path)
+    } else {
+        frontseat_plugin::repository::beneath(reactor, path)
+            .unwrap_or(path)
+            .to_owned()
+    }
+}
+
+/// Paths from the current module to the reactor.
 pub(crate) struct At<'a> {
     pub(crate) top: &'a str,
     pub(crate) reactor: &'a str,
@@ -229,8 +269,10 @@ impl At<'_> {
             self.root("pom.xml"),
             format!("-Dmaven.repo.local={}", self.root(&repository())),
             extensions(&join(self.top, HOME)),
-            temporaries(&join(self.top, HOME)),
         ];
+        if self.top.starts_with('/') {
+            arguments.push(temporaries(&join(self.top, HOME)));
+        }
         arguments.extend(TYCHO.iter().map(|flag| (*flag).to_string()));
         arguments
     }
@@ -242,8 +284,12 @@ impl At<'_> {
 /// from what the fetch left.
 pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
     let at = At { top, reactor: root };
-    let mut files = vec![at.root(MODEL)];
-    files.extend(modules.iter().map(|module| join(top, &join(module, MODEL))));
+    let mut files = vec![mojo_path(top, root, &join(root, MODEL))];
+    files.extend(
+        modules
+            .iter()
+            .map(|module| mojo_path(top, root, &join(module, MODEL))),
+    );
     let mut arguments = at.offline();
     arguments.extend([
         "-Dmojoio.resolve=dependencies".into(),
@@ -394,7 +440,7 @@ pub(crate) const TEST_REPORT: &str = ".frontseat-maven-tests.json";
 /// Maven runs the whole verification lifecycle. The extension summarizes
 /// the XML each test mojo wrote in its configured report directory.
 pub(crate) fn test(task: &Task, run: &Run, root: &str) -> Action {
-    let report = join(task.top, &join(root, TEST_REPORT));
+    let report = mojo_path(task.top, task.reactor, &join(root, TEST_REPORT));
     task.told(
         kinds::TEST,
         run,
@@ -450,7 +496,7 @@ pub(crate) struct Release {
 /// but a release's is given "0.0.0-dev", for which mojo-io refuses
 /// nothing.
 pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) -> Action {
-    let at = |file: &str| join(task.top, &join(root, &join(RELEASED, file)));
+    let at = |file: &str| mojo_path(task.top, task.reactor, &join(root, &join(RELEASED, file)));
     let mut properties = vec![format!(
         "-Dmojoio.release.version={}",
         placeholders::VERSION

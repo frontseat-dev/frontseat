@@ -1,6 +1,7 @@
 package pluginhost_test
 
 import (
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"slices"
 	"testing"
 
@@ -94,7 +95,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 		}
 	}
 	return conformance.Fixture{
-		Name: name, ABI: 50, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: name, ABI: 53, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: source, Absent: absent, Malformed: malformed, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: kind, Manifest: "app/package.json", AlwaysArranged: true,
@@ -132,4 +133,17 @@ func assertScriptIndependentSuite(t *testing.T, plugin *pluginhost.Plugin, conte
 	if projects := analyze(control); len(projects) != 0 {
 		t.Fatalf("%s without the runner dependency is a suite: %v", control, projects)
 	}
+}
+
+func evaluationProgram(t *testing.T, files ...string) string {
+	t.Helper()
+	var program string
+	for _, file := range files {
+		data, err := testmodule.Read(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		program += string(data)
+	}
+	return program
 }

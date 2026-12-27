@@ -4,7 +4,7 @@ Everything a repository writes for Frontseat is in two places:
 
 | File | Where | What it says |
 |---|---|---|
-| `frontseat.yaml` | the repository's root | which plugins build the repository, and the options they take |
+| `frontseat.yaml` | the repository's root | plugins, their options and rule policy |
 | `catalog-info.yaml` | any directory, any number | the Backstage entities of the repository; under `spec.frontseat`, what Frontseat is told of one entity |
 
 Two more files are read where they are: `mise.toml` pins the tools that
@@ -27,11 +27,12 @@ tests do not do; the tables of options and defaults are prose.
 
 ## `frontseat.yaml`
 
-One YAML document with one key. A file that is empty, or `{}`, lists
+One YAML document with optional `plugins` and `rules` keys. A file that is empty, or `{}`, lists
 no plugin.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `rules` | map of rule ID to policy | compliance fail | How to evaluate each check. |
 | `plugins` | map of plugin name to its options | none | The plugins that build the repository, in the order written. A plugin with no options is written `name: {}`, or `name:` with nothing after it. |
 | `plugins.<name>.<option>` | as the plugin declares it | the plugin's | An option of that plugin, for the whole repository. |
 
@@ -48,10 +49,33 @@ plugins:
   cargo:
     wasm: true
   backstage: {}
+rules:
+  go/format: {conformance: bronze}
+  go/lint: {compliance: warn}
+  catalog/depends-on: {compliance: fail}
 ```
 
 A plugin that is not listed does nothing in the repository. An option a
 plugin does not take is refused with the options it takes.
+
+### Rule policy
+
+Use `fs query rules` to find rule IDs. Each rule takes exactly one policy.
+A conformance rule has a level of `bronze`, `silver` or `gold`. Its findings
+are optional. Compliance accepts `announce`, `warn` or `fail`. Only `fail`
+blocks on a confirmed violation. An omitted policy defaults to compliance
+with status `fail`. The same policy applies to all packages of the rule
+in this repository.
+
+To promote a rule, replace its conformance entry with a compliance entry
+under the same ID. Frontseat applies current policy to the available
+evidence, including cached results. A tool error or incomplete report
+still fails the build. A nonzero tool exit without confirmed findings
+is a tool failure. No repository policy suppresses execution errors.
+
+For example, with `go/lint: {compliance: warn}`, a mismatched `Printf`
+argument produces a warning. An undefined function still fails the check
+because Go could not analyze the package.
 
 ### What a plugin turns on
 
@@ -213,11 +237,22 @@ spec:
         - /api/**
         - "!/api/tmp/**"
         - //plugins/go:cargo.package/wasm32-wasip1
+      inputsByAction:
+        go.test/config:
+          - /docs/configuration.md
       tools: [buf]
       environment:
         LOG_LEVEL: debug
         RETRIES: "3"
 ```
+
+Use `inputs` for data shared by every test in the component. Use
+`inputsByAction` for additional files and outputs needed by a particular
+test action. Use the plugin and action name after the colon in its label.
+For example, `go.test/config` applies to every shard of the config package
+and leaves the other packages independent of the reference document.
+Each list follows the same path and output rules as `inputs`. Shared inputs
+come first. An entry only applies when the named test is present.
 
 A test, as every action, runs with its repository at the top of its
 root, as in a checkout of its own, whichever directory a workspace
@@ -354,6 +389,10 @@ with Node pinned in `mise.toml` and `mise.lock`, add this action to a
 Component in `app/catalog-info.yaml`.
 
 ```yaml
+# app/catalog-info.yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: app}
 spec:
   frontseat:
     actions:
@@ -577,7 +616,7 @@ spec:
 
 ## Choosing release files
 
-`frontseat ship` collects the files of each selected entity's package actions.
+`frontseat release` collects the files of each selected entity's package actions.
 A publisher receives those files. Adding a package can therefore change what
 an existing publisher uploads. Inspect the production outputs before shipping.
 

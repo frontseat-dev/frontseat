@@ -41,16 +41,18 @@ action.
 
 ## What it reads
 
-The CLI and its builders read each project's sources, templates and
-styles, its assets, its `tsconfig` files and what they extend, PostCSS and
-browserslist configuration, the plugins a builder loads and what is
-installed: only they know which. Each action is therefore given the whole
-repository and the package's installation, and is observed: it is kept by
-what the CLI was seen to read, and runs again only where one of those
-changed. Nothing of a directory whose name begins with a dot is in the repository an
-action is given (a `.well-known` among public files, a configuration kept
-in `.config/`): what a tool would read there it does not find. `angular.json` is JSON with comments, which the plugin reads as
-the CLI does, for which projects there are and where each is written.
+The installed Angular CLI's DevKit reads `angular.json`. Angular and
+TypeScript share this reader. Architect resolves each build and test
+target's options, including comma-separated defaults. The evaluation
+needs only `angular.json`, `package.json` and the installation. A missing
+`@angular/build` unit-test builder affects only the test target.
+
+Build and test actions receive the ordinary repository files, generated
+package sources and the installation. Builders can read templates, styles,
+shared modules and extended TypeScript configurations. A worker that
+records file access can reuse results by the files read. A standard REAPI
+worker keys the full declared inputs. Hidden directories such as
+`.well-known` need explicit inputs.
 
 ## What it keeps
 
@@ -77,8 +79,8 @@ CI: elsewhere it writes a snapshot that is not there and passes.
 Refused `UNIMPLEMENTED` by name, and alone: tests in Karma, by its
 builder or by `"runner": "karma"` in the effective target configuration, since Karma needs a browser no worker
 has (`karma-not-served`), and a `test` target of another builder, a third
-party's (`builder-not-served`), and the tests of a package whose range
-for `@angular/build` holds a major before 21 (`^20.3.0`), whose builder
+party's (`builder-not-served`), and the tests of a package whose installed
+`@angular/build` version is earlier than 21, whose builder
 writes no report to a file (`--output-file`, added in 21.0.0)
 (`unit-test-builder-not-served`). The project's test is then an action that
 says why (`Action.refusal`): a run asked for it fails it, saying so, and
@@ -89,8 +91,7 @@ whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
 (`project-name-not-served`); an `outputPath` out of the package, at
 its own directory or in its `node_modules`, where nothing the build leaves
 would be kept (`output-outside-not-served`). Each application is built as
-`angular.json` says. An `angular.json` that is no JSON the
-CLI reads is refused as `invalid-json`. The actions require exactly one matching
+`angular.json` says. The DevKit reports invalid workspace configuration during evaluation. The actions require exactly one matching
 installation at the package or pnpm workspace root (`missing-installation`).
 
 A production build whose `index.html` links fonts the CLI inlines
@@ -110,7 +111,7 @@ and `.mjs` or `.cjs` files, in `prebuild`, `build` and `build:ci`.
 `angular.lint/assets` reads the scripts as text. It warns when it sees a
 copy operation and a reference to `src/assets`. It never executes the
 scripts. This heuristic can miss indirect invocations or report a copy
-from the directory. A local catalog action in the block form below silences
+from the directory. A local catalog action in block or flow YAML silences
 the warning when its command names the script and its `generates`
 section targets the asset directory. Backstage validates the actual declaration.
 
@@ -143,9 +144,7 @@ the build. Frontseat cannot infer a copier's inputs or destination safely.
 Nx's `@nx/angular` plugin infers a target for each target of `angular.json`
 (`ng build`, `ng test`, `ng run <project>:<target>`), reads `angular.json`
 statically, takes `outputPath` or `dist/<project>` as the output, and hashes
-the project's files; moon runs `ng build` with hand-written inputs. Here
-`angular.json` is read as Nx reads it, and what the CLI read is seen rather
-than hashed.
+the project's files; moon runs `ng build` with hand-written inputs. Frontseat uses Angular's installed workspace reader and Architect host to resolve target options.
 
 ### Shared installations
 

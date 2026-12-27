@@ -23,7 +23,7 @@ import (
 	"unicode/utf8"
 )
 
-// WholeTree is the one function of the build specs (specs/build) that
+// WholeTree is the one function of the build specs (specs/checkout) that
 // copies the repository whole into a spec's workspace: a spec that
 // reaches it reads every file of the repository a clone holds.
 const WholeTree = "ownCheckout"

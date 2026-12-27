@@ -1,18 +1,19 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 
 	"github.com/spf13/cobra"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
 
 var (
-	buildOnly    []string
-	buildProfile profile
-	buildFix     bool
+	buildOnly []string
+
+	buildFix bool
 )
 
 // targets is what build and test say of what they are pointed at.
@@ -23,7 +24,7 @@ const targets = `  a name is an entity         gateway
 // buildCmd builds the workspace, or what it is pointed at.
 var buildCmd = &cobra.Command{
 	Use:   "build [TARGET...]",
-	Short: "Build the workspace, or what you point at",
+	Short: "Build projects",
 	Long: `Build the workspace, or what you point at:
 
 ` + targets + `
@@ -31,7 +32,7 @@ var buildCmd = &cobra.Command{
 It runs no test, as bazel build runs none: the actions their plugins
 say run tests are left out, and what they need is built, so a test
 program a plugin builds apart (Go's) that does not compile still fails
-the build. frontseat test runs them. A test an action of the build
+the build. Use the test command to run them. A test an action of the build
 reads the result of still runs, and a tool that compiles and runs its
 tests in one step (cargo test, Tycho's) compiles none in a build.
 
@@ -45,30 +46,25 @@ failed waits for the next change as one that passed does. The command
 ends when it is interrupted, exiting 130, or where the build daemon
 cannot be asked.
 
-The builds of the workspace are read and stopped with the commands
-beneath: build list, describe, events, actions, logs and cancel. An
-entity named list, describe, events, actions, logs or cancel is written
-with its kind, component:list.`,
-	Example: `  frontseat build
-  frontseat build gateway --only lint
-  frontseat build --watch gateway
-  frontseat build --fix //cli:go.format`,
+Use execution to inspect or stop a build.`,
+	Example: examples(`build
+build gateway --only lint
+build --watch gateway
+build --fix //cli:go.format`),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return builds(cmd, buildFix, func(w *frontseat.Workspace) (*frontseat.Build, error) {
-			return w.Build(cmd.Context(), frontseat.BuildRequest{Targets: args, Only: buildOnly, Profile: buildProfile.Profile, Fix: buildFix})
-		})
+		return builds(cmd, (*buildclient.Client).Build, buildclient.BuildRequest{Targets: args, Only: buildOnly, Fix: buildFix})
 	},
 }
 
 // built starts a build of the workspace a command asks, follows it to
 // its end, and ends the command as the build ended.
-func built(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Build, error)) error {
+func built(cmd *cobra.Command, start func(*buildclient.Client) (*buildclient.Build, error)) error {
 	_, err := made(cmd, start)
 	return err
 }
 
 // made is built, which returns the build it made, if it made one.
-func made(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Build, error)) (*frontseat.Build, error) {
+func made(cmd *cobra.Command, start func(*buildclient.Client) (*buildclient.Build, error)) (*buildclient.Build, error) {
 	w, err := building()
 	if err != nil {
 		return nil, err
@@ -83,75 +79,65 @@ func made(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Build
 
 // building or testing, a command builds once, or with --watch again
 // each time something changed (watched).
-func builds(cmd *cobra.Command, fix bool, start func(*frontseat.Workspace) (*frontseat.Build, error)) error {
+func builds(cmd *cobra.Command,
+	submit func(*buildclient.Client, context.Context, buildclient.BuildRequest) (*buildclient.Build, error),
+	request buildclient.BuildRequest,
+) error {
+	profile, err := buildConfig(cmd)
+	if err != nil {
+		return err
+	}
+	request.Config = profile
+	start := func(w *buildclient.Client) (*buildclient.Build, error) {
+		return submit(w, cmd.Context(), request)
+	}
+	watching, _ := cmd.Flags().GetBool("watch")
 	if !watching {
 		return built(cmd, start)
 	}
-	if fix {
+	if request.Fix {
 		return errors.New("--watch and --fix do not go together: a build that fixes writes the files a watch builds again for, while they are being written")
 	}
 	return watched(cmd, start)
 }
 
 func init() {
-	rootCmd.AddCommand(buildCmd)
-	worksWhereItIsRun(buildCmd)
 	onlyFlag(buildCmd, &buildOnly)
-	profileFlag(buildCmd, &buildProfile)
-	buildCmd.Flags().BoolVar(&buildFix, "fix", false, "write what is out of step as it should be, where a build would fail and say so")
-	watchFlag(buildCmd)
-	outputFlags(buildCmd)
+	buildCmd.Flags().BoolVar(&buildFix, "fix", false, "apply supported fixes to the checkout")
+	buildFlags(buildCmd)
 }
 
-// watchFlag gives a command that builds the flag that has it build
-// again each time something changed.
-func watchFlag(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&watching, "watch", false, "build again each time a file changes, until interrupted")
+func buildFlags(cmd *cobra.Command) {
+	configFlag(cmd)
+	outputFlag(cmd, "progress format (auto, plain or json). JSON writes one event per line")
+	cmd.Flags().BoolP("verbose", "v", false, "print every action as it finishes")
+	cmd.Flags().BoolP("quiet", "q", false, "print only failures, diagnostics, changes and the result")
+	cmd.Flags().BoolP("watch", "w", false, "repeat when inputs change")
 }
 
 // onlyFlag gives a command that builds the flag that keeps the actions
 // of a name or kind.
 func onlyFlag(cmd *cobra.Command, only *[]string) {
-	cmd.Flags().StringArrayVar(only, "only", nil, "keep only the actions of this name or kind, such as lint or generate; give it once for each")
+	cmd.Flags().StringArrayVar(only, "only", nil, "select an action name or kind (repeatable)")
 }
 
-// profileFlag gives a command that builds the flag that names the
-// profile it builds with.
-func profileFlag(cmd *cobra.Command, profile *profile) {
-	cmd.Flags().Var(profile, "profile", "the profile to build with: development, or production, as a release builds")
+func configFlag(cmd *cobra.Command) {
+	cmd.Flags().String("config", "development", "build configuration (development or production)")
+	cmd.RegisterFlagCompletionFunc("config", cobra.FixedCompletions([]string{"development", "production"}, cobra.ShellCompDirectiveNoFileComp))
 }
 
-// profile is a profile as the flag names it, and as the API says it;
-// unset, the API's default, development.
-type profile struct{ typev1.Profile }
-
-// profiles are the profiles there are, by the name the flag takes.
-var profiles = map[string]typev1.Profile{
-	"development": typev1.Profile_PROFILE_DEVELOPMENT,
-	"production":  typev1.Profile_PROFILE_PRODUCTION,
-}
-
-// Set takes a profile by name; the empty name is none, as unset.
-func (p *profile) Set(name string) error {
-	if name == "" {
-		p.Profile = typev1.Profile_PROFILE_UNSPECIFIED
-		return nil
+// Preserve the daemon's default when the caller omits --config.
+func buildConfig(cmd *cobra.Command) (typev1.Profile, error) {
+	if !cmd.Flags().Changed("config") {
+		return typev1.Profile_PROFILE_UNSPECIFIED, nil
 	}
-	said, there := profiles[name]
-	if !there {
-		return errors.New("the profiles are development and production")
+	name, _ := cmd.Flags().GetString("config")
+	switch name {
+	case "development":
+		return typev1.Profile_PROFILE_DEVELOPMENT, nil
+	case "production":
+		return typev1.Profile_PROFILE_PRODUCTION, nil
+	default:
+		return typev1.Profile_PROFILE_UNSPECIFIED, errors.New("--config: expected development or production")
 	}
-	p.Profile = said
-	return nil
 }
-
-func (p *profile) String() string {
-	for name, said := range profiles {
-		if said == p.Profile {
-			return name
-		}
-	}
-	return ""
-}
-
-func (*profile) Type() string { return "profile" }

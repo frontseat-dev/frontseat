@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	. "github.com/onsi/gomega"
 )
 
@@ -238,10 +238,13 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	spec.Expect(first.cameFrom(gibPackage)).To(Equal("executed"))
 	spec.Expect(first.printed(inspect)).To(ContainSubstring(config))
 
-	// A file of the repository no layer copies is no part of the image.
+	// A sibling of the copied file must not invalidate the image.
 	workspace.write("shared/unread.txt", fmt.Sprintf("unread, at %d\n", time.Now().UnixNano()))
-	unchanged := workspace.build(of(gibPackage)).succeeded()
-	spec.Expect(unchanged.cameFrom(gibPackage)).NotTo(Equal("executed"))
+	unchanged := workspace.build(of(gibDigest, inspect)).succeeded()
+	unchanged.ranNothingSince(first)
+	spec.Expect(unchanged.action(gibPackage)).To(Equal(first.action(gibPackage)))
+	spec.Expect(tarballDigest(unchanged.printed(gibDigest))).To(Equal(tarballDigest(first.printed(gibDigest))))
+	spec.Expect(unchanged.printed(inspect)).To(ContainSubstring(config))
 
 	// The control: the file the layer copies, changed, is another image.
 	changed := fmt.Sprintf("config, at %d\n", time.Now().UnixNano())
@@ -253,7 +256,7 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 
 	// A file of a layer of its own directory where another action leaves
 	// what it makes is refused before the image is built, naming both:
-	// given the repository whole, the build is given nothing of the
+	// the build is given nothing of the
 	// checkout there, and the file would drop out of the image.
 	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+"\n"+`      stamp:
         outputs: [static/stamp.txt]
@@ -286,7 +289,7 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 // Images built by gib / A layer of an image's own directory that copies a
 // file of the checkout where another Component generates source is
 // refused before the image is built, naming the file and the generator:
-// given the repository whole, the build is given nothing of the checkout
+// the build is given nothing of the checkout
 // there, and the file would drop out of the image. Without the copy, the
 // image is built, a file written by hand beside the generated source in
 // it.
@@ -299,9 +302,7 @@ func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) 
 	testpins.Gib(spec.TB, dir)
 	spec.Expect(os.WriteFile(filepath.Join(dir, "frontseat.yaml"), []byte("plugins: {go: {}, buf: {}, gib: {}, backstage: {}}\n"), 0o644)).To(Succeed())
 	workspace := spec.loading(dir, "buf", "gib")
-	// The image reads a file beside its directory, so it is given the
-	// repository whole, and a layer of its own directory's generated
-	// source.
+	// The image selects a sibling file and its own generated source.
 	const layers = "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nlayers:\n  entries:\n    - name: own\n      files:\n        - src: lib.go\n          dest: /lib/lib.go\n    - name: proto\n      files:\n        - src: ../api/buf.yaml\n          dest: /api/buf.yaml\n"
 	workspace.write("lib/jib.yaml", layers+"    - name: generated\n      files:\n        - src: gen\n          dest: /lib/gen\n")
 	// A file written by hand beside the generated source, which the

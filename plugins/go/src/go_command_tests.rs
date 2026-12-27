@@ -30,12 +30,24 @@ const HARD: &[(&str, &str)] = &[
     // fixture, each of which would not build.
     ("app/_skip.go", "package nothing\n\nthis is no Go\n"),
     ("app/.dot.go", "package nothing\n\nthis is no Go\n"),
-    ("app/testdata/broken.go", "package broken\n\nthis is no Go\n"),
+    (
+        "app/testdata/broken.go",
+        "package broken\n\nthis is no Go\n",
+    ),
     // A program of each worker's architecture alone, and of Windows
     // alone, by a constraint and by a name.
-    ("app/armonly/main.go", "//go:build arm64\n\npackage main\n\nfunc main() {}\n"),
-    ("app/amdonly/main_amd64.go", "package main\n\nfunc main() {}\n"),
-    ("app/winonly/main_windows.go", "package main\n\nfunc main() {}\n"),
+    (
+        "app/armonly/main.go",
+        "//go:build arm64\n\npackage main\n\nfunc main() {}\n",
+    ),
+    (
+        "app/amdonly/main_amd64.go",
+        "package main\n\nfunc main() {}\n",
+    ),
+    (
+        "app/winonly/main_windows.go",
+        "package main\n\nfunc main() {}\n",
+    ),
     // A program named for the element before its major version.
     ("app/tool/v2/main.go", "package main\n\nfunc main() {}\n"),
     // A package of tests alone.
@@ -68,16 +80,28 @@ const HARD: &[(&str, &str)] = &[
     ("app/web/xfix.txt", "x\n"),
     // What builds behind a tag nobody gave, without cgo, or on Windows
     // alone is no package on a worker.
-    ("app/tagged/t.go", "//go:build integration\n\npackage tagged\n"),
+    (
+        "app/tagged/t.go",
+        "//go:build integration\n\npackage tagged\n",
+    ),
     (
         "app/tagged/t_test.go",
         "//go:build integration\n\npackage tagged\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) {}\n",
     ),
-    ("app/cgo/c.go", "package cgo\n\n// #include <stdio.h>\nimport \"C\"\n"),
+    (
+        "app/cgo/c.go",
+        "package cgo\n\n// #include <stdio.h>\nimport \"C\"\n",
+    ),
     ("app/constrained/c_windows.go", "package constrained\n"),
     // A module nested in it: a module of its own.
-    ("app/nested/go.mod", "module example.com/nested\n\ngo 1.21\n"),
-    ("app/nested/n.go", "package nested\n\nthis is no Go of the module's\n"),
+    (
+        "app/nested/go.mod",
+        "module example.com/nested\n\ngo 1.21\n",
+    ),
+    (
+        "app/nested/n.go",
+        "package nested\n\nthis is no Go of the module's\n",
+    ),
 ];
 
 /// The platforms of a worker, as the go command names them.
@@ -477,7 +501,9 @@ fn what_is_embedded_from_beneath_a_dot_directory_is_given_to_what_reads_it() {
                 ("app/go.mod", "module example.com/dotted\n\ngo 1.21\n"),
                 (
                     "app/main.go",
-                    &format!("package main\n\nimport _ \"embed\"\n\n//go:embed {embedded}\nvar x string\n\nfunc main() {{ _ = x }}\n"),
+                    &format!(
+                        "package main\n\nimport _ \"embed\"\n\n//go:embed {embedded}\nvar x string\n\nfunc main() {{ _ = x }}\n"
+                    ),
                 ),
                 (
                     "app/main_test.go",
@@ -683,13 +709,22 @@ const ODD: &[(&str, &str)] = &[
         "app/go.mod",
         "module example.com/odd\n\ngo 1.24\n\ntool example.com/odd/gen\n\nrequire example.com/local v0.0.0\n\nreplace example.com/local => ./local\n",
     ),
-    ("app/odd.go", "package odd\n\nimport _ \"example.com/local\"\n"),
+    (
+        "app/odd.go",
+        "package odd\n\nimport _ \"example.com/local\"\n",
+    ),
     (
         "app/odd_test.go",
         "package odd_test\n\nimport (\n\t\"net/url\"\n\t\"testing\"\n)\n\nfunc TestOdd(t *testing.T) { _ = url.Parse }\n",
     ),
-    ("app/broken/b.go", "package broken\n\nimport _ \"example.com/absent/x\"\n"),
-    ("app/gen/main.go", "package main\n\nimport _ \"example.com/odd/_passed\"\n\nfunc main() {}\n"),
+    (
+        "app/broken/b.go",
+        "package broken\n\nimport _ \"example.com/absent/x\"\n",
+    ),
+    (
+        "app/gen/main.go",
+        "package main\n\nimport _ \"example.com/odd/_passed\"\n\nfunc main() {}\n",
+    ),
     ("app/_passed/p.go", "package passed\n"),
     ("app/windows/w_windows.go", "package windows\n"),
     ("app/cgo/c.go", "package cgo\n\nimport \"C\"\n"),
@@ -868,11 +903,9 @@ fn action_printed(
     action: &Action,
     with: &[(&str, &str)],
 ) -> (bool, String) {
-    let mut action = action.clone();
-    let arguments = &mut action.command.as_mut().unwrap().arguments;
-    assert_eq!(arguments[0], "go", "{arguments:?}");
-    arguments.insert(2, "-x".into());
-    let printed = written.run(project, &action, with);
+    let mut traced = with.to_vec();
+    traced.push(("GOFLAGS", "-x"));
+    let printed = written.run(project, action, &traced);
     (
         printed.status.success(),
         String::from_utf8_lossy(&printed.stderr).to_string(),
@@ -2372,7 +2405,7 @@ const FINDS: &[(&str, &str)] = &[
 ];
 
 /// What vet finds of a module is what it finds without what was
-/// compiled apart: lint and the tests' compile fail, and say the same,
+/// compiled apart. Lint reports JSON and test compilation fails identically
 /// over what `compile-dependencies` left and over no cache at all. Over
 /// what was left, neither vets a package of the standard library or of
 /// a fetched module: what vet learnt of t, by which it finds the
@@ -2431,15 +2464,34 @@ fn what_vet_finds_is_the_same_over_what_vet_learnt_apart() {
             copied(&kept, &cache, &[]);
         }
         stage();
+        // The dependency layer saw the broken import. Remove it before
+        // comparing findings, since a compiler failure invalidates JSON vet output.
+        std::fs::remove_file(written.root.join("app/other/o.go")).unwrap();
     };
     let ran = |consumer: &str, apart: bool| {
         let action = named(&actions, consumer);
         fresh(apart);
         let printed = written.run(&project, action, &with);
-        let mut said: Vec<String> = String::from_utf8_lossy(&printed.stderr)
-            .lines()
-            .map(str::to_string)
-            .collect();
+        let mut said: Vec<String> = if consumer == "lint" {
+            let report = Printed::new(
+                printed.status.code().unwrap(),
+                printed.stdout,
+                printed.stderr,
+            );
+            crate::actions::report("", "app", consumer, &report)
+                .unwrap()
+                .into_iter()
+                .map(|finding| {
+                    let at = finding.source_location.unwrap();
+                    format!("{}:{}: {}", at.path, at.line, finding.message)
+                })
+                .collect()
+        } else {
+            String::from_utf8_lossy(&printed.stderr)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        };
         said.sort();
         fresh(apart);
         let (_, told) = action_printed(&written, &project, action, &with);
@@ -2449,7 +2501,12 @@ fn what_vet_finds_is_the_same_over_what_vet_learnt_apart() {
     for consumer in ["lint", "compile-tests"] {
         let (ended, said, vetted) = ran(consumer, true);
         let (control_ended, control_said, control_vetted) = ran(consumer, false);
-        assert_eq!(ended, Some(1), "{consumer}: {said:?}");
+        // go vet -json reports findings on success. go test exits with a failure.
+        assert_eq!(
+            ended,
+            Some(i32::from(consumer != "lint")),
+            "{consumer}: {said:?}"
+        );
         assert_eq!(ended, control_ended, "{consumer}");
         assert_eq!(said, control_said, "{consumer}");
         assert!(
@@ -2911,7 +2968,7 @@ fn what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads() {
 /// go command itself, where a module it imports is locked by the
 /// go.work.sum alone: app imports p, which app's go.sum does not lock and
 /// the workspace's go.work.sum does, as `go work sync` leaves it. Its
-/// evaluations are each given p's archive; the go command, given every
+/// module listing needs only metadata. Package listings get p's archive; the go command, given every
 /// go.mod and the archives an evaluation is, offline, lists p's package;
 /// without p's archive, it does not.
 #[test]
@@ -2976,8 +3033,18 @@ fn what_an_evaluation_is_given_of_the_module_cache_is_what_the_go_command_reads(
     std::fs::write(written.repository.join("go.work.sum"), &work_sum).unwrap();
     files.push(("go.work.sum", work_sum));
     let repository = written.repository.canonicalize().unwrap();
+    let offline = |modcache: &Path| {
+        let mut go = crate::programs::go_command(&written.kept, "go");
+        go.env("GOWORK", repository.join("go.work"))
+            .env("GOMODCACHE", modcache)
+            .env("GOPROXY", "off")
+            .env("GOSUMDB", "off")
+            .env("GOFLAGS", "")
+            .current_dir(repository.join("app"));
+        go
+    };
     let list = |modcache: &Path| {
-        crate::programs::go_command(&written.kept, "go")
+        offline(modcache)
             .args([
                 "list",
                 "-deps",
@@ -2986,12 +3053,6 @@ fn what_an_evaluation_is_given_of_the_module_cache_is_what_the_go_command_reads(
                 "{{.ImportPath}} {{with .Error}}{{.Err}}{{end}}",
                 ".",
             ])
-            .env("GOWORK", repository.join("go.work"))
-            .env("GOMODCACHE", modcache)
-            .env("GOPROXY", "off")
-            .env("GOSUMDB", "off")
-            .env("GOFLAGS", "")
-            .current_dir(repository.join("app"))
             .output()
             .unwrap()
     };
@@ -3025,6 +3086,22 @@ fn what_an_evaluation_is_given_of_the_module_cache_is_what_the_go_command_reads(
         copy_tree(&cache.join("cache"), &given.join("cache"));
         for archive in &archives {
             copy_tree(&cache.join(archive), &given.join(archive));
+        }
+        if evaluation.name == crate::work::MODULES {
+            assert!(archives.is_empty());
+            for (args, expected) in [
+                (&["list", "-m", "all"][..], "example.com/p v1.0.0"),
+                (
+                    &["mod", "graph"][..],
+                    "example.org/app example.com/p@v1.0.0",
+                ),
+            ] {
+                let result = offline(&given).args(args).output().unwrap();
+                assert!(result.status.success(), "{result:?}");
+                let stdout = String::from_utf8_lossy(&result.stdout);
+                assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+            }
+            continue;
         }
         let (listed, printed) = lists_p(&given);
         assert!(

@@ -117,8 +117,8 @@ func (r Ref) String() string {
 // again: the default namespace is left out, and so is a component's
 // kind where no namespace is said; anything else is said, so that a
 // system and a component of one name are two. A namespace is said with
-// the kind, "component:frontseat/gateway", since "frontseat/gateway"
-// is read as a path by whatever takes a target.
+// the kind, "component:frontseat/gateway". A component target also
+// accepts "frontseat/gateway". Use "./frontseat/gateway" for a path.
 func (r Ref) Short() string {
 	short := r
 	if short.Namespace == NamespaceDefault {

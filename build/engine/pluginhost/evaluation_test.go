@@ -176,6 +176,11 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing
 			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
 			a.Inputs = append(a.Inputs, wholeRepository())
 		}), `the action compile is given the whole repository twice`},
+		"no positive selection": {given("compile", func(a *pluginv1.Action) {
+			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
+			a.Inputs[0].GetRepository().OnlyReads = true
+			a.Inputs[0].GetRepository().Reads = []string{"!shared/**"}
+		}), "only_reads requires a positive repository pattern"},
 		"what it reads is no pattern": {given("compile", func(a *pluginv1.Action) {
 			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
 			a.Inputs[0].GetRepository().Reads = []string{"../shared/**"}
@@ -185,6 +190,7 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing
 	}
 	if err := CheckAnalysis("dotnet", []string{"app"}, analysis(given("compile", func(a *pluginv1.Action) {
 		a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
+		a.Inputs[0].GetRepository().OnlyReads = true
 		a.Inputs[0].GetRepository().Reads = []string{"shared/**"}
 	}))); err != nil {
 		t.Errorf("the control: a compile given the whole repository was refused: %v", err)

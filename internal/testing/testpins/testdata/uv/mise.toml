@@ -1,0 +1,5 @@
+[tools."http:uv"]
+version = "0.13.10"
+url = 'https://github.com/astral-sh/uv/releases/download/{{ version }}/uv-{{ arch(arm64="aarch64", x64="x86_64") }}-{{ os(macos="apple-darwin", linux="unknown-linux-gnu") }}.tar.gz'
+strip_components = 1
+bin_path = "."

@@ -18,9 +18,10 @@ import (
 // reach.WholeTree by every file of the repository, for the specs that
 // reach it; the rest by what they read (everyRead there), for every spec.
 var rootReaders = map[string][]string{
-	"specs/build":           {"fixtureWorkspace", reach.WholeTree},
-	"testsupport/testpins":  {"Go", "Own"},
-	"testsupport/testforge": {"generatedModule"},
+	"specs/build":                {"fixtureWorkspace"},
+	"specs/checkout":             {reach.WholeTree},
+	"internal/testing/testpins":  {"Go", "Own"},
+	"internal/testing/testforge": {"generatedModule"},
 }
 
 // readsTheRoot is what names the repository's root to a test: the
@@ -51,7 +52,7 @@ func unkeyed(read reach.Package, allowed []string) []string {
 func TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec(t *testing.T) {
 	t.Parallel()
 	root := repositoryRoot(t)
-	list := exec.Command("go", "list", "-deps", "-test", "-f", "{{.ImportPath}} {{.Dir}}", "./specs/build")
+	list := exec.Command("go", "list", "-deps", "-test", "-f", "{{.ImportPath}} {{.Dir}}", "./specs/build", "./specs/checkout")
 	list.Dir = root
 	listed, err := list.Output()
 	if err != nil {
@@ -66,10 +67,10 @@ func TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec(t *testing.T) {
 		}
 		rel = filepath.ToSlash(rel)
 		seen[rel] = true
-		if rel == "testsupport/testmodule" || (rel != "specs/build" && !testSupport(rel)) {
+		if rel == "internal/testing/testmodule" || (rel != "specs/build" && rel != "specs/checkout" && !testSupport(rel)) {
 			continue
 		}
-		read, err := reach.Read(dir, rel == "specs/build")
+		read, err := reach.Read(dir, rel == "specs/build" || rel == "specs/checkout")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,11 +78,11 @@ func TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec(t *testing.T) {
 			t.Errorf("%s reads the repository's root by %q, which the gate does not key a spec by: read it through a reader rootReaders names, or have the gate key it", rel, found)
 		}
 	}
-	if !seen["specs/build"] || !seen["testsupport/testpins"] {
+	if !seen["specs/checkout"] || !seen["specs/build"] || !seen["internal/testing/testpins"] {
 		t.Errorf("go list named no build spec or test support: %s", listed)
 	}
 	for dir, allowed := range rootReaders {
-		read, err := reach.Read(filepath.Join(root, dir), dir == "specs/build")
+		read, err := reach.Read(filepath.Join(root, dir), dir == "specs/build" || dir == "specs/checkout")
 		if err != nil {
 			t.Fatal(err)
 		}

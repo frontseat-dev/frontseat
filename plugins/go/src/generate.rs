@@ -37,7 +37,7 @@ use frontseat_plugin::repository::literal;
 macro_rules! searched {
     () => {
         concat!(
-            "find . -name '*.go' \\( -type f -o -type l \\) -exec sh -c '",
+            "find . -path ./.frontseat -prune -o -name '*.go' \\( -type f -o -type l \\) -exec sh -c '",
             "grep -qs -e \"^//go:generate[ \t]\" \"$@\"; [ $? -ne 1 ] || exit 0; ",
             "for go in \"$@\"; do [ -f \"$go\" ] || continue; ",
             "if grep -q -e \"^//go:generate[ \t]\" \"$go\"; then printf \"W%s\\0\" \"$go\"; ",

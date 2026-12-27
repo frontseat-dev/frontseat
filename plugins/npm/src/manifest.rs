@@ -17,6 +17,8 @@ struct Locked {
     integrity: Option<String>,
     #[serde(default)]
     link: bool,
+    #[serde(default)]
+    optional: bool,
 }
 
 pub(super) fn invalid(path: &str, message: impl Into<String>) -> Error {
@@ -35,7 +37,10 @@ fn not_served(what: &str, path: &str, message: &str) -> Error {
     )
 }
 
-pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Package>, Error> {
+pub(super) fn read(
+    repo: &Repository,
+    root: &str,
+) -> Result<Option<(Package, frontseat_plugin::javascript::Archives)>, Error> {
     // A package a Yarn or pnpm install serves, its root or one of its
     // workspaces, is that plugin's to install. A repository installs with
     // one of npm, Yarn and pnpm, and lists the one plugin.
@@ -83,6 +88,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Package>, Err
     if lock.lockfile_version != 3 || !lock.packages.contains_key("") {
         return Err(invalid(&path, "the v3 lock must contain this package"));
     }
+    let mut archives = frontseat_plugin::javascript::Archives::default();
     for (location, locked) in lock.packages {
         if location.is_empty() {
             continue;
@@ -111,8 +117,13 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Package>, Err
         if locked.link || !registry || !checked {
             return Err(invalid(&path, "every dependency must be an npm registry archive with one valid SHA512 integrity value; local, linked, git, bundled and other checksum forms are not supported"));
         }
+        if !locked.optional {
+            if let (Some(url), Some(integrity)) = (locked.resolved, locked.integrity) {
+                archives.add(&url, &integrity);
+            }
+        }
     }
-    Ok(Some(package))
+    Ok(Some((package, archives)))
 }
 
 #[cfg(test)]
@@ -152,6 +163,14 @@ mod tests {
             action.command.clone().unwrap().arguments
         };
         let fetch = command("fetch");
+        assert_eq!(
+            projects[0]
+                .actions
+                .iter()
+                .filter(|a| a.as_shared_fetch().is_some())
+                .count(),
+            1
+        );
         assert_eq!(fetch[..3], ["node", "--input-type=commonjs", "-e"]);
         assert!(fetch[3].contains("npm-install-checks"), "{fetch:?}");
         assert_eq!(
@@ -162,11 +181,38 @@ mod tests {
     }
 
     #[test]
+    fn only_the_offline_install_uses_the_pinned_python() {
+        let plugin = TestPlugin::new(crate::served());
+        let host = TestHost::new(
+            Files::new()
+                .with("app/package.json", PACKAGE)
+                .with("app/package-lock.json", LOCK),
+        );
+        let context = plugin
+            .context(Profile::Development)
+            .tool("python", "3.13.18");
+        let projects = plugin.analyze(&host, &context, &["app"]).projects();
+        for action in &projects[0].actions {
+            assert_eq!(
+                action.tools.iter().any(|tool| tool == "python"),
+                action.name == "install"
+            );
+        }
+    }
+
+    #[test]
     fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
         let projects = projects(
             r#"{"name":"web","scripts":{"preinstall":"exit 73","preprepare":"exit 73","postinstall":"exit 73"}}"#,
         );
-        assert_eq!(projects[0].actions.len(), 2);
+        assert_eq!(
+            projects[0]
+                .actions
+                .iter()
+                .filter(|a| a.as_shared_fetch().is_none())
+                .count(),
+            2
+        );
     }
 
     /// What a package says that npm reads and this plugin does not build

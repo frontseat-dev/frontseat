@@ -3,18 +3,17 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
 
 var (
-	generateProfile profile
-	generateFix     bool
+	generateFix bool
 )
 
 // generateCmd checks, or writes, the source the workspace generates.
 var generateCmd = &cobra.Command{
 	Use:   "generate [TARGET...]",
-	Short: "Check that generated source is in step, or write it",
+	Short: "Verify or update generated source",
 	Long: `Run what generates source in the workspace, or in what you point at,
 and hold the checkout's copy of what each generated to it:
 
@@ -38,21 +37,16 @@ ends with NO_GENERATORS_FOUND and the command exits 4. Otherwise it follows the 
 code. --watch generates again each time something a build reads
 changed, as build --watch builds again, until it is interrupted; it
 does not go with --fix.`,
-	Example: `  frontseat generate
-  frontseat generate --fix
-  frontseat generate platform/apis/
-  frontseat generate //api:buf.generate`,
+	Example: examples(`generate
+generate --fix
+generate platform/apis/
+generate //api:buf.generate`),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return builds(cmd, generateFix, func(w *frontseat.Workspace) (*frontseat.Build, error) {
-			return w.Generate(cmd.Context(), frontseat.BuildRequest{Targets: args, Profile: generateProfile.Profile, Fix: generateFix})
-		})
+		return builds(cmd, (*buildclient.Client).Generate, buildclient.BuildRequest{Targets: args, Fix: generateFix})
 	},
 }
 
 func init() {
-	rootCmd.AddCommand(generateCmd)
-	worksWhereItIsRun(generateCmd)
-	profileFlag(generateCmd, &generateProfile)
-	generateCmd.Flags().BoolVar(&generateFix, "fix", false, "write what is out of step as it was generated, and delete what is no longer generated")
-	watchFlag(generateCmd)
+	generateCmd.Flags().BoolVar(&generateFix, "fix", false, "update generated files and remove obsolete outputs")
+	buildFlags(generateCmd)
 }

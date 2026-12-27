@@ -1,0 +1,11 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: internal-testing
+  namespace: frontseat
+  description: Fixtures for build tests, plugins, source repositories and REAPI clients
+spec:
+  type: library
+  lifecycle: experimental
+  owner: jbadeau
+  system: build

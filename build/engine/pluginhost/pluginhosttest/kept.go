@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // KeepCompiled tells this test program to keep what it compiles of the

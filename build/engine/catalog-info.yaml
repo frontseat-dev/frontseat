@@ -3,80 +3,80 @@ kind: Component
 metadata:
   name: build-engine
   namespace: frontseat
-  description: "The build engine: evaluation with the plugin host, the graph, the plan, releases, and execution on the grid"
+  description: "The build engine: evaluation with the plugin host, the graph, the plan and releases"
 spec:
   type: library
   lifecycle: experimental
   owner: jbadeau
   system: build
   consumesApis: [api:plugin-api]
-  dependsOn: ['component:api', 'component:apko-plugin', 'component:backstage-plugin', 'component:buf-plugin', 'component:cargo-plugin', 'component:confine', 'component:container-plugin', 'component:crossplane-plugin', 'component:dotnet-plugin', 'component:maven-plugin', 'component:gib-plugin', 'component:core', 'component:github-plugin', 'component:go-plugin', 'component:go-sdk', 'component:helm-plugin', 'component:jest-plugin', 'component:playwright-plugin', 'component:storybook-plugin', 'component:stack', 'component:npm-plugin', 'component:openapi-generator-plugin', 'component:openapi-plugin', 'component:yarn-plugin', 'component:plugin-sdk', 'component:postgres-plugin', 'component:record', 'component:release-plugin', 'component:runner-contract', 'component:testsupport', 'component:vcs', 'component:pnpm-plugin', 'component:uv-plugin', 'component:pytest-plugin', 'component:angular-plugin', 'component:esbuild-plugin', 'component:tsdown-plugin', 'component:typescript-plugin', 'component:vite-plugin']
+  dependsOn: ['component:dice', 'component:api', 'component:apko-plugin', 'component:backstage-plugin', 'component:buf-plugin', 'component:cargo-plugin', 'component:container-plugin', 'component:crossplane-plugin', 'component:dotnet-plugin', 'component:maven-plugin', 'component:gib-plugin', 'component:core', 'component:github-plugin', 'component:go-plugin', 'component:go-sdk', 'component:helm-plugin', 'component:jest-plugin', 'component:playwright-plugin', 'component:storybook-plugin', 'component:npm-plugin', 'component:openapi-generator-plugin', 'component:openapi-plugin', 'component:yarn-plugin', 'component:plugin-sdk', 'component:postgres-plugin', 'component:record', 'component:release-plugin', 'component:runner-contract', 'component:internal-testing', 'component:vcs', 'component:pnpm-plugin', 'component:uv-plugin', 'component:pytest-plugin', 'component:angular-plugin', 'component:esbuild-plugin', 'component:tsdown-plugin', 'component:typescript-plugin', 'component:vite-plugin']
   frontseat:
     # Generated here by the contracts' Buf workspace (api/buf.gen.*.yaml),
     # and nowhere else of this Component.
     generated:
       - directory: pluginapi
         by: component:api
-      - directory: exec/reapi/recordapi
-        by: component:api
-    # The plugin host's tests, and those that load a plugin, run each
-    # plugin's wasm module, from where its crate's wasm action left it
-    # (testsupport/testmodule), against each plugin's fixtures; the
-    # matcher's test holds it to the testkit's shared cases.
-    # On the grid there is no local stack to reach: a test that needs one
-    # says so first and is skipped, said why, as `mise run check` skips
-    # it (testsupport/testrequired); `mise run test` runs it.
     test:
-      environment: {FRONTSEAT_TEST_STACK: none}
-      # What the tests read of other Components, found where Frontseat
-      # tells a test its repository is (FRONTSEAT_TEST_SRCDIR): the Go
-      # SDK's module files, which a generated fixture is laid out with;
-      # the repository's tool pins, which a fixture is pinned with; and
-      # the plugins, by their crates, and their fixtures; and the
-      # configuration reference, whose examples the configuration's
-      # reader is held to; and the stack's worker's configuration, which
-      # staging's routing is held to.
-      inputs:
-        - /docs/configuration.md
-        - /sdk/go/go.mod
-        - /sdk/go/go.sum
-        - /mise.toml
-        - /mise.lock
-        - /stack/image/rootfs/etc/frontseat/bb/worker.jsonnet
-        - /plugins/*/Cargo.toml
-        - /plugins/*/testdata/**
-        - /plugins/maven/src/Fetch.java
-        - /plugins/typescript/src/plugin/evaluate.mjs
-        - /plugins/npm/src/fetch.cjs
-        - /plugins/pnpm/src/registry.cjs
-        - /sdk/plugin-test/testdata/**
-        - //plugins/apko:cargo.package/wasm32-wasip1
-        - //plugins/backstage:cargo.package/wasm32-wasip1
-        - //plugins/buf:cargo.package/wasm32-wasip1
-        - //plugins/cargo:cargo.package/wasm32-wasip1
-        - //plugins/container:cargo.package/wasm32-wasip1
-        - //plugins/crossplane:cargo.package/wasm32-wasip1
-        - //plugins/dotnet:cargo.package/wasm32-wasip1
-        - //plugins/gib:cargo.package/wasm32-wasip1
-        - //plugins/github:cargo.package/wasm32-wasip1
-        - //plugins/go:cargo.package/wasm32-wasip1
-        - //plugins/helm:cargo.package/wasm32-wasip1
-        - //plugins/jest:cargo.package/wasm32-wasip1
-        - //plugins/playwright:cargo.package/wasm32-wasip1
-        - //plugins/storybook:cargo.package/wasm32-wasip1
-        - //plugins/maven:cargo.package/wasm32-wasip1
-        - //plugins/npm:cargo.package/wasm32-wasip1
-        - //plugins/openapi:cargo.package/wasm32-wasip1
-        - //plugins/openapi-generator:cargo.package/wasm32-wasip1
-        - //plugins/pnpm:cargo.package/wasm32-wasip1
-        - //plugins/pytest:cargo.package/wasm32-wasip1
-        - //plugins/uv:cargo.package/wasm32-wasip1
-        - //plugins/yarn:cargo.package/wasm32-wasip1
-        - //plugins/postgres:cargo.package/wasm32-wasip1
-        - //plugins/release:cargo.package/wasm32-wasip1
-        - //plugins/angular:cargo.package/wasm32-wasip1
-        - //plugins/esbuild:cargo.package/wasm32-wasip1
-        - //plugins/tsdown:cargo.package/wasm32-wasip1
-        - //plugins/typescript:cargo.package/wasm32-wasip1
-        - //plugins/vite:cargo.package/wasm32-wasip1
-        - //sdk/plugin:cargo.compile/wasm32-wasip1-examples
+      inputsByAction:
+        go.test/config:
+          - /docs/configuration.md
+        go.test/evaluate:
+          - /sdk/go/go.mod
+          - /sdk/go/go.sum
+          - /mise.toml
+          - /mise.lock
+          - //plugins/backstage:cargo.package/wasm32-wasip1
+          - //plugins/buf:cargo.package/wasm32-wasip1
+          - //plugins/container:cargo.package/wasm32-wasip1
+          - //plugins/go:cargo.package/wasm32-wasip1
+          - //plugins/postgres:cargo.package/wasm32-wasip1
+          - //sdk/plugin:cargo.compile/wasm32-wasip1-examples
+        go.test/pattern:
+          - /sdk/plugin-test/testdata/select.json
+        go.test/pluginhost:
+          - /plugins/*/Cargo.toml
+          - /plugins/*/testdata/**
+          - /plugins/maven/src/Fetch.java
+          - /sdk/plugin/src/javascript/angular.mjs
+          - /sdk/plugin/src/javascript/paths.mjs
+          - /plugins/vite/src/evaluate.mjs
+          - /plugins/tsdown/src/evaluate.mjs
+          - /plugins/angular/src/evaluate.mjs
+          - /plugins/playwright/src/discover.mjs
+          - /plugins/typescript/src/plugin/evaluate.mjs
+          - /plugins/npm/src/fetch.cjs
+          - /plugins/pnpm/src/registry.cjs
+          - /sdk/plugin-test/testdata/failures.json
+          - //plugins/apko:cargo.package/wasm32-wasip1
+          - //plugins/backstage:cargo.package/wasm32-wasip1
+          - //plugins/buf:cargo.package/wasm32-wasip1
+          - //plugins/cargo:cargo.package/wasm32-wasip1
+          - //plugins/container:cargo.package/wasm32-wasip1
+          - //plugins/crossplane:cargo.package/wasm32-wasip1
+          - //plugins/dotnet:cargo.package/wasm32-wasip1
+          - //plugins/gib:cargo.package/wasm32-wasip1
+          - //plugins/github:cargo.package/wasm32-wasip1
+          - //plugins/go:cargo.package/wasm32-wasip1
+          - //plugins/helm:cargo.package/wasm32-wasip1
+          - //plugins/jest:cargo.package/wasm32-wasip1
+          - //plugins/playwright:cargo.package/wasm32-wasip1
+          - //plugins/storybook:cargo.package/wasm32-wasip1
+          - //plugins/maven:cargo.package/wasm32-wasip1
+          - //plugins/npm:cargo.package/wasm32-wasip1
+          - //plugins/openapi:cargo.package/wasm32-wasip1
+          - //plugins/openapi-generator:cargo.package/wasm32-wasip1
+          - //plugins/pnpm:cargo.package/wasm32-wasip1
+          - //plugins/pytest:cargo.package/wasm32-wasip1
+          - //plugins/uv:cargo.package/wasm32-wasip1
+          - //plugins/yarn:cargo.package/wasm32-wasip1
+          - //plugins/postgres:cargo.package/wasm32-wasip1
+          - //plugins/release:cargo.package/wasm32-wasip1
+          - //plugins/angular:cargo.package/wasm32-wasip1
+          - //plugins/esbuild:cargo.package/wasm32-wasip1
+          - //plugins/tsdown:cargo.package/wasm32-wasip1
+          - //plugins/typescript:cargo.package/wasm32-wasip1
+          - //plugins/vite:cargo.package/wasm32-wasip1
+          - //sdk/plugin:cargo.compile/wasm32-wasip1-examples
+        go.test/source:
+          - /sdk/plugin-test/testdata/listed.json

@@ -11,16 +11,15 @@ import (
 
 	. "github.com/onsi/gomega"
 
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
 // A directory that holds a pom.xml is a Maven project, planned from what
 // Maven says of its reactor on the grid: Maven, run online over the
 // reactor's POMs alone, fetches all the reactor's build reads, then
 // describes the reactor offline (mojo-io's model), and each module is
-// compiled and tested as mojo-io runs a task, observed and given the
-// whole repository, so that whatever Maven reads is what keeps it. They
+// compiled and tested offline with the repository as input. The tests
 // run one after another: a reactor's fetch is the same action in each, and
 // the grid answers the later ones from what the first left.
 
@@ -65,16 +64,15 @@ func TestAMavenModuleIsTestedOnTheGridAgainstTheModuleItDependsOn(t *testing.T) 
 	spec.Expect(failed.outcomeOf(mavenAppTest)).To(Equal("failed"), failed.diagnostics())
 }
 
-// Maven projects / What Maven reads, and nothing else, keeps an action: an unrelated file changed runs nothing again, and the library changed runs its dependent's tests again.
+// Maven projects / A changed library reruns its dependent's tests after an exact cache hit.
 func TestWhatMavenReadsKeepsAMavenActionAndNothingElseDoes(t *testing.T) {
 	spec := newScenario(t)
 	workspace := spec.mavenWorkspace("maven")
 	first := workspace.build(testsOnly()).succeeded()
 	spec.Expect(first.outcomeOf(mavenAppTest)).To(Equal("passed"), first.diagnostics())
 
-	// A file no tool reads, changed, runs nothing again.
 	workspace.write("docs/notes.md", "# Notes\n\nRead by no part of the reactor: "+nonce(spec)+".\n")
-	spec.Expect(workspace.build(testsOnly()).succeeded().ranOnAWorker()).To(BeZero())
+	first.afterUnreadChange(testsOnly())
 
 	// The control: the library changed, by a word no build saw, it is
 	// compiled again and the test of the module that depends on it runs

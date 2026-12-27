@@ -1,6 +1,10 @@
 package entity
 
-import typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+import (
+	"fmt"
+
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+)
 
 // Proto is an entity's reference as the contract carries it.
 func Proto(ref Ref) *typev1.EntityRef {
@@ -38,4 +42,18 @@ func PatternFromProto(ref *typev1.EntityRef) Pattern {
 		kind = KindComponent
 	}
 	return Pattern{Kind: lowerASCII(kind), Namespace: lowerASCII(ref.GetNamespace()), Name: lowerASCII(ref.GetName())}
+}
+
+// PatternProtos are patterns as the API carries them: what each leaves out is
+// left empty, for the server to find among the entities it holds. One
+// that is no pattern is refused before anything is asked.
+func PatternProtos(patterns []Pattern) ([]*typev1.EntityRef, error) {
+	var out []*typev1.EntityRef
+	for _, p := range patterns {
+		if err := p.Validate(); err != nil {
+			return nil, fmt.Errorf("%q names no entity: %w", p, err)
+		}
+		out = append(out, PatternProto(p))
+	}
+	return out, nil
 }

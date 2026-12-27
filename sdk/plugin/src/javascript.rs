@@ -5,7 +5,34 @@ use crate::{Coordinate, Error};
 use serde::{de::IgnoredAny, Deserialize};
 use std::collections::BTreeMap;
 
+/// Use the installed Angular CLI's workspace reader in Node evaluations.
+/// The program imports createRequire and resolve from Node.
+pub fn angular_program(program: &str) -> String {
+    [include_str!("javascript/angular.mjs"), program].concat()
+}
+
+/// An installed tool reports paths relative to its own worker. Encode
+/// them under the root the planner knows before leaving the worker.
+pub fn path_evaluation(
+    repo: &crate::Repository,
+    root: &str,
+    file: &str,
+    (program, arguments): (&str, &[String]),
+    package: &Package,
+) -> Result<crate::Action, Error> {
+    let program = [include_str!("javascript/paths.mjs"), program].concat();
+    let mut args = vec![crate::repository::up_from(root)?, repo.root().to_owned()];
+    args.extend_from_slice(arguments);
+    Ok(evaluation(file, (&program, &args), package))
+}
+
+mod archives;
+pub use archives::Archives;
 mod install;
+mod lock;
+pub use lock::{lock_lines, LockLine};
+mod workspace;
+pub use workspace::{workspace_entry, WorkspaceRunner};
 
 // The exported arrangement macro expands in the plugin crate.
 #[doc(hidden)]
@@ -145,6 +172,16 @@ pub fn installs(
     crate::Analysis {
         projects: vec![project],
         ..Default::default()
+    }
+}
+
+/// Give offline node-gyp builds the repository's mise Python. Pure JS
+/// workspaces need no Python pin, and fetches never compile native code.
+pub fn native_install(repo: &crate::Repository, action: crate::Action) -> crate::Action {
+    if repo.tool_version("python").is_some() {
+        action.tool("python")
+    } else {
+        action
     }
 }
 
@@ -401,22 +438,34 @@ pub struct Install {
 /// with one manager. A repository installs with one of npm, Yarn and pnpm, and lists
 /// its one plugin; each refuses a package another installs, by name.
 pub fn install_of(repo: &crate::Repository, root: &str) -> Result<Option<Install>, Error> {
+    Ok(install_with_lock(repo, root)?.map(|(install, _)| install))
+}
+
+// Workspace runners need the importers in the same lock that identified
+// the installation. Keep those bytes across the lookup.
+fn install_with_lock(
+    repo: &crate::Repository,
+    root: &str,
+) -> Result<Option<(Install, Vec<u8>)>, Error> {
     use crate::repository::join;
     // A lockfile that is not there costs nothing to read; one that is,
     // is the install's, which serves the package then.
-    let locked = |directory: &str| -> Result<Option<Manager>, Error> {
+    let locked = |directory: &str| -> Result<Option<(Manager, Vec<u8>)>, Error> {
         for manager in [Manager::Yarn, Manager::Pnpm] {
-            if repo.read(&join(directory, manager.lock()))?.is_some() {
-                return Ok(Some(manager));
+            if let Some(bytes) = repo.read(&join(directory, manager.lock()))? {
+                return Ok(Some((manager, bytes)));
             }
         }
         Ok(None)
     };
-    if let Some(manager) = locked(root)? {
-        return Ok(Some(Install {
-            manager,
-            root: root.into(),
-        }));
+    if let Some((manager, bytes)) = locked(root)? {
+        return Ok(Some((
+            Install {
+                manager,
+                root: root.into(),
+            },
+            bytes,
+        )));
     }
     /// Only what says a root's workspaces is read of it: a root of no
     /// name is a root all the same, and its manifest is not this
@@ -429,7 +478,7 @@ pub fn install_of(repo: &crate::Repository, root: &str) -> Result<Option<Install
     let mut above = root;
     while !above.is_empty() {
         above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let Some(manager) = locked(above)? else {
+        let Some((manager, bytes)) = locked(above)? else {
             continue;
         };
         let install = Install {
@@ -437,7 +486,7 @@ pub fn install_of(repo: &crate::Repository, root: &str) -> Result<Option<Install
             root: above.into(),
         };
         if manager == Manager::Pnpm {
-            return Ok(Some(install));
+            return Ok(Some((install, bytes)));
         }
         let Some(workspaces) = repo
             .json::<Root>(&join(above, "package.json"))?
@@ -448,7 +497,7 @@ pub fn install_of(repo: &crate::Repository, root: &str) -> Result<Option<Install
         let patterns = workspaces.manifests();
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
         let member = !patterns.is_empty() && repo.glob(above, &patterns)?.contains(&manifest);
-        return Ok(member.then_some(install));
+        return Ok(member.then_some((install, bytes)));
     }
     Ok(None)
 }
@@ -547,7 +596,7 @@ pub fn source() -> crate::InputSet {
             .map(crate::Input::source)
             .to_vec(),
         accepts_generated: true,
-        excerpted: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -844,6 +893,16 @@ pub struct Runner {
 /// ([`crate::reports::junit`], [`crate::reports::jest`]).
 pub type TestReader = fn(&[u8]) -> Result<crate::TestResult, Error>;
 
+fn read_report(
+    reader: Option<TestReader>,
+    report: &crate::ToolReport,
+) -> Result<crate::TestResult, Error> {
+    match reader {
+        Some(read) => read(report.content),
+        None => Err(crate::contract::no_test_report()),
+    }
+}
+
 impl crate::Plugin for Runner {
     fn describe(&self) -> crate::Description {
         crate::Description {
@@ -906,10 +965,7 @@ impl crate::Plugin for Runner {
         report: &crate::ToolReport,
         _exit_code: i32,
     ) -> Result<crate::TestResult, Error> {
-        match self.test_report {
-            Some(read) => read(report.content),
-            None => Err(crate::contract::no_test_report()),
-        }
+        read_report(self.test_report, report)
     }
 
     fn plan(
@@ -986,47 +1042,6 @@ pub fn handed_own_installation(
         format!("{tool} requires the installed dependencies of this package at its own root"),
         format!("List beside {listed} the plugin that installs this package at its own root: npm for a package of its own lock, yarn for a Yarn workspace's root; a member of a workspace is not served yet."),
     ))
-}
-
-/// A JavaScript tool's configuration in JSON at `path`, read as
-/// TypeScript reads `tsconfig.json` and the Angular CLI `angular.json`:
-/// JSON with comments and trailing commas, and nothing looser; a file
-/// that is no such JSON, or holds a value of another type than `T`
-/// asks, is refused (`invalid-json`), without repeating what is
-/// written.
-pub fn jsonc<T: serde::de::DeserializeOwned>(
-    repo: &crate::Repository,
-    path: &str,
-) -> Result<Option<T>, Error> {
-    let Some(text) = repo.text(path)? else {
-        return Ok(None);
-    };
-    // TypeScript and the Angular CLI read past the byte-order mark an
-    // editor may write first; the parser does not.
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let options = jsonc_parser::ParseOptions {
-        allow_comments: true,
-        allow_trailing_commas: true,
-        allow_loose_object_property_names: false,
-        allow_missing_commas: false,
-        allow_single_quoted_strings: false,
-        allow_hexadecimal_numbers: false,
-        allow_unary_plus_numbers: false,
-        allow_bare_decimal_point_numbers: false,
-        allow_non_finite_numbers: false,
-        allow_extended_string_escapes: false,
-    };
-    let invalid = |message: String| {
-        Error::invalid(
-            "invalid-json",
-            path,
-            message,
-            "Correct the JSON: comments and trailing commas are read, and nothing looser.",
-        )
-    };
-    jsonc_parser::parse_to_serde_value::<T>(text, &options)
-        .map(Some)
-        .map_err(|error| invalid(error.kind().to_string()))
 }
 
 /// Reads a package's name: an empty one is none, as npm takes it

@@ -45,29 +45,9 @@ spec:
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
-  name: workspaces
-  namespace: frontseat
-  description: "Where people and agents work: the APIs of workspaces, credentials and sandboxes, and the gateway a workspace's sandbox stands on"
-spec:
-  owner: jbadeau
-  domain: frontseat
----
-apiVersion: backstage.io/v1alpha1
-kind: System
-metadata:
   name: grid
   namespace: frontseat
-  description: "Where actions run: the local stack, its infrastructure and the box image a workspace's sandbox runs"
-spec:
-  owner: jbadeau
-  domain: frontseat
----
-apiVersion: backstage.io/v1alpha1
-kind: System
-metadata:
-  name: portal
-  namespace: frontseat
-  description: "Where people look at what Frontseat builds: the Backstage portal, its app and its backend"
+  description: "Remote execution and the optional local Buildbarn deployment"
 spec:
   owner: jbadeau
   domain: frontseat
@@ -97,13 +77,8 @@ spec:
   targets:
     - ./api/build-proto/catalog-info.yaml
     - ./api/catalog-info.yaml
-    - ./api/credential-proto/catalog-info.yaml
     - ./api/plugin-proto/catalog-info.yaml
-    - ./api/sandbox-proto/catalog-info.yaml
-    - ./api/source-proto/catalog-info.yaml
-    - ./api/workspace-proto/catalog-info.yaml
     - ./cli/catalog-info.yaml
-    - ./stack/catalog-info.yaml
     - ./plugins/apko/catalog-info.yaml
     - ./plugins/backstage/catalog-info.yaml
     - ./plugins/buf/catalog-info.yaml
@@ -125,9 +100,6 @@ spec:
     - ./plugins/pytest/catalog-info.yaml
     - ./plugins/uv/catalog-info.yaml
     - ./plugins/yarn/catalog-info.yaml
-    - ./portal/catalog-info.yaml
-    - ./portal/packages/app/catalog-info.yaml
-    - ./portal/packages/backend/catalog-info.yaml
     - ./plugins/postgres/catalog-info.yaml
     - ./plugins/github/catalog-info.yaml
     - ./plugins/release/catalog-info.yaml
@@ -140,22 +112,15 @@ spec:
     - ./sdk/plugin/catalog-info.yaml
     - ./sdk/plugin-test/catalog-info.yaml
     - ./build/daemon/catalog-info.yaml
+    - ./dice/catalog-info.yaml
     - ./build/engine/catalog-info.yaml
-    - ./cmd/frontseat-box/catalog-info.yaml
-    - ./cmd/frontseat-confine/catalog-info.yaml
-    - ./cmd/frontseat-server/catalog-info.yaml
-    - ./cmd/frontseat-stack/catalog-info.yaml
-    - ./cmd/frontseat-runner/catalog-info.yaml
+    - ./build/execution/catalog-info.yaml
+    - ./build/grid/catalog-info.yaml
     - ./common/confine/catalog-info.yaml
     - ./common/git/catalog-info.yaml
     - ./common/record/catalog-info.yaml
     - ./common/runner/catalog-info.yaml
-    - ./common/told/catalog-info.yaml
     - ./common/vcs/catalog-info.yaml
     - ./core/catalog-info.yaml
-    - ./grid/catalog-info.yaml
-    - ./sandbox/catalog-info.yaml
-    - ./testsupport/catalog-info.yaml
-    - ./workspace/box/catalog-info.yaml
-    - ./workspace/server/catalog-info.yaml
+    - ./internal/testing/catalog-info.yaml
     - ./specs/catalog-info.yaml

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/common/record/manifest"
-	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
+	"github.com/frontseat-dev/frontseat/internal/testing/testfiles"
 )
 
 const sound = `version: 1

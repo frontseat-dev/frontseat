@@ -3,6 +3,7 @@ package entity
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -109,4 +110,21 @@ func (p Pattern) Find(held []Ref) (one Ref, found bool, err error) {
 	}
 	slices.Sort(written)
 	return Ref{}, false, fmt.Errorf("%s names %d entities, %s: name one in full", p, len(named), strings.Join(written, ", "))
+}
+
+// TargetDirectory distinguishes a path from an entity or an action.
+// A valid namespace/name always selects an entity. Prefix a directory
+// of the same name with ./ to select it regardless of catalog contents.
+func TargetDirectory(target string) (string, bool) {
+	if strings.HasPrefix(target, "//") || strings.Contains(target, ":") || target != "." && !strings.Contains(target, "/") {
+		return "", false
+	}
+	if _, err := ParsePattern(target); err == nil {
+		return "", false
+	}
+	at := strings.Trim(path.Clean(target), "/")
+	if at == "." {
+		at = ""
+	}
+	return at, true
 }

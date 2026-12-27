@@ -77,8 +77,12 @@ A project is planned in three rounds, the first two of them evaluations:
      production profile), which restores offline first and builds the
      project and each project it references, as `dotnet build` does; it
      leaves the project's output and intermediates;
-   - `test`, for a test project. On VSTest, `dotnet test <project> -c …
-     --no-build`. Where the nearest global.json chooses
+   - `test`, for a test project. VSTest uses `dotnet test <project> --no-build`
+     so project-specific filters, adapters and settings apply. On standard
+     workers the test restores offline into a separate intermediate
+     directory. This regenerates NuGet imports for the current worker
+     without overwriting the compile outputs.
+     Where the nearest global.json chooses
      Microsoft.Testing.Platform (`"test": {"runner":
      "Microsoft.Testing.Platform"}`), the test project is a program of its
      own, which that `dotnet test` runs as the project says (`RunCommand`,
@@ -94,20 +98,22 @@ A project is planned in three rounds, the first two of them evaluations:
    line of the project file that references it, and each package its lock
    pins, from outside, at its version and the lock's line.
 
-Every action but a fetch runs at the grid's one root, observed and given the
-whole repository (`Input.repository`): it is kept by what MSBuild read of
-it, an import a condition guards, a wildcard above the project and a file
-it looked for and did not find among it, so a change to anything else runs
-nothing again. Each runs offline: the packages fetched are NuGet's packages
-folder and its only source, and what is restored is held to each project's
-lock (`RestoreLockedMode`, and `RestoreForceEvaluate` false), so a package whose content is not what the lock
-says fails the restore (NU1403). These are MSBuild's global properties
-(`-p:`), which no project file, Directory.Build.props or response file
-overrides; what keeps the SDK quiet and leaves no MSBuild node behind it is
-given in the environment. The root is the same on every slot, so a
-compile writes the same bytes wherever it runs, with no path mapped. An
-evaluation writes MSBuild's errors to standard error by MSBuild's own file
-logger, which is what is said where it fails.
+Standard REAPI workers may choose a new directory for each action. The
+plugin uses the restore graph and MSBuild's `MSBuildProjectFullPath` to
+locate the project in each evaluation. Each worker resolves NuGet's
+absolute package paths and the test launcher's paths when it starts
+the command. No project-specific path settings are required.
+
+MSBuild gets the whole repository so it can evaluate conditional imports
+and wildcards. On a standard worker, changing an unread file in this
+input can invalidate the action. Repeating the same request reuses the
+cached result. A worker with input observation can also reuse results
+across changes to files the action never accessed.
+
+After the fetches, restores run offline with `RestoreLockedMode` enabled
+and `RestoreForceEvaluate` disabled. A package whose content differs from
+its lock fails the restore (NU1403). MSBuild reports evaluation failures
+through its file logger on standard error.
 
 MSBuild decides whether to write a native launcher (apphost), as required
 for self-contained executables. The SDK maps memory through `shm_open`
@@ -181,8 +187,6 @@ repository that locks it uses it under that licence.
 
 - An MSBuild SDK named by a project referenced through a property is not
   fetched (MSB4236).
-- VSTest projects: OpenShell refuses testhost's loopback connection.
-
 - A format check. `dotnet format` cannot run on the grid's workers: on a
   project it loads it in a process of its own, which it reaches by a pipe
   beneath /tmp, where an action may not write; on a folder it lists every

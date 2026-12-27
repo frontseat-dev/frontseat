@@ -9,9 +9,9 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -37,7 +37,7 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 	ctx, command := provider.Tracer("frontseat-usecase").Start(context.Background(), "command")
 	id := command.SpanContext().TraceID().String()
 	// Through the SDK, which carries the caller's trace to the daemon.
-	created, err := w.daemon().Build(ctx, frontseat.BuildRequest{})
+	created, err := w.daemon().Build(ctx, buildclient.BuildRequest{})
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Eventually(func() buildv1.Build_State {
 		got, err := created.Describe(ctx)

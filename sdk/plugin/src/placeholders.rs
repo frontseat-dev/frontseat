@@ -1,6 +1,7 @@
-//! What an action's command writes for the host to fill: each stands
-//! for one thing of the release the action is built for, in its
-//! arguments or in a value of its environment. A versioned action
+//! Placeholders filled by the host. See [`ACTION_ID`] for build identity.
+//!
+//! Release placeholders appear in command arguments or environment values.
+//! A versioned action
 //! ([`crate::Action::versioned`]) can name its own version, tag, commit
 //! and unit, and a project's version. A publisher receives the four
 //! values of its unit and the publication inputs documented below.
@@ -85,3 +86,10 @@ fn shipping_requires_a_coordinate_that_fits_one_placeholder() {
         Some("{frontseat.version:maven:example:lib}")
     );
 }
+
+/// A build or package action may pass this as a separate argument after
+/// the executable. The host supplies the SHA-256 hex digest of the REAPI
+/// action with this argument still in place, before executor-specific
+/// adjustments. This includes every declared input, even unread files.
+/// It identifies the inputs to a tool, not the bytes the tool produces.
+pub const ACTION_ID: &str = "{frontseat.action_id}";

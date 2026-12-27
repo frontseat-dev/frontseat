@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -36,22 +37,23 @@ import (
 	"bytes"
 	"encoding/hex"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/common/record"
+	"github.com/frontseat-dev/frontseat/common/record/manifest"
+	"github.com/frontseat-dev/frontseat/common/vcs/chosen"
+	"github.com/frontseat-dev/frontseat/internal/testing/testfiles"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testorigin"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	workspacev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/workspace/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 	"github.com/frontseat-dev/frontseat/specs/buildtest"
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
-	"github.com/frontseat-dev/frontseat/testsupport/backstagetest"
-	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
-	"github.com/frontseat-dev/frontseat/testsupport/testorigin"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
-	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
-	"github.com/frontseat-dev/frontseat/testsupport/testwire"
+
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testwire"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/genproto/googleapis/bytestream"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
@@ -81,23 +83,19 @@ var companyForge testforge.Forge
 // companyBackstage is the fake Backstage of the company's entities, which
 // every spec that changes nothing of it shares; it is served until the
 // specs end.
-var companyBackstage backstagetest.Served
 
 func TestMain(m *testing.M) {
 	testfiles.Suite("frontseat-build-specs-", func(root string) int {
 		suiteDirectory = root
 		exit := m.Run()
-		if companyBackstage.URL != "" {
-			companyBackstage.Close()
-		}
 		return exit
 	})
 }
 
 func newScenario(t *testing.T) *scenario {
 	t.Helper()
-	tb := testrequired.TB(t)
-	testgrid.Address(tb)
+	testgrid.Address(t)
+	tb := t
 	companyMu.Lock()
 	defer companyMu.Unlock()
 	if companyForge.Dir == "" {
@@ -107,11 +105,10 @@ func newScenario(t *testing.T) *scenario {
 		}
 		// Publish only after successful setup; Fatal must not poison a Once.
 		forge := testforge.MakeAt(tb, dir, "file://"+dir)
-		companyBackstage, _ = backstagetest.Start(tb, forge.Entities(tb))
 		companyForge = forge
 	}
 	spec := &scenario{TB: tb, WithT: NewWithT(t)}
-	spec.company = &Source{scenario: spec, Forge: companyForge, backstage: &companyBackstage}
+	spec.company = &Source{scenario: spec, Forge: companyForge}
 	return spec
 }
 
@@ -140,9 +137,6 @@ type Source struct {
 	*scenario
 
 	testforge.Forge
-	// backstage is the fake Backstage its entities are resolved through;
-	// nil until a spec first resolves one.
-	backstage *backstagetest.Served
 	// plugins are the plugins a repository lists and the lines that set
 	// their options, where a spec changed what it lists.
 	plugins map[string]map[string][]string
@@ -308,6 +302,7 @@ type Workspace struct {
 	source *Source
 	// at is the daemon's build API; directory is where its source is.
 	at, directory string
+	server        *buildtest.Server
 }
 
 // platformTimeoutWorkspace is a workspace of gateway where platform sets
@@ -414,7 +409,8 @@ func (spec *scenario) misspeltOptionBuild() *Build {
 func (s *Source) emptyWorkspace() *Workspace {
 	s.scenario.Helper()
 	directory := s.scenario.TB.TempDir()
-	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.StartWith(s.scenario.TB, directory, s.daemonOptions())}
+	server := buildtest.Serve(s.scenario.TB, directory, false, s.daemonOptions())
+	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: server.URL, server: server}
 }
 
 // daemonOptions loads each additional plugin once, even when several
@@ -452,7 +448,8 @@ func (s *Source) checkoutOn(repository, branch string) *Workspace {
 	directory := filepath.Join(s.scenario.TB.TempDir(), "checkout")
 	s.scenario.git(filepath.Dir(directory), "clone", "--quiet", "--branch", branch, s.Repository(repository), directory)
 	options := s.daemonOptions()
-	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.MountedWith(s.scenario.TB, directory, options)}
+	server := buildtest.Serve(s.scenario.TB, directory, true, options)
+	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: server.URL, server: server}
 }
 
 // holdsMavenProject has the source's services hold a Maven project, the
@@ -512,12 +509,10 @@ func (spec *scenario) yarnWorkspaceOn(plugins, fixture, directory string, platfo
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
 	testpins.Yarn(spec.TB, root)
-	var modules [][]byte
-	for _, name := range also {
-		module, err := testmodule.Plugin(name)
-		spec.Expect(err).NotTo(HaveOccurred())
-		modules = append(modules, module)
+	if fixture == "backstage" {
+		testpins.Python(spec.TB, root)
 	}
+	modules := spec.plugins(also...)
 	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Platforms: platforms, Plugins: modules})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(filepath.Join("testdata", fixture), filepath.Join(w.directory, directory))
@@ -624,37 +619,46 @@ func (spec *scenario) entities(names ...string) []*typev1.EntityRef {
 	return out
 }
 
-// bring has what fills its directory bring what a request names, and
-// returns why it would not.
-func (w *Workspace) bring(request *workspacev1.WorkspaceSpec) error {
-	// The control plane resolves entities through its Backstage and tells
-	// a supervisor what to hold, and no client does: the test support does
-	// both here, through a fake Backstage of the source's entities.
-	var catalog backstagetest.Served
-	if w.source != nil {
-		catalog = w.source.catalog()
+// checkout prepares ordinary Git fixtures and the manifest read by the daemon.
+func (w *Workspace) checkout(repositories map[string][]string) {
+	spec := w.scenario
+	spec.Helper()
+	m, _, err := manifest.Read(w.directory, chosen.System().Revision)
+	spec.Expect(err).NotTo(HaveOccurred())
+	for _, name := range slices.Sorted(maps.Keys(repositories)) {
+		roots := repositories[name]
+		at := filepath.Join(w.directory, name)
+		i := slices.IndexFunc(m.Repositories, func(r record.Repository) bool { return r.Name == name })
+		if i < 0 {
+			remote := w.source.Repository(name)
+			spec.git(w.directory, "clone", "--quiet", "--no-checkout", remote, at)
+			i = len(m.Repositories)
+			m.Repositories = append(m.Repositories, record.Repository{Name: name, Remote: remote, Ref: "main", Commit: spec.git(at, "rev-parse", "HEAD")})
+		}
+		repo := &m.Repositories[i]
+		if len(roots) > 0 {
+			repo.Roots = append(repo.Roots, roots...)
+			slices.Sort(repo.Roots)
+			repo.Roots = slices.Compact(repo.Roots)
+			spec.git(at, append([]string{"sparse-checkout", "set", "--cone", "--"}, repo.Roots...)...)
+			for _, root := range roots {
+				ref, err := entity.Parse(root)
+				spec.Expect(err).NotTo(HaveOccurred())
+				m.Known = append(m.Known, manifest.Entity{Ref: ref, Repository: name, Root: root})
+			}
+		}
+		spec.git(at, "checkout", "--quiet", "main")
 	}
-	return buildtest.Bring(context.Background(), w.at, request, catalog)
-}
-
-// catalog is the fake Backstage the source's entities are resolved
-// through, served from when it is first asked for until the spec ends.
-func (s *Source) catalog() backstagetest.Served {
-	s.scenario.Helper()
-	if s.backstage == nil {
-		served := backstagetest.Serve(s.scenario.TB, s.Entities(s.scenario.TB))
-		s.backstage = &served
-	}
-	return *s.backstage
+	spec.Expect(manifest.Write(w.directory, m)).To(Succeed())
 }
 
 // daemon is the workspace's daemon, as the SDK reaches it.
-func (w *Workspace) daemon() *frontseat.Workspace {
-	fs, err := frontseat.New(w.at)
+func (w *Workspace) daemon() *buildclient.Client {
+	fs, err := buildclient.New(w.at)
 	if err != nil {
 		w.Fatal(err)
 	}
-	return fs.Here()
+	return fs
 }
 
 // buildsAt is the builds of the daemon at an endpoint, over the wire,
@@ -673,15 +677,26 @@ func releasesAt(at string) buildv1alpha1connect.ReleaseServiceClient {
 // add brings more entities into a workspace that holds some.
 func (w *Workspace) add(names ...string) *Workspace {
 	w.scenario.Helper()
-	w.scenario.Expect(w.bring(&workspacev1.WorkspaceSpec{Entities: w.scenario.entities(names...)})).To(Succeed())
+	roots := map[string][]string{}
+	for _, name := range names {
+		repo := "lab"
+		switch name {
+		case "hello", "greet":
+			repo = "services"
+		case "gateway", "log":
+			repo = "platform"
+		case "unpinned":
+			repo = "bare"
+		case "borrower", "unclaimed":
+			roots[repo] = append(roots[repo], "chain")
+		}
+		roots[repo] = append(roots[repo], name)
+		if name == "gateway" || name == "hello" {
+			roots["services"] = append(roots["services"], "greet")
+		}
+	}
+	w.checkout(roots)
 	return w
-}
-
-// makingAWorkspaceOf is why a workspace could not be made from entities;
-// nil where it could.
-func (spec *scenario) makingAWorkspaceOf(names ...string) error {
-	spec.Helper()
-	return spec.emptyWorkspace().bring(&workspacev1.WorkspaceSpec{Entities: spec.entities(names...)})
 }
 
 // BeRefusedSaying holds of a refusal that says a thing.
@@ -755,7 +770,7 @@ spec: {type: database, owner: team, system: shop}
 
 func (w *Workspace) catalogEntities() map[string]*buildv1.Entity {
 	w.scenario.Helper()
-	listed, err := frontseat.Collect(w.daemon().Entities(context.Background()))
+	listed, err := buildclient.Collect(w.daemon().Entities(context.Background()))
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	result := map[string]*buildv1.Entity{}
 	for _, catalogEntity := range listed {
@@ -766,23 +781,9 @@ func (w *Workspace) catalogEntities() map[string]*buildv1.Entity {
 	return result
 }
 
-// wholeWorkspaceOf returns a workspace made from entities, with their
-// repositories whole.
-func (spec *scenario) wholeWorkspaceOf(names ...string) *Workspace {
-	spec.Helper()
-	w := spec.emptyWorkspace()
-	spec.Expect(w.bring(&workspacev1.WorkspaceSpec{Entities: spec.entities(names...), WholeRepositories: true})).To(Succeed())
-	return w
-}
-
-// workspaceOfRepository returns a workspace made from a repository named
-// directly.
 func (spec *scenario) workspaceOfRepository(name string) *Workspace {
-	spec.Helper()
 	w := spec.emptyWorkspace()
-	spec.Expect(w.bring(&workspacev1.WorkspaceSpec{
-		Repositories: []*workspacev1.RepositorySource{{Remote: w.source.Repository(name), Ref: "main"}},
-	})).To(Succeed())
+	w.checkout(map[string][]string{name: nil})
 	return w
 }
 
@@ -813,13 +814,12 @@ func (spec *scenario) git(directory string, args ...string) string {
 }
 
 // held is what the workspace says it holds, by repository.
-func (w *Workspace) held() map[string]*workspacev1.Repository {
-	w.scenario.Helper()
-	got, err := buildtest.Held(context.Background(), w.at)
+func (w *Workspace) held() map[string]record.Repository {
+	m, _, err := manifest.Read(w.directory, chosen.System().Revision)
 	w.scenario.Expect(err).NotTo(HaveOccurred())
-	out := map[string]*workspacev1.Repository{}
-	for _, r := range got.GetRepositories() {
-		out[r.GetName()] = r
+	out := map[string]record.Repository{}
+	for _, r := range m.Repositories {
+		out[r.Name] = r
 	}
 	return out
 }
@@ -839,14 +839,14 @@ func (w *Workspace) repositories() []string {
 // none, for a repository it holds whole or not at all.
 func (w *Workspace) directoriesOf(repository string) []string {
 	w.scenario.Helper()
-	return w.held()[repository].GetRoots()
+	return w.held()[repository].Roots
 }
 
 // holdsAllOf is whether the workspace holds a repository whole.
 func (w *Workspace) holdsAllOf(repository string) bool {
 	w.scenario.Helper()
 	held, there := w.held()[repository]
-	return there && len(held.GetRoots()) == 0
+	return there && len(held.Roots) == 0
 }
 
 // has is whether a file or directory is in the workspace.
@@ -901,7 +901,7 @@ type Setting struct {
 // projectFailure observes a rejected graph request over the public API.
 func (w *Workspace) projectFailure() *statuspb.Status {
 	w.scenario.Helper()
-	_, err := frontseat.Collect(w.daemon().Projects(context.Background()))
+	_, err := buildclient.Collect(w.daemon().Projects(context.Background()))
 	w.scenario.Expect(err).To(HaveOccurred())
 	var failure *connect.Error
 	w.scenario.Expect(errors.As(err, &failure)).To(BeTrue())
@@ -957,7 +957,7 @@ type Requirement struct{ what, saidAt, at, providedBy string }
 // the workspace says when asked. Nothing is run to ask.
 func (w *Workspace) dependsOn(entity string) []string {
 	w.scenario.Helper()
-	listed, err := frontseat.Collect(w.daemon().Entities(context.Background()))
+	listed, err := buildclient.Collect(w.daemon().Entities(context.Background()))
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	for _, found := range listed {
 		if found.GetRef().GetName() != entity {
@@ -1014,7 +1014,7 @@ func production() asking { return withProfile(typev1.Profile_PROFILE_PRODUCTION)
 
 // withProfile asks for a build with a profile, by name.
 func withProfile(profile typev1.Profile) asking {
-	return func(r *buildv1.CreateBuildRequest) { r.Profile = profile }
+	return func(r *buildv1.CreateBuildRequest) { r.Config = profile }
 }
 
 // fixing asks for what is out of step to be written as it should be,
@@ -1037,7 +1037,7 @@ func only(names ...string) asking {
 // testsOnly keeps the actions that run tests, as their plugins say, and
 // what they need: what `frontseat test` asks for.
 func testsOnly() asking {
-	return func(r *buildv1.CreateBuildRequest) { r.Tests = true }
+	return func(r *buildv1.CreateBuildRequest) { r.Operation = buildv1.BuildOperation_BUILD_OPERATION_TEST }
 }
 
 // tested is a test of what label points at: what `frontseat test
@@ -1060,6 +1060,35 @@ func (b *Build) ranNothingSince(earlier *Build) {
 	b.scenario.Helper()
 	b.succeeded()
 	b.scenario.Expect(b.ranOnAWorker()).To(BeZero(), b.ranSince(earlier))
+}
+
+// afterUnreadChange checks the standard REAPI cache contract. A change to
+// an unread file can change the input root. No unchanged action may run
+// again, and repeating the new request must be a cache hit.
+func (earlier *Build) afterUnreadChange(how ...asking) *Build {
+	earlier.scenario.Helper()
+	current := earlier.of.build(how...).succeeded()
+	before := map[string]*buildv1.ActionResult{}
+	was := earlier.results()
+	for _, result := range was {
+		before[result.GetLabel()] = result
+	}
+	now := current.results()
+	earlier.Expect(labels(now)).To(Equal(labels(was)))
+	for _, result := range now {
+		label := result.GetLabel()
+		previous := before[label]
+		earlier.Expect(result.GetOutcome()).To(Equal(previous.GetOutcome()), label)
+		if result.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED {
+			digest := result.GetActionDigest().GetHash()
+			earlier.Expect(digest).NotTo(BeEmpty(), label)
+			earlier.Expect(digest).NotTo(Equal(previous.GetActionDigest().GetHash()), current.ranSince(earlier))
+		}
+	}
+	repeated := earlier.of.build(how...).succeeded()
+	repeated.ranNothingSince(current)
+	earlier.Expect(repeated.actions()).To(Equal(labels(now)))
+	return current
 }
 
 // build is a build, and the workspace it was asked of.
@@ -1359,7 +1388,7 @@ func actionsDiffer(ctx context.Context, cas repb.ContentAddressableStorageClient
 }
 
 // profile is the name of the profile it was built with.
-func (b *Build) profile() typev1.Profile { return b.run.GetProfile() }
+func (b *Build) profile() typev1.Profile { return b.run.GetConfig() }
 
 // askingAfter is why nothing could be said of a build, by its name.
 func (w *Workspace) askingAfter(id string) error {
@@ -1446,7 +1475,7 @@ func (b *Build) cameFrom(label string) string {
 // the last.
 func (b *Build) printed(label string) string {
 	b.scenario.Helper()
-	logs, err := frontseat.Collect(b.of.daemon().BuildByID(b.run.GetId()).Logs(context.Background(), label))
+	logs, err := buildclient.Collect(b.of.daemon().BuildByID(b.run.GetId()).Logs(context.Background(), label))
 	b.scenario.Expect(err).NotTo(HaveOccurred())
 	var out []string
 	for _, line := range logs {
@@ -1919,104 +1948,6 @@ func (spec *scenario) checkingEntity(name string, check, fix []string) *Workspac
 	return workspace
 }
 
-// ownCheckout is this repository as a clone of it would hold it once what
-// is here is committed: every file git tracks or would track, uncommitted
-// ones included, leaving out only what the repository's own .gitignore
-// files name, never what this machine's git is told to ignore. Nothing a
-// build left behind is in it. Its frontseat.yaml, .frontseatignore and
-// catalog files are what the daemon reads; the spec writes nothing. The
-// daemon and directory are released with the spec.
-func (spec *scenario) ownCheckout() *Workspace {
-	spec.Helper()
-	root, err := testmodule.Root()
-	spec.Expect(err).NotTo(HaveOccurred())
-	listing := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore")
-	listing.Dir = root
-	listed, err := listing.Output()
-	spec.Expect(err).NotTo(HaveOccurred())
-	directory := spec.TB.TempDir()
-	for _, name := range strings.Split(strings.TrimSuffix(string(listed), "\x00"), "\x00") {
-		from, to := filepath.Join(root, name), filepath.Join(directory, name)
-		info, err := os.Lstat(from)
-		if errors.Is(err, os.ErrNotExist) {
-			continue // listed, then deleted, and not yet committed as gone
-		}
-		spec.Expect(err).NotTo(HaveOccurred())
-		spec.Expect(os.MkdirAll(filepath.Dir(to), 0o755)).To(Succeed())
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(from)
-			spec.Expect(err).NotTo(HaveOccurred())
-			spec.Expect(os.Symlink(target, to)).To(Succeed())
-			continue
-		}
-		content, err := os.ReadFile(from)
-		spec.Expect(err).NotTo(HaveOccurred())
-		spec.Expect(os.WriteFile(to, content, info.Mode().Perm())).To(Succeed())
-	}
-	// Every plugin this repository's frontseat.yaml names, as the daemon
-	// in a box loads them.
-	buf, err := testmodule.Plugin("buf")
-	spec.Expect(err).NotTo(HaveOccurred())
-	cargo, err := testmodule.Plugin("cargo")
-	spec.Expect(err).NotTo(HaveOccurred())
-	github, err := testmodule.Plugin("github")
-	spec.Expect(err).NotTo(HaveOccurred())
-	return &Workspace{scenario: spec, directory: directory, at: buildtest.Mounted(spec.TB, directory, buf, cargo, github)}
-}
-
-func (spec *scenario) nativeRuntimeInputs() *Workspace {
-	spec.Helper()
-	workspace := spec.goWorkspace()
-	workspace.write("frontseat.yaml", "plugins: {go: {test-shards: 2}, backstage: {}}\n")
-	workspace.write("app/go.mod", "module example.com/runtime\n\ngo 1.27.3\n")
-	workspace.write("app/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata: {name: app}
-spec:
-  type: tests
-  lifecycle: experimental
-  owner: team
-  frontseat:
-    test:
-      inputs: [config.txt, '//fixture:data.txt']
-      tools: [go]
-      environment: {FIXTURE: '../../fixture/data.txt', CONFIG: '../config.txt'}
-`)
-	workspace.write("app/config.txt", "component data")
-	workspace.write("fixture/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata: {name: fixture}
-spec:
-  type: library
-  lifecycle: experimental
-  owner: team
-  frontseat:
-    actions:
-      prepare:
-        command: [cp, source.txt, data.txt]
-        inputs: [source.txt]
-        outputs: [data.txt]
-`)
-	workspace.write("app/cases/runtime_test.go", `package cases
-import ("fmt"; "os"; "os/exec"; "runtime"; "strings"; "testing")
-func check(t *testing.T) {
-  t.Helper()
-  fixture, err := os.ReadFile(os.Getenv("FIXTURE"))
-  if err != nil || !strings.HasPrefix(string(fixture), "fixture for this run:") { t.Fatalf("fixture: %q, %v", fixture, err) }
-  config, err := os.ReadFile(os.Getenv("CONFIG"))
-  if err != nil || string(config) != "component data\n" { t.Fatalf("config: %q, %v", config, err) }
-  version, err := exec.Command("go", "version").CombinedOutput()
-  if err != nil || !strings.Contains(string(version), runtime.Version()) { t.Fatalf("pinned tool: %q, %v", version, err) }
-  fmt.Println("ran " + t.Name())
-}
-func TestFirst(t *testing.T) { check(t) }
-func TestSecond(t *testing.T) { check(t) }
-func TestThird(t *testing.T) { check(t) }
-func TestFourth(t *testing.T) { check(t) }
-`)
-	return workspace
-}
-
 // goWorkspace is an empty mounted checkout pinned to Go, with a daemon
 // that loads the plugins given beside this repository's own.
 func (spec *scenario) goWorkspace(plugins ...[]byte) *Workspace {
@@ -2077,6 +2008,7 @@ func (spec *scenario) generatedTypeScript() *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Own(spec.TB, directory)
+	testpins.Yarn(spec.TB, directory)
 	testpins.ProtocGenEs(spec.TB, directory)
 	spec.copied(filepath.Join("testdata", "yarn-generated"), directory)
 	at := buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: spec.plugins("buf", "typescript")})
@@ -2137,7 +2069,7 @@ func (spec *scenario) runtimeInputs() *Workspace {
 
 func (w *Workspace) projects() []*buildv1.Project {
 	w.scenario.Helper()
-	listed, err := frontseat.Collect(w.daemon().Projects(context.Background()))
+	listed, err := buildclient.Collect(w.daemon().Projects(context.Background()))
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	return listed
 }
@@ -2202,12 +2134,7 @@ func (spec *scenario) fixtureWorkspace(plugin, configuration string, also ...str
 		return os.WriteFile(filepath.Join(directory, rel), content, 0o644)
 	})).To(Succeed())
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte(configuration), 0o644)).To(Succeed())
-	var modules [][]byte
-	for _, name := range append([]string{plugin}, also...) {
-		module, err := testmodule.Plugin(name)
-		spec.Expect(err).NotTo(HaveOccurred())
-		modules = append(modules, module)
-	}
+	modules := spec.plugins(append([]string{plugin}, also...)...)
 	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: modules, Rewrites: spec.rewrites})}
 }
 
@@ -2533,11 +2460,11 @@ func (s *Source) releaseWorkspace() *Workspace {
 func (s *Source) releaseWorkspaceOf(repositories ...string) *Workspace {
 	s.scenario.Helper()
 	w := s.emptyWorkspace()
-	spec := &workspacev1.WorkspaceSpec{}
-	for _, repository := range repositories {
-		spec.Repositories = append(spec.Repositories, &workspacev1.RepositorySource{Remote: s.Repository(repository), Ref: "main"})
+	whole := map[string][]string{}
+	for _, name := range repositories {
+		whole[name] = nil
 	}
-	s.scenario.Expect(w.bring(spec)).To(Succeed())
+	w.checkout(whole)
 	return w
 }
 
@@ -2592,11 +2519,11 @@ func (w *Workspace) tagsAtHead(repository string) []string {
 
 // releaseRequest is what releasing names: entities, and whether their
 // dependents come too.
-type releaseRequest func(*buildv1.PlanReleaseRequest)
+type releaseRequest func(*buildv1.CreateReleaseRequest)
 
 // releaseOf names what to release, as a spec names entities.
 func (spec *scenario) releaseOf(names ...string) releaseRequest {
-	return func(r *buildv1.PlanReleaseRequest) { r.Entities = spec.entities(names...) }
+	return func(r *buildv1.CreateReleaseRequest) { r.Entities = spec.entities(names...) }
 }
 
 // Plan is what releasing would do, and what was asked to get it.
@@ -2604,18 +2531,23 @@ type Plan struct {
 	*scenario
 
 	of      *Workspace
-	request *buildv1.PlanReleaseRequest
+	request *buildv1.CreateReleaseRequest
 	plan    *buildv1.ReleasePlan
 }
 
-// planning asks what releasing would do, or says why it was refused.
-func (w *Workspace) planning(how ...releaseRequest) (*Plan, error) {
-	request := &buildv1.PlanReleaseRequest{}
+func (w *Workspace) selection(how ...releaseRequest) *Plan {
+	request := &buildv1.CreateReleaseRequest{}
 	for _, each := range how {
 		each(request)
 	}
-	planned, err := releasesAt(w.at).PlanRelease(context.Background(), request)
-	return &Plan{scenario: w.scenario, of: w, request: request, plan: planned.GetPlan()}, err
+	return &Plan{scenario: w.scenario, of: w, request: request}
+}
+
+func (w *Workspace) planning(how ...releaseRequest) (*Plan, error) {
+	p := w.selection(how...)
+	var err error
+	p.plan, err = w.server.ReleaseInputs(context.Background(), p.request)
+	return p, err
 }
 
 // plan asks what releasing would do.
@@ -2643,27 +2575,11 @@ func (w *Workspace) planAfterGreetChanges() *Plan {
 	return w.plan(w.scenario.releaseOf("greet"))
 }
 
-// releasingAPlanOfGreetThatMoved plans greet, commits a change to it,
-// and asks for the plan to be released, which says why it was refused;
-// then it plans greet again and releases that.
-func (w *Workspace) releasingAPlanOfGreetThatMoved() (*Shipped, error) {
-	w.scenario.Helper()
-	stale := w.plan(w.scenario.releaseOf("greet"))
-	w.changesGreet("fix: trim the greeting")
-
-	_, refusal := stale.releasing()
-	fresh := w.plan(w.scenario.releaseOf("greet")).release()
-	return fresh, refusal
-}
-
 // unitOf is the unit named in a plan of releasing it.
 func (w *Workspace) unitOf(name string) *Unit {
 	w.scenario.Helper()
 	return w.plan(w.scenario.releaseOf(name)).unit(name)
 }
-
-// etag is what the plan is released by.
-func (p *Plan) etag() string { return p.plan.GetEtag() }
 
 // units are the plan's units, by name, in its order.
 func (p *Plan) units() []string {
@@ -2758,11 +2674,10 @@ type Shipped struct {
 	release *buildv1.Release
 }
 
-// releasing releases what the plan says, by its etag, and follows the
-// release to its end; or says why it was refused.
+// releasing starts a release of the selected entities at the current commits.
 func (p *Plan) releasing() (*Shipped, error) {
 	p.scenario.Helper()
-	created, err := releasesAt(p.of.at).CreateRelease(context.Background(), &buildv1.CreateReleaseRequest{Entities: p.request.GetEntities(), Etag: p.plan.GetEtag()})
+	created, err := releasesAt(p.of.at).CreateRelease(context.Background(), p.request)
 	if err != nil {
 		return nil, err
 	}
@@ -2773,7 +2688,7 @@ func (p *Plan) releasing() (*Shipped, error) {
 	return &Shipped{scenario: p.scenario, of: p.of, release: ended}, nil
 }
 
-// release releases what the plan says.
+// release releases the selected entities.
 func (p *Plan) release() *Shipped {
 	p.scenario.Helper()
 	shipped, err := p.releasing()
@@ -2781,10 +2696,10 @@ func (p *Plan) release() *Shipped {
 	return shipped
 }
 
-// release plans a release and makes it.
+// release starts a release through the public API.
 func (w *Workspace) release(how ...releaseRequest) *Shipped {
 	w.scenario.Helper()
-	return w.plan(how...).release()
+	return w.selection(how...).release()
 }
 
 // state is where the release is: "succeeded", "failed".
@@ -2857,7 +2772,7 @@ func (w *Workspace) releaseSetting(entity, key string) Setting {
 // entityNamed is the entity of a name, through the graph API.
 func (w *Workspace) entityNamed(entity string) *buildv1.Entity {
 	w.scenario.Helper()
-	listed, err := frontseat.Collect(w.daemon().Entities(context.Background()))
+	listed, err := buildclient.Collect(w.daemon().Entities(context.Background()))
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	for _, each := range listed {
 		if each.GetRef().GetName() == entity {
@@ -3235,12 +3150,7 @@ func (spec *scenario) mavenWorkspace(fixture string, beside ...string) *Workspac
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Maven(spec.TB, directory)
-	var modules [][]byte
-	for _, plugin := range append([]string{"maven"}, beside...) {
-		module, err := testmodule.Plugin(plugin)
-		spec.Expect(err).NotTo(HaveOccurred())
-		modules = append(modules, module)
-	}
+	modules := spec.plugins(append([]string{"maven"}, beside...)...)
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte("plugins:\n  maven: {}\n"), 0o644)).To(Succeed())
 	spec.copied(filepath.Join("testdata", fixture), directory)
 	if spec.rewrites == nil {

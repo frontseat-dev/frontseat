@@ -5,18 +5,15 @@ ABI and cache trust rules are unchanged. The Maven plugin uses mojo-io v0.8.0.
 
 ## Caller
 
-A caller chooses entities and can review a plan. One operation starts shipping
-the whole selection, including a selection containing Go, Rust, Maven and .NET together.
+Git or CI chooses the commit to check out. A caller names the entities to release.
 
-    frontseat ship system:shop
-    frontseat ship plan system:shop
-    frontseat ship system:shop --plan <etag>
+    frontseat release system:shop
 
-The first command obtains the plan itself. The last uses the reviewed plan.
-Both use the same SDK Release call and ReleaseService.CreateRelease RPC with
-entities and a required plan etag. Keep stale-plan refusal before side effects.
-Return one release ID. Preview, status, cancellation and waiting remain
-operations on plans and releases. No caller selects a mapper, a stamping
+Frontseat builds and tags the checked-out commit. It checks that the local
+checkout stayed clean and on that commit before tagging. The remote branch
+can advance independently.
+The daemon returns one release ID for status, cancellation and waiting.
+No caller selects a mapper, a stamping
 method, a lifecycle phase or a deployment sequence.
 
 ## Inside the daemon
@@ -83,7 +80,7 @@ package action for a deliverable specific to a repository.
 
 ## What the existing API covers
 
-The daemon test in `build/daemon/build/ship_test.go` exercises a versioned
+The daemon test in `build/daemon/service/ship_test.go` exercises a versioned
 producer and an unversioned package with a recording publisher. It checks
 the tag at the remote when publication begins. Failing the intermediate
 generator leaves neither tags nor a publication.

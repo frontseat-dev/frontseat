@@ -8,10 +8,17 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, Evaluation};
 
-/// The platforms a worker is, by the go command's names for them: a
-/// module is evaluated for each, and what it runs on a worker is what
-/// either says.
-pub(super) const WORKERS: [(&str, &str); 2] = [("linux", "amd64"), ("linux", "arm64")];
+/// With no execution information, analysis must cover both supported
+/// Linux workers. A configured worker determines the native test and vet
+/// graph independently of any cross-compilation targets.
+pub(super) fn workers<'a>(repo: &'a Repository) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let worker = repo.execution_platform().and_then(|p| p.split_once('/'));
+    worker.into_iter().chain(
+        [("linux", "amd64"), ("linux", "arm64")]
+            .into_iter()
+            .filter(move |_| worker.is_none()),
+    )
+}
 
 /// What an evaluation asks of each package: where it is, its name and
 /// import path, which name the program it is, the files it embeds, its
@@ -21,11 +28,11 @@ pub(super) const WORKERS: [(&str, &str); 2] = [("linux", "amd64"), ("linux", "ar
 ///
 /// Each is written as a letter that says what it is and the value, ended
 /// by a NUL, which no path holds, so that nothing is quoted: D a
-/// package's directory, which begins it; N its name; I its import path,
+/// package's directory, which begins it; U its module directory; N its name; I its import path,
 /// where it has files of its own to build; E a file it embeds; F a test
 /// file; T a pattern its tests embed by.
 const ASKED: &str = concat!(
-    r#"-f=D{{.Dir}}{{"\x00"}}N{{.Name}}{{"\x00"}}{{if .GoFiles}}I{{.ImportPath}}{{"\x00"}}{{end}}"#,
+    r#"-f=D{{.Dir}}{{"\x00"}}U{{.Root}}{{"\x00"}}O{{context.GOOS}}/{{context.GOARCH}}{{"\x00"}}N{{.Name}}{{"\x00"}}{{if .GoFiles}}I{{.ImportPath}}{{"\x00"}}{{end}}"#,
     r#"{{range .EmbedFiles}}E{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .TestGoFiles}}F{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .XTestGoFiles}}F{{.}}{{"\x00"}}{{end}}"#,
@@ -39,7 +46,7 @@ const ASKED: &str = concat!(
 /// and needs `-test` to resolve them, which `-find` refuses; of the
 /// packages `-test` adds, which build the tests, it writes nothing.
 const ASKED_OF_TESTS: &str = concat!(
-    r#"-f={{if not .ForTest}}D{{.Dir}}{{"\x00"}}"#,
+    r#"-f={{if not .ForTest}}D{{.Dir}}{{"\x00"}}U{{.Root}}{{"\x00"}}O{{context.GOOS}}/{{context.GOARCH}}{{"\x00"}}"#,
     r#"{{range .TestEmbedFiles}}E{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .XTestEmbedFiles}}E{{.}}{{"\x00"}}{{end}}{{end}}"#,
 );
@@ -76,20 +83,15 @@ fn asking(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .inputs([Input::set(crate::inputs::LISTED)])
-        .inputs(whole.map(|root| Input::whole_repository_excerpted(crate::graph::excerpted(root))))
+        .inputs(whole.map(crate::graph::discovery))
 }
 
 /// A go command that lists, offline and without cgo as every action of
 /// the module is, for one platform.
 pub(super) fn listing(arguments: Vec<String>, os: &str, arch: &str) -> Command {
-    Command::new(arguments)
+    crate::actions::offline(arguments)
         .env("GOOS", os)
         .env("GOARCH", arch)
-        .env("CGO_ENABLED", "0")
-        .env("GOPROXY", "off")
-        .env("GOSUMDB", "off")
-        // Where the go command installs programs, as the compile is told.
-        .env("MISE_GO_SET_GOBIN", "false")
 }
 
 /// `go list` asked these, with the tags the module is built with, of
@@ -136,6 +138,7 @@ pub(super) fn evaluate(
 #[derive(Default)]
 struct Written<'a> {
     dir: &'a str,
+    module_dir: &'a str,
     name: &'a str,
     import_path: &'a str,
     embeds: Vec<&'a str>,
@@ -209,16 +212,46 @@ pub(super) fn within(
     } else {
         join(at_root, root)
     };
+    relative(&module, dir, manifest, name)
+}
+
+fn relative(module: &str, dir: &str, manifest: &str, name: &str) -> Result<String, Error> {
     if dir == module {
         return Ok(String::new());
     }
-    beneath(&module, dir).map(str::to_string).ok_or_else(|| {
-        unread(
-            manifest,
-            name,
-            &format!("it names a package at {dir}, outside the module"),
-        )
-    })
+    beneath(module, dir)
+        .filter(|path| path.split('/').all(|part| !matches!(part, "" | "." | "..")))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            unread(
+                manifest,
+                name,
+                &format!("it names a package at {dir}, outside the module"),
+            )
+        })
+}
+
+impl Written<'_> {
+    fn directory(
+        &self,
+        repo: &Repository,
+        root: &str,
+        manifest: &str,
+        name: &str,
+    ) -> Result<String, Error> {
+        // A dynamic worker root is private to this invocation of go list.
+        if repo.root().is_empty() {
+            if !self.module_dir.starts_with('/') || self.module_dir == "/" {
+                return Err(unread(
+                    manifest,
+                    name,
+                    "it names no absolute module directory",
+                ));
+            }
+            return relative(self.module_dir, self.dir, manifest, name);
+        }
+        within(repo, root, manifest, self.dir, name)
+    }
 }
 
 /// An evaluation whose answer is not as the go command writes one.
@@ -252,6 +285,19 @@ pub(super) fn letters<'a>(
         .collect())
 }
 
+pub(super) fn check_platform(manifest: &str, name: &str, value: &str) -> Result<(), Error> {
+    let expected = name.rsplit('/').next().and_then(|p| p.split_once('-'));
+    if expected.is_some() && expected == value.split_once('/') {
+        return Ok(());
+    }
+    Err(Error::invalid(
+        "go-execution-platform",
+        manifest,
+        format!("Go reported {value} for {name}"),
+        "Remove GOOS and GOARCH overrides and declare cross-build targets in the catalog.",
+    ))
+}
+
 /// Each package of what one evaluation printed (`ASKED`): a NUL after
 /// each value, and a newline after each package, as `go list -f` ends
 /// each.
@@ -272,6 +318,8 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
             return Err(unread(manifest, name, "it says something of no package"));
         };
         match what {
+            'O' => check_platform(manifest, name, value)?,
+            'U' => package.module_dir = value,
             'N' => package.name = value,
             'I' => package.import_path = value,
             'E' => package.embeds.push(value),
@@ -337,6 +385,7 @@ fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<Vec<Writ
         }
         printed.push(Written {
             dir: &node.dir,
+            module_dir: &node.module_dir,
             name: &node.name,
             import_path: if node.go_files.is_empty() { "" } else { path },
             embeds: Vec::new(),
@@ -364,6 +413,7 @@ pub(super) fn read(
     root: &str,
     module: &str,
     evaluations: &[Evaluation],
+    graphs: &crate::graph::Graphs,
     tags: &[String],
     given_whole: Option<&str>,
 ) -> Result<Listed, Error> {
@@ -401,7 +451,6 @@ pub(super) fn read(
         // What a first listing says of the files that hold a directive
         // line, whatever becomes of the rest of it.
         directed.extend(crate::generate::said(&evaluation.content).0);
-        let graph;
         let printed = match whole {
             None => written(&manifest, &evaluation.action, &evaluation.content)?,
             // A graph of a platform the module has its own evaluation
@@ -411,9 +460,12 @@ pub(super) fn read(
                 // Where the graph cannot say the module's packages
                 // (`of_graph`), the module's own evaluation of the
                 // platform says them, and is asked.
-                let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
-                graph = read.ok();
-                let Some(printed) = graph.as_ref().and_then(|g| of_graph(g, module)) else {
+                let entries = match graphs.get(&evaluation.action) {
+                    Some(Ok(graph)) => of_graph(graph, module),
+                    Some(Err(e)) if e.reason != "unread-evaluation" => return Err(e.clone()),
+                    _ => None,
+                };
+                let Some(printed) = entries else {
                     further.push(self::evaluate(os, arch, tags, given_whole, false));
                     complete = false;
                     continue;
@@ -425,7 +477,7 @@ pub(super) fn read(
         // printed.
         let mut packages = Vec::new();
         for each in printed {
-            let directory = within(repo, root, &manifest, each.dir, &evaluation.action)?;
+            let directory = each.directory(repo, root, &manifest, &evaluation.action)?;
             let file = |name: &&str| join(&directory, name);
             // Named as the go command names the program it builds of
             // the package (its DefaultExecName), and not by where it
@@ -444,7 +496,7 @@ pub(super) fn read(
             });
         }
         packages.sort_by(|a, b| a.directory.cmp(&b.directory));
-        if WORKERS.contains(&(os, arch)) {
+        if workers(repo).any(|p| p == (os, arch)) {
             let embedding: Vec<String> = packages
                 .iter()
                 .filter(|package| package.tests_embed)
@@ -472,7 +524,7 @@ pub(super) fn read(
                 match left(&name) {
                     Some(evaluated) => {
                         for each in written(&manifest, &name, &evaluated.content)? {
-                            let directory = within(repo, root, &manifest, each.dir, &name)?;
+                            let directory = each.directory(repo, root, &manifest, &name)?;
                             test_embeds
                                 .extend(each.embeds.iter().map(|file| join(&directory, file)));
                         }
@@ -498,4 +550,66 @@ pub(super) fn read(
         complete,
         directed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_paths_stay_within_the_module_of_the_listing() {
+        let packages = written(
+            "app/go.mod",
+            "listing",
+            b"D/worker/a/app/pkg\0U/worker/a/app\0Npkg\0",
+        )
+        .unwrap();
+        let package = &packages[0];
+        let directory = |dir: &str| relative(package.module_dir, dir, "app/go.mod", "listing");
+        assert_eq!(directory(package.dir).unwrap(), "pkg");
+        assert_eq!(directory(package.module_dir).unwrap(), "");
+        for outside in [
+            "/worker/b/app/pkg",
+            "/worker/a/application",
+            "/worker/a/app/../other",
+        ] {
+            assert!(directory(outside).is_err());
+        }
+    }
+}
+#[test]
+fn planning_rejects_wrong_platform_in_graph_and_direct_listings() {
+    use crate::vet_tests::left_of;
+    use frontseat_plugin_test::TestPlugin;
+    let host = frontseat_plugin_test::TestHost::new(frontseat_plugin_test::Files::new());
+    let context = TestPlugin::new(crate::served())
+        .context(Profile::Development)
+        .root("/repo")
+        .execution_platform("linux/arm64");
+    let repo = context.repository(&host);
+    for (action, prefix) in [
+        ("evaluate/graph/linux-arm64", "Papp"),
+        ("evaluate/linux-arm64", "D/repo/app"),
+        ("evaluate/tests/linux-arm64", "D/repo/app"),
+    ] {
+        for arch in ["amd64", "arm64"] {
+            let bytes = format!("{prefix}\0Olinux/{arch}\0").into_bytes();
+            let result = if action.contains("/tests/") {
+                crate::listed::written("app/go.mod", action, &bytes).map(|_| ())
+            } else {
+                let evaluations = [left_of(action, bytes)];
+                crate::listed::read(
+                    &repo,
+                    "app",
+                    "app",
+                    &evaluations,
+                    &crate::graph::Graphs::new("app", &evaluations),
+                    &[],
+                    None,
+                )
+                .map(|_| ())
+            };
+            assert_eq!(result.is_ok(), arch == "arm64", "{action}: {result:?}");
+        }
+    }
 }

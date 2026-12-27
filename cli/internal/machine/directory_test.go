@@ -83,7 +83,7 @@ func TestAMarkerInAnotherUsersDirectoryIsPassedOver(t *testing.T) {
 	}
 	marks(t, shared, manifest.File)
 	t.Chdir(here)
-	if got, err := Directory(false); err != nil || got != shared {
+	if got, err := Directory(); err != nil || got != shared {
 		t.Fatalf("the control: with every directory the user's own, the directory built is %q (%v); want %s", got, err, shared)
 	}
 	real := mine
@@ -93,12 +93,12 @@ func TestAMarkerInAnotherUsersDirectoryIsPassedOver(t *testing.T) {
 		return err != nil || !os.SameFile(directory, theirs)
 	}
 	for _, inside := range []bool{false, true} {
-		if got, err := Directory(inside); err == nil || !strings.Contains(err.Error(), shared) || !strings.Contains(err.Error(), "another user's") {
+		if got, err := Directory(); err == nil || !strings.Contains(err.Error(), shared) || !strings.Contains(err.Error(), "another user's") {
 			t.Errorf("inside: %t, beneath a marker in another user's directory: %q, %v; want nothing built, naming %s as not taken", inside, got, err, shared)
 		}
 	}
 	marks(t, filepath.Join(root, "own"), repositoryFile)
-	if got, err := Directory(false); err != nil || got != filepath.Join(root, "own") {
+	if got, err := Directory(); err != nil || got != filepath.Join(root, "own") {
 		t.Errorf("with the user's own repository above it, the directory built is %q (%v); want that one, %s", got, err, filepath.Join(root, "own"))
 	}
 }
@@ -121,11 +121,11 @@ func TestTheNearestMarkerAboveIsTheDirectoryBuilt(t *testing.T) {
 	}
 	t.Chdir(here)
 	marks(t, root, manifest.File)
-	if got, err := Directory(false); err != nil || got != root {
+	if got, err := Directory(); err != nil || got != root {
 		t.Fatalf("the control: with a workspace alone above, the directory built is %q (%v); want %s", got, err, root)
 	}
 	marks(t, repository, repositoryFile)
-	if got, err := Directory(false); err != nil || got != repository {
+	if got, err := Directory(); err != nil || got != repository {
 		t.Errorf("with a repository nearer than the workspace, the directory built is %q (%v); want the nearest, %s", got, err, repository)
 	}
 	// A file named as the manifest's directory is, between the two.
@@ -136,7 +136,7 @@ func TestTheNearestMarkerAboveIsTheDirectoryBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, inside := range []bool{false, true} {
-		if got, err := Directory(inside); err != nil || got != root {
+		if got, err := Directory(); err != nil || got != root {
 			t.Errorf("inside: %t, beneath a file named as the manifest's directory is, the directory built is %q (%v); want the workspace above, %s", inside, got, err, root)
 		}
 	}
@@ -148,7 +148,7 @@ func TestTheNearestMarkerAboveIsTheDirectoryBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "work"), 0o755) })
-	if got, err := Directory(false); err != nil || got != root {
+	if got, err := Directory(); err != nil || got != root {
 		t.Errorf("beneath a directory that may not be entered, the directory built is %q (%v); want the workspace above, %s", got, err, root)
 	}
 }

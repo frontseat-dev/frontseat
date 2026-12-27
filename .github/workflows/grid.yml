@@ -1,0 +1,91 @@
+name: Grid
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/grid.yml
+      - grid/buildbarn/**
+      - build/grid/**
+      - common/confine/**
+      - build/execution/**
+      - build/daemon/lifecycle/**
+      - '**/go.mod'
+      - go.work
+      - mise.toml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      patch: ${{ steps.update.outputs.patch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v2
+      - name: Resolve published releases
+        if: github.event_name != 'pull_request'
+        id: update
+        run: |
+          python3 -B grid/buildbarn/update.py
+          git diff --binary -- go.work.sum ':(glob)**/go.mod' ':(glob)**/go.sum' grid/buildbarn/compose.yaml > "$RUNNER_TEMP/grid.patch"
+          if test -s "$RUNNER_TEMP/grid.patch"; then
+            echo "patch=$(gzip -nc "$RUNNER_TEMP/grid.patch" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check pins, build the CLI and test local storage
+        run: |
+          python3 -B -m unittest discover -s grid/buildbarn
+          go build -o "$RUNNER_TEMP/frontseat" ./cli/cmd/frontseat
+          FRONTSEAT_TEST_SRCDIR="$PWD" go test ./specs/architecture
+          go test -count=1 ./build/daemon/lifecycle -run 'Test(Checkouts|Embedded|Storage|RemoteOutputs)'
+      - name: Execute on the grid and verify cache reuse
+        run: |
+          docker compose -f grid/buildbarn/compose.yaml up --build -d
+          timeout 90 bash -c 'until echo > /dev/tcp/127.0.0.1/8980; do sleep 1; done'
+          timeout 90 bash -c 'until echo > /dev/tcp/127.0.0.1/8983; do sleep 1; done'
+          FRONTSEAT_TEST_ASSETS=127.0.0.1:8983 go test -timeout 30s -count=1 ./build/execution/download -run '^TestNothingPushesAnAssetToTheService$'
+          FRONTSEAT_TEST_COMPOSE=1 FRONTSEAT_TEST_GRID=127.0.0.1:8980 go test -timeout 3m -count=1 ./build/execution/reapi
+      - if: failure()
+        run: docker compose -f grid/buildbarn/compose.yaml logs --tail 50
+      - if: always()
+        run: docker compose -f grid/buildbarn/compose.yaml down --volumes
+
+  propose:
+    needs: verify
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      github.ref_name == github.event.repository.default_branch &&
+      needs.verify.outputs.patch != ''
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open a review request for the tested pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATCH: ${{ needs.verify.outputs.patch }}
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          branch="automation/grid-$(printf %s "$PATCH" | sha256sum | cut -c1-12)"
+          open=$(gh pr list --head "$branch" --state open --json number --jq 'length')
+          if test "$open" != 0; then exit 0; fi
+          printf %s "$PATCH" | base64 -d | gzip -d | git apply --index
+          git diff --cached --exit-code -- . ':(exclude,glob)**/go.mod' ':(exclude,glob)**/go.sum' \
+            ':(exclude)go.work.sum' ':(exclude)grid/buildbarn/compose.yaml'
+          git switch -c "$branch"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update Buildbarn libraries and grid images"
+          git push origin "HEAD:refs/heads/$branch"
+          flags=()
+          if test "$RESULT" != success; then flags+=(--draft); fi
+          gh pr create --head "$branch" "${flags[@]}" --title "Update Buildbarn libraries and grid images" \
+            --body "Grid verification returned $RESULT. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

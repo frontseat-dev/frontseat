@@ -4,9 +4,9 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"strings"
 	"testing"
@@ -33,7 +33,7 @@ func jestContext() *pluginv1.Context {
 func jestFixture() conformance.Fixture {
 	coordinate := &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "web"}
 	return conformance.Fixture{
-		Name: "jest", ABI: 50, Description: &pluginv1.DescribeResponse{Name: "jest", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: "jest", ABI: 53, Description: &pluginv1.DescribeResponse{Name: "jest", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: files{"app/package.json": npmPackage}, Absent: files{"app/package.json": `{"name":"library"}`}, Malformed: files{"app/package.json": strings.Replace(npmPackage, `"name":"web"`, `"name":" "`, 1)}, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: jestContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "jest-suite", Manifest: "app/package.json", AlwaysArranged: true,
@@ -95,7 +95,7 @@ func TestNpmPreparesDependenciesWithoutATestRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := answer.Analyses[0].Projects[0]
-	if len(project.Actions) != 2 || len(project.Provides) != 1 {
+	if len(project.Actions) != 3 || project.Actions[0].GetSharedFetch() == nil || len(project.Provides) != 1 {
 		t.Fatalf("unexpected preparation: %v", project)
 	}
 	for _, a := range project.Actions {

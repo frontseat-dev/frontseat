@@ -8,130 +8,209 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/frontseat-dev/frontseat/cli/internal/ui/plain"
-	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
+	"github.com/frontseat-dev/frontseat/sdk/go/enum"
 )
 
-var (
-	queryWhy  string
-	queryJSON bool
-)
-
-// queryCmd says what the workspace is made of.
 var queryCmd = &cobra.Command{
-	Use:   "query [TARGET]",
-	Short: "Say what the workspace is made of, and why one thing depends on another",
-	Long: `Say what the workspace is made of, as it stands; nothing is built.
+	Use: "query", Short: "Explore projects, rules and dependencies", Args: cobra.NoArgs, RunE: queryGraph,
+}
 
-With nothing named, every entity: where it is, and what it depends on.
-Named an entity, that entity: what it depends on, what depends on it,
-and each of its projects with what it requires, the line that says so,
-and the entity that provides it. Named a path, the projects at or
-beneath it.
-
-With --why, why the entity named depends on another: the shortest chain
-from the one to the other, every step with what is required, the line
-that says so, and the commit the workspace holds the repository of the
-entity required at. Or why it depends on something from outside the
-workspace, as its projects require it (go:MODULE, npm:PACKAGE): the
-shortest chain to each entity whose projects require it, the line that
-says so, and the version its lock resolves it to there ("at v1.9.1").
-One that does not depend on the other says so, and the command exits 1.
-
-With --json, the answer is one line of JSON, whose names are kept for a
-program to read.`,
-	Example: `  frontseat query
-  frontseat query gateway
-  frontseat query platform/
-  frontseat query gateway --why ledger
-  frontseat query gateway --why go:github.com/spf13/cobra --json`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		target := ""
-		if len(args) == 1 {
-			target = args[0]
+func queryGraph(cmd *cobra.Command, args []string) error {
+	target, queryWhy := "", ""
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			return errors.New("query requires nonempty targets")
 		}
-		switch {
-		case strings.HasPrefix(target, "//"):
-			return fmt.Errorf("%s is an action, which a build runs: query names an entity or a path", target)
-		case queryWhy != "" && target == "":
-			return errors.New("--why says why an entity depends on another: name the entity it is asked of")
+	}
+	if len(args) > 0 {
+		target = args[0]
+	}
+	if cmd.Name() == "why" {
+		queryWhy = args[1]
+	}
+	if strings.HasPrefix(target, "//") {
+		return fmt.Errorf("expected an entity or path, got %s", plain.Shown(target))
+	}
+	w, err := building()
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	entities, err := buildclient.Collect(w.Entities(ctx))
+	if err != nil {
+		return err
+	}
+	projects, err := buildclient.Collect(w.Projects(ctx))
+	if err != nil {
+		return err
+	}
+	g := graphOf(entities, projects)
+	at, directory := entity.TargetDirectory(target)
+	var answer plain.Answer
+	for _, e := range entities {
+		answer.Held = append(answer.Held, entity.FromProto(e.GetRef()))
+	}
+	switch {
+	case queryWhy != "":
+		// Which commit each repository stands at the daemon says of
+		// each entity, as the workspace records it; of a checkout it
+		// was given it says none, and a chain is said without it.
+		commits := map[string]string{}
+		for _, e := range g.entities {
+			if e.GetCommit() != "" {
+				commits[e.GetRepository()] = e.GetCommit()
+			}
 		}
-		w, err := building()
+		why, err := g.why(target, queryWhy, commits)
 		if err != nil {
 			return err
 		}
-		ctx := cmd.Context()
-		entities, err := frontseat.Collect(w.Entities(ctx))
-		if err != nil {
-			return err
+		answer.Why = why
+		if len(why.Paths) == 0 {
+			exitCode = 1
 		}
-		projects, err := frontseat.Collect(w.Projects(ctx))
-		if err != nil {
-			return err
-		}
-		g := graphOf(entities, projects)
-		var answer plain.Answer
+	case target == "":
 		for _, e := range entities {
-			answer.Held = append(answer.Held, entity.FromProto(e.GetRef()))
+			answer.Entities = append(answer.Entities, g.entity(e, false))
 		}
-		switch {
-		case queryWhy != "":
-			// Which commit each repository stands at the daemon says of
-			// each entity, as the workspace records it; of a checkout it
-			// was given it says none, and a chain is said without it.
-			commits := map[string]string{}
-			for _, e := range g.entities {
-				if e.GetCommit() != "" {
-					commits[e.GetRepository()] = e.GetCommit()
-				}
-			}
-			why, err := g.why(target, queryWhy, commits)
-			if err != nil {
-				return err
-			}
-			answer.Why = why
-			if len(why.Paths) == 0 {
-				exitCode = 1
-			}
-		case target == "":
-			for _, e := range entities {
-				answer.Entities = append(answer.Entities, g.entity(e, false))
-			}
-		case target == "." || strings.Contains(target, "/") && !strings.Contains(target, ":"):
-			answer.Projects = g.beneath(target)
-			if len(answer.Projects) == 0 {
-				return fmt.Errorf("there is no project at or beneath %s", target)
-			}
-		default:
-			e, err := g.find(target)
-			if err != nil {
-				return err
-			}
-			answer.Entities = []plain.Entity{g.entity(e, true)}
+	case cmd.Name() == "projects" && directory:
+		answer.Projects = g.beneath(at)
+		if len(answer.Projects) == 0 {
+			return fmt.Errorf("there is no project at or beneath %s", target)
 		}
-		if queryJSON {
-			raw, err := json.Marshal(answer)
-			if err != nil {
-				return err
-			}
-			said("%s", raw)
-			return nil
+	default:
+		e, err := g.find(target)
+		if err != nil {
+			return err
 		}
-		plain.Printer{Out: out}.Answer(answer)
+
+		entry := g.entity(e, true)
+		if cmd.Name() == "dependencies" || cmd.Name() == "dependents" {
+			refs := entry.DependsOn
+			if cmd.Name() == "dependents" {
+				refs = entry.DependedOnBy
+			}
+			return queryLines(cmd, refs)
+		}
+		answer.Entities = []plain.Entity{entry}
+	}
+	format, _ := cmd.Flags().GetString("output")
+	if format == "json" {
+		raw, err := json.Marshal(answer)
+		if err != nil {
+			return err
+		}
+		said("%s", raw)
 		return nil
-	},
+	}
+
+	plain.Printer{Out: out}.Answer(answer)
+	return nil
+}
+
+func queryLines(cmd *cobra.Command, lines []string) error {
+	if format, _ := cmd.Flags().GetString("output"); format == "json" {
+		if lines == nil {
+			lines = []string{}
+		}
+		return json.NewEncoder(out).Encode(lines)
+	}
+	for _, line := range lines {
+		said("%s", plain.Shown(line))
+	}
+	return nil
+}
+
+func queryActions(cmd *cobra.Command, args []string) error {
+	name := cmd.Name()
+	config, err := buildConfig(cmd)
+	if err != nil {
+		return err
+	}
+	filter, err := ruleFilter(cmd)
+	if err != nil {
+		return err
+	}
+	if (name == "inputs" || name == "outputs") && !strings.HasPrefix(args[0], "//") {
+		return errors.New("name an action as //path:plugin.action")
+	}
+	w, err := building()
+	if err != nil {
+		return err
+	}
+	actions := []*buildv1.PlannedAction{}
+	for action, err := range w.PlannedActions(cmd.Context(), config, filter, args...) {
+		if err != nil {
+			return err
+		}
+		if name == "rules" && action.GetRule() == nil {
+			continue
+		}
+		actions = append(actions, action)
+	}
+	if name == "inputs" || name == "outputs" {
+		if len(actions) != 1 {
+			return fmt.Errorf("expected one action, found %d", len(actions))
+		}
+		a := actions[0]
+		if name == "outputs" {
+			return queryLines(cmd, a.GetOutputs())
+		}
+		return queryLines(cmd, append(a.GetInputs(), a.GetDependencies()...))
+	}
+	if format, _ := cmd.Flags().GetString("output"); format == "json" {
+		rows := make([]json.RawMessage, len(actions))
+		for i, action := range actions {
+			row, err := protojson.Marshal(action)
+			if err != nil {
+				return err
+			}
+			rows[i] = row
+		}
+		return json.NewEncoder(out).Encode(rows)
+	}
+	for _, a := range actions {
+		if name == "rules" {
+			rule := a.GetRule()
+			policy := enum.Word(rule.GetPolicy())
+			said("%s  %s  %s  %s  fixable=%t", plain.Shown(rule.GetId()), plain.Shown(rule.GetCategory()), policy, plain.Shown(a.GetLabel()), rule.GetFixable())
+		} else {
+			said("%s", plain.Shown(a.GetLabel()))
+		}
+	}
+	return nil
 }
 
 func init() {
-	rootCmd.AddCommand(queryCmd)
-	worksWhereItIsRun(queryCmd)
-	queryCmd.Flags().StringVar(&queryWhy, "why", "", "say why the entity named depends on this entity, or on this requirement from outside the workspace")
-	queryCmd.Flags().BoolVar(&queryJSON, "json", false, "write the answer as one line of JSON, for a program to read")
+	const help = "output format (auto, plain or json). JSON writes one document"
+	outputFlag(queryCmd, help)
+	for _, q := range []*cobra.Command{
+		{Use: "projects [TARGET]", Short: "List entities or inspect their projects", Args: cobra.MaximumNArgs(1), RunE: queryGraph},
+		{Use: "dependencies TARGET", Short: "List direct dependencies", Args: cobra.ExactArgs(1), RunE: queryGraph},
+		{Use: "dependents TARGET", Short: "List direct dependents", Args: cobra.ExactArgs(1), RunE: queryGraph},
+		{Use: "why FROM TO", Short: "Explain the shortest dependency path", Args: cobra.ExactArgs(2), RunE: queryGraph},
+		{Use: "rules [TARGET]", Short: "List applicable rules and fixes", Args: cobra.MaximumNArgs(1), RunE: queryActions},
+		{Use: "actions TARGET", Short: "List planned build actions", Args: cobra.ExactArgs(1), RunE: queryActions},
+		{Use: "inputs ACTION", Short: "Show declared inputs and dependencies", Args: cobra.ExactArgs(1), RunE: queryActions},
+		{Use: "outputs ACTION", Short: "Show declared outputs", Args: cobra.ExactArgs(1), RunE: queryActions},
+	} {
+		switch q.Name() {
+		case "rules":
+			ruleFlags(q)
+			fallthrough
+		case "inputs", "outputs", "actions":
+			configFlag(q)
+		}
+		outputFlag(q, help)
+		queryCmd.AddCommand(q)
+	}
 }
 
 // graph is the workspace's entities and projects, as query reads them.
@@ -236,11 +315,7 @@ func (g graph) requirement(r *buildv1.ProjectRequirement) plain.Requirement {
 
 // beneath are the projects at or beneath a path of the workspace,
 // written as its repository's name and a directory of it.
-func (g graph) beneath(written string) []plain.Project {
-	at := strings.Trim(path.Clean(written), "/")
-	if at == "." {
-		at = ""
-	}
+func (g graph) beneath(at string) []plain.Project {
 	var out []plain.Project
 	for _, p := range g.projects {
 		where := path.Join(p.GetRef().GetRepository(), p.GetRef().GetRoot())

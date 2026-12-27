@@ -1,7 +1,7 @@
 # Playwright Test
 
-Run Playwright suites in a package that declares `@playwright/test`
-directly and owns its installation. API tests can use an HTTP Resource
+Run Playwright suites with `@playwright/test` declared in the package
+or at its pnpm workspace root. API tests can use an HTTP Resource
 alone. A browser test can also connect to Chromium in a separate Resource.
 
 ```yaml
@@ -17,9 +17,12 @@ Pin Node and pnpm with mise and commit their worker locks and the
 package's pnpm lock. Select the suite with `frontseat test //e2e:playwright.test`
 or `frontseat test e2e/`. A build prepares the installation and runs no
 tests. The plugin can consume any package manager's compatible
-`javascript-install` at the package root. The plugin skips packages served
-by an ancestor pnpm or Yarn installation. A nested suite with its own
-pnpm or Yarn lock remains eligible.
+`javascript-install` at the package root. A pnpm member must appear in the nearest lock's
+`importers`. It runs in its own directory with the workspace installation
+and automatically includes shared modules loaded during collection.
+The plugin prefers
+a locally declared launcher when present. A nested lock takes precedence.
+An ancestor Yarn installation cannot supply the suite.
 
 ## Discovery and execution
 
@@ -30,6 +33,24 @@ owns project selection, matching files, fixtures, global setup and teardown,
 project dependencies, and retries. One action per suite keeps those phases
 together. A suite with no configuration is ignored to avoid claiming
 unrelated JavaScript tests.
+
+For a nested package the worker first runs `playwright test --list`
+with CI enabled. This loads configuration and top-level test code, so
+keep side effects out of module initialization. Test bodies run only
+during the test action. Nested suites require a Node pin that supports
+[`--permission-audit`](https://nodejs.org/api/permissions.html#audit-mode).
+Node reports file accesses to the discovery process. Frontseat includes
+shared files read at collection time, including transitive imports,
+JSON and configuration files. Keep service access and references to
+test-only outputs inside test bodies or fixtures. Collection runs before
+test resources start and before test-only outputs are available.
+An unrelated edit can repeat discovery while reusing the test result.
+A root suite already receives ordinary repository sources.
+
+Use `spec.frontseat.test.inputs` for shared files that collection does
+not open. Examples include fixtures read inside a test body, a global
+setup script located only by `require.resolve()`, and directories whose
+entries supply test names through `readdirSync()`.
 
 The command runs in the package directory with `CI=true` and
 `PLAYWRIGHT_JUNIT_OUTPUT_FILE=.frontseat-playwright.xml`.
@@ -78,8 +99,8 @@ demonstrates the catalog wiring, a cache hit and a changed provider.
 
 The action consumes the installed dependency tree and package source,
 including generated inputs. The ordinary JavaScript source set excludes
-`node_modules` and does not open hidden directories. Declare extra fixtures,
-shared files or generated programs with `spec.frontseat.test.inputs`. The
+`node_modules` and does not open hidden directories. Declare runtime-only fixtures
+or generated programs with `spec.frontseat.test.inputs`. The
 test does not receive the developer's environment. Use a local test
 identity provider, isolated accounts and deterministic seed data. Live
 external state does not belong in a cacheable suite. A service's definition,
@@ -135,7 +156,7 @@ explicit connection setup. This example covers Chromium over CDP only.
   plus matching system libraries and fonts in the worker. This needs
   platform and provisioning decisions. Never silently substitute Chromium
   for an explicitly selected Edge channel.
-* Additional iterations should test pnpm member installations, preserve
+* Additional iterations should preserve
   diagnostics while controlling report retention, and measure whether
   native sharding is worth repeated setup. Per-file scheduling must respect
   serial groups and project dependencies.

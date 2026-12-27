@@ -58,6 +58,35 @@ fn plugin() -> TestPlugin<impl Plugin> {
 }
 
 #[test]
+fn workspace_graphs_follow_the_worker_and_distinct_shipping_platforms() {
+    let plugin = plugin();
+    let host = TestHost::new(files(false, true).with("go.work", "go 1.27\n\nuse ./app\n"));
+    for (worker, target, expected) in [
+        ("linux/arm64", "linux/arm64", vec!["linux-arm64"]),
+        ("linux/amd64", "linux/amd64", vec!["linux-amd64"]),
+        (
+            "linux/arm64",
+            "linux/amd64",
+            vec!["linux-amd64", "linux-arm64"],
+        ),
+    ] {
+        let context = plugin
+            .context(Profile::Development)
+            .tool("go", "1.27.3")
+            .execution_platform(worker)
+            .platform(target);
+        let answer = plugin.analyze(&host, &context, &["app"]).answered();
+        let mut graphs: Vec<_> = answer.analyses[0].projects[0]
+            .actions
+            .iter()
+            .filter_map(|a| a.name.strip_prefix("evaluate/graph/"))
+            .collect();
+        graphs.sort_unstable();
+        assert_eq!(graphs, expected);
+    }
+}
+
+#[test]
 fn served_plugin_composes_manifest_inputs_and_profile_actions() {
     let plugin = plugin();
     assert_eq!(plugin.describe().name, "go");
@@ -183,6 +212,15 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         };
         assert_eq!(excerpted("imported"), &["**/*.go", "!**/*_test.go"]);
         assert_eq!(excerpted("listed"), &["**/*.go", "!**/*_test.go"]);
+        assert_eq!(
+            project
+                .input_sets
+                .iter()
+                .find(|set| set.name == "listed")
+                .unwrap()
+                .placeholders,
+            crate::inputs::placeholders()
+        );
         assert!(excerpted("sources").is_empty() && excerpted("module").is_empty());
         let imported = &project
             .input_sets
@@ -538,7 +576,30 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(project.actions[3].as_check().unwrap().rewrites, ["**/*.go"]);
         assert_eq!(
             project.actions[3].command.as_ref().unwrap().arguments,
-            ["gofmt", "-l", "."]
+            [
+                "find",
+                ".",
+                "-path",
+                "./.frontseat",
+                "-prune",
+                "-o",
+                "-path",
+                "./.git",
+                "-prune",
+                "-o",
+                "-type",
+                "f",
+                "-name",
+                "*.go",
+                "!",
+                "-name",
+                ".*",
+                "-exec",
+                "gofmt",
+                "-l",
+                "{}",
+                "+"
+            ]
         );
         assert_eq!(
             project.actions[3]

@@ -45,22 +45,7 @@ const EVALUATED: &str = ".frontseat-vite.json";
 /// does, `vite build` fails, and nothing is built: a package whose
 /// configuration only tests (`test`) is no build's. A build with writing
 /// disabled still runs, and keeps any files that its hooks write in outDir.
-const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
-const {resolve} = await import(\"node:path\"); \
-const {existsSync} = await import(\"node:fs\"); \
-let custom = false; \
-const seen = {name: \"frontseat-builder\", enforce: \"post\", config(user) { custom = typeof user.builder?.buildApp === \"function\"; }}; \
-const config = await resolveConfig({plugins: [seen]}, \"build\", \"production\", \"production\"); \
-const builds = (name) => { const build = config.environments[name].build; \
-const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; \
-return Boolean(build.lib) || typeof build.ssr === \"string\" || input != null \
-|| (name === \"client\" && existsSync(resolve(config.root, \"index.html\"))); }; \
-const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? \"ssr\" : \"client\"]; \
-const chosen = Boolean(config.builder) && (custom || config.getSortedPlugins(\"buildApp\").length > 0); \
-const outputs = {outDirs: [], optionalOutDirs: []}; \
-for (const name of names.filter(builds)) { const {outDir, write} = config.environments[name].build; \
-const dirs = chosen || write === false ? outputs.optionalOutDirs : outputs.outDirs; dirs.push(resolve(config.root, outDir)); }; \
-await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.stringify(outputs));";
+const RESOLVE: &str = include_str!("evaluate.mjs");
 
 /// The configuration files Vite looks for in a package, by every
 /// extension it loads one of.
@@ -99,7 +84,13 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let mut entries = CONFIGS.to_vec();
     entries.push("index.html");
     if package.depends_on("vite") && !repo.glob(root, &entries)?.is_empty() {
-        actions.push(javascript::evaluation(EVALUATED, (RESOLVE, &[]), package));
+        actions.push(javascript::path_evaluation(
+            repo,
+            root,
+            EVALUATED,
+            (RESOLVE, &[]),
+            package,
+        )?);
     }
     if !package.depends_on("vitest") {
         return Ok(actions);
@@ -190,7 +181,7 @@ mod tests {
         assert_eq!(paged.len(), 1, "an index.html and no configuration");
         assert_eq!(
             paged[0].command.as_ref().unwrap().arguments[4..],
-            [".frontseat-vite.json"],
+            [".frontseat-vite.json", "../", ROOT],
             "Vite's own defaults say where it writes"
         );
         let covered = BOTH.replace(r#""test":"vitest""#, r#""test":"vitest --coverage""#);
@@ -204,7 +195,7 @@ mod tests {
             .all(|action| action.inputs.contains(&Input::whole_repository())));
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments.len(),
-            5,
+            7,
             "no script runs vite build"
         );
         // A build script, whatever it gives Vite, changes nothing.

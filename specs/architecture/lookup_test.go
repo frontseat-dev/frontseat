@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // opens are the calls that open, resolve or move to a path: a test that
@@ -155,16 +155,13 @@ func TestNoTestLooksUpForWhatItReads(t *testing.T) {
 	// is: at the top, beside its module, or among the specs; a program's
 	// file is not a test's.
 	for file, held := range map[string]bool{
-		"build/daemon/build/builds_test.go":                     true,
-		"testsupport/testfiles/tree.go":                         true,
-		"stack/testsupport/testgrid/grid.go":                    true,
-		"sandbox/testsupport/testsandbox/testsandbox.go":        true,
-		"workspace/server/controlplanetest/controlplanetest.go": true,
-		"workspace/server/toldtest/toldtest.go":                 true,
-		"specs/buildtest/buildtest.go":                          true,
-		"build/daemon/build/runs.go":                            false,
-		"workspace/server/controlplane/controlplane.go":         false,
-		"stack/stack.go":                                        false,
+		"build/daemon/service/builds_test.go": true,
+		"internal/testing/testfiles/tree.go":  true,
+
+		"specs/buildtest/buildtest.go": true,
+		"build/daemon/service/runs.go": false,
+
+		"stack/stack.go": false,
 	} {
 		if forATest(file) != held {
 			t.Errorf("%s is held as a test's: %v, want %v", file, !held, held)
@@ -214,8 +211,8 @@ func TestWhatATestIsToldOfItsRepositoryIsSaidByOneName(t *testing.T) {
 	t.Parallel()
 	root := repositoryRoot(t)
 	saying := []string{
-		"build/engine/exec/stage/stage.go",
-		"testsupport/testmodule/testmodule.go",
+		"build/execution/stage/stage.go",
+		"internal/testing/testmodule/testmodule.go",
 		"sdk/plugin/generate/src/main.rs",
 		"mise.toml",
 	}

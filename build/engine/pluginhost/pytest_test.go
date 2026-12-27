@@ -11,7 +11,7 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -26,7 +26,7 @@ func pytestSource() files {
 func pytestFixture() conformance.Fixture {
 	coordinate := &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}
 	return conformance.Fixture{
-		Name: "pytest", ABI: 50, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
+		Name: "pytest", ABI: 53, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
 		Source: pytestSource(), Absent: uvSource(), Malformed: files{"app/uv.lock": "version = \n"}, ErrorCode: "INVALID_TOML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: uvContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "pytest-suite", Manifest: "app/pyproject.toml", AlwaysArranged: true,
@@ -43,7 +43,14 @@ func pytestFixture() conformance.Fixture {
 // installs, as the sync it makes, made dry.
 func pytestEvaluation() *pluginv1.Action {
 	asked := []string{"uv", "sync", "--locked", "--all-packages", "--python", "python", "--no-python-downloads", "--offline", "--no-editable", "--dry-run", "--no-cache", "--output-format", "json"}
-	return &pluginv1.Action{Name: "evaluate", Command: &pluginv1.Command{Arguments: asked}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}, Tools: []string{"uv", "python"},
+	return &pluginv1.Action{Name: "evaluate", Command: &pluginv1.Command{Arguments: asked}, Inputs: []*pluginv1.Input{
+		pluginhost.SourceInput("uv.lock"), pluginhost.SourceInput("**/pyproject.toml"),
+		{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{
+			OnlyReads: true,
+			Reads: []string{"app/pyproject.toml", "app/uv.toml", "app/.python-version",
+				"pyproject.toml", "uv.toml", ".python-version", ".ignore", ".gitignore", "app/**"},
+		}}},
+	}, Tools: []string{"uv", "python"},
 		Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}}}
 }
 

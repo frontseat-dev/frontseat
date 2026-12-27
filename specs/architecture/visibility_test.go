@@ -17,22 +17,8 @@ import (
 	"testing"
 )
 
-// public is every package frontseat-enterprise may import that is in no
-// SDK, each with why: what it embeds and composes around, and never
-// copies. Every other Go package is this repository's own. Its path can
-// be imported, since the repository is many modules and Go's internal
-// directories reach across none of them; what holds who imports it,
-// within the repository, is the order of the modules and what the
-// importing module's go.mod requires
-// (TestAPackageImportsOnlyWhatItsModuleRequiresBeneathIt), and nothing
-// outside the repository is to rely on it.
-var public = map[string]string{
-	"sandbox":                                "the sandbox service: frontseat-enterprise embeds it (owner's ruling)",
-	"sandbox/driver":                         "the port the sandbox service drives its drivers through, for frontseat-enterprise's drivers to implement (owner's ruling)",
-	"sandbox/driver/openshell":               "the one OpenShell driver, which frontseat-enterprise composes around and never copies (owner's ruling)",
-	"sandbox/api/frontseat/sandbox/v1alpha1": "the sandbox API's generated Go (api/buf.gen.sandbox.yaml), which the sandbox service serves and frontseat-enterprise embeds with it; it has no client in the Go SDK",
-	"sandbox/api/frontseat/sandbox/v1alpha1/sandboxv1alpha1connect": "the sandbox API's generated Connect handler and client, for the service, the control plane, the runner and frontseat-enterprise",
-}
+// Only SDK packages are public.
+var public = map[string]string{}
 
 // forOutsiders is whether a package of the repository is one whoever is
 // outside it may import: of an SDK, or on the list.
@@ -179,7 +165,7 @@ func offTheLevels(packages []goPackage, listed map[string]string) []string {
 		case fixture:
 		case p.name == "main" && !binary:
 			out = append(out, fmt.Sprintf("%s is a program that is not cmd/<binary>", p.dir))
-		case beneath(p.dir, "sdk/go"), slices.Contains(parts, "testsupport"), slices.Contains(parts, "internal"), p.name == "main", tests:
+		case beneath(p.dir, "sdk/go"), slices.Contains(parts, "internal"), p.name == "main", tests:
 		default:
 			public[p.dir] = true
 		}
@@ -213,9 +199,9 @@ func TestAPublicPackageOnNoListIsFound(t *testing.T) {
 		{"sdk/go", "frontseat", []string{"frontseat.go"}, nil},
 		{"sdk/go/internal/transport", "transport", []string{"transport.go"}, nil},
 		{"cli/internal/cmd", "cmd", []string{"root.go"}, nil},
-		{"stack/testsupport/testbox", "testbox", []string{"testbox.go"}, nil},
+		{"stack/internal/testing/testbox", "testbox", []string{"testbox.go"}, nil},
 		// A package of the repository's own, which no list names.
-		{"build/daemon/build", "build", []string{"build.go"}, nil},
+		{"build/daemon/service", "service", []string{"build.go"}, nil},
 		{"cli/cmd/frontseat", "main", []string{"main.go"}, nil},
 		{"specs/cmd/prepare-modules", "main", []string{"main.go"}, nil},
 		{"specs/build", "", nil, nil},
@@ -233,7 +219,7 @@ func TestAPublicPackageOnNoListIsFound(t *testing.T) {
 		says    string
 	}{
 		// A program that is not cmd/<binary>, though internal (P5-11).
-		{goPackage{"testsupport/modules/prepare", "main", []string{"main.go"}, nil}, "testsupport/modules/prepare is a program that is not cmd/<binary>"},
+		{goPackage{"internal/testing/modules/prepare", "main", []string{"main.go"}, nil}, "internal/testing/modules/prepare is a program that is not cmd/<binary>"},
 		// A library beneath testdata, which an import reaches.
 		{goPackage{"sandbox/testdata/lib", "lib", []string{"lib.go"}, nil}, "sandbox/testdata/lib is a package beneath testdata"},
 		// A program built only when asked, beside a library.
@@ -251,7 +237,7 @@ func TestAPublicPackageOnNoListIsFound(t *testing.T) {
 	if wrong := offTheLevels(held, stale); len(wrong) != 1 || !strings.HasPrefix(wrong[0], "sandbox/driver/e2b is on the list") {
 		t.Errorf("a stale entry: %v", wrong)
 	}
-	for _, none := range []string{"cli/internal/cmd", "sdk/go", "stack/testsupport/testbox", "specs/build"} {
+	for _, none := range []string{"cli/internal/cmd", "sdk/go", "stack/internal/testing/testbox", "specs/build"} {
 		listing := map[string]string{"sandbox": "the service", none: "listed"}
 		if wrong := offTheLevels(held, listing); len(wrong) != 1 || !strings.HasPrefix(wrong[0], none+" is on the list") {
 			t.Errorf("%s listed: %v", none, wrong)
@@ -262,20 +248,18 @@ func TestAPublicPackageOnNoListIsFound(t *testing.T) {
 // generatedAPIs are where the API's Go and the plugin contract's are
 // generated: packages named for their version, which a file names for
 // their service (buildv1, pluginv1).
-var generatedAPIs = []string{"sdk/go/api", "build/engine/pluginapi", "common/runner/runnerapi", "common/told/sourceapi", "sandbox/api"}
+var generatedAPIs = []string{"sdk/go/api", "build/engine/pluginapi", "common/runner/runnerapi", "build/execution/reapi/recordapi"}
 
 // version is how a package named for its version is named: v1, v2alpha1.
 var version = regexp.MustCompile(`^(v[0-9]+)((alpha|beta)[0-9]*)?$`)
 
 // aliases are the names Go forces on a package of this repository, each
 // where it is written, and the one name it is given there: beside
-// os/exec, in a package that declares run, in a package named git.
+// in a package that declares run, in a package named git.
 var aliases = map[string]string{
-	"build/engine/exec":     "execport",
-	"build/engine/exec/run": "runexec",
-	"common/git":            "rungit",
-	"workspace/box/source":  "sourced",
-	"common/told":           "tell",
+
+	"build/execution/run": "runexec",
+	"common/git":          "rungit",
 }
 
 // generatedFile is whether a file is one a template of the contracts
@@ -407,7 +391,7 @@ func topLevel(file *ast.File) map[string]bool {
 
 func TestAPackageImportedUnderAnotherNameIsFound(t *testing.T) {
 	t.Parallel()
-	names := map[string]string{"common/git": "git", "build/engine/exec": "exec", "build/engine/exec/run": "run", "testsupport/box": "box", "server/other/exec": "exec", "server/yaml": "yaml"}
+	names := map[string]string{"common/git": "git", "build/execution": "execution", "build/execution/run": "run", "internal/testing/box": "box", "server/other/exec": "exec", "server/other/run": "run", "server/yaml": "yaml"}
 	nameOf := func(rel string) string {
 		if name, ok := names[rel]; ok {
 			return name
@@ -423,24 +407,24 @@ func TestAPackageImportedUnderAnotherNameIsFound(t *testing.T) {
 		"the generated API, for its service":       {`package a; import buildv1 "M/sdk/go/api/frontseat/build/v1alpha1"`, nil, false},
 		"the plugin contract, for its service":     {`package a; import pluginv1 "M/build/engine/pluginapi/frontseat/plugin/v1alpha1"`, nil, false},
 		"a generated client, by its own name":      {`package a; import "M/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"`, nil, false},
-		"beside another of its name":               {`package fix; import ("os/exec"; execport "M/build/engine/exec")`, nil, false},
+		"beside another of its name":               {`package fix; import ("M/server/other/run"; runexec "M/build/execution/run")`, nil, false},
 		"in a package of its name":                 {`package git; import rungit "M/common/git"`, nil, false},
-		"where the package declares its name":      {`package build; import runexec "M/build/engine/exec/run"`, []string{"run"}, false},
-		"linked for what it does":                  {`package a; import _ "M/build/daemon/build"`, nil, false},
+		"where the package declares its name":      {`package build; import runexec "M/build/execution/run"`, []string{"run"}, false},
+		"linked for what it does":                  {`package a; import _ "M/build/daemon/service"`, nil, false},
 		"under another name":                       {`package a; import entityref "M/sdk/go/entity"`, nil, true},
 		"under its own name, said again":           {`package a; import entity "M/sdk/go/entity"`, nil, true},
 		"into the file's scope":                    {`package a; import . "M/sdk/go/entity"`, nil, true},
-		"test support under its callers' name":     {`package a; import testbox "M/testsupport/box"`, nil, true},
+		"test support under its callers' name":     {`package a; import testbox "M/internal/testing/box"`, nil, true},
 		"the generated API by its version":         {`package a; import v1alpha1 "M/sdk/go/api/frontseat/build/v1alpha1"`, nil, true},
 		"the generated API by another name":        {`package a; import build "M/sdk/go/api/frontseat/build/v1alpha1"`, nil, true},
 		"in the tests of a package of its name":    {`package git_test; import rungit "M/common/git"`, nil, true},
-		"where another package declares it":        {`package build_test; import runexec "M/build/engine/exec/run"`, []string{"other"}, true},
-		"beside another of a different name":       {`package fix; import ("os/exec"; execport "M/build/engine/exec/run")`, nil, true},
-		"two of one name, both renamed":            {`package fix; import (x "M/build/engine/exec"; y "M/server/other/exec")`, nil, true},
-		"beside a blank import of its name":        {`package a; import (_ "M/build/daemon/build"; otherbuild "M/server/other/build")`, nil, true},
+		"where another package declares it":        {`package build_test; import runexec "M/build/execution/run"`, []string{"other"}, true},
+		"beside another of a different name":       {`package fix; import ("os/exec"; runexec "M/build/execution/run")`, nil, true},
+		"two of one name, both renamed":            {`package fix; import (x "M/build/execution/run"; y "M/server/other/run")`, nil, true},
+		"beside a blank import of its name":        {`package a; import (_ "M/build/daemon/service"; otherbuild "M/server/other/build")`, nil, true},
 		"beside an external one renamed to it":     {`package a; import (git "github.com/go-git/go-git/v5"; rungit "M/common/git")`, nil, true},
 		"beside an external one of its name":       {`package a; import ("gopkg.in/yaml.v3"; yamlnode "M/server/yaml")`, nil, true},
-		"forced, under a name of its own choosing": {`package fix; import ("os/exec"; buildexec "M/build/engine/exec")`, nil, true},
+		"forced, under a name of its own choosing": {`package fix; import ("M/server/other/run"; buildexec "M/build/execution/run")`, nil, true},
 		"forced, a package given no name":          {`package fix; import ("os/exec"; otherexec "M/server/other/exec")`, nil, true},
 		"the generated API of a later version":     {`package a; import buildv2 "M/sdk/go/api/frontseat/build/v2beta1"`, nil, false},
 		"a generated directory that is no version": {`package a; import "M/sdk/go/api/frontseat/build/vendor"`, nil, false},
@@ -470,8 +454,8 @@ func TestOnlyGeneratedFilesAreLeftUnnamed(t *testing.T) {
 		"sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect/run.connect.go": true,
 		"build/engine/pluginapi/frontseat/plugin/v1alpha1/plugin.pb.go":           true,
 		"sdk/go/api/frontseat/build/v1alpha1/helper.go":                           false,
-		"build/daemon/build/hand.pb.go":                                           false,
-		"build/daemon/build/runs.go":                                              false,
+		"build/daemon/service/hand.pb.go":                                         false,
+		"build/daemon/service/runs.go":                                            false,
 	} {
 		if generatedFile(rel) != generated {
 			t.Errorf("%s: generated %v, want %v", rel, !generated, generated)

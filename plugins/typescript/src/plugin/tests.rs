@@ -101,7 +101,7 @@ fn a_package_that_holds_a_tsconfig_is_evaluated_by_typescript_whatever_its_scrip
         assert!(arguments[3].contains(r#"'--showConfig'"#));
         assert_eq!(
             arguments[4..],
-            [".frontseat-typescript.json", "tsconfig.json"]
+            [".frontseat-typescript.json", "../", "/r", "tsconfig.json"]
         );
     }
     for files in [
@@ -130,7 +130,13 @@ fn the_projects_tsc_builds_are_what_the_option_names() {
     let arguments = &projects[0].actions[0].command.as_ref().unwrap().arguments;
     assert_eq!(
         arguments[4..],
-        [".frontseat-typescript.json", "tsconfig.build.json", "lib"]
+        [
+            ".frontseat-typescript.json",
+            "../",
+            "/r",
+            "tsconfig.build.json",
+            "lib"
+        ]
     );
     assert!(analyzed(files(), Some(&[])).projects().is_empty());
     analyzed(files(), Some(&["tsconfig.build.json", "tsconfig.esm.json"]))

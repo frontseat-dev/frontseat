@@ -1,17 +1,45 @@
 # What a build daemon is told
 
-Every command that works on what is where it is run, `frontseat build`,
-`test`, `run`, `query` and `ship`, and those that list or read what one
-of them made (`build list`, `build logs`), is served by a build daemon,
-which the command starts for the directory it is run in. The daemon
-knows that directory and one file of settings: its plugins, the grid its
-actions run on, the platform of the grid's workers, and what a publish
-may be given.
+Frontseat starts a daemon for the nearest build root. The CLI looks for
+`$XDG_CONFIG_HOME/frontseat/build.yaml` when XDG_CONFIG_HOME is absolute,
+or `~/.config/frontseat/build.yaml` otherwise.
 
-| Where | The file |
-|---|---|
-| in a workspace's sandbox | `/var/lib/frontseat/build.yaml`, written by the sandbox's supervisor from what the control plane told it |
-| anywhere else: a machine, a job | `build.yaml` in `$XDG_CONFIG_HOME/frontseat` (else `~/.config/frontseat`) |
+## Local execution
+
+With no settings file, run `frontseat build` directly in a trusted checkout.
+Actions run under your account with access to the host and network. Temporary
+input directories provide clean working trees without sandboxing. No Frontseat
+account, Docker daemon or remote grid is required.
+
+The CLI loads the installed `plugins/*.wasm` alongside `bin/frontseat`.
+Keep both directories together. Install mise on PATH for projects with
+mise settings. Frontseat shares a private disk cache across your local
+checkouts in `frontseat/storage` under the configuration directory.
+The cache key includes the direct host executable. Pin and stage any tools
+invoked by scripts. Use a compatible remote worker for input observation,
+fixed roots, in-place generators or services.
+
+## Remote execution
+
+Create the settings file to select a remote grid. The next command replaces
+an idle local daemon. A busy daemon must finish first. Invalid settings,
+inaccessible plugins and connection failures stop the command. Frontseat
+never retries a failed remote build on your machine. Removing the file
+selects local execution on the next command.
+
+When you request output files or logs stored by digest, Frontseat keeps
+verified bytes in the same private disk cache as local builds. The grid
+still decides whether it can serve the file. Each disk hit requires a
+remote read of the final byte and verification of the full local digest.
+A provider without range support serves the full file. A refused read
+fails. If the local cache is unavailable, the daemon reads from the grid.
+Remote builds never publish locally executed action results.
+
+The cache persists across daemon restarts. Credentials and trust roots
+separate reuse, but changing them does not erase existing bytes from disk.
+Use a separate OS account for each independent trust boundary.
+
+For example, configure a remote grid with this file.
 
 ```yaml
 version: 1
@@ -57,20 +85,10 @@ publish:
 
 Only `version`, `plugins` and `grid.address` must be said. Told no
 platform, the daemon asks for Linux on its machine's architecture; told
-nothing of TLS, it asks the grid in the clear, as the local stack's is
-asked.
-
-Every action also asks for `given`: what the grid's runner gives it,
-the digest of a record measured of the runner and of the confiner it
-starts around every command, and of the version of Landlock its kernel
-confines by. A worker advertises it (`frontseat-runner given` prints
-it), and only a worker of the same value is sent the action, so a
-result kept of what another runner gave is never answered. Where
-`platform` (or a platform under `platforms`) does not say `given`, the
-daemon says the record it was built with; a grid whose runners are of
-another build, or run on a kernel of another Landlock, says its own
-under `platform`. A grid with no worker of the value an action says is
-refused by the property's name.
+nothing of TLS, it uses plaintext. The optional Compose grid uses those
+defaults. An explicit platform is sent as configured. Set `observe: v1`
+only for workers supporting the fixed execution root and input observation.
+All named platforms must use the same observation setting.
 
 An action whose tool makes what it ships only for the machine it runs
 on, as a package manager builds a native module for its own, says the
@@ -88,9 +106,7 @@ is an operating system and an architecture, and says at least one
 property. Settings that name no `platforms` serve no such action, even
 of the platform the grid's workers are: where `platform` is of
 `linux/arm64`, name `linux/arm64` under `platforms` with the same
-properties. A workspace's sandbox on the local stack is told its
-workers' platform so, and serves an action of it; the other
-architecture, of which the local stack has no workers, is refused.
+properties.
 
 The file is read strictly, by every command and when the daemon starts:
 a key that is not listed here, another version, a rewrite that is no
@@ -151,11 +167,10 @@ cache all the same; Buildbarn, which looks in no cache when it runs an
 action, may join one to a run of the same action under the same
 instance that is under way, which is a run of it all the same.
 
-The file says which plugins run and which grid a token is sent to, so it
-is yours alone to write: a command refuses one that its group or others
-may write, one that is a link, and one in a directory they may write
-(`chmod 600` the file, `chmod 700` its directory). In a workspace's
-sandbox the supervisor that writes it and the command run as one user.
+The file controls where a token is sent. It
+and its parent directory must both belong to you. The CLI rejects a
+symlinked file and any group or world write permissions on either path
+(`chmod 600` the file, `chmod 700` its directory).
 
 A daemon is replaced by the next command when the content of what it is
 made of has changed: its program, its plugins, its settings, the
@@ -173,8 +188,7 @@ when it ended (`files`, so that the daemon started after it reads only
 the files that have changed since) and what it says of where it serves
 (`daemon.json`: its address on the loopback and the token it is asked
 with, its user's alone to read), is in a directory named for the
-directory it builds: beneath `build/` beside the file, and in a
-workspace's sandbox beneath `/var/lib/frontseat/build`. The file is
+directory it builds: beneath `build/` beside the file. The file is
 believed only while the daemon holds that directory's lock
 (`daemon.lock`): what a daemon that died left there is removed by the
 next command, which starts one. What a daemon printed is beside it
@@ -186,20 +200,27 @@ from one left alone: APFS and HFS+ on macOS; ext4, XFS, Btrfs, tmpfs,
 F2FS, bcachefs, ZFS and an overlay on Linux. On any other (FAT, exFAT,
 a network or FUSE mount, virtiofs, 9p, or one the system does not name)
 nothing of it is kept, a daemon started again reads every file once,
-and the daemon says so in `daemon.log`, once for each repository. In a sandbox
-the command line starts the daemon as it does anywhere, for the
-workspace's directory: its supervisor writes the file, removes it where
-it is told no grid, and builds nothing.
+and the daemon says so in `daemon.log`, once for each repository.
 
 The directory a command builds is the nearest above where it is run that
 holds a workspace's manifest or a repository's `frontseat.yaml`, and is
 yours: one that another user owns is passed over, as git passes over a
 repository that is not its user's.
 
-In a sandbox the file is the sandbox's user's to write, as everything
-beneath `/var/lib/frontseat` is. The supervisor writes it when it
-starts, which holds against an accident and not against a program in
-the sandbox, which may write another or start a daemon told otherwise.
-A sandbox is one trust domain: whatever runs in it reaches what its
-build daemon reaches, the grid among it, and no credential of the grid
-or of a forge is kept in it.
+## Locked npm archives
+
+For public npm tarballs with a SHA-512 integrity pin, Frontseat asks
+`grid.assets` to verify the archive against the lock. The grid still
+addresses the resulting file by SHA-256. npm and pnpm read that file
+during their normal fetch step and keep their own installation checks.
+
+Without `grid.assets`, the daemon can fetch locked tarballs directly from
+`https://registry.npmjs.org/`. It rejects redirects and checks the
+integrity before uploading any bytes to the execution cache. Embedded
+storage remembers verified archives across daemon restarts. With an
+external execution service alone the daemon remembers them for its
+lifetime. A matching `grid.rewrites` entry requires `grid.assets`.
+
+For a custom registry, set `npm_config_registry` or `PNPM_CONFIG_REGISTRY`
+in the repository's mise environment as appropriate for the package
+manager. Frontseat leaves acquisition to the native fetch in that case.

@@ -271,3 +271,83 @@ func (b *Build) patched() []string {
 	}
 	return paths
 }
+
+// A policy-only change must not rerun the formatter or reuse its old verdict.
+func TestPromotingAFormattingRuleReusesEvidence(t *testing.T) {
+	spec := newScenario(t)
+	w := spec.embeddedModule("app")
+	w.write("app/main.go", "package main\nfunc main( ) { }\n")
+	config := w.file("frontseat.yaml")
+	check := func(r *buildv1.CreateBuildRequest) {
+		r.Operation = buildv1.BuildOperation_BUILD_OPERATION_CHECK
+		r.Rules = &buildv1.RuleFilter{Id: "go/format"}
+	}
+	const label = "//app:go.format"
+	var digest string
+	for _, policy := range []string{"conformance: bronze", "compliance: announce", "compliance: warn", "compliance: fail"} {
+		w.write("frontseat.yaml", config+"\nrules:\n  go/format: {"+policy+"}\n")
+		b := w.build(of("./app"), check)
+		expected := "SUCCESS"
+		if policy == "compliance: fail" {
+			expected = "BUILD_FAILURE"
+		}
+		spec.Expect(b.outcome()).To(Equal(expected), b.diagnostics())
+		result := b.result(label)
+		spec.Expect(result.GetViolation()).To(BeTrue())
+		spec.Expect(result.GetRule().GetId()).To(Equal("go/format"))
+		if digest == "" {
+			digest = b.action(label)
+		} else {
+			spec.Expect(b.action(label)).To(Equal(digest))
+			spec.Expect(result.GetProvenance()).To(Equal(buildv1.Provenance_PROVENANCE_GRID_CACHE))
+		}
+	}
+
+	// Changing the command or an unrelated file preserves the action.
+	format := func(r *buildv1.CreateBuildRequest) { r.Operation = buildv1.BuildOperation_BUILD_OPERATION_FORMAT }
+	w.write("app/README.md", "New documentation\n")
+	same := w.build(of("./app"), format)
+	spec.Expect(same.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(same.action(label)).To(Equal(digest))
+	spec.Expect(same.result(label).GetProvenance()).To(Equal(buildv1.Provenance_PROVENANCE_GRID_CACHE))
+
+	// A changed source must invalidate the old finding.
+	w.write("app/main.go", "package main\n\nfunc main() {}")
+	clean := w.build(of("./app"), format)
+	spec.Expect(clean.outcome()).To(Equal("SUCCESS"), clean.diagnostics())
+	spec.Expect(clean.action(label)).NotTo(Equal(digest))
+	spec.Expect(clean.result(label).GetViolation()).To(BeFalse())
+	miss := w.build(of("./app"), func(r *buildv1.CreateBuildRequest) { check(r); r.Rules.Id = "go/typo" })
+	spec.Expect(miss.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(miss.says()).To(ContainSubstring("no matching rules"))
+}
+
+func TestLintPolicyDistinguishesVetFindingsFromCompilerFailures(t *testing.T) {
+	spec := newScenario(t)
+	w := spec.embeddedModule("app")
+	config := w.file("frontseat.yaml")
+	lint := func(r *buildv1.CreateBuildRequest) {
+		r.Operation = buildv1.BuildOperation_BUILD_OPERATION_LINT
+	}
+	w.write("app/main.go", "package main\nimport \"fmt\"\nfunc main() { fmt.Printf(\"%s\", 42) }\n")
+	for _, policy := range []string{"warn", "fail"} {
+		w.write("frontseat.yaml", config+"\nrules:\n  go/lint: {compliance: "+policy+"}\n")
+		b := w.build(of("./app"), lint)
+		expected := "SUCCESS"
+		if policy == "fail" {
+			expected = "BUILD_FAILURE"
+		}
+		spec.Expect(b.outcome()).To(Equal(expected), b.diagnostics())
+		result := b.result("//app:go.lint")
+		spec.Expect(result.GetViolation()).To(BeTrue())
+		spec.Expect(result.GetRule().GetId()).To(Equal("go/lint"))
+		if policy == "fail" {
+			spec.Expect(result.GetProvenance()).To(Equal(buildv1.Provenance_PROVENANCE_GRID_CACHE))
+		}
+	}
+	w.write("frontseat.yaml", config+"\nrules:\n  go/lint: {compliance: warn}\n")
+	w.write("app/main.go", "package main\nfunc main() { missing() }\n")
+	b := w.build(of("./app"), lint)
+	spec.Expect(b.outcome()).To(Equal("BUILD_FAILURE"), b.diagnostics())
+	spec.Expect(b.diagnostics()).To(ContainSubstring("missing"))
+}

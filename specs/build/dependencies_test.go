@@ -6,8 +6,8 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
 )
 
 // What a project requires from outside the workspace is fetched: a

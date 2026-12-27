@@ -30,28 +30,10 @@ struct Lock {
 #[derive(Deserialize)]
 struct Package {
     name: String,
-    source: Source,
+    source: frontseat_plugin::python::LockedSource,
     sdist: Option<Archive>,
     #[serde(default)]
     wheels: Vec<Archive>,
-}
-
-/// Where uv takes a package from: one key of the inline table uv writes,
-/// read by uv in this order (`Source` in uv-lock's `lock/mod.rs`, an
-/// untagged enum): registry, git, url, path, directory, editable,
-/// virtual. A table of more than one is refused, since uv would take the
-/// first and the plugin may hold another.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct Source {
-    registry: Option<String>,
-    editable: Option<String>,
-    #[serde(rename = "virtual")]
-    virtual_: Option<String>,
-    directory: Option<String>,
-    git: Option<String>,
-    url: Option<String>,
-    path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,31 +119,8 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
     for (index, package) in lock.packages.into_iter().enumerate() {
         let name = called(&package.name, index);
         let source = package.source;
-        let keys = [
-            source.registry.is_some(),
-            source.git.is_some(),
-            source.url.is_some(),
-            source.path.is_some(),
-            source.directory.is_some(),
-            source.editable.is_some(),
-            source.virtual_.is_some(),
-        ];
-        if keys.into_iter().filter(|key| *key).count() > 1 {
-            return Err(Error::invalid(
-                "invalid-lock",
-                &path,
-                format!("{name} says more than one source, which uv does not write"),
-                HELP,
-            ));
-        }
-        let local = [
-            (source.directory.as_deref(), true),
-            (source.editable.as_deref(), true),
-            (source.virtual_.as_deref(), false),
-        ]
-        .into_iter()
-        .find_map(|(directory, built)| directory.map(|directory| (directory, built)));
-        if let Some((directory, built)) = local {
+        source.validate(&path, &name)?;
+        if let Some((directory, built)) = source.project() {
             // A project beyond the workspace's root is read from where no
             // action of the workspace is given it.
             let Some(directory) = resolve("", directory) else {

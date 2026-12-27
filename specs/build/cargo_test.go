@@ -12,7 +12,7 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testorigin"
+	"github.com/frontseat-dev/frontseat/internal/testing/testorigin"
 )
 
 // A Cargo workspace is many packages sharing one lock. Each package is a
@@ -302,22 +302,17 @@ func TestMembersThatTurnOnDifferentFeaturesOfACrateTheyShareAreEachBuiltFromTheW
 	}
 }
 
-// Cargo packages / A member's actions are kept by what cargo read of the
-// workspace: a file of another member that cargo never reads, changed,
-// builds the member from what was kept, and the other member's manifest,
-// which cargo reads of every member to resolve the workspace, changed,
-// builds it again.
-func TestAMembersCompileIsBuiltAgainForWhatCargoReadOfTheWorkspaceAndNothingElse(t *testing.T) {
+// Cargo packages / A workspace manifest change invalidates the member compile.
+func TestAWorkspaceManifestChangeInvalidatesTheCargoMemberCompile(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
 	const compile = "//plain:cargo.compile"
 	workspace := spec.featuredCargo()
-	workspace.cameFromAfter(compile, func() { workspace.write("logging/notes.md", "Read by no one.\n") })
-
-	spec.Expect(workspace.cameFromAfter(compile, func() {
-		workspace.write("logging/notes.md", "Read by no one, still.\n")
-	})).To(Equal("grid_cache"))
+	workspace.write("logging/notes.md", "Read by no one.\n")
+	first := workspace.build(of(compile)).succeeded()
+	workspace.write("logging/notes.md", "Read by no one, still.\n")
+	first.afterUnreadChange(of(compile))
 	spec.Expect(workspace.cameFromAfter(compile, func() {
 		workspace.write("logging/Cargo.toml", strings.Replace(workspace.file("logging/Cargo.toml"), "edition = \"2021\"\n", "edition = \"2021\"\ndescription = \"Read by cargo, "+nonce(spec)+".\"\n", 1))
 	})).To(Equal("executed"))
@@ -325,23 +320,19 @@ func TestAMembersCompileIsBuiltAgainForWhatCargoReadOfTheWorkspaceAndNothingElse
 
 // Cargo packages / A file outside the package that its build reads is
 // what its compile is built from: greet includes ../../shared/notice.txt,
-// and a change to it builds greet again, where a change to a file beside
-// it that nothing reads builds it from what was kept.
+// and a change to it builds greet again after a cache hit.
 func TestAFileOutsideThePackageThatItsBuildReadsIsWhatItsCompileIsBuiltFrom(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
 	const compile = "//greet:cargo.compile"
 	workspace := spec.cargoWorkspace()
-	workspace.cameFromAfter(compile, func() {
-		workspace.write("greet/src/lib.rs", workspace.file("greet/src/lib.rs")+"\npub const NOTICE: &str = include_str!(\"../../shared/notice.txt\");")
-		workspace.write("shared/notice.txt", "Read by greet, "+nonce(spec)+".")
-		workspace.write("shared/unread.txt", "Read by no one.")
-	})
-
-	spec.Expect(workspace.cameFromAfter(compile, func() {
-		workspace.write("shared/unread.txt", "Read by no one, still.")
-	})).To(Equal("grid_cache"))
+	workspace.write("greet/src/lib.rs", workspace.file("greet/src/lib.rs")+"\npub const NOTICE: &str = include_str!(\"../../shared/notice.txt\");")
+	workspace.write("shared/notice.txt", "Read by greet, "+nonce(spec)+".")
+	workspace.write("shared/unread.txt", "Read by no one.")
+	first := workspace.build(of(compile)).succeeded()
+	workspace.write("shared/unread.txt", "Read by no one, still.")
+	first.afterUnreadChange(of(compile))
 	spec.Expect(workspace.cameFromAfter(compile, func() {
 		workspace.write("shared/notice.txt", "Read by greet, changed, "+nonce(spec)+".")
 	})).To(Equal("executed"))

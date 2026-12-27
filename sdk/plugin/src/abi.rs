@@ -13,6 +13,8 @@ use crate::wire;
 use crate::{Description, Error, Host, Plugin, Repository};
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use guest::compute;
+#[cfg(target_arch = "wasm32")]
 pub use guest::{alloc, call, free};
 
 /// A call the plugin cannot read: the host sent what is no request of
@@ -60,6 +62,14 @@ fn dispatched(
     let request = call.request.as_slice();
     match call.method.as_str() {
         "Describe" => Some(describe(described, request)),
+        "Shared" => Some(
+            wire::SharedRequest::decode(request)
+                .map_err(invalid_request)
+                .and_then(|req| {
+                    let value = plugin.shared(&Repository::new(host, None), &req.key)?;
+                    Ok(wire::SharedResponse { value }.encode_to_vec())
+                }),
+        ),
         "Catalog" => Some(catalog(plugin, host, request)),
         "Analyze" => Some(analyze(plugin, &described, host, request)),
         "Arrange" => Some(arrange(plugin, &described, host, request)),
@@ -126,6 +136,8 @@ fn analyze(
 ) -> Result<Vec<u8>, Error> {
     let req = wire::AnalyzeRequest::decode(request).map_err(invalid_request)?;
     let repo = Repository::new(host, req.context).matching(req.matched);
+    #[cfg(not(target_arch = "wasm32"))]
+    let repo = repo.computing(plugin);
     repo.validate_context(&described.options)?;
     let roots = if req.roots.is_empty() {
         vec![String::new()]
@@ -162,6 +174,8 @@ fn plan(
 ) -> Result<Vec<u8>, Error> {
     let req = wire::PlanRequest::decode(request).map_err(invalid_request)?;
     let repo = Repository::new(host, req.context);
+    #[cfg(not(target_arch = "wasm32"))]
+    let repo = repo.computing(plugin);
     repo.validate_context(&described.options)?;
     let planned = plugin.plan(&repo, &req.root, &req.evaluations)?;
     Ok(wire::PlanResponse::from(planned).encode_to_vec())
@@ -380,6 +394,8 @@ mod guest {
 
     #[link(wasm_import_module = "frontseat")]
     extern "C" {
+        #[link_name = "compute"]
+        fn host_compute(ptr: u32, size: u32) -> u64;
         #[link_name = "read"]
         fn host_read(ptr: u32, size: u32) -> u64;
         #[link_name = "glob"]
@@ -408,6 +424,12 @@ mod guest {
         });
         free(ptr, size);
         response
+    }
+
+    pub(crate) fn compute(key: &str) -> Result<Vec<u8>, Error> {
+        let response: wire::ComputeResponse =
+            ask(host_compute, &wire::ComputeRequest { key: key.into() })?;
+        Ok(response.value)
     }
 
     impl Host for WasmHost {

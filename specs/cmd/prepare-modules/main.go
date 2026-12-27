@@ -6,7 +6,7 @@
 // compile nothing.
 //
 // The gate tells the tests it runs the directory it prints
-// (FRONTSEAT_TEST_ARTIFACTS, specs/cmd/gate), so each run of tests reads
+// (FRONTSEAT_TEST_ARTIFACTS), so each run of tests reads
 // the modules that were built for it and no others. Which crates there
 // are is cargo's own word (cargo metadata), and so are the file each
 // module is (what cargo build says it made) and where what is built is
@@ -38,8 +38,7 @@ import (
 
 	"github.com/google/renameio/v2"
 
-	"github.com/frontseat-dev/frontseat/stack/local"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // selection is one module cargo is asked to build: a crate's library,
@@ -113,7 +112,7 @@ func prepare(dist string) (string, error) {
 		return "", err
 	}
 	if dist != "" {
-		root, err := local.Checkout()
+		root, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}

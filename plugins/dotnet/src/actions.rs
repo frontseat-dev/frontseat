@@ -1,11 +1,5 @@
-//! The actions of a .NET project and the commands they run, each with
-//! the .NET SDK the repository pins. Every action that evaluates repository MSBuild files runs
-//! at the grid's one root, observed and given the whole repository, as
-//! MSBuild reads whatever its imports, wildcards and conditions lead to;
-//! and offline: the packages a fetch left are its packages folder and its
-//! only source, and its lock is held to (`RestoreLockedMode`). They are
-//! told so by MSBuild's global properties, which nothing a repository
-//! writes overrides.
+//! MSBuild evaluates imports and wildcards with the repository available.
+//! Offline restores use the fetched packages and enforce the lock.
 use std::collections::BTreeSet;
 
 use frontseat_plugin::prelude::*;
@@ -179,14 +173,74 @@ fn held(command: Command, at: &At, fetched: &Fetched) -> Command {
     }
 }
 
-/// A project as an action held to the grid's root names what is beneath
-/// it.
+// Only the worker knows its absolute root on standard REAPI.
+// NUL is impossible in an OS path or argument. Split on it while
+// constructing the command so it never crosses the plugin boundary.
+const ROOT: &str = "\0";
+
+pub(crate) fn top<'a>(repo: &'a Repository) -> &'a str {
+    if repo.root().is_empty() {
+        ROOT
+    } else {
+        repo.root()
+    }
+}
+
 pub(crate) struct At<'a> {
     pub(crate) top: &'a str,
     pub(crate) project: &'a str,
 }
 
 impl At<'_> {
+    /// NuGet requires absolute paths, including each entry in its lists.
+    /// Pass project values as arguments without reinterpreting shell syntax.
+    fn command(&self, mut command: Command) -> Result<Command, Error> {
+        if self.top != ROOT {
+            return Ok(command);
+        }
+        let up = frontseat_plugin::repository::up_from(&join(self.project, &command.directory))?;
+        let mut args = vec![
+            "sh".into(),
+            "-ec".into(),
+            String::new(),
+            "dotnet".into(),
+            format!("{up}."),
+        ];
+        // Only positional indices and plugin-owned variable names enter
+        // the script. All values, even those with quotes, remain data.
+        let mut word = |value: &str| {
+            let mut quoted = String::from("\"");
+            for (i, part) in value.split(ROOT).enumerate() {
+                if i != 0 {
+                    quoted.push_str("${root}");
+                }
+                if !part.is_empty() {
+                    quoted.push_str(&format!("${{{}}}", args.len() - 3));
+                    args.push(part.to_owned());
+                }
+            }
+            quoted.push('"');
+            quoted
+        };
+        let mut script = String::from("root=$(cd \"$1\" && pwd -P)\n");
+        command.environment.retain(|name, value| {
+            if value.contains(ROOT) {
+                script.push_str(&format!("export {name}={}\n", word(value)));
+                false
+            } else {
+                true
+            }
+        });
+        script.push_str("exec");
+        for arg in &command.arguments {
+            script.push(' ');
+            script.push_str(&word(arg));
+        }
+        args[2] = script;
+        command.arguments = args;
+        Ok(command)
+    }
+
     /// Where something beneath the project is, beneath the root.
     fn root(&self, kept: &str) -> String {
         join(self.top, &join(self.project, kept.trim_end_matches('/')))
@@ -326,7 +380,7 @@ pub(crate) fn evaluate_restore(
     fetched: bool,
 ) -> Result<Action, Error> {
     let at = At {
-        top: repo.root(),
+        top: top(repo),
         project: root,
     };
     let command = Command::new([
@@ -344,7 +398,7 @@ pub(crate) fn evaluate_restore(
         format!("-p:Configuration={}", configuration(repo.profile()?)),
     ]);
     let command = quiet(command).env("NUGET_PACKAGES", at.root(&sdks()));
-    let mut action = Action::new(EVALUATE_RESTORE, command)
+    let mut action = Action::new(EVALUATE_RESTORE, at.command(command)?)
         .tool(DOTNET)
         .evaluate(ResultSource::file(restore_graph()))
         .inputs([Input::whole_repository()]);
@@ -404,7 +458,7 @@ pub(crate) fn evaluate_build(
     fetched: &Fetched,
 ) -> Result<Action, Error> {
     let at = At {
-        top: repo.root(),
+        top: top(repo),
         project: root,
     };
     let mut arguments: Vec<String> = vec![
@@ -426,6 +480,9 @@ pub(crate) fn evaluate_build(
         // its frameworks says nothing of an output of its own.
         format!("-p:TargetFramework={framework}"),
     ];
+    if repo.root().is_empty() {
+        arguments.push("-getProperty:MSBuildProjectFullPath".into());
+    }
     arguments.extend(PROPERTIES.iter().map(|p| format!("-getProperty:{p}")));
     arguments.extend(ITEMS.iter().map(|i| format!("-getItem:{i}")));
     arguments.push(format!(
@@ -434,11 +491,13 @@ pub(crate) fn evaluate_build(
     ));
     let mut command = offline(Command::new(arguments), &at, fetched);
     restore_whole(&mut command);
-    Ok(Action::new(named(EVALUATE_BUILD, piece), command)
-        .tool(DOTNET)
-        .evaluate(ResultSource::file(evaluation(piece)))
-        .inputs([Input::whole_repository()])
-        .inputs(fetched.fetches.iter().map(Input::output)))
+    Ok(
+        Action::new(named(EVALUATE_BUILD, piece), at.command(command)?)
+            .tool(DOTNET)
+            .evaluate(ResultSource::file(evaluation(piece)))
+            .inputs([Input::whole_repository()])
+            .inputs(fetched.fetches.iter().map(Input::output)),
+    )
 }
 
 /// The restore of a command that builds one framework, told every global
@@ -469,9 +528,9 @@ pub(crate) fn pack(
     manifest: &str,
     fetched: &Fetched,
     versions: &[(&str, String)],
-) -> Action {
+) -> Result<Action, Error> {
     let at = At {
-        top: repo.root(),
+        top: top(repo),
         project: root,
     };
     let output = format!("{KEPT}/release/");
@@ -526,14 +585,16 @@ pub(crate) fn pack(
             ..Default::default()
         });
     }
-    Action::new(kinds::PACKAGE, offline(command, &at, fetched))
-        .files(files)
-        .tool(DOTNET)
-        .inputs([Input::whole_repository()])
-        .inputs(fetched.fetches.iter().map(Input::output))
-        .output(Output::required(output))
-        .package()
-        .versioned()
+    Ok(
+        Action::new(kinds::PACKAGE, at.command(offline(command, &at, fetched))?)
+            .files(files)
+            .tool(DOTNET)
+            .inputs([Input::whole_repository()])
+            .inputs(fetched.fetches.iter().map(Input::output))
+            .output(Output::required(output))
+            .package()
+            .versioned(),
+    )
 }
 
 /// What a project builds for a framework, as its evaluation said it:
@@ -590,7 +651,7 @@ pub(crate) fn built(
 ) -> Result<Vec<Action>, Error> {
     let configuration = configuration(repo.profile()?);
     let at = At {
-        top: repo.root(),
+        top: top(repo),
         project: root,
     };
     let file = file_name(built.manifest);
@@ -604,7 +665,7 @@ pub(crate) fn built(
     let compile_name = named(kinds::COMPILE, piece);
     let compile = given(Action::new(
         compile_name.clone(),
-        offline(
+        at.command(offline(
             Command::new([
                 DOTNET,
                 "build",
@@ -618,7 +679,7 @@ pub(crate) fn built(
             ]),
             &at,
             fetched,
-        ),
+        ))?,
     ))
     .output(Output::required(built.output.clone()))
     .output(Output::required(built.intermediates.clone()));
@@ -641,32 +702,45 @@ pub(crate) fn built(
                     "--report-trx-filename".to_string(),
                     REPORT.to_string(),
                 ]);
-                command.directory(directory)
+                held(command.directory(directory), &at, fetched)
             }
-            Runner::VsTest => Command::new([
-                DOTNET,
-                "test",
-                file,
-                "-nologo",
-                "-c",
-                configuration,
-                "-f",
-                built.framework.as_str(),
-                "--no-build",
-                ONE_NODE,
-                "--",
-                "RunConfiguration.TreatNoTestsAsError=true",
-            ]),
+            Runner::VsTest => {
+                let mut command = Command::new([
+                    DOTNET,
+                    "test",
+                    file,
+                    "-nologo",
+                    "-c",
+                    configuration,
+                    "-f",
+                    built.framework.as_str(),
+                    "--no-build",
+                    ONE_NODE,
+                ]);
+                if repo.root().is_empty() {
+                    // Regenerate NuGet imports for this worker without
+                    // writing to obj/ staged from the compile. Running
+                    // the project keeps its filters, adapters and settings.
+                    command.arguments.extend([
+                        "-restore".into(),
+                        format!("-rp:Configuration={configuration}"),
+                        format!("-p:BaseIntermediateOutputPath={KEPT}/test-obj/"),
+                    ]);
+                    command = offline(command, &at, fetched);
+                    restore_whole(&mut command);
+                } else {
+                    command = held(command, &at, fetched);
+                }
+                command.arguments.extend([
+                    "--".into(),
+                    "RunConfiguration.TreatNoTestsAsError=true".into(),
+                ]);
+                command
+            }
         };
-        // A test runs what the compile left and restores nothing; a
-        // program of Microsoft.Testing.Platform hands on what it does not
-        // know of its command line, so neither is told more.
-        let mut test = given(Action::new(
-            named(kinds::TEST, piece),
-            held(command, &at, fetched),
-        ))
-        .inputs([Input::output(compile_name)])
-        .test();
+        let mut test = given(Action::new(named(kinds::TEST, piece), at.command(command)?))
+            .inputs([Input::output(compile_name)])
+            .test();
         if runner == Runner::Platform {
             test = test.output(Output::required(join(&results(piece), REPORT)));
         }

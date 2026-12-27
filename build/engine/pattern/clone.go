@@ -24,7 +24,7 @@ func CloneGroups(groups []Group) []Group {
 		if takings := out[i].Takings; takings != nil {
 			out[i].Takings = make([]Taking, len(takings))
 			for j, taking := range takings {
-				out[i].Takings[j] = Taking{Within: CloneSelections([]Selection{taking.Within})[0], Excerpted: slices.Clone(taking.Excerpted)}
+				out[i].Takings[j] = Taking{Within: CloneSelections([]Selection{taking.Within})[0], Excerpted: slices.Clone(taking.Excerpted), Placeholders: slices.Clone(taking.Placeholders)}
 			}
 		}
 	}

@@ -18,14 +18,14 @@ import (
 // action and asks for none of it.
 func TestGenerateKeepsWhatGeneratesSourceOfWhatItIsPointedAt(t *testing.T) {
 	g := &graphed{}
-	printed, code, err := asking(t, g, "generate", "gateway", "platform/", "--profile", "production", "--fix")
+	printed, code, err := asking(t, g, "generate", "gateway", "platform/", "--config", "production", "--fix")
 	if err != nil || code != 3 || !strings.Contains(printed, "TESTS_FAILED") {
 		t.Fatalf("generate ended %d, %v, printing\n%s", code, err, printed)
 	}
-	if len(g.built) != 1 || !g.built[0].GetGenerates() || g.built[0].GetTests() || len(g.built[0].GetOnly()) != 0 || strings.Join(g.built[0].GetTargets(), ",") != "gateway,platform/" || g.built[0].GetProfile() != typev1.Profile_PROFILE_PRODUCTION || !g.built[0].GetFix() {
+	if len(g.built) != 1 || (g.built[0].GetOperation() != buildv1.BuildOperation_BUILD_OPERATION_GENERATE) || (g.built[0].GetOperation() == buildv1.BuildOperation_BUILD_OPERATION_TEST) || len(g.built[0].GetOnly()) != 0 || strings.Join(g.built[0].GetTargets(), ",") != "gateway,platform/" || g.built[0].GetConfig() != typev1.Profile_PROFILE_PRODUCTION || !g.built[0].GetFix() {
 		t.Errorf("generate asked for %v", g.built)
 	}
-	if _, _, err := asking(t, g, "build", "gateway"); err != nil || len(g.built) != 2 || g.built[1].GetGenerates() {
+	if _, _, err := asking(t, g, "build", "gateway"); err != nil || len(g.built) != 2 || (g.built[1].GetOperation() == buildv1.BuildOperation_BUILD_OPERATION_GENERATE) {
 		t.Errorf("build asked for %v (%v)", g.built, err)
 	}
 }
@@ -47,7 +47,7 @@ func TestGenerateOfWhatHoldsNoGeneratorExitsFour(t *testing.T) {
 	printed, code, err := runAt(t, context.Background(), serving(t, func(api *connect.Server) {
 		buildv1alpha1connect.RegisterBuildServiceHandler(api, n)
 	}), "generate", "lab/examples/")
-	if err != nil || code != 4 || !strings.Contains(printed, "NO_GENERATORS_FOUND") || !strings.Contains(printed, "nothing examples/ points at generates source") || len(n.built) != 1 || !n.built[0].GetGenerates() {
+	if err != nil || code != 4 || !strings.Contains(printed, "NO_GENERATORS_FOUND") || !strings.Contains(printed, "nothing examples/ points at generates source") || len(n.built) != 1 || (n.built[0].GetOperation() != buildv1.BuildOperation_BUILD_OPERATION_GENERATE) {
 		t.Errorf("generate of what holds nothing that generates ended %d, %v, printing\n%s", code, err, printed)
 	}
 }

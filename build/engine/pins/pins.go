@@ -532,3 +532,9 @@ func cut(document []byte, keep func(path []string, value *unstable.Node) bool) (
 	}
 	return out, nil
 }
+
+// MayBeSidecar allows callers to skip reading the lock where none of
+// the changed files could be named by EverySidecar.
+func MayBeSidecar(file string) bool {
+	return slices.Contains(aubeFiles, path.Base(file))
+}

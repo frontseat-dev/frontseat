@@ -24,8 +24,8 @@ import (
 
 // The plugin ABIs this host loads.
 const (
-	MinABI = 49
-	MaxABI = 50
+	MinABI = 53
+	MaxABI = 53
 )
 
 // memoryLimitPages bounds a module's memory, in 64 KiB pages: 256 MiB.
@@ -464,6 +464,9 @@ func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, req
 		return nil, nil, unanswered("%w", err)
 	}
 	state := &callState{source: src}
+	if method == "Analyze" || method == "Plan" {
+		state.plugin = p
+	}
 	ctx = context.WithValue(ctx, callKey{}, state)
 
 	stderr := &printed{}

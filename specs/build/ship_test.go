@@ -11,11 +11,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	. "github.com/onsi/gomega"
 )
 
@@ -94,7 +94,7 @@ spec:
 		spec.Expect(file.GetDigest().GetHash()).To(Equal(fmt.Sprintf("%x", sha256.Sum256(content))), file.GetName())
 		spec.Expect(file.GetDigest().GetSizeBytes()).To(Equal(int64(len(content))))
 	}
-	spec.Expect(files).To(ConsistOf("hello/hello-linux-"+runtime.GOARCH, "module/module.wasm", "managed/Managed.1.0.0.nupkg", "library/library.jar", "library/library.pom"))
+	spec.Expect(files).To(ConsistOf("hello/hello-linux-"+testgrid.Architecture(), "module/module.wasm", "managed/Managed.1.0.0.nupkg", "library/library.jar", "library/library.pom"))
 }
 
 func TestProductionShipsTheWheelsOfTheUvWorkspace(t *testing.T) {

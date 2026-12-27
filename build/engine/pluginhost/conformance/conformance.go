@@ -46,6 +46,8 @@ type Fixture struct {
 	// plugin says it found there; nil for a plugin that reads no findings,
 	// which must say so.
 	Report *pluginv1.ReportRequest
+	// CleanStdout holds the evidence a successful check emits even with no findings.
+	CleanStdout []byte
 	// Reconcile is what the source says of the fixture's entities, and
 	// Edits what the plugin answers their files should say; nil where the
 	// plugin finds no entities, which must then refuse the call.
@@ -259,9 +261,9 @@ func Run(t *testing.T, f Fixture) {
 			}
 			baseline = got
 		}
-		// A check that printed nothing found nothing.
+		// A complete report from a clean check has no diagnostics.
 		quiet := proto.Clone(f.Report).(*pluginv1.ReportRequest)
-		quiet.Of = &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{}}
+		quiet.Of = &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{Stdout: f.CleanStdout}}
 		got := new(pluginv1.ReportResponse)
 		if _, err := plugin.Call(t.Context(), f.Source, "Report", quiet, got); err != nil || len(got.GetDiagnostics()) != 0 {
 			t.Fatalf("a quiet check found something: %v %v", got, err)

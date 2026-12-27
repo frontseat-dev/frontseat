@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 )
 
 func BenchmarkRequestAdmission(b *testing.B) {

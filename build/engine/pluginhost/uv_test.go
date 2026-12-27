@@ -10,8 +10,8 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
 
 const uvRoot = "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"lib\", \"idna==3.10\"]\n\n[tool.uv.sources]\nlib = { workspace = true }\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n"
@@ -153,7 +153,7 @@ func uvFixture() conformance.Fixture {
 	malformed["app/uv.lock"] = strings.Replace(uvLock, "hash = \"sha256:946d", "hash = \"md5:946d", 1)
 	return arrangingNothing(context, conformance.Fixture{
 		Name: "uv",
-		ABI:  50, Description: &pluginv1.DescribeResponse{Name: "uv", Interests: []string{"**/pyproject.toml", "!**/.venv/**", "!**/node_modules/**", "!**/testdata/**"}},
+		ABI:  53, Description: &pluginv1.DescribeResponse{Name: "uv", Interests: []string{"**/pyproject.toml", "!**/.venv/**", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: uvSource(),
 		Absent: files{"app/pyproject.toml": "[tool.ruff]\n"}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},

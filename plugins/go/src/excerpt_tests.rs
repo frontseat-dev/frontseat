@@ -6,7 +6,8 @@
 use crate::excerpt::excerpt;
 use crate::go_command_tests::named;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin_test::Written;
+use frontseat_plugin::Host;
+use frontseat_plugin_test::{Files, TestHost, Written};
 use std::collections::BTreeMap;
 
 fn cut(content: &str) -> String {
@@ -110,9 +111,9 @@ const LISTED: &[(&str, &str)] = &[
     ),
     (
         "app/a/embed.go",
-        "package a\n\nimport \"embed\"\n\n//go:embed static/*.txt\nvar Static embed.FS\n",
+        "package a\n\nimport \"embed\"\n\n//go:embed static/*.md\nvar Static embed.FS\n",
     ),
-    ("app/a/static/s.txt", "s\n"),
+    ("app/a/static/s.md", "s\n"),
     (
         "app/a/debug.go",
         "package a\n\nfunc debugged() string { return \"//go:debug\" }\n",
@@ -147,9 +148,31 @@ fn listed(
 ) -> (Vec<u8>, BTreeMap<String, Vec<u8>>) {
     written.stage(&written.selected(project, action));
     if excerpted {
-        for file in written.selected(project, action) {
-            let is_go = file.ends_with(".go") && !file.ends_with("_test.go");
-            if is_go {
+        let files = written.selected(project, action);
+        let host = TestHost::new(
+            files
+                .iter()
+                .fold(Files::new(), |files, path| files.with(path, "")),
+        );
+        let listed = project
+            .input_sets
+            .iter()
+            .find(|s| s.name == "listed")
+            .unwrap();
+        let select = |patterns: &[String]| {
+            host.glob(
+                &project.root,
+                &patterns.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .unwrap()
+        };
+        let empty = select(&listed.placeholders);
+        let imports = select(&listed.excerpted);
+        assert!(empty.iter().any(|p| p == "app/a/static/s.md"));
+        for file in files {
+            if empty.contains(&file) {
+                std::fs::write(written.root.join(&file), []).unwrap();
+            } else if imports.contains(&file) {
                 let at = written.root.join(&file);
                 let content = std::fs::read(&at).unwrap();
                 let cut = crate::plugin::GoPlugin.excerpt(&file, &content).unwrap();

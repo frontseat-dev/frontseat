@@ -10,10 +10,7 @@ import (
 
 // A package of Vite and its configuration is built by `vite build`, and
 // one of Vitest tested by its test script once, on the grid, with what
-// its own installation holds. The configuration is a program: each action
-// is observed, given the whole repository, and what Vite and Vitest read,
-// a module the configuration imports from above the package among it,
-// keeps it, and nothing else does.
+// its own installation holds. The configuration can import modules above the package.
 
 const (
 	viteCompile = "//web:vite.compile"
@@ -42,11 +39,9 @@ func TestAPackageIsBuiltByViteAndTestedByVitestEachKeptByWhatItsConfigurationRea
 	spec.Expect(again.cameFrom(viteCompile)).NotTo(Equal("executed"))
 	spec.Expect(againTested.cameFrom(viteTest)).NotTo(Equal("executed"))
 
-	// A file neither reads changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated, unrelatedTested := both()
-	unrelated.ranNothingSince(again)
-	unrelatedTested.ranNothingSince(againTested)
+	again.afterUnreadChange(of(viteCompile))
+	againTested.afterUnreadChange(of(viteTest), testsOnly())
 
 	// The control: the module above the package, which the configuration
 	// imports, changed, both run again, and the test that holds the

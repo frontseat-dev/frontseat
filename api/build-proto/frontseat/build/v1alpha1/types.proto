@@ -87,3 +87,43 @@ message GeneratorConfiguration {
   // printed: every one the plugins' patterns select takes part.
   repeated string producers = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
+
+// RulePolicy identifies exactly one maturity level or enforcement status.
+enum RulePolicy {
+  // Unclassified. Existing checks default to compliance fail.
+  RULE_POLICY_UNSPECIFIED = 0;
+  // Optional entry level.
+  RULE_POLICY_CONFORMANCE_BRONZE = 1;
+  // Optional intermediate level.
+  RULE_POLICY_CONFORMANCE_SILVER = 2;
+  // Optional advanced level.
+  RULE_POLICY_CONFORMANCE_GOLD = 3;
+  // Upcoming requirement, informational.
+  RULE_POLICY_COMPLIANCE_ANNOUNCE = 4;
+  // Required, with nonblocking findings.
+  RULE_POLICY_COMPLIANCE_WARN = 5;
+  // Required, with blocking findings.
+  RULE_POLICY_COMPLIANCE_FAIL = 6;
+}
+
+// Rule describes one applicable check and its effective policy.
+message Rule {
+  // Stable plugin-qualified identifier.
+  string id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Subject of the check.
+  string category = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Enforcement or maturity level.
+  RulePolicy policy = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Whether the check can apply a fix.
+  bool fixable = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// RuleFilter selects a subset of checks. All supplied criteria must match.
+message RuleFilter {
+  // Either compliance or conformance.
+  string type = 1;
+  // Subject of the check.
+  string category = 2;
+  // One qualified rule ID.
+  string id = 3;
+}

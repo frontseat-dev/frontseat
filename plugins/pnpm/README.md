@@ -38,7 +38,17 @@ at the repository's root), as the npm plugin names one.
 
 ## How pnpm is run
 
-Every action runs the pnpm `mise.toml` pins, with its store and its cache
+On pnpm 11 from 11.21, Frontseat shares SHA-512 registry tarballs
+across locks using the same archive actions as npm. The networked fetch
+registers a Frontseat fetcher that delegates to pnpm's own local tarball
+reader. pnpm keeps the original lock, integrity and registry checks.
+Optional and platform-specific packages remain under pnpm's control.
+Projects using pnpmfiles, local tarballs or copied directories use
+ordinary pnpm acquisition, as do earlier versions and repositories that
+set a custom registry in the mise environment. The offline install
+continues to use the workspace's own hooks.
+
+Each pnpm command runs the pnpm `mise.toml` pins, with its store and its cache
 in the install's own directory (`--store-dir`, `--cache-dir`). A
 `packageManager` naming another pnpm is refused, so pnpm never switches
 to another. When pnpm 11 installs a workspace with members, the fetch
@@ -77,8 +87,8 @@ allows every one (`dangerouslyAllowAllBuilds`), which runs them offline
 as any other. A root or member manifest may declare its own install
 lifecycle scripts, including `pnpm:devPreinstall`, `preprepare` and
 `postprepare`. The offline install stages a copy of each affected manifest at
-its usual path with those lifecycle entries removed. Both actions read
-the manifests, the lock,
+its usual path with those lifecycle entries removed. Only frozen installs read member manifests. Both actions read
+the root manifest, the lock,
 `pnpm-workspace.yaml`, an `.npmrc` that says nothing refused below, and
 each patch `patchedDependencies` names, wherever it is, in
 `pnpm-workspace.yaml` or, for pnpm 9 and 10, the root's `"pnpm"`. The
@@ -125,21 +135,21 @@ Both outputs of each action are optional: pnpm writes no store and no
 
 ### Sharing a native store across workspaces
 
-With the pnpm 11 executable from `testsupport/testpins/testdata/pnpm` on
+With the pnpm 11 executable from `internal/testing/testpins/testdata/pnpm` on
 `PATH`, run `node --test plugins/pnpm/store.test.cjs`. This experiment
 uses a loopback registry that counts requests and has no proxy cache.
 Two workspaces each lock one common package and one distinct package.
 With empty stores the common archive is downloaded twice. A separate
 `pnpm fetch` for the common package followed by a private copy of that
 store for each workspace reduces this to one download. Each workspace
-still verifies its own lock online. Fresh offline installs get only the
-manifests, workspace configuration, lock, store and cache. A changed
+still verifies its own lock online. A second experiment gives pnpm the
+three pins in one fetch. Both workspaces then install offline using that
+store and verification cache with their own manifests and locks. A changed
 integrity pin fails offline.
 
-The test supplies the common lock explicitly. Frontseat currently analyzes
-each workspace independently. Automatic selection of common pins and
-delivery of this store on the grid remain open. Scanning every other
-lock during each analysis would invalidate unrelated projects.
+The store experiment supplies the common lock explicitly. Frontseat
+analyzes each workspace independently and shares verified archives by
+digest. Each workspace builds its own native store and verification cache.
 
 ## What is refused
 

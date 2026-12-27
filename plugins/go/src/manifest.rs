@@ -291,42 +291,23 @@ pub(super) fn locked(repo: &Repository, root: &str, module: &Module) -> Result<L
 }
 
 impl Locked {
-    /// What two locks lock together: each module at each version once,
-    /// with the lines of both, in the order the go command writes them.
-    /// Each module is found by an ordered map: a hashed one is seeded by
-    /// the system's randomness, which a plugin has no use for and whose
-    /// failure std says with formatting each instance of the plugin pays
-    /// for as it starts.
-    pub(super) fn merge(&mut self, other: Locked) {
-        let mut at: std::collections::BTreeMap<String, usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| (entry.module.clone(), i))
-            .collect();
-        for entry in other.entries {
-            match at.get(&entry.module) {
-                Some(&i) => {
-                    let held = &mut self.entries[i];
-                    held.archive |= entry.archive;
-                    held.go_mod |= entry.go_mod;
-                    let mut lines: Vec<&str> =
-                        held.lines.lines().chain(entry.lines.lines()).collect();
-                    lines.sort_unstable();
-                    lines.dedup();
-                    held.lines = lines.iter().map(|line| format!("{line}\n")).collect();
-                }
-                None => {
-                    at.insert(entry.module.clone(), self.entries.len());
-                    self.entries.push(entry);
-                }
-            }
-        }
-    }
-
-    /// Parses the text of a go.sum, refusing a line the go command would
-    /// not write with its file and line.
     pub(super) fn parse(file: &str, raw: &str) -> Result<Locked, Error> {
+        let mut sums = Sums::default();
+        sums.read(file, raw)?;
+        Ok(sums.finish())
+    }
+}
+
+/// Index each module version once across the sum files of one read.
+/// Keep first-seen order in the result and discard the index after parsing.
+#[derive(Default)]
+pub(super) struct Sums {
+    locked: Locked,
+    at: std::collections::BTreeMap<String, (usize, std::collections::BTreeSet<String>)>,
+}
+
+impl Sums {
+    pub(super) fn read(&mut self, file: &str, raw: &str) -> Result<(), Error> {
         let refused = |number: i32, line: &str, what: &str| {
             Error::invalid(
                 "invalid-manifest",
@@ -336,8 +317,7 @@ impl Locked {
             )
             .at_line(file, number)
         };
-        let mut locked = Locked::default();
-        let mut at = std::collections::BTreeMap::new();
+        let Self { locked, at } = self;
         for (number, line) in (1..).zip(raw.lines()) {
             let fields: Vec<_> = line.split_whitespace().collect();
             // A line is a module, a version and a hash, as the go command
@@ -378,7 +358,7 @@ impl Locked {
                 ));
             }
             let both = format!("{module}@{version}");
-            let i = *at.entry(both.clone()).or_insert_with(|| {
+            let (i, lines) = at.entry(both.clone()).or_insert_with(|| {
                 locked.entries.push(Entry {
                     module: both,
                     path: module.to_string(),
@@ -387,22 +367,26 @@ impl Locked {
                     go_mod: false,
                     lines: String::new(),
                 });
-                locked.entries.len() - 1
+                (locked.entries.len() - 1, Default::default())
             });
-            let entry = &mut locked.entries[i];
+            let entry = &mut locked.entries[*i];
             entry.archive |= archive;
             entry.go_mod |= !archive;
-            entry.lines.push_str(&fields.join(" "));
-            entry.lines.push('\n');
+            lines.insert(fields.join(" "));
         }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> Locked {
         // In the order the go command writes them, each once.
-        for entry in &mut locked.entries {
-            let mut lines: Vec<&str> = entry.lines.lines().collect();
-            lines.sort_unstable();
-            lines.dedup();
-            entry.lines = lines.iter().map(|line| format!("{line}\n")).collect();
+        for (i, lines) in self.at.into_values() {
+            let entry = &mut self.locked.entries[i];
+            for line in lines {
+                entry.lines.push_str(&line);
+                entry.lines.push('\n');
+            }
         }
-        Ok(locked)
+        self.locked
     }
 }
 
@@ -555,6 +539,37 @@ fn number(n: &str) -> bool {
 mod tests {
     use super::{Locked, Module, Required};
     use frontseat_plugin::Code;
+
+    #[test]
+    fn workspace_sums_share_one_index_and_keep_file_local_errors() {
+        let mut sums = super::Sums::default();
+        sums.read("go.work.sum", "z.com/x v1.0.0/go.mod h1:B=\n")
+            .unwrap();
+        sums.read("a/go.sum", "a.com/y v1.0.0 h1:Y=\nz.com/x v1.0.0 h1:A=\n")
+            .unwrap();
+        sums.read("b/go.sum", "z.com/x v1.0.0 h1:A=\nz.com/x v1.1.0 h1:C=\n")
+            .unwrap();
+        assert_eq!(sums.at.len(), 3);
+        assert_eq!(sums.at["z.com/x@v1.0.0"].1.len(), 2);
+        let entries = sums.finish().entries;
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e.module.as_str())
+                .collect::<Vec<_>>(),
+            ["z.com/x@v1.0.0", "a.com/y@v1.0.0", "z.com/x@v1.1.0"]
+        );
+        assert!(entries[0].archive && entries[0].go_mod);
+        assert_eq!(
+            entries[0].lines,
+            "z.com/x v1.0.0 h1:A=\nz.com/x v1.0.0/go.mod h1:B=\n"
+        );
+
+        let mut sums = super::Sums::default();
+        sums.read("go.work.sum", &entries[0].lines).unwrap();
+        let err = sums.read("b/go.sum", "\nbad line").unwrap_err();
+        assert_eq!((err.path.as_str(), err.line), ("b/go.sum", 2));
+    }
 
     #[test]
     fn a_go_sum_locks_each_module_at_each_version_with_its_own_lines() {

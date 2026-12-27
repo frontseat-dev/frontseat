@@ -38,10 +38,8 @@ func TestATychoBundleIsTestedOnTheGridAgainstTheBundleItRequires(t *testing.T) {
 		providedBy: "greeting",
 	}))
 
-	// What a build makes is the same each time: a file read by nothing
-	// changed runs nothing again, as no qualifier is the time it ran.
 	workspace.write("docs/notes.md", "# Notes\n\nRead by no part of the reactor: "+nonce(spec)+".\n")
-	spec.Expect(workspace.build(testsOnly()).succeeded().ranOnAWorker()).To(BeZero())
+	tested.afterUnreadChange(testsOnly())
 
 	// The control: the bundle required changed to greet otherwise, the
 	// bundle that requires it fails its test, as Tycho would fail it.

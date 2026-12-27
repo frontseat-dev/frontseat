@@ -17,7 +17,7 @@ impl Plugin for PnpmPlugin {
                 &install.package,
                 "pnpm-install",
                 &crate::actions::installed(&install),
-                crate::actions::of(&install),
+                crate::actions::of(repo, &install),
             );
             javascript::with_install_manifests(analysis, &install.hooked)
         }))
@@ -71,6 +71,14 @@ mod tests {
         let project = &projects[0];
         assert_eq!(said(project), ("js", "portal", "pnpm-install"));
         let (fetch, install) = fetch_and_install(project);
+        assert_eq!(
+            project
+                .actions
+                .iter()
+                .filter(|a| a.as_shared_fetch().is_some())
+                .count(),
+            2
+        );
         assert_eq!(
             fetch.command.as_ref().unwrap().arguments,
             [
@@ -168,7 +176,17 @@ mod tests {
             let projects = TestPlugin::new(crate::served())
                 .analyze_pinning(files, &[("pnpm", version)], &["js"])
                 .projects();
-            let (fetch, _) = fetch_and_install(&projects[0]);
+            let (fetch, install) = fetch_and_install(&projects[0]);
+            assert!(projects[0]
+                .actions
+                .iter()
+                .all(|a| a.as_shared_fetch().is_none()));
+            assert!(!sources(fetch)
+                .iter()
+                .any(|path| path.ends_with("/package.json")));
+            if version == "10.0.0" {
+                assert!(sources(install).contains(&"packages/app/package.json"));
+            }
             assert_eq!(
                 &fetch.command.as_ref().unwrap().arguments[4..7],
                 ["fetch", "--ignore-pnpmfile", "--ignore-scripts"]
@@ -398,12 +416,10 @@ mod tests {
             )
             .with("js/packages/p[e]er/package.json", r#"{"name":"peer"}"#);
         let (_, fetched, installed) = read(named);
-        for file in [
-            "fixes/is-number\\[1\\].patch",
-            "packages/p\\[e\\]er/package.json",
-        ] {
-            assert!(fetched.contains(&file.to_string()), "{fetched:?}");
-        }
+        assert!(fetched.contains(&"fixes/is-number\\[1\\].patch".to_string()));
+        let member = "packages/p\\[e\\]er/package.json".to_string();
+        assert!(!fetched.contains(&member), "{fetched:?}");
+        assert!(installed.contains(&member), "{installed:?}");
         for file in [
             "fixes/is-number\\[1\\].patch",
             "con\\*fig/hooks.cjs",
@@ -534,6 +550,13 @@ mod tests {
             .with("js/package.json", r#"{"name":"portal","scripts":{"pnpm:devPreinstall":"exit 73","preprepare":"exit 73"}}"#)
             .with("js/packages/lib/package.json", r#"{"name":"lib","scripts":{"postprepare":"exit 73","postinstall":"exit 73"}}"#);
         let answer = analyzed(root, &["js"]).projects();
-        assert_eq!(answer[0].actions.len(), 2);
+        assert_eq!(
+            answer[0]
+                .actions
+                .iter()
+                .filter(|a| a.as_shared_fetch().is_none())
+                .count(),
+            2
+        );
     }
 }

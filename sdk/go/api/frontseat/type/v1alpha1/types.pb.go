@@ -362,7 +362,7 @@ type EntityRef struct {
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Namespace is the entity's namespace. Where the server or a plugin
 	// answers with a reference, it is always given. Where a request names
-	// an entity as a person typed it (PlanReleaseRequest.entities,
+	// an entity as a person typed it (CreateReleaseRequest.entities,
 	// WorkspaceSpec.entities), it may be left empty, and stands for any
 	// namespace: the one entity of that kind and name is meant, and a
 	// name two namespaces hold is refused, naming each.

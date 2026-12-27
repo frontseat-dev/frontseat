@@ -1,0 +1,12 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: build-grid
+  namespace: frontseat
+  description: Local execution and cache services for the build daemon
+spec:
+  type: library
+  lifecycle: experimental
+  owner: jbadeau
+  system: build
+  dependsOn: ['component:confine']

@@ -43,7 +43,7 @@ pub(super) fn read(install: &Install) -> Vec<Input> {
         .collect()
 }
 
-pub(super) fn of(install: &Install) -> Vec<Action> {
+pub(super) fn of(repo: &Repository, install: &Install) -> Vec<Action> {
     let read = read(install);
     let manifests: Vec<String> = std::iter::once("package.json".into())
         .chain(
@@ -83,5 +83,8 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         read,
         installed(install),
     );
-    vec![fetch, install]
+    vec![
+        fetch,
+        frontseat_plugin::javascript::native_install(repo, install),
+    ]
 }

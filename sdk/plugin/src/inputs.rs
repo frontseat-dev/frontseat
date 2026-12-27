@@ -51,6 +51,7 @@ impl Input {
                     wire::AllRequirements {},
                 )),
                 into: into.into(),
+                excerpted: Vec::new(),
             })),
         }
     }
@@ -61,6 +62,7 @@ impl Input {
             kind: Some(wire::input::Kind::Dependency(DependencyInput {
                 selection: Some(wire::dependency_input::Selection::Coordinate(coordinate)),
                 into: into.into(),
+                excerpted: Vec::new(),
             })),
         }
     }
@@ -76,38 +78,29 @@ impl Input {
         }
     }
 
-    /// Select the whole of the repository, as [`Input::whole_repository`]
-    /// does, with the files `excerpted` selects, patterns relative to the
-    /// repository, given as what [`crate::Plugin::excerpt`] says its tool
-    /// reads of each, and not whole.
-    pub fn whole_repository_excerpted<I, S>(excerpted: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
+    /// Give discovery the repository layout, keeping full contents unless
+    /// a pattern selects a plugin excerpt or an empty placeholder.
+    pub fn repository_discovery(excerpted: Vec<String>, placeholders: Vec<String>) -> Self {
         Self {
             kind: Some(wire::input::Kind::Repository(WholeRepository {
-                excerpted: excerpted.into_iter().map(Into::into).collect(),
+                excerpted,
+                placeholders,
                 ..Default::default()
             })),
         }
     }
 
-    /// Select the whole of the repository, as [`Input::whole_repository`]
-    /// does, saying which files of it the action reads as its own
-    /// source where no pattern of its project can name them: `reads`,
-    /// patterns relative to the repository ("shared/**"). A file of the
-    /// checkout one selects, where another action leaves what it makes
-    /// or a generated region not bound into the action covers it, is
-    /// refused by name before the action runs, as one its own source
-    /// selects there is. They select nothing more.
-    pub fn whole_repository_reading<I, S>(reads: I) -> Self
+    /// Select source patterns relative to the repository root. At least
+    /// one must be positive. The host checks for conflicting outputs and
+    /// generated regions just as it does for project sources.
+    pub fn repository_sources<I, S>(reads: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
         Self {
             kind: Some(wire::input::Kind::Repository(WholeRepository {
+                only_reads: true,
                 reads: reads.into_iter().map(Into::into).collect(),
                 ..Default::default()
             })),

@@ -12,9 +12,9 @@ import (
 
 	. "github.com/onsi/gomega"
 
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
 // `frontseat generate` runs what generates source, whatever it is named
@@ -40,7 +40,7 @@ import (
 // generates asks for a build of what generates source: what `frontseat
 // generate` asks for.
 func generates() asking {
-	return func(r *buildv1.CreateBuildRequest) { r.Generates = true }
+	return func(r *buildv1.CreateBuildRequest) { r.Operation = buildv1.BuildOperation_BUILD_OPERATION_GENERATE }
 }
 
 const (

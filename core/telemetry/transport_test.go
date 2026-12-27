@@ -2,7 +2,7 @@ package telemetry_test
 
 import (
 	"context"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 	"io"
 	"net"
 	"net/http"

@@ -16,11 +16,9 @@ const HELP: &str = "Lock every dependency with `yarn install` and Yarn 4.18.1 or
 pub(super) fn check(path: &str, text: &str) -> Result<(), Error> {
     let mut metadata = false;
     let mut entry: Option<Entry> = None;
-    for (index, line) in text.lines().enumerate() {
-        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
+    for row in frontseat_plugin::javascript::lock_lines(text) {
+        let line = row.text;
+        let number = row.number;
         if !line.starts_with(' ') {
             if let Some(done) = entry.take() {
                 done.check(path)?;
@@ -38,15 +36,9 @@ pub(super) fn check(path: &str, text: &str) -> Result<(), Error> {
         let Some(current) = entry.as_mut() else {
             continue;
         };
-        // A field of the entry, and not of one of its maps.
-        let Some(field) = line
-            .strip_prefix("  ")
-            .filter(|rest| !rest.starts_with(' '))
-        else {
+        let Some((name, value)) = row.yarn_field() else {
             continue;
         };
-        let (name, value) = field.split_once(':').unwrap_or((field, ""));
-        let value = value.trim().trim_matches('"');
         match name {
             "resolution" => current.resolution = Some((value.into(), number)),
             "checksum" => current.checksum = !value.is_empty(),

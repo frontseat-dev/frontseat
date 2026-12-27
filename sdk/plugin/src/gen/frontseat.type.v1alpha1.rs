@@ -33,7 +33,7 @@ pub struct EntityRef {
     pub kind: ::prost::alloc::string::String,
     /// Namespace is the entity's namespace. Where the server or a plugin
     /// answers with a reference, it is always given. Where a request names
-    /// an entity as a person typed it (PlanReleaseRequest.entities,
+    /// an entity as a person typed it (CreateReleaseRequest.entities,
     /// WorkspaceSpec.entities), it may be left empty, and stands for any
     /// namespace: the one entity of that kind and name is meant, and a
     /// name two namespaces hold is refused, naming each.

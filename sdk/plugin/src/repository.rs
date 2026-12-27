@@ -34,12 +34,39 @@ pub trait Host {
 
 /// A plugin's view of the repository it is asked about.
 pub struct Repository<'a> {
+    #[cfg(not(target_arch = "wasm32"))]
+    plugin: Option<&'a dyn crate::Plugin>,
     host: &'a dyn Host,
     context: wire::Context,
     matched: std::collections::BTreeSet<String>,
 }
 
 impl<'a> Repository<'a> {
+    /// Request a shared computation. Include any non-file inputs in the key.
+    pub fn compute(&self, key: &str) -> Result<Vec<u8>, Error> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::abi::compute(key)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let plugin = self.plugin.ok_or_else(|| {
+                Error::new(
+                    crate::Code::FailedPrecondition,
+                    "compute-unavailable",
+                    "compute requires an Analyze or Plan call",
+                )
+            })?;
+            plugin.shared(&Repository::new(self.host, None), key)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn computing(mut self, plugin: &'a dyn crate::Plugin) -> Self {
+        self.plugin = Some(plugin);
+        self
+    }
+
     /// Validate the entire option set before any plugin-specific code runs.
     pub(crate) fn validate_context(
         &self,
@@ -70,6 +97,12 @@ impl<'a> Repository<'a> {
             return Err(Self::not_of_kind(option.name, kind));
         }
         Ok(())
+    }
+
+    /// Default execution worker as `os/arch`, when known.
+    pub fn execution_platform(&self) -> Option<&str> {
+        let platform = self.context.execution_platform.as_str();
+        (!platform.is_empty()).then_some(platform)
     }
 
     /// The platforms what the plugin is asked about is shipped for, as
@@ -156,6 +189,8 @@ impl<'a> Repository<'a> {
     /// The view a call's context and a host give.
     pub fn new(host: &'a dyn Host, context: Option<wire::Context>) -> Self {
         Repository {
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin: None,
             host,
             context: context.unwrap_or_default(),
             matched: std::collections::BTreeSet::new(),

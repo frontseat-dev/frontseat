@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -202,7 +203,7 @@ type Selection [][]string
 // what the build generates: what a catalog file names from the
 // repository's root, as the repository's own rules read it. Takings say
 // how each selection the group was made of takes what it selects, where
-// one takes some of it as its plugin's excerpt (Excerpts); none, where
+// one needs an excerpt or placeholder (ContentOf). Omitted where
 // none does, and the group takes everything whole.
 type Group struct {
 	Directory string
@@ -212,27 +213,34 @@ type Group struct {
 	Takings   []Taking
 }
 
-// Taking is one selection of an action's, and how it takes the files it
-// selects: those Excerpted selects as their plugin's excerpt, and every
-// other whole. Within holds the selection's scopes and Excerpted its
-// patterns, each relative to its group's directory.
+// Taking describes one selection within its group. Files matching neither
+// reduction are given whole. All patterns are relative to the group.
 type Taking struct {
-	Within    Selection
-	Excerpted []string
+	Within       Selection
+	Excerpted    []string
+	Placeholders []string
 }
 
-// Excerpts reports whether the groups give a repository-relative file
-// as its excerpt: some selection that takes it takes it so, and none
-// takes it whole. A group that selects it and says no Taking takes it
-// whole, and so does one none of whose Takings selects it.
-func Excerpts(groups []Group, file string) bool {
-	excerpted := false
+// Content determines what an action receives at a selected path.
+type Content uint8
+
+const (
+	Full Content = iota
+	Excerpt
+	Placeholder
+)
+
+// ContentOf keeps the strongest requirement across all matching groups.
+// A selection without a reduction always needs the original file.
+func ContentOf(groups []Group, file string) Content {
+	content := Placeholder
+	selected := false
 	for _, group := range groups {
 		if !group.Accepts(file) {
 			continue
 		}
 		if len(group.Takings) == 0 {
-			return false
+			return Full
 		}
 		rel := file
 		if directory := path.Clean(group.Directory); directory != "." && len(file) > len(directory) && file[len(directory)] == '/' {
@@ -244,23 +252,29 @@ func Excerpts(groups []Group, file string) bool {
 				continue
 			}
 			took = true
-			if len(taking.Excerpted) == 0 || !Select(taking.Excerpted, rel) {
-				return false
+			selected = true
+			switch {
+			case Select(taking.Excerpted, rel):
+				content = Excerpt
+			case !Select(taking.Placeholders, rel):
+				return Full
 			}
-			excerpted = true
 		}
 		if !took {
-			return false
+			return Full
 		}
 	}
-	return excerpted
+	if !selected {
+		return Full
+	}
+	return content
 }
 
-// AnyExcerpted reports whether any group takes anything as an excerpt.
-func AnyExcerpted(groups []Group) bool {
+// AnyReduced reports whether any group uses excerpts or placeholders.
+func AnyReduced(groups []Group) bool {
 	for _, group := range groups {
 		for _, taking := range group.Takings {
-			if len(taking.Excerpted) > 0 {
+			if len(taking.Excerpted)+len(taking.Placeholders) > 0 {
 				return true
 			}
 		}
@@ -300,6 +314,32 @@ func Within(directory, file string, patterns []string) bool {
 	return Select(patterns, file)
 }
 
+// InputPrefix bounds one positive input by its exact path or a literal
+// directory. An empty prefix can match anywhere. Exclusions add no readers.
+func InputPrefix(raw string) (prefix string, include bool) {
+	p, _ := IsAll(raw)
+	if strings.HasPrefix(p, "!") {
+		return "", false
+	}
+	if at, _, ok := names(p); ok && !strings.ContainsRune(at, utf8.RuneError) {
+		return at, true
+	}
+	return directoryPrefix(p), true
+}
+
+func directoryPrefix(p string) string {
+	// Escapes change spelling. Doublestar decodes malformed bytes as
+	// RuneError while prefix lookups compare bytes.
+	if strings.Contains(p, `\`) {
+		return ""
+	}
+	base, _ := doublestar.SplitPattern(p)
+	if base == "." || base == "/" || strings.ContainsRune(base, utf8.RuneError) {
+		return ""
+	}
+	return base
+}
+
 // Under returns the directories a path is, or is beneath, if patterns
 // select it, sorted, or says that it may be anywhere: "a/**" selects
 // what is beneath a, and a itself. Whoever holds many paths looks at
@@ -317,12 +357,8 @@ func Under(patterns []string) (directories []string, anywhere bool) {
 		if strings.HasPrefix(pattern, "!") {
 			continue
 		}
-		// A character escaped is itself in a path and two in a pattern.
-		if strings.Contains(pattern, `\`) {
-			return nil, true
-		}
-		base, _ := doublestar.SplitPattern(pattern)
-		if base == "." || base == "" || base == "/" {
+		base := directoryPrefix(pattern)
+		if base == "" {
 			return nil, true
 		}
 		if !seen[base] {

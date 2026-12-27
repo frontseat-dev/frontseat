@@ -835,6 +835,29 @@ fn a_pom_projects_compile_may_leave_nothing() {
     );
 }
 
+#[test]
+fn a_module_resolves_the_reactor_from_its_working_directory_on_plain_workers() {
+    let plugin = TestPlugin::new(crate::served());
+    let host = TestHost::new(repository());
+    let planned = plugin
+        .plan(
+            &host,
+            &context(&plugin).root(""),
+            "services/app",
+            &[left(model(|_| {}))],
+        )
+        .answered();
+    let args = arguments(named(&planned.actions, "compile"));
+    assert!(args.contains(&"../../services/pom.xml"));
+    assert!(args.contains(&"-Dmaven.repo.local=../../services/.frontseat-maven/repository"));
+    // Forked JVMs can start in another directory. Supply their home
+    // as an absolute path before launching Maven.
+    assert!(!args.contains(&"-Djava.io.tmpdir=../../.frontseat/home"));
+    assert!(args.contains(&"../../.frontseat/home"));
+    assert!(arguments(named(&planned.actions, "test"))
+        .contains(&"-Dmojoio.testReport=app/.frontseat-maven-tests.json"));
+}
+
 /// Every project a project needs is required, however far: the host
 /// follows no other project's requirements for it.
 #[test]
@@ -846,7 +869,13 @@ fn every_project_a_project_needs_is_required() {
         model["projects"].as_array_mut().unwrap().push(core);
         needs(model, "app", "com.example.frontseat:core", "maven", None);
     });
-    let planned = planned("services/app", model).answered();
+    planned("services/app", model.clone()).refused("unreadable-evaluation");
+    let planned = planned_in(
+        repository().with("services/core/pom.xml", LIB.replace("lib", "core")),
+        "services/app",
+        model,
+    )
+    .answered();
     let requires = &planned.replaced().unwrap().requires;
     assert!(requires
         .iter()
@@ -1312,7 +1341,15 @@ fn a_plugin_the_reactor_builds_is_handed_to_the_project_that_uses_it() {
         model["projects"].as_array_mut().unwrap().push(plugin);
         needs(model, "app", codegen, "plugin", Some("package"));
     });
-    let planned = planned("services/app", uses).answered();
+    let planned = planned_in(
+        repository().with(
+            "services/codegen/pom.xml",
+            LIB.replace("lib", "codegen-maven-plugin"),
+        ),
+        "services/app",
+        uses,
+    )
+    .answered();
     let handed = "-Dmojoio.artifacts=com.example.frontseat:codegen-maven-plugin:1.0.0:jar=/slot/build/action/root/services/codegen/target/codegen-maven-plugin-1.0.0.jar";
     for action in &planned.actions {
         assert!(arguments(action).contains(&handed), "{}", action.name);

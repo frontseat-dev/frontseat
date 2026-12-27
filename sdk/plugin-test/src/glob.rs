@@ -613,7 +613,7 @@ mod tests {
     }
 
     /// The table a run's listing is held to as well
-    /// (`build/engine/engine/source/listed_test.go`): what is beneath a
+    /// (`build/engine/source/listed_test.go`): what is beneath a
     /// directory whose name begins with a dot is selected only where a
     /// pattern names it literally.
     #[test]

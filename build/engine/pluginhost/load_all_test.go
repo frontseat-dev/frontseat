@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // fresh is a module of a digest of its own, which the process has not

@@ -1,11 +1,13 @@
 package build_test
 
 import (
-	"runtime"
+	"testing"
+
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
+	"google.golang.org/protobuf/proto"
 
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"testing"
 
 	. "github.com/onsi/gomega"
 )
@@ -32,9 +34,7 @@ import (
 // of its settings came from. A repository releases only where it lists the
 // release plugin, whose strategies the defaults name.
 //
-// Releasing has no phases. You plan first, which reads and changes
-// nothing, and then release the plan you saw, named by its etag: a plan
-// whose source has moved since is refused. A release builds its units for
+// A release uses the current commits, builds for
 // production, exactly as a production build does, and only then tags each
 // unit that moves, at the commit it was planned from. A commit that
 // carries a unit's tag is that release: releasing it again completes it
@@ -79,19 +79,19 @@ func TestANameADomainAndAComponentShareIsTheComponentsAndTheDomainIsNamedWithIts
 	source.says("platform", "retail/retail.go", "package retail\n")
 	workspace := source.releaseWorkspace()
 
-	// No kind and no namespace, as `frontseat ship plan retail` asks: the
+	// No kind and no namespace, as `frontseat release retail` asks: the
 	// component, released alone.
-	component := workspace.plan(func(r *buildv1.PlanReleaseRequest) { r.Entities = []*typev1.EntityRef{{Name: "retail"}} })
+	component := workspace.plan(func(r *buildv1.CreateReleaseRequest) { r.Entities = []*typev1.EntityRef{{Name: "retail"}} })
 	spec.Expect(component.units()).To(Equal([]string{"retail"}))
 	spec.Expect(component.unit("retail").members()).To(Equal([]string{"retail"}))
 	// The control: named with its kind, it is the domain, and its members.
-	domain := workspace.plan(func(r *buildv1.PlanReleaseRequest) {
+	domain := workspace.plan(func(r *buildv1.CreateReleaseRequest) {
 		r.Entities = []*typev1.EntityRef{{Kind: "domain", Name: "retail"}}
 	})
 	spec.Expect(domain.units()).To(Equal([]string{"retail"}))
 	spec.Expect(domain.unit("retail").members()).To(ConsistOf("banner", "ticker", "greet"))
 	// And a name the workspace holds none of is refused as one.
-	_, refusal := workspace.planning(func(r *buildv1.PlanReleaseRequest) { r.Entities = []*typev1.EntityRef{{Name: "kiosks"}} })
+	_, refusal := workspace.planning(func(r *buildv1.CreateReleaseRequest) { r.Entities = []*typev1.EntityRef{{Name: "kiosks"}} })
 	spec.Expect(refusal).To(BeRefusedSaying("the workspace holds no entity component:kiosks"))
 }
 
@@ -186,8 +186,7 @@ func TestATagGitWouldNotTakeIsRefusedWhenPlannedNamingTheTag(t *testing.T) {
 	spec.Expect(refusal).To(BeRefusedSaying(`greet would be tagged "greet.lock/1.0.0"`))
 }
 
-// Planning a release / Two plans of one request at one commit have one etag, and another commit or request another.
-func TestTwoPlansOfOneRequestAtOneCommitHaveOneEtagAndAnotherCommitOrRequestAnother(t *testing.T) {
+func TestReleaseInputsReflectTheSelectionAndCommits(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
@@ -198,9 +197,9 @@ func TestTwoPlansOfOneRequestAtOneCommitHaveOneEtagAndAnotherCommitOrRequestAnot
 
 	later := workspace.planAfterGreetChanges()
 
-	spec.Expect(again.etag()).To(Equal(one.etag()))
-	spec.Expect(asked.etag()).NotTo(Equal(one.etag()))
-	spec.Expect(later.etag()).NotTo(Equal(one.etag()))
+	spec.Expect(proto.Equal(again.plan, one.plan)).To(BeTrue())
+	spec.Expect(proto.Equal(asked.plan, one.plan)).NotTo(BeTrue())
+	spec.Expect(proto.Equal(later.plan, one.plan)).NotTo(BeTrue())
 }
 
 // Planning a release / A request is refused for what it asks, each in its own way.
@@ -495,7 +494,7 @@ func TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName(t *testi
 // each tag is pushed to where its repository was brought from. A release
 // whose tags are all there has succeeded; one of a commit made in the
 // workspace and pushed nowhere keeps its tag there, and is unpushed.
-// Releasing a plan / A release builds what moves for production and tags it, at the commit it was planned from.
+// Releasing / A release builds what moves for production and tags it, at the commit it was planned from.
 func TestAReleaseBuildsWhatMovesForProductionAndTagsItAtTheCommitItWasPlannedFrom(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -517,7 +516,7 @@ func TestAReleaseBuildsWhatMovesForProductionAndTagsItAtTheCommitItWasPlannedFro
 	spec.Expect(shipped.built().actions()).To(ContainElement("//services/greet:go.compile"))
 }
 
-// Releasing a plan / What a release builds is what a production build builds, and not a development one.
+// Releasing / What a release builds is what a production build builds, and not a development one.
 func TestReleasingAPlanWhatAReleaseBuildsIsWhatAProductionBuildBuildsAndNotADevelopmentOne(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -532,7 +531,7 @@ func TestReleasingAPlanWhatAReleaseBuildsIsWhatAProductionBuildBuildsAndNotADeve
 	spec.Expect(shipped.built().action("//services/greet:go.compile")).To(Equal(asProduction.action("//services/greet:go.compile")))
 }
 
-// Releasing a plan / A synced group is tagged once, with its unit's name.
+// Releasing / A synced group is tagged once, with its unit's name.
 func TestReleasingAPlanASyncedGroupIsTaggedOnceWithItsUnitSName(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -547,7 +546,7 @@ func TestReleasingAPlanASyncedGroupIsTaggedOnceWithItsUnitSName(t *testing.T) {
 	spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{"greet/v1.0.0", "kiosk/v1.0.0"}))
 }
 
-// Releasing a plan / A synced domain is built for production and tagged once, with its name.
+// Releasing / A synced domain is built for production and tagged once, with its name.
 func TestReleasingAPlanASyncedDomainIsBuiltForProductionAndTaggedOnceWithItsName(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -562,7 +561,7 @@ func TestReleasingAPlanASyncedDomainIsBuiltForProductionAndTaggedOnceWithItsName
 	spec.Expect(shipped.built().actions()).To(ContainElements("//services/greet:go.compile", "//services/ticker:go.compile"))
 }
 
-// Releasing a plan / A unit that holds is neither built nor tagged, and one that moves beside it is both.
+// Releasing / A unit that holds is neither built nor tagged, and one that moves beside it is both.
 func TestReleasingAPlanAUnitThatHoldsIsNeitherBuiltNorTaggedAndOneThatMovesBesideItIsBoth(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -580,8 +579,7 @@ func TestReleasingAPlanAUnitThatHoldsIsNeitherBuiltNorTaggedAndOneThatMovesBesid
 	spec.Expect(workspace.build(of("greet")).actions()).To(ContainElement("//services/greet:go.compile"), "greet has no such action, so its absence proves nothing")
 }
 
-// Releasing a plan / Releasing what is released plans the same etag and changes nothing.
-func TestReleasingWhatIsReleasedPlansTheSameEtagAndChangesNothing(t *testing.T) {
+func TestReleasingAnUnchangedCommitDoesNotBuildAgain(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
@@ -594,27 +592,24 @@ func TestReleasingWhatIsReleasedPlansTheSameEtagAndChangesNothing(t *testing.T) 
 
 	spec.Expect(first.already("greet")).To(BeFalse())
 	spec.Expect(after.unit("greet").why()).To(Equal([]string{"released"}))
-	spec.Expect(after.etag()).To(Equal(planned.etag()))
+	spec.Expect(after.units()).To(Equal(planned.units()))
 	spec.Expect(again.already("greet")).To(BeTrue())
 	spec.Expect(again.release.GetBuildId()).To(BeEmpty(), "what is released was built again")
 	spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{"greet/v1.0.0"}))
 }
 
-// Releasing a plan / A plan whose source moved since is refused, and planned again it is released.
-func TestReleasingAPlanAPlanWhoseSourceMovedSinceIsRefusedAndPlannedAgainItIsReleased(t *testing.T) {
+func TestReleaseTagsTheCheckedOutCommit(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
-
 	workspace := spec.onRelease("1.0")
-	fresh, refusal := workspace.releasingAPlanOfGreetThatMoved()
+	workspace.changesGreet("fix: trim the greeting")
+	fresh := workspace.release(spec.releaseOf("greet"))
 
-	spec.Expect(refusal).To(BeRefusedSaying("the plan is no longer what releasing would do; plan again"))
-	spec.Expect(spec.refusedAs(refusal)).To(Equal("aborted"))
-	// What moved it is a commit of the workspace's own, pushed nowhere.
-	spec.Expect(fresh.state()).To(Equal("unpushed"))
+	spec.Expect(fresh.state()).To(Equal("unpushed"), fresh.release.GetFailure())
+	spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{"greet/v1.0.0"}))
 }
 
-// Releasing a plan / What is not committed is not released: the repository is refused until it is its commit.
+// Releasing / What is not committed is not released: the repository is refused until it is its commit.
 func TestWhatIsNotCommittedIsNotReleasedTheRepositoryIsRefusedUntilItIsItsCommit(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -632,7 +627,7 @@ func TestWhatIsNotCommittedIsNotReleasedTheRepositoryIsRefusedUntilItIsItsCommit
 	spec.Expect(shipped.state()).To(Equal("unpushed"), shipped.release.GetFailure())
 }
 
-// Releasing a plan / A unit whose production build fails is not tagged, and the release says which build.
+// Releasing / A unit whose production build fails is not tagged, and the release says which build.
 func TestAUnitWhoseProductionBuildFailsIsNotTaggedAndTheReleaseSaysWhichBuild(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -649,7 +644,7 @@ func TestAUnitWhoseProductionBuildFailsIsNotTaggedAndTheReleaseSaysWhichBuild(t 
 	spec.Expect(workspace.tagsAtHead("services")).To(BeEmpty())
 }
 
-// Releasing a plan / A release is read by its id.
+// Releasing / A release is read by its id.
 func TestAReleaseIsReadByItsId(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -663,11 +658,11 @@ func TestAReleaseIsReadByItsId(t *testing.T) {
 
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(described.GetState()).To(Equal(first.release.GetState()))
-	spec.Expect(described.GetPlan().GetEtag()).To(Equal(first.release.GetPlan().GetEtag()))
+	spec.Expect(proto.Equal(described.GetPlan(), first.release.GetPlan())).To(BeTrue())
 	spec.Expect(spec.refusedAs(missing)).To(Equal("not_found"))
 }
 
-// Releasing a plan / A release is refused for what it is asked with, each in its own way.
+// Releasing / A release is refused for what it is asked with, each in its own way.
 func TestAReleaseIsRefusedForWhatItIsAskedWithEachInItsOwnWay(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -732,7 +727,7 @@ func (spec *scenario) versionedProgram(said string) *Source {
 	if said != "" {
 		release = "    release:\n      " + said + "\n"
 	}
-	source.says("services", "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/"+runtime.GOARCH+"]\n"+release+
-		"    actions:\n      says:\n        command: [sh, -ec, 'packaged=$(find . -name hello-linux-"+runtime.GOARCH+" -type f); \"$packaged\" 2>&1']\n        inputs: [\":go.package/hello-linux-"+runtime.GOARCH+"\"]\n")
+	source.says("services", "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/"+testgrid.Architecture()+"]\n"+release+
+		"    actions:\n      says:\n        command: [sh, -ec, 'packaged=$(find . -name hello-linux-"+testgrid.Architecture()+" -type f); \"$packaged\" 2>&1']\n        inputs: [\":go.package/hello-linux-"+testgrid.Architecture()+"\"]\n")
 	return source
 }

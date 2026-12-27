@@ -7,11 +7,9 @@ buf = "1.75.0"
 # gh is GitHub's own command line: what publishes a release there
 # (plugins/github), run by a release where the daemon is.
 gh = "2.105.0"
-go = "1.27.3"
+go = "1.27.4"
 protoc-gen-connect-go = "2.0.2"
 protoc-gen-go = "1.36.12"
-# The portal (portal/) is a Backstage repository: Node runs its build, as
-# its packages' engines allow (22 or 24), and Yarn installs it (plugins/yarn).
 node = "24.22.3"
 # Bazel is the baseline frontseat is held to (mise run perf): this
 # machine builds a workspace with it on the local grid, beside frontseat.
@@ -28,15 +26,6 @@ bazel = "9.3.2"
 protoc-gen-connect-go = "github:connectrpc/connect-go"
 protoc-gen-go = "aqua:protocolbuffers/protobuf-go/protoc-gen-go"
 
-# Yarn is pinned as its own npm package's archive, held to its checksum,
-# its launcher made runnable, since an npm archive keeps no file's mode.
-[tools."http:yarn"]
-version = "4.19.0"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-{{ version }}.tgz"
-strip_components = 1
-bin_path = "bin"
-postinstall = 'chmod +x "$MISE_TOOL_INSTALL_PATH/bin/yarn"'
-
 # Plugins and their SDK are written in Rust, and built to wasm. Rust is
 # pinned as what provides it, "http:rust", so that it has a directory of
 # its own on a machine where another repository pins another Rust; a
@@ -45,15 +34,24 @@ postinstall = 'chmod +x "$MISE_TOOL_INSTALL_PATH/bin/yarn"'
 # publishes for it. The archive holds each part in a directory of its
 # own, with the project's installer, which copies them into one tree.
 # The installer runs when mise installs Rust: on the grid, confined to
-# the root of the action that fetches it. Nothing of the tool is changed
-# or removed after it.
+# the root of the action that fetches it. Keep the installed tree and
+# licenses. Discard unpacked components so every action that uses Rust
+# doesn't also download another compiler and the offline documentation.
 [tools."http:rust"]
 version = "1.99.1"
 url = 'https://static.rust-lang.org/dist/rust-{{ version }}-{{ arch(arm64="aarch64", x64="x86_64") }}-{{ os(macos="apple-darwin", linux="unknown-linux-gnu") }}.tar.xz'
 checksum_url = 'https://static.rust-lang.org/dist/rust-{{ version }}-{{ arch(arm64="aarch64", x64="x86_64") }}-{{ os(macos="apple-darwin", linux="unknown-linux-gnu") }}.tar.xz.sha256'
 strip_components = 1
 bin_path = "toolchain/bin"
-postinstall = '"$MISE_TOOL_INSTALL_PATH/install.sh" --prefix="$MISE_TOOL_INSTALL_PATH/toolchain" --disable-ldconfig --without=rust-docs,rust-docs-json-preview'
+postinstall = '''
+set -eu
+cd "${MISE_TOOL_INSTALL_PATH:?}"
+./install.sh --prefix="$MISE_TOOL_INSTALL_PATH/toolchain" --disable-ldconfig --without=rust-docs,rust-docs-json-preview
+test -x ./toolchain/bin/cargo
+rm -rf -- ./cargo ./clippy-preview ./llvm-bitcode-linker-preview ./llvm-tools-preview \
+  ./rust-analysis-* ./rust-analyzer-preview ./rust-docs ./rust-docs-json-preview \
+  ./rust-std-* ./rustc ./rustfmt-preview
+'''
 
 # What Rust links a wasm module against: a second archive of the Rust
 # project's, beside the compiler and not in it.
@@ -74,115 +72,56 @@ bin_path = "bin"
 rename_exe = "redocly"
 
 [env]
-# What `mise run build` makes of this checkout is on the PATH here, so
-# that frontseat, frontseat-box, frontseat-server and frontseat-stack are the ones just built.
+GOTOOLCHAIN = "local"
 _.path = ["./dist/bin"]
 # Cargo is told where the wasm standard library is, in whatever has it:
 # an action that does not name it is told nothing.
 CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS = { value = "{% if tools['http:rust-std-wasm32-wasip1'] %}-L {{ tools['http:rust-std-wasm32-wasip1'].path }}/rust-std-wasm32-wasip1/lib/rustlib/wasm32-wasip1/lib -L {{ tools['http:rust-std-wasm32-wasip1'].path }}/rust-std-wasm32-wasip1/lib/rustlib/wasm32-wasip1/lib/self-contained{% endif %}", tools = true }
-
-# frontseat built from this checkout, into dist/: the command, the box's
-# supervisor and the local control plane for this machine, the plugins as wasm, and
-# the box image a workspace sandbox runs, tagged by what it holds and
-# frontseat-box-image:local beside, for a person to ask for it by. It is what a
-# contributor tries frontseat with (CONTRIBUTING.md, "Quick start"), and
-# what specs/cli proves. A run with nothing changed does nothing. The plugins
-# are built by the program that builds them for the tests
-# (specs/cmd/prepare-modules), which reads which there are from the Cargo
-# workspace; the box by its one build (stack/box, frontseat-stack box).
 [tasks.build]
-description = "Build Frontseat from this checkout into dist/ (dist/bin is on the PATH here), and the image each workspace runs (the box), tagged frontseat-box-image:local too"
-sources = ["api/**", "cli/**", "cmd/**", "core/**", "common/**", "testsupport/**", "sandbox/**", "build/**", "grid/**", "workspace/**", "stack/**", "sdk/**", "specs/cmd/**", "specs/internal/**", "plugins/**", "Cargo.toml", "Cargo.lock", "go.work", "go.work.sum", "mise.lock"]
-outputs = ["dist/bin/frontseat", "dist/bin/frontseat-box", "dist/bin/frontseat-server", "dist/bin/frontseat-stack", "dist/plugins"]
-run = [
-  { task = "build:programs" },
-  "dist/bin/frontseat-stack box --tag frontseat-box-image:local --plugins dist/plugins",
-]
-
-# The programs and the plugins alone, and no image: what a job builds
-# frontseat with before it builds with frontseat, where there is no
-# container runtime (.github/workflows/frontseat.yml).
-[tasks."build:programs"]
-description = "Build frontseat's programs and plugins from this checkout into dist/, and no image"
+description = "Build the CLI and WebAssembly plugins"
 run = [
   "mkdir -p dist/bin",
-  "go build -o dist/bin/frontseat ./cli/cmd/frontseat",
-  "go build -o dist/bin/frontseat-box ./cmd/frontseat-box",
-  "go build -o dist/bin/frontseat-server ./cmd/frontseat-server",
-  "go build -o dist/bin/frontseat-stack ./cmd/frontseat-stack",
+  "go build -ldflags='-s -w' -o dist/bin/frontseat ./cli/cmd/frontseat",
+  'test "$(readlink dist/bin/fs)" = frontseat || { test ! -e dist/bin/fs && ln -s frontseat dist/bin/fs; }',
   "go run ./specs/cmd/prepare-modules -dist dist/plugins",
 ]
 
-# The local stack, from this checkout (frontseat-stack up, package
-# stack): one container holding the grid, its runner sandboxes, the
-# OpenShell gateway and the control plane on localhost:7700. `start` builds dist/ first, and the
-# stack builds its box from this checkout every time it is brought up
-# (an image a build recorded that it made of the same is that box),
-# naming it by what it holds, so that it runs this checkout's box whatever
-# another checkout tagged since; what ran an earlier box is made anew.
-# They are named start and stop, and not up and down, because `mise up`
-# is mise's own and upgrades the tools; `mise run start` says the same
-# should mise ever take one of the names.
 [tasks.start]
-description = "Build Frontseat and start the local stack from this checkout: one container holding the build grid and the control plane the command line asks"
-# Whether this checkout may start the stack is asked before anything is
-# built.
-run = [{ task = "ready" }, { task = "build" }, "dist/bin/frontseat-stack up --plugins dist/plugins"]
-
-# Whether this checkout may bring the stack up: the container runtime
-# answers, and no stack another checkout started is up. `start` asks it
-# first; it is a task of its own for a person to ask alone.
-[tasks.ready]
-description = "Say whether the local stack can be started from this checkout: the container runtime answers, and no other checkout's stack is up"
-run = "go run ./cmd/frontseat-stack ready"
+description = "Start the optional local Buildbarn grid"
+run = "docker compose -f grid/buildbarn/compose.yaml up -d"
 
 [tasks.stop]
-description = "Stop the local stack, whichever checkout started it; its volume, and what it kept there, stays"
-# The program built last stops it, where there is one, so that a tree
-# that does not compile does not keep the stack up.
-run = "if [ -x dist/bin/frontseat-stack ]; then dist/bin/frontseat-stack down; else go run ./cmd/frontseat-stack down; fi"
+description = "Stop the local grid and keep its cache"
+run = "docker compose -f grid/buildbarn/compose.yaml down"
 
-# The Go gates (specs/cmd/gate) read the modules from
-# go.work and their packages from the source, so nothing here lists
-# them. Each that runs tests has the wasm modules the tests load built
-# from this checkout first, by the program that prints where it laid
-# them out (specs/cmd/prepare-modules), and tells the tests
-# that directory: a set of modules named by what it holds, never changed
-# after, so a run of tests reads the modules built for it whatever else
-# runs beside it. It is told to the tests and nowhere in [env] or [vars]:
-# those are every action's environment, and so in every action's key.
-# Plain `go test` is told of no modules, nor where the repository is
-# (FRONTSEAT_TEST_SRCDIR, which the gate tells every test it runs), and a
-# test that needs either says so.
-# go test by hand, over modules built a moment before, against the local
-# stack: what follows `--` is go test's own (`mise run go:test -- -race
-# -run TestName ./build/daemon/build/`). With no stack, `go run
-# ./specs/cmd/gate test -no-stack -only DIR -- ARGS` (CONTRIBUTING.md).
-[tasks."go:test"]
-description = "Run chosen Go tests against the local stack, with the plugins they load built from this checkout first: mise run go:test -- -race -run TestName ./build/daemon/build/"
-run = "go run ./specs/cmd/gate go-test"
+[tasks.test]
+description = "Run the Go and Rust tests"
+run = [{task = "check:go"}, {task = "check:rust"}]
 
-# What "done" is checked with. `check` needs no containers; `test` needs
-# the local stack (mise start).
 [tasks.check]
-description = "Everything that must pass and needs no containers: lint, formatting, compiling, the architecture rules, and every test that needs no local stack"
-# Three branches that share nothing but the machine run beside each
-# other, and every one runs to its end whatever another does
-# (--continue-on-error): mise says each that failed, with its status,
-# and fails the task, and nothing after it runs. What code may cost is
-# held after them, with nothing beside it (testsupport/testbudget).
-# Bazel runs independent actions at once, bounded by --jobs
-# (BuildRequestOptions), and a test tagged "exclusive" with nothing
-# beside it (TargetUtils.isExclusiveTestRule, bazel 94776af184).
-#
-# The wasm modules the Go tests load are prepared once, before the
-# branches, by the cargo of this checkout's one directory of what is
-# built, and check:go is told where (-modules): no cargo command of the
-# Go branch runs beside those of the Rust branch.
-run = [
-  "modules=\"$(go run ./specs/cmd/prepare-modules)\" && FRONTSEAT_TEST_ARTIFACTS=\"$modules\" mise run --continue-on-error --jobs 3 check:static ::: check:go ::: check:rust",
-  "go run ./specs/cmd/gate budget",
-]
+description = "Check contracts, formatting, Go and Rust"
+run = [{task = "check:static"}, {task = "test"}]
+
+[tasks."check:go"]
+run = '''
+set -eu
+export FRONTSEAT_TEST_SRCDIR="$PWD"
+modules=$(go list -m | sed 's|$|/...|')
+go vet $modules
+artifacts=$(go run ./specs/cmd/prepare-modules)
+export FRONTSEAT_TEST_ARTIFACTS="$artifacts"
+if [ -n "${FRONTSEAT_TEST_GRID:-}" ]; then
+  # Run checkout scenarios alone. Their individual limits include a 30m
+  # self-build and a 45m self-test, longer than Go's default package timeout.
+  checkout=$(go list ./specs/checkout)
+  packages=$(go list $modules)
+  modules=$(printf '%s\n' "$packages" | grep -Fvx "$checkout")
+fi
+go test -count=1 -race $modules
+if [ -n "${FRONTSEAT_TEST_GRID:-}" ]; then
+  go test -count=1 -race -timeout 2h "$checkout"
+fi
+'''
 
 [tasks."check:static"]
 description = "Of check: the contracts' lint, what is generated from them, Go's formatting and what is written twice"
@@ -193,8 +132,13 @@ run = [
   # generators write now: the Go Buf writes (the Go SDK's, and the
   # daemon's of the plugin contract). The plugin SDK's Rust is held by
   # check:rust, whose cargo commands share one directory of what is built.
-  "go run ./specs/cmd/gate generated",
-  "go run ./specs/cmd/gate fmt",
+  "go run ./specs/cmd/check-generated",
+  '''
+set -eu
+dirs=$(awk 'index($1, "./")==1 {print $1}' go.work)
+files=$(gofmt -l $dirs)
+if test -n "$files"; then echo "$files"; exit 1; fi
+''',
   # Nothing is written twice: jscpd refuses any stretch of 50 tokens or
   # more that is in two places of the Go or the Rust, generated code
   # (the Go Buf writes, by its files' names, and the plugin SDK's Rust),
@@ -205,19 +149,6 @@ run = [
   # outside the repository.
   "! git grep -n --untracked -e 'jscpd[:]ignore' -- '*.go' '*.rs' || { echo 'jscpd is told to skip code above: remove the marks'; exit 1; }",
   "jscpd --format go,rust --min-tokens 50 --ignore '**/*.pb.go,**/*.connect.go,./sdk/plugin/src/gen/**,**/testdata/**,./target/**,./dist/**,**/node_modules/**,**/.git/**' --exit-code=1 --output \"$(mktemp -d)\" .",
-]
-
-[tasks."check:go"]
-description = "Of check: go vet, and every Go test that needs no local stack, with the race detector, over the wasm modules check prepared (FRONTSEAT_TEST_ARTIFACTS)"
-hide = true
-run = [
-  "go run ./specs/cmd/gate vet",
-  # Every package of every module, told that this gate runs with no
-  # stack: a test that needs one says so (testsupport/testrequired),
-  # and is skipped here and run by `test`; no test here reaches a
-  # container runtime (specs/cmd/gate).
-  # The modules are those check prepared before the branches.
-  "go run ./specs/cmd/gate test -no-stack -modules \"$FRONTSEAT_TEST_ARTIFACTS\" -- -count=1 -race",
 ]
 
 [tasks."check:rust"]
@@ -242,86 +173,6 @@ run = [
   "FRONTSEAT_TEST_SRCDIR=\"{{config_root}}\" cargo test --workspace",
 ]
 
-[tasks.bench]
-description = "Run the benchmarks of the code that has a time and allocation budget, ten samples each, in the form benchstat compares"
-run = "go run ./specs/cmd/gate bench"
-
-# COMPARE_BAZEL and COMPARE_BUCK2 name a Bazel and a Buck2 that are not
-# on the PATH.
-[tasks.compare]
-description = "Build one generated workspace with Frontseat, Bazel and Buck2 and print how long each took (needs the local stack)"
-run = "go run ./specs/cmd/gate go-test -count=1 -timeout 60m -run TestCompare -v ./specs/compare/ -args -compare"
-
-# Each case is built with both tools, in rounds, each tool's actions run
-# in the grid's runner sandboxes; a case fails where Frontseat is clearly
-# over its allowance.
-[tasks.perf]
-description = "Fail where Frontseat is clearly slower than Bazel on the local grid (needs the local stack, with nothing else using it)"
-run = "go run ./specs/cmd/gate go-test -count=1 -timeout 120m -run TestPerf -v ./specs/compare/ -args -perf"
-
-[tasks.test]
-description = "Every test that can ask for the local stack, against it, but the build specs whose key has a recorded pass: start it first (mise start); mise run check runs the rest"
-# The build specs take tens of minutes, the self-build among them the
-# most; their deadline leaves room for all of it. gate chosen holds each
-# spec to -timeout from when it is let run, and not the program from when
-# it starts: of hundreds of specs, twelve at once, the last waits its
-# turn for most of the run (chosen.go, passes.over).
-#
-# The build specs run last, on their own: their self-build holds the
-# grid's slots with actions of a minute or more, and a test run beside it
-# waits past its deadline for one (specs/AGENTS.md). go test runs
-# packages at once, and the specs of one suite one after another; Bazel
-# runs a test tagged "exclusive" with nothing beside it
-# (TargetUtils.isExclusiveTestRule, bazel 94776af184).
-# TestValidationTasksCoverEveryModule holds that what the first leaves
-# out a later command runs.
-#
-# The sandbox specs run over the local stack's OpenShell gateway, which
-# makes every workspace's sandbox.
-#
-# Independent build acceptance tests use t.Parallel with twelve tests
-# admitted at once, the self-build among them, beside the rest: measured
-# 2026-11-28 on the local stack, warm, on an Apple M-series laptop of 16
-# cores, specs/build took 798 s with six at once and the self-build alone
-# before them, 522 s with twelve and it beside them, and 542 s with
-# sixteen, the grid's eight slots and the machine full. The tests that
-# observe builds through one collector stay sequential. Go waits for the
-# sequential tests before starting their parallel siblings. This admission
-# bound belongs to one test process; independent grid shards still require
-# isolated infrastructure.
-#
-# The first runs only the packages whose tests can ask for the stack
-# (-needs-stack: their test program links testsupport/testrequired,
-# through which alone a test asks for it): every other package runs the
-# same tests with a stack and with none, and `check` has run it whole.
-# A package that holds both kinds is run whole by both.
-run = [
-  "go run ./specs/cmd/gate test -needs-stack -except specs/build -- -count=1 -race -v -timeout 45m",
-  # What the comparisons leave behind: their fixture's sandbox is seen gone
-  # at the real gateway. Asked for by a flag, as the comparisons are, so
-  # that `check`, which runs the same package, makes no sandbox.
-  "go run ./specs/cmd/gate go-test -count=1 -race -v -timeout 20m -run '^TestFrontseatComparison' ./specs/compare/ -args -cleanup",
-  # A build spec runs where what it is given changed since it last passed
-  # (gate chosen, specs/cmd/gate/chosen.go): its program, the plugins,
-  # the stack, these flags and what it reads of the repository. test:all
-  # runs every one.
-  "go run ./specs/cmd/gate chosen -only specs/build -- -count=1 -race -v -parallel 12 -timeout 45m",
-]
-
-[tasks."test:all"]
-description = "Every test that can ask for the local stack, against it, every build spec among them: for nightly and before a release"
-run = [
-  "go run ./specs/cmd/gate test -needs-stack -except specs/build -- -count=1 -race -v -timeout 45m",
-  "go run ./specs/cmd/gate go-test -count=1 -race -v -timeout 20m -run '^TestFrontseatComparison' ./specs/compare/ -args -cleanup",
-  "go run ./specs/cmd/gate test -only specs/build -- -count=1 -race -v -parallel 12 -timeout 45m",
-]
-
-# The documentation Backstage's TechDocs shows (mkdocs.yml, docs/). The
-# site is built by TechDocs' own image, pinned by digest, whose
-# techdocs-core is what a Backstage builds it with; its MkDocs is 1.x,
-# and stays so: MkDocs 2.0 drops plugins and is not licensed. It runs as
-# the caller, so what it writes is the caller's. Its tools are not mise
-# pins: they are the image's.
 [tasks.docs]
 description = "Build the documentation site (docs/, as Backstage TechDocs shows it) into site/, failing on any warning; needs a container runtime"
 run = "docker run --rm --user \"$(id -u):$(id -g)\" -v \"$PWD:/docs\" -w /docs spotify/techdocs@sha256:f9ed0de81496694c1de78bf18f1d9c5148cb1e6237ee3305685d08cfb5fb4301 build --strict --site-dir site"
@@ -330,11 +181,6 @@ run = "docker run --rm --user \"$(id -u):$(id -g)\" -v \"$PWD:/docs\" -w /docs s
 description = "Serve the documentation site on http://localhost:8000, rebuilt on change; needs a container runtime"
 run = "docker run --rm --init --user \"$(id -u):$(id -g)\" -p 8000:8000 -v \"$PWD:/docs\" -w /docs spotify/techdocs@sha256:f9ed0de81496694c1de78bf18f1d9c5148cb1e6237ee3305685d08cfb5fb4301 serve --dev-addr 0.0.0.0:8000"
 
-# What is generated from the contracts: the Go SDK's Go, and the
-# server's of the plugin contract, of what a runner is told and of the
-# supervisor's source API, each by a template of its own (four), and the
-# plugin SDK's Rust, by its generator. `check` holds each to what this
-# writes.
 [tasks.protos]
 description = "Lint the API contracts (api/) and regenerate the Go and Rust code committed from them"
 dir = "api"
@@ -343,8 +189,6 @@ run = [
   "buf generate --template buf.gen.sdk.yaml",
   "buf generate --template buf.gen.daemon.yaml",
   "buf generate --template buf.gen.runner.yaml",
-  "buf generate --template buf.gen.source.yaml",
-  "buf generate --template buf.gen.sandbox.yaml",
   "buf generate --template buf.gen.observe.yaml",
   # Told the repository it writes for: this task runs in api/.
   "cargo run --quiet --locked -p frontseat-plugin-generate -- --root \"{{config_root}}\"",

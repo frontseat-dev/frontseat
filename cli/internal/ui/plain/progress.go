@@ -29,6 +29,8 @@ type Display struct {
 }
 
 type progress struct {
+	evaluating, executing               time.Time
+	checks, violations, findings        int
 	planned                             bool
 	total, done, cached, daemon, failed int
 	active                              map[string]time.Time
@@ -131,9 +133,16 @@ func (d *Display) Event(e *buildv1.BuildEvent) error {
 		return err
 	}
 	switch event := e.GetEvent().(type) {
+	case *buildv1.BuildEvent_StageChanged_:
+		switch event.StageChanged.GetStage() {
+		case buildv1.Build_STAGE_EVALUATING:
+			d.evaluating, d.executing = eventTime(e), time.Time{}
+		case buildv1.Build_STAGE_EXECUTING:
+			d.executing = eventTime(e)
+		}
 	case *buildv1.BuildEvent_StartedOver_:
 		d.clear()
-		d.progress = progress{}
+		d.progress = progress{evaluating: d.evaluating, executing: d.executing}
 		d.printer.Event(e)
 	case *buildv1.BuildEvent_Planned_:
 		if d.mode == "quiet" {
@@ -173,6 +182,13 @@ func (d *Display) Event(e *buildv1.BuildEvent) error {
 		d.active[label] = at
 	case *buildv1.BuildEvent_ActionFinished_:
 		r := event.ActionFinished.GetResult()
+		if r.GetRule() != nil {
+			d.checks++
+			d.findings += len(r.GetDiagnostics())
+			if r.GetViolation() {
+				d.violations++
+			}
+		}
 		delete(d.active, r.GetLabel())
 		delete(d.pending, r.GetLabel())
 		// Only outcomes the scheduler accepts release dependent actions.
@@ -245,7 +261,14 @@ func (d *Display) summary(b *buildv1.Build) {
 	}
 	fmt.Fprintf(d.stream, "%s  %s  %s  in %s\n", d.id, status, d.command, cost.GetWallTime().AsDuration().Round(time.Millisecond))
 	fmt.Fprintf(d.stream, "  %d passed   %d failed   %d errored   %d skipped\n", c.GetPassed(), c.GetFailed(), c.GetErrored(), c.GetSkipped())
+	if end := b.GetEndTime(); (d.mode == "plain" || d.mode == "live") && end.IsValid() &&
+		!d.evaluating.IsZero() && !d.executing.Before(d.evaluating) && !end.AsTime().Before(d.executing) {
+		fmt.Fprintf(d.stream, "  Evaluation %s   execution %s\n", d.executing.Sub(d.evaluating).Round(time.Millisecond), end.AsTime().Sub(d.executing).Round(time.Millisecond))
+	}
 	fmt.Fprintf(d.stream, "  %d executed   %d grid cache   %d daemon\n", cost.GetActionsExecuted(), d.cached, d.daemon)
+	if d.checks > 0 {
+		fmt.Fprintf(d.stream, "  Rules checked %d   violations %d   diagnostics %d\n", d.checks, d.violations, d.findings)
+	}
 	if c.GetIdle()+c.GetRewritten()+c.GetUnreached() > 0 {
 		fmt.Fprintf(d.stream, "  %d idle   %d rewritten   %d unreached\n", c.GetIdle(), c.GetRewritten(), c.GetUnreached())
 	}

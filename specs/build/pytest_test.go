@@ -8,8 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// pytest / A uv workspace's tests run by pytest over its install, kept
-// by what they read, and fail where a test does.
+// pytest / A uv workspace's tests run by pytest over its install and fail when the package changes.
 func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -37,11 +36,8 @@ def pytest_sessionstart(session):
 	// run with it too, not with an environment uv takes for another.
 	spec.Expect(tested.printed(test)).NotTo(ContainSubstring("incompatible environment"))
 
-	// A file the workspace's projects do not hold changed, by a word no
-	// build saw: neither the install nor pytest runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by no test: "+nonce(spec)+"\n")
-	unrelated := workspace.build(testsOnly()).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(tested))
+	unrelated := tested.afterUnreadChange(testsOnly())
 	spec.Expect(unrelated.outcomeOf(test)).To(Equal("passed"), unrelated.diagnostics())
 
 	// The project changed so that its test fails, the test runs again and

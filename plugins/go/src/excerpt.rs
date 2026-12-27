@@ -29,7 +29,7 @@ const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 /// What of a Go file the go command reads where it lists packages, as
 /// this module says: a prefix of it, or all of it.
 pub(crate) fn excerpt(content: &[u8]) -> Vec<u8> {
-    if contains(content, b"//go:debug") || contains(content, b"//go:generate") {
+    if has_directive(content) {
         return content.to_vec();
     }
     let start = if content.starts_with(BOM) {
@@ -68,9 +68,18 @@ pub(crate) fn excerpt(content: &[u8]) -> Vec<u8> {
     content[..start + read].to_vec()
 }
 
-/// Whether `content` holds `needle` anywhere.
-fn contains(content: &[u8], needle: &[u8]) -> bool {
-    content.windows(needle.len()).any(|window| window == needle)
+/// Check both markers in one pass. Even a marker in a string keeps the
+/// whole file, and overlapping slash pairs are possible.
+fn has_directive(content: &[u8]) -> bool {
+    for (i, &byte) in content.iter().enumerate() {
+        if byte == b'/' {
+            let rest = &content[i..];
+            if rest.starts_with(b"//go:debug") || rest.starts_with(b"//go:generate") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// go/build's `isIdent`: a byte of an identifier, any byte of a
@@ -241,5 +250,15 @@ impl Reader<'_> {
             self.read_ident();
         }
         self.read_string();
+    }
+}
+
+#[test]
+fn directive_scan_handles_overlapping_slashes_and_truncated_markers() {
+    for marker in [b"//go:debug".as_slice(), b"//go:generate"] {
+        for end in 0..=marker.len() {
+            let input = [b"\xff///".as_slice(), &marker[..end]].concat();
+            assert_eq!(has_directive(&input), end == marker.len(), "{input:?}");
+        }
     }
 }

@@ -14,11 +14,11 @@ import (
 
 	connect "connectrpc.com/connect/v2"
 
-	"github.com/frontseat-dev/frontseat/build/engine/engine/source/sourcetest"
+	"github.com/frontseat-dev/frontseat/build/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/cli/internal/machine"
+	"github.com/frontseat-dev/frontseat/internal/testing/testfiles"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
-	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 )
 
 // rounds is a build daemon as a watch asks it: it counts the builds it
@@ -175,8 +175,8 @@ func watches(t *testing.T, daemons []*rounds, args ...string) *watch {
 	}
 	found, stood, again := builder, directory, askedAgain
 	var turn sync.Mutex
-	directory = func(bool) (string, error) { return w.directory, nil }
-	builder = func(context.Context, string, bool) (machine.Builder, error) {
+	directory = func() (string, error) { return w.directory, nil }
+	builder = func(context.Context, string) (machine.Builder, error) {
 		turn.Lock()
 		defer turn.Unlock()
 		next := at[0]
@@ -317,8 +317,8 @@ func TestAWatchBuildsAgainWhenAFileChangesAndNotOtherwise(t *testing.T) {
 			// where it tests.
 			d.mu.Lock()
 			for _, asked := range d.builds {
-				if !slices.Equal(asked.GetTargets(), []string{"app"}) || !slices.Equal(asked.GetOnly(), []string{"lint"}) || asked.GetTests() != (command == "test") {
-					t.Errorf("%s --watch app --only lint asked for a build of %v, only %v, tests: %t", command, asked.GetTargets(), asked.GetOnly(), asked.GetTests())
+				if !slices.Equal(asked.GetTargets(), []string{"app"}) || !slices.Equal(asked.GetOnly(), []string{"lint"}) || (asked.GetOperation() == buildv1.BuildOperation_BUILD_OPERATION_TEST) != (command == "test") {
+					t.Errorf("%s --watch app --only lint asked for a build of %v, only %v, tests: %t", command, asked.GetTargets(), asked.GetOnly(), (asked.GetOperation() == buildv1.BuildOperation_BUILD_OPERATION_TEST))
 				}
 			}
 			d.mu.Unlock()
@@ -491,7 +491,7 @@ func TestAWatchBuildsAgainWhenOnlyAFileReadByNameBeneathADotDirectoryChanges(t *
 
 // --watch is build's and test's, and goes with nothing that makes no
 // sense of it: with --fix, a build would write the files it is built
-// again for; a command that reads the builds there are (build list)
+// again for; a command that reads the builds there are (execution list)
 // takes no --watch. Each is refused as a command line written wrongly,
 // before a daemon is asked for. The control is
 // TestAWatchBuildsAgainWhenAFileChangesAndNotOtherwise.
@@ -499,11 +499,11 @@ func TestAWatchIsRefusedWhereItMakesNoSense(t *testing.T) {
 	asked := 0
 	found := builder
 	t.Cleanup(func() { builder = found })
-	builder = func(context.Context, string, bool) (machine.Builder, error) {
+	builder = func(context.Context, string) (machine.Builder, error) {
 		asked++
 		return machine.Builder{}, fmt.Errorf("a daemon was asked for")
 	}
-	for _, args := range [][]string{{"build", "--watch", "--fix"}, {"generate", "--watch", "--fix"}, {"build", "list", "--watch"}, {"build", "--watch", "cancel", "build_1"}, {"run", "--watch", "greet"}, {"query", "--watch"}} {
+	for _, args := range [][]string{{"build", "--watch", "--fix"}, {"generate", "--watch", "--fix"}, {"execution", "list", "--watch"}, {"execution", "--watch", "cancel", "build_1"}, {"run", "--watch", "greet"}, {"query", "--watch"}} {
 		_, code, err := runAt(t, context.Background(), "", args...)
 		if code != ExitUsage || err == nil || !strings.Contains(err.Error(), "--watch") || asked != 0 {
 			t.Errorf("%v ended %d (%v), after %d daemons were asked for; want it refused as written wrongly, by the flag's name", args, code, err, asked)

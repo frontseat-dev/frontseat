@@ -1,0 +1,339 @@
+package evaluate
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/plan"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+)
+
+// Grid runs evaluations on a grid, of a source, with what each needs of
+// the actions given (plan.With), and says what each left, by label, as an
+// Evaluator does.
+type Grid func(ctx context.Context, src Source, actions, evaluations []plan.Action) map[model.Label]Evaluated
+
+// errNoGrid is a workspace whose projects have evaluations, asked of an
+// engine that runs nothing on a grid.
+var errNoGrid = errors.New("the workspace's projects ask their own tools what they are made of, and nothing here runs those evaluations on a grid")
+
+// keptPlanning is what was planned of a kept evaluation for a request:
+// the plan, and what holds it: each evaluation that ran, as it
+// was given, with the digests of what it left, and each Plan as it was
+// asked.
+// It is used again while the evaluation is kept and each evaluation, run
+// again, leaves the same, an evaluation that failed failing again; what
+// is selected of it is kept for the request it was selected for.
+type keptPlanning struct {
+	scoped        bool
+	targets, only []string
+	// selected says what was planned was selected of for targets and
+	// only, and selectedFor that it was for a build, held to what
+	// reaches a project that could not be planned.
+	selected, selectedFor bool
+	result                retainedResult
+	asked                 []plan.Action
+	ran                   []plan.Action
+	needed                []plan.Action
+	inputs                *evaluationInputs
+	left                  map[model.Label][]string
+	plans                 *planGraph
+	// rested are the answers it was planned with: what is kept rests on
+	// them as it does on the evaluation's own (keepWhatIsRestedOn).
+	rested []*answer
+	// generated are the regions generated in what was planned, which a
+	// Plan is listed without (listedView).
+	generated []plan.GeneratedSource
+	// retried says an evaluation ran again without a producer that
+	// failed (withoutFailedProducers): what was planned then is not
+	// held, so that a producer that passes again is given once more.
+	retried bool
+	// held is what the source held once each evaluation that ran had
+	// run and passed (Unchanging.Holding): a source that holds the same
+	// gives every evaluation what it gave it then, so none is run again
+	// for it; nil, each is run again as it was given.
+	held any
+}
+
+// passed says whether every evaluation that ran passed, each leaving
+// what its digests say.
+func (k *keptPlanning) passed() bool {
+	for _, evaluation := range k.ran {
+		if len(k.left[evaluation.Label]) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hold keeps what the source holds now as what the evaluations were
+// given, where each passed and the source can say (held).
+func (k *keptPlanning) hold(src Source) {
+	k.held = nil
+	if unchanging, can := src.(Unchanging); can && !k.retried && k.passed() {
+		k.held = unchanging.Holding()
+	}
+}
+
+// planEvaluations plans the requested projects of a kept evaluation with an
+// evaluation, for a request (plannedReads): for a build, failing where
+// an evaluation fails, and for a query of the whole graph, listing it.
+// It gives what was kept where that still holds: for the same request
+// as it was, and for another selected of it again.
+// The plugins it asks are counted in work, as evaluating's are. It calls
+// selecting once what is planned is known, before selecting of it what
+// the request asked for.
+func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, mode planningMode, work *Work, selecting func()) (retainedResult, []plan.Action, bool, error) {
+	build, selects := mode.build, mode.selects
+	if p.grid == nil {
+		if build {
+			return retainedResult{}, nil, false, errNoGrid
+		}
+		// A query asked where nothing runs evaluations lists what Analyze
+		// found.
+		return result, nil, false, nil
+	}
+	var universe []plan.Action
+	evaluate := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+		return p.grid(ctx, src, universe, evaluations)
+	}
+	slot := kind(build)
+	if kept := p.reached[slot]; kept != nil && (!kept.scoped || mode.targeted && slices.Equal(kept.targets, targets)) {
+		if held, err := kept.holds(ctx, src, p.grid, p.plugins, p.answers, work); err != nil {
+			return retainedResult{}, nil, false, err
+		} else if held {
+			selecting()
+			if !build || kept.selected && slices.Equal(kept.targets, targets) && slices.Equal(kept.only, only) {
+				if err := reachesNone(kept, selects); err != nil {
+					return retainedResult{}, nil, false, err
+				}
+				return kept.result, kept.asked, true, nil
+			}
+			// What was planned is every project's, whatever a request
+			// asks for: another request selects of it again, and asks
+			// nothing of a plugin or a grid. One that fails leaves it.
+			if err := p.selected(kept, targets, only, selects); err != nil {
+				return retainedResult{}, nil, false, err
+			}
+			return kept.result, kept.asked, false, nil
+		}
+	}
+	// What was kept stays until a plan replaces it: a request that fails,
+	// as one for a target that names nothing or whose caller gave up,
+	// leaves it for the next, which holds it to the source as any does.
+	e := result.evaluation.copied()
+	e.Root = p.root
+	traced := &keptPlanning{left: map[model.Label][]string{}}
+	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+		left := evaluate(ctx, evaluations)
+		// What they needed of the rest, each once.
+		known := make(map[model.Label]bool, len(evaluations)+len(traced.needed))
+		for _, each := range slices.Concat(evaluations, traced.needed) {
+			known[each.Label] = true
+		}
+		for _, need := range plan.With(universe, evaluations) {
+			if !known[need.Label] {
+				known[need.Label] = true
+				traced.needed = append(traced.needed, need)
+			}
+		}
+		for _, evaluation := range evaluations {
+			if _, again := traced.left[evaluation.Label]; again {
+				traced.retried = true
+			}
+			traced.ran = append(traced.ran, evaluation)
+			traced.left[evaluation.Label] = digestsOf(left[evaluation.Label])
+		}
+		return left
+	}
+	// Observing a source no Plan is asked of, every answer is one the
+	// plan rests on and is not held to its source by (retainedAsking).
+	answers := &retainedAsking{Answers: p.answers, observed: &trackedSource{}}
+	planner := newPlanner(src, p.plugins, answers, &e, tracing)
+	planner.universe = &universe
+	if mode.targeted {
+		planner.targets = targets
+		planner.demand = requestedProjects(&e, targets)
+	}
+	reads, err := planner.planned(ctx)
+	traced.scoped = planner.demand != nil
+	measured := answers.measured()
+	work.Asked += measured.Asked
+	work.Again += measured.Again
+	if err != nil {
+		return retainedResult{}, nil, false, err
+	}
+	traced.rested, traced.generated = answers.rested, plan.CloneGenerated(e.Generated)
+	traced.hold(src)
+	// The new plan was just computed against this evaluation's snapshot.
+	// Its holding also covers inputs first read during staging. Without
+	// those reads, an edit there would invalidate every analysis observation.
+	if traced.held != nil {
+		p.trace.held = traced.held
+	}
+	kept := retainedResult{evaluation: e}
+	for _, a := range e.Actions {
+		if a.IsPublish() {
+			kept.publishes = append(kept.publishes, a)
+		}
+	}
+	selecting()
+	traced.result = kept
+	if build {
+		if err := p.selected(traced, targets, only, selects); err != nil {
+			return retainedResult{}, nil, false, err
+		}
+	}
+	traced.plans, err = p.trace.session.plan(ctx, slot, reads)
+	if err != nil {
+		return retainedResult{}, nil, false, err
+	}
+	p.reached[slot] = traced
+	return traced.result, traced.asked, false, nil
+}
+
+// selected selects of what was planned what a request asks for, and
+// keeps it as what was selected for that request. Where the request is
+// a build's (selects), what it points at and what that needs are
+// refused where they reach a project that could not be planned
+// (ReachesUnplanned, NeedsUnplanned); what was planned is kept all the
+// same, for the next request.
+func (p *retainedEngine) selected(kept *keptPlanning, targets, only []string, selects bool) error {
+	e := kept.result.evaluation
+	if selects {
+		if err := e.ReachesUnplanned(targets); err != nil {
+			return err
+		}
+	}
+	actions, asked, err := kept.result.choose(targets, only)
+	if err != nil {
+		return err
+	}
+	if selects {
+		if err := e.NeedsUnplanned(actions); err != nil {
+			return err
+		}
+	}
+	p.plans++
+	kept.selected, kept.selectedFor = true, selects
+	kept.targets, kept.only = slices.Clone(targets), slices.Clone(only)
+	kept.result.selection = kept.result.checked.Selection()
+	kept.result.actions, kept.asked = actions, asked
+	return nil
+}
+
+// reachesNone holds what was selected for one request to a build's
+// (selects) refusal of what reaches a project that could not be
+// planned, where what selected it was no build.
+func reachesNone(kept *keptPlanning, selects bool) error {
+	if !selects || kept.selectedFor {
+		return nil
+	}
+	e := kept.result.evaluation
+	if err := e.ReachesUnplanned(kept.targets); err != nil {
+		return err
+	}
+	return e.NeedsUnplanned(kept.result.actions)
+}
+
+// kind is where what was planned is kept for a request: a build's apart
+// from a query's of the whole graph, so that neither takes the other's.
+func kind(build bool) pluginRoot {
+	if build {
+		return buildRoot
+	}
+	return queryRoot
+}
+
+// holds says whether what was planned still holds: each evaluation that
+// ran, run again as it was given, leaves the same, none fails, and each
+// Plan read what it read, or, asked again as it was, answers what it
+// answered, as a project's Analyze holds an evaluation
+// (retainedTrace.same): what it reads then is what holds the plan. The
+// Plans it asks are counted in work. Where the source holds what it held
+// once every evaluation had run and passed (held), each is given what it
+// was given then, and leaves what it left then: none is run, nor made
+// ready to be, again.
+func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
+	if k.retried {
+		return false, nil
+	}
+	changes := k.affected(ctx, src)
+	again := changes.again
+	if len(again) > 0 {
+		left := grid(ctx, src, k.needed, again)
+		for _, evaluation := range again {
+			// A failure leaves nothing, whatever its reason: one that
+			// fails now is planned again, to say why it fails now.
+			if left[evaluation.Label].Failed != nil || !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
+				return false, ctx.Err()
+			}
+		}
+	}
+	view := listedView{Source: src, generated: k.generated}
+	var used []*answer
+	scopes := replayScopes{}
+	defer closeScopes(scopes)
+	same, err := k.plans.validate(ctx, view, changes.files, changes.full, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
+		asked := k.plans.calls[ref]
+		plugin := pluginhost.Named(plugins, ref.Plugin)
+		if plugin == nil {
+			return nil, nil, errReplyChanged
+		}
+		after := new(pluginv1.PlanResponse)
+		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, scopes.view(ctx, view, ref.Repository, 0), "Plan", asked.request, after)
+		if err != nil {
+			return nil, nil, errReplyChanged
+		}
+		if again {
+			work.Again++
+		} else {
+			work.Asked++
+		}
+		used = append(used, value)
+		return after, value.reads, nil
+	})
+	if !same || err != nil {
+		return false, err
+	}
+	for _, value := range used {
+		if !slices.Contains(k.rested, value) {
+			k.rested = append(k.rested, value)
+		}
+	}
+	if changes.full || len(changes.files) > 0 || len(used) > 0 {
+		k.hold(src)
+	}
+	return true, nil
+}
+
+// digestsOf is what an evaluation left, by digest: its own file's, each
+// project's it covers and each its tool left beneath its directory, in
+// order, and the evidence for local requirements. A failure has none.
+func digestsOf(left Evaluated) []string {
+	if left.Failed != nil || left.SHA256 == "" {
+		return nil
+	}
+	out := []string{left.SHA256}
+	shards := make([]string, 0, len(left.Shards))
+	for root := range left.Shards {
+		shards = append(shards, root)
+	}
+	slices.Sort(shards)
+	for _, root := range shards {
+		out = append(out, root+"\x00"+left.Shards[root].SHA256)
+	}
+	// And each file its tool left beneath its directory, by its path.
+	for _, file := range left.Files {
+		out = append(out, "\x01"+file.Path+"\x00"+file.SHA256)
+	}
+	touched := slices.Clone(left.Touched)
+	slices.Sort(touched)
+	for _, file := range slices.Compact(touched) {
+		out = append(out, "\x02"+file)
+	}
+	return out
+}

@@ -8,19 +8,19 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/frontseat-dev/frontseat/cli/internal/machine"
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
 
 // The codes the command line exits with, as frontseat --help lists
 // them. A build's own codes (3 where a test failed, 4 where there was
 // none, 8 where it was interrupted) are the contract's, and are passed
-// through by build, test and build events; run passes its program's.
+// through by build, test and execution events; run passes its program's.
 const (
 	// ExitDone is a command that did what it was asked.
 	ExitDone = 0
 	// ExitRefused is a command the server refused by name, or whose
 	// work did not succeed: a release that failed, was not pushed or was
-	// cancelled, a query --why that found no path, a program that was
+	// cancelled, a query why that found no path, a program that was
 	// not run.
 	ExitRefused = 1
 	// ExitUsage is a command line written wrongly (an unknown flag, an
@@ -42,22 +42,17 @@ const (
 
 // exitCodes is the table of exit codes, as frontseat --help says it.
 const exitCodes = `Exit codes:
-  0    done
-  1    the server refused it by name, or what was asked for did not
-       succeed (a release that failed, was not pushed or was
-       cancelled, query --why with no path, a program that was not
-       run)
-  2    the command line was written wrongly, what this machine keeps
-       cannot be read, or the command line refused it of itself (a
-       build of a workspace that is open, run outside it)
-  3 4 8 ...
-       a build's own exit code (build, test, build events): 3 a test
-       failed, 4 no tests were found, 8 interrupted
-  36   the server refused who asked: no token, or a token it does not take
-  37   the server did not answer
-  130  interrupted
-  255  workspace ssh: the SSH client could not get in
-  run exits with its program's own exit code, which may be any of these.`
+  0    Success
+  1    Command failed or was refused
+  2    Invalid arguments or local configuration
+  3    Tests failed
+  4    No tests or generators found
+  8    Build interrupted
+  36   Authentication or authorization failed
+  37   Server unavailable
+  130  Command interrupted
+
+Builds may return other exit codes. Run returns the program's exit code.`
 
 // Failed is how a command that failed ends: the code it exits with,
 // and what is said of it, for a person, empty where nothing is
@@ -80,14 +75,14 @@ func Failed(ctx context.Context, err error) (int, string) {
 	}
 	var raw *connect.Error
 	if !errors.As(err, &raw) {
-		var own *frontseat.Error
+		var own *buildclient.Error
 		if errors.As(err, &own) {
 			return ExitRefused, err.Error()
 		}
 		return ExitUsage, err.Error()
 	}
 	said := strings.Replace(err.Error(), raw.Error(), raw.Message(), 1)
-	reason, _ := frontseat.Reason(err)
+	reason, _ := buildclient.Reason(err)
 	switch code := raw.Code(); {
 	case code == connect.CodeUnauthenticated:
 		return ExitUnauthorized, said + "\n" + unauthorized()
@@ -95,8 +90,6 @@ func Failed(ctx context.Context, err error) (int, string) {
 		return ExitUnauthorized, withReason(said, reason)
 	case code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded:
 		return ExitUnanswered, said + "\n" + unanswered()
-	case reason == frontseat.ReasonWorkspaceNotFound:
-		return ExitRefused, withReason(said, reason) + "\n`frontseat workspace list` lists the workspaces there are"
 	case code == connect.CodeUnimplemented && strings.HasSuffix(reason, "_NOT_SERVED"):
 		return ExitRefused, said + "\n" + unserving() + " does not serve it [" + reason + "]"
 	}

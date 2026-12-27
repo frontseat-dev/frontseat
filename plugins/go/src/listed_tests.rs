@@ -156,7 +156,16 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
     let left = |action: &Action, content: Vec<u8>| left_of(&action.name, content);
     let read = |evaluations: &[Evaluation]| {
-        crate::listed::read(&repo, "app", &module.path, evaluations, &[], None).unwrap()
+        crate::listed::read(
+            &repo,
+            "app",
+            &module.path,
+            evaluations,
+            &crate::graph::Graphs::new("app", evaluations),
+            &[],
+            None,
+        )
+        .unwrap()
     };
     // Each evaluation read asks, run, until none asks more.
     let further = |mut evaluations: Vec<Evaluation>, asked: &mut Vec<String>| loop {
@@ -242,6 +251,10 @@ fn a_module_alone_is_planned_from_its_graph_as_from_its_own_evaluation() {
 fn a_module_of_a_workspace_is_planned_from_its_graph_as_from_its_own_evaluation() {
     let both = both("listed-workspace", &[MODULE], BOTH_USED);
     let names = &both.names;
+    assert!(
+        !names.iter().any(|n| n == "evaluate/graph/worker"),
+        "{names:?}"
+    );
     assert!(
         !names.iter().any(|n| n == "evaluate/linux-amd64"),
         "{names:?}"

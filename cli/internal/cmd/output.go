@@ -8,28 +8,29 @@ import (
 	"golang.org/x/term"
 )
 
-func outputFlags(cmd *cobra.Command) {
-	flags := cmd.Flags()
-	flags.String("output", "auto", "build progress: auto (live on a terminal), plain (periodic lines), or json (one build event per line)")
-	flags.Bool("verbose", false, "print every action as it finishes")
-	flags.Bool("quiet", false, "print only failures, diagnostics, changes and the result")
+func outputFlag(cmd *cobra.Command, help string) {
+	cmd.Flags().StringP("output", "o", "auto", help)
+	cmd.RegisterFlagCompletionFunc("output", cobra.FixedCompletions([]string{"auto", "plain", "json"}, cobra.ShellCompDirectiveNoFileComp))
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		format, _ := cmd.Flags().GetString("output")
+		flags := cmd.Flags()
+		format, _ := flags.GetString("output")
 		switch format {
 		case "auto", "plain", "json":
 		default:
 			return errors.New("--output must be auto, plain or json")
 		}
-		verbose, _ := cmd.Flags().GetBool("verbose")
-		quiet, _ := cmd.Flags().GetBool("quiet")
-		if verbose && quiet || format == "json" && (verbose || quiet) {
-			return errors.New("--verbose, --quiet and --output=json are mutually exclusive")
+		if flags.Lookup("verbose") != nil {
+			verbose, _ := flags.GetBool("verbose")
+			quiet, _ := flags.GetBool("quiet")
+			if verbose && quiet || format == "json" && (verbose || quiet) {
+				return errors.New("--verbose, --quiet and --output=json are mutually exclusive")
+			}
 		}
 		return nil
 	}
 }
 
-// outputMode leaves replay, releases, generation and runs on the full printer.
+// outputMode leaves replay, releases and runs on the full printer.
 func outputMode(cmd *cobra.Command) string {
 	flags := cmd.Flags()
 	if flags.Lookup("output") == nil {

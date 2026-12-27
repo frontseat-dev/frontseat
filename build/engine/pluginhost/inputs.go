@@ -110,7 +110,7 @@ func Takings(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSet, raw m
 	var excerpts func(name string, depth int) bool
 	excerpts = func(name string, depth int) bool {
 		set := sets[name]
-		if len(set.GetExcerpted()) > 0 {
+		if len(set.GetExcerpted())+len(set.GetPlaceholders()) > 0 {
 			return true
 		}
 		for _, input := range set.GetInputs() {
@@ -145,8 +145,8 @@ func Takings(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSet, raw m
 				return err
 			}
 			switch {
-			case len(set.GetExcerpted()) > 0:
-				takings = append(takings, pattern.Taking{Within: scopes, Excerpted: set.GetExcerpted()})
+			case len(set.GetExcerpted())+len(set.GetPlaceholders()) > 0:
+				takings = append(takings, pattern.Taking{Within: scopes, Excerpted: set.GetExcerpted(), Placeholders: set.GetPlaceholders()})
 			case excerpts(name, 0):
 				if err := visit(set.GetInputs(), scopes); err != nil {
 					return err

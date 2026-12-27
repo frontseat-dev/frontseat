@@ -221,6 +221,75 @@ func (Grouping) EnumDescriptor() ([]byte, []int) {
 	return file_frontseat_build_v1alpha1_types_proto_rawDescGZIP(), []int{2}
 }
 
+// RulePolicy identifies exactly one maturity level or enforcement status.
+type RulePolicy int32
+
+const (
+	// Unclassified. Existing checks default to compliance fail.
+	RulePolicy_RULE_POLICY_UNSPECIFIED RulePolicy = 0
+	// Optional entry level.
+	RulePolicy_RULE_POLICY_CONFORMANCE_BRONZE RulePolicy = 1
+	// Optional intermediate level.
+	RulePolicy_RULE_POLICY_CONFORMANCE_SILVER RulePolicy = 2
+	// Optional advanced level.
+	RulePolicy_RULE_POLICY_CONFORMANCE_GOLD RulePolicy = 3
+	// Upcoming requirement, informational.
+	RulePolicy_RULE_POLICY_COMPLIANCE_ANNOUNCE RulePolicy = 4
+	// Required, with nonblocking findings.
+	RulePolicy_RULE_POLICY_COMPLIANCE_WARN RulePolicy = 5
+	// Required, with blocking findings.
+	RulePolicy_RULE_POLICY_COMPLIANCE_FAIL RulePolicy = 6
+)
+
+// Enum value maps for RulePolicy.
+var (
+	RulePolicy_name = map[int32]string{
+		0: "RULE_POLICY_UNSPECIFIED",
+		1: "RULE_POLICY_CONFORMANCE_BRONZE",
+		2: "RULE_POLICY_CONFORMANCE_SILVER",
+		3: "RULE_POLICY_CONFORMANCE_GOLD",
+		4: "RULE_POLICY_COMPLIANCE_ANNOUNCE",
+		5: "RULE_POLICY_COMPLIANCE_WARN",
+		6: "RULE_POLICY_COMPLIANCE_FAIL",
+	}
+	RulePolicy_value = map[string]int32{
+		"RULE_POLICY_UNSPECIFIED":         0,
+		"RULE_POLICY_CONFORMANCE_BRONZE":  1,
+		"RULE_POLICY_CONFORMANCE_SILVER":  2,
+		"RULE_POLICY_CONFORMANCE_GOLD":    3,
+		"RULE_POLICY_COMPLIANCE_ANNOUNCE": 4,
+		"RULE_POLICY_COMPLIANCE_WARN":     5,
+		"RULE_POLICY_COMPLIANCE_FAIL":     6,
+	}
+)
+
+func (x RulePolicy) Enum() *RulePolicy {
+	p := new(RulePolicy)
+	*p = x
+	return p
+}
+
+func (x RulePolicy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RulePolicy) Descriptor() protoreflect.EnumDescriptor {
+	return file_frontseat_build_v1alpha1_types_proto_enumTypes[3].Descriptor()
+}
+
+func (RulePolicy) Type() protoreflect.EnumType {
+	return &file_frontseat_build_v1alpha1_types_proto_enumTypes[3]
+}
+
+func (x RulePolicy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RulePolicy.Descriptor instead.
+func (RulePolicy) EnumDescriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_types_proto_rawDescGZIP(), []int{3}
+}
+
 // Digest is the address of content in the grid's store: what a client
 // fetches a log, a report or an output by.
 type Digest struct {
@@ -354,6 +423,143 @@ func (x *GeneratorConfiguration) GetProducers() []string {
 	return nil
 }
 
+// Rule describes one applicable check and its effective policy.
+type Rule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable plugin-qualified identifier.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Subject of the check.
+	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	// Enforcement or maturity level.
+	Policy RulePolicy `protobuf:"varint,3,opt,name=policy,proto3,enum=frontseat.build.v1alpha1.RulePolicy" json:"policy,omitempty"`
+	// Whether the check can apply a fix.
+	Fixable       bool `protobuf:"varint,4,opt,name=fixable,proto3" json:"fixable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Rule) Reset() {
+	*x = Rule{}
+	mi := &file_frontseat_build_v1alpha1_types_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Rule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Rule) ProtoMessage() {}
+
+func (x *Rule) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_types_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Rule.ProtoReflect.Descriptor instead.
+func (*Rule) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_types_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Rule) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Rule) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *Rule) GetPolicy() RulePolicy {
+	if x != nil {
+		return x.Policy
+	}
+	return RulePolicy_RULE_POLICY_UNSPECIFIED
+}
+
+func (x *Rule) GetFixable() bool {
+	if x != nil {
+		return x.Fixable
+	}
+	return false
+}
+
+// RuleFilter selects a subset of checks. All supplied criteria must match.
+type RuleFilter struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Either compliance or conformance.
+	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	// Subject of the check.
+	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	// One qualified rule ID.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuleFilter) Reset() {
+	*x = RuleFilter{}
+	mi := &file_frontseat_build_v1alpha1_types_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuleFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuleFilter) ProtoMessage() {}
+
+func (x *RuleFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_types_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuleFilter.ProtoReflect.Descriptor instead.
+func (*RuleFilter) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_types_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RuleFilter) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *RuleFilter) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *RuleFilter) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 var File_frontseat_build_v1alpha1_types_proto protoreflect.FileDescriptor
 
 const file_frontseat_build_v1alpha1_types_proto_rawDesc = "" +
@@ -369,7 +575,17 @@ const file_frontseat_build_v1alpha1_types_proto_rawDesc = "" +
 	"repository\x12\x18\n" +
 	"\x04path\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\x04path\x12\x1c\n" +
 	"\x06plugin\x18\x03 \x01(\tB\x04\xe2A\x01\x03R\x06plugin\x12\"\n" +
-	"\tproducers\x18\x04 \x03(\tB\x04\xe2A\x01\x03R\tproducers*\x9d\x01\n" +
+	"\tproducers\x18\x04 \x03(\tB\x04\xe2A\x01\x03R\tproducers\"\xa2\x01\n" +
+	"\x04Rule\x12\x14\n" +
+	"\x02id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x02id\x12 \n" +
+	"\bcategory\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\bcategory\x12B\n" +
+	"\x06policy\x18\x03 \x01(\x0e2$.frontseat.build.v1alpha1.RulePolicyB\x04\xe2A\x01\x03R\x06policy\x12\x1e\n" +
+	"\afixable\x18\x04 \x01(\bB\x04\xe2A\x01\x03R\afixable\"L\n" +
+	"\n" +
+	"RuleFilter\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x12\x1a\n" +
+	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id*\x9d\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eOUTCOME_PASSED\x10\x01\x12\x12\n" +
@@ -387,7 +603,16 @@ const file_frontseat_build_v1alpha1_types_proto_rawDesc = "" +
 	"\bGrouping\x12\x18\n" +
 	"\x14GROUPING_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fGROUPING_SYNCED\x10\x01\x12\x18\n" +
-	"\x14GROUPING_INDEPENDENT\x10\x02B\x82\x02\n" +
+	"\x14GROUPING_INDEPENDENT\x10\x02*\xfa\x01\n" +
+	"\n" +
+	"RulePolicy\x12\x1b\n" +
+	"\x17RULE_POLICY_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eRULE_POLICY_CONFORMANCE_BRONZE\x10\x01\x12\"\n" +
+	"\x1eRULE_POLICY_CONFORMANCE_SILVER\x10\x02\x12 \n" +
+	"\x1cRULE_POLICY_CONFORMANCE_GOLD\x10\x03\x12#\n" +
+	"\x1fRULE_POLICY_COMPLIANCE_ANNOUNCE\x10\x04\x12\x1f\n" +
+	"\x1bRULE_POLICY_COMPLIANCE_WARN\x10\x05\x12\x1f\n" +
+	"\x1bRULE_POLICY_COMPLIANCE_FAIL\x10\x06B\x82\x02\n" +
 	"\x1ccom.frontseat.build.v1alpha1B\n" +
 	"TypesProtoP\x01ZTgithub.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1;buildv1alpha1\xa2\x02\x03FBX\xaa\x02\x18Frontseat.Build.V1alpha1\xca\x02\x18Frontseat\\Build\\V1alpha1\xe2\x02$Frontseat\\Build\\V1alpha1\\GPBMetadata\xea\x02\x1aFrontseat::Build::V1alpha1b\x06proto3"
 
@@ -403,21 +628,25 @@ func file_frontseat_build_v1alpha1_types_proto_rawDescGZIP() []byte {
 	return file_frontseat_build_v1alpha1_types_proto_rawDescData
 }
 
-var file_frontseat_build_v1alpha1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_frontseat_build_v1alpha1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_frontseat_build_v1alpha1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_frontseat_build_v1alpha1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_frontseat_build_v1alpha1_types_proto_goTypes = []any{
 	(Outcome)(0),                   // 0: frontseat.build.v1alpha1.Outcome
 	(Provenance)(0),                // 1: frontseat.build.v1alpha1.Provenance
 	(Grouping)(0),                  // 2: frontseat.build.v1alpha1.Grouping
-	(*Digest)(nil),                 // 3: frontseat.build.v1alpha1.Digest
-	(*GeneratorConfiguration)(nil), // 4: frontseat.build.v1alpha1.GeneratorConfiguration
+	(RulePolicy)(0),                // 3: frontseat.build.v1alpha1.RulePolicy
+	(*Digest)(nil),                 // 4: frontseat.build.v1alpha1.Digest
+	(*GeneratorConfiguration)(nil), // 5: frontseat.build.v1alpha1.GeneratorConfiguration
+	(*Rule)(nil),                   // 6: frontseat.build.v1alpha1.Rule
+	(*RuleFilter)(nil),             // 7: frontseat.build.v1alpha1.RuleFilter
 }
 var file_frontseat_build_v1alpha1_types_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	3, // 0: frontseat.build.v1alpha1.Rule.policy:type_name -> frontseat.build.v1alpha1.RulePolicy
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_types_proto_init() }
@@ -430,8 +659,8 @@ func file_frontseat_build_v1alpha1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_build_v1alpha1_types_proto_rawDesc), len(file_frontseat_build_v1alpha1_types_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   2,
+			NumEnums:      4,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

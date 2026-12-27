@@ -953,7 +953,7 @@ func rulesOf(abi uintptr, e syscall.Errno) (handled, scoped uint64, err error) {
 // Landlock is the version of Landlock an action is confined by on this
 // kernel: of the versions whose rules the confiner asks for
 // (landlockAsked), the highest the kernel has; or why an action is not
-// run here. What an action is given says it (common/runner/given), so
+// run here. What an action is given says it, so
 // that two kernels that confine an action otherwise give it otherwise.
 func Landlock() (int, error) {
 	if _, known := prctl[runtime.GOARCH]; runtime.GOOS != "linux" || !known {
@@ -1328,3 +1328,9 @@ func cause(err error) error {
 	}
 	return err
 }
+
+// ClearReports removes stale reports before a local action starts.
+func (a Action) ClearReports(root string) error { return clearedBefore(root, a.Cleared) }
+
+// MarkNoTests applies the same exit and report convention on a local runner.
+func (a Action) MarkNoTests(root string, code int) int { return marked(root, a.NoTests, code) }

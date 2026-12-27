@@ -4,7 +4,7 @@
 // on.
 //
 // Each method is one wasm import of the module "frontseat", named for the
-// method in lower case: "read", "glob". It takes the request and returns
+// method in lower case: "read", "glob", "compute". It takes the request and returns
 // the response, each a serialized message, as the ABI document describes.
 //
 // # Patterns
@@ -82,6 +82,9 @@ package frontseat.plugin.v1alpha1;
 // HostService is what a plugin may ask of the host while it answers a
 // call.
 service HostService {
+  // Compute computes a value within this plugin and repository view.
+  rpc Compute(ComputeRequest) returns (ComputeResponse);
+
   // Read returns a file of the repository.
   rpc Read(ReadRequest) returns (ReadResponse);
 
@@ -126,4 +129,16 @@ message GlobRequest {
 message GlobResponse {
   // Paths are the matching files, relative to the repository, sorted.
   repeated string paths = 1;
+}
+
+// ComputeRequest identifies a plugin-defined computation.
+message ComputeRequest {
+  // Key includes all parameters other than the tracked source reads.
+  string key = 1;
+}
+
+// ComputeResponse carries an immutable plugin-private value.
+message ComputeResponse {
+  // Value is interpreted only by this plugin.
+  bytes value = 1;
 }

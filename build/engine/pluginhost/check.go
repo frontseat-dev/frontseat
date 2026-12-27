@@ -23,11 +23,9 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
-var name = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-
 // checkDescription holds what a module says of itself to the contract.
 func checkDescription(d *pluginv1.DescribeResponse) error {
-	if !name.MatchString(d.GetName()) {
+	if !pattern.Name(d.GetName()) {
 		return fmt.Errorf("the plugin's name %q is not lower-case [a-z0-9-]", d.GetName())
 	}
 	// What it reads is said in the contract's pattern language, of files
@@ -60,7 +58,7 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 			kind, seen := of.kind, map[string]bool{}
 			for _, strategy := range of.strategies {
 				switch {
-				case !name.MatchString(strategy):
+				case !pattern.Name(strategy):
 					return fmt.Errorf("plugin %s serves the %s strategy %q, whose name is not lower-case [a-z0-9-]", d.GetName(), kind, strategy)
 				case seen[strategy]:
 					return fmt.Errorf("plugin %s serves the %s strategy %s twice", d.GetName(), kind, strategy)
@@ -72,7 +70,7 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 	// What it starts is named as an entity names it, each name once.
 	services := map[string]bool{}
 	for _, as := range d.GetServices() {
-		if !name.MatchString(as) || services[as] {
+		if !pattern.Name(as) || services[as] {
 			return fmt.Errorf("plugin %s says it starts %q: a name is lower-case [a-z0-9-], and is said once", d.GetName(), as)
 		}
 		services[as] = true
@@ -83,7 +81,7 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 	declared := map[string]bool{}
 	for _, option := range d.GetOptions() {
 		switch {
-		case !name.MatchString(option.GetName()):
+		case !pattern.Name(option.GetName()):
 			return fmt.Errorf("plugin %s declares the option %q, whose name is not lower-case [a-z0-9-]", d.GetName(), option.GetName())
 		case declared[option.GetName()]:
 			return fmt.Errorf("plugin %s declares the option %s twice", d.GetName(), option.GetName())
@@ -250,6 +248,28 @@ func checkInput(what string, input *pluginv1.Input, sets map[string]bool) error 
 	return nil
 }
 
+// Validate both groups without concatenating them or formatting diagnostics
+// on the successful path.
+func checkReductions(owner string, excerpts, placeholders []string) error {
+	if len(excerpts) > 0 {
+		what := owner + ", of what it excerpts,"
+		for _, selection := range excerpts {
+			if err := checkSourcePattern(what, selection); err != nil {
+				return err
+			}
+		}
+	}
+	if len(placeholders) > 0 {
+		what := owner + ", of its placeholders,"
+		for _, selection := range placeholders {
+			if err := checkSourcePattern(what, selection); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func checkSourcePattern(what, selection string) error {
 	if !pattern.Valid(selection) {
 		return fmt.Errorf("%s holds %q, which is not a pattern of files beneath the project", what, selection)
@@ -258,6 +278,9 @@ func checkSourcePattern(what, selection string) error {
 }
 
 func checkDependency(what string, dependency *pluginv1.DependencyInput) error {
+	if err := checkReductions(what, dependency.GetExcerpted(), nil); err != nil {
+		return err
+	}
 	switch selection := dependency.GetSelection().(type) {
 	case *pluginv1.DependencyInput_All:
 		if selection.All == nil {
@@ -449,7 +472,7 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		return wrong("it has no name: a project is named, at the repository's root too")
 	case !printable(project.GetName()) || len(project.GetName()) > ProjectNameAtMost:
 		return wrong("its name is not one line of printable text of at most %d bytes", ProjectNameAtMost)
-	case !name.MatchString(project.GetKind()) || len(project.GetKind()) > ProjectNameAtMost:
+	case !pattern.Name(project.GetKind()) || len(project.GetKind()) > ProjectNameAtMost:
 		return wrong("its kind is not lower-case words of [a-z0-9] joined by single hyphens, of at most %d bytes", ProjectNameAtMost)
 	}
 	found[path.Clean(project.GetRoot())] = true
@@ -464,10 +487,8 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		if err := checkPatterns(fmt.Sprintf("the input set %s", set.GetName()), set.GetInputs(), sets); err != nil {
 			return wrong("%v", err)
 		}
-		for _, excerpted := range set.GetExcerpted() {
-			if err := checkSourcePattern(fmt.Sprintf("the input set %s, of what it excerpts,", set.GetName()), excerpted); err != nil {
-				return wrong("%v", err)
-			}
+		if err := checkReductions("the input set "+set.GetName(), set.GetExcerpted(), set.GetPlaceholders()); err != nil {
+			return wrong("%v", err)
 		}
 	}
 	contents := map[string][]*pluginv1.Input{}
@@ -717,11 +738,6 @@ func checkProvidedArtifacts(project *pluginv1.Project) error {
 	return nil
 }
 
-// pieceName is what a piece of an action of a kind is named: the kind,
-// lower-case [a-z0-9-], a slash and what piece it is, in letters,
-// digits and "._~+@-/".
-var pieceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[A-Za-z0-9._~+@/-]+$`)
-
 // checkRefused holds an action its plugin refuses (Action.refusal) to
 // being one a run is asked for, saying its name, its kind and why, and
 // nothing else, why held to the rules of a call's failure (readError).
@@ -754,17 +770,12 @@ func checkRefused(plugin string, action *pluginv1.Action) error {
 // named so.
 func checkNamed(action *pluginv1.Action) error {
 	n := action.GetName()
+	if err := pattern.CheckActionName(n); err != nil {
+		return err
+	}
 	kind, piece, pieced := strings.Cut(n, "/")
 	switch {
-	case !pieced && !name.MatchString(n):
-		return fmt.Errorf("the action name %q is not lower-case [a-z0-9-]", n)
-	case !pieced:
-		return nil
-	case len(n) > SharedNameAtMost:
-		return fmt.Errorf("the action name %.40q... is %d bytes, more than the %d allowed", n, len(n), SharedNameAtMost)
-	case !pieceName.MatchString(n) || !pattern.Local(piece) || path.Clean(piece) != piece:
-		return fmt.Errorf("the action name %q is not lower-case [a-z0-9-], nor a kind, a slash and the piece of it it is", n)
-	case kind != "test":
+	case !pieced || kind != "test":
 		return nil
 	case action.GetTest() == nil:
 		return fmt.Errorf("the action %q is named as a piece of the project's tests, and is no test", n)
@@ -911,10 +922,6 @@ func plainDirectory(directory string) bool {
 	return strings.TrimSpace(directory) == directory
 }
 
-// SharedNameAtMost is the most bytes a shared action's name may hold:
-// a kind and what one entry of a lock is of.
-const SharedNameAtMost = 1024
-
 // VersionAtMost is the longest version a requirement may say it
 // resolves to.
 const VersionAtMost = 256
@@ -939,8 +946,8 @@ func checkShared(action *pluginv1.Action) error {
 	shared := action.GetSharedFetch()
 	kind, of, _ := strings.Cut(n, "/")
 	switch {
-	case len(n) > SharedNameAtMost:
-		return fmt.Errorf("the shared action name %.40q... is %d bytes, more than the %d allowed", n, len(n), SharedNameAtMost)
+	case len(n) > pattern.SharedNameAtMost:
+		return fmt.Errorf("the shared action name %.40q... is %d bytes, more than the %d allowed", n, len(n), pattern.SharedNameAtMost)
 	case !sharedName.MatchString(n) || !pattern.Local(of) || path.Clean(of) != of:
 		return fmt.Errorf("the shared action name %q is not a kind, a slash and what it is of", n)
 	case kind == "test":
@@ -995,6 +1002,9 @@ func checkShared(action *pluginv1.Action) error {
 		seen = map[string]bool{}
 	}
 	for _, download := range shared.GetDownloads() {
+		if download.GetFile() != "" && (len(action.GetFiles()) != 0 || action.GetCommand() != nil) {
+			return fmt.Errorf("the verified archive %q cannot include other files or a command", n)
+		}
 		for _, part := range download.GetParts() {
 			if rest, _ := strings.CutPrefix(part.GetPath(), "~/"); !seen["~/"+path.Clean(rest)] {
 				seen["~/"+path.Clean(rest)] = true
@@ -1185,6 +1195,15 @@ func checkDownloads(n string, downloads []*pluginv1.Download, outputs []*pluginv
 			return fmt.Errorf("the shared action %q downloads %s twice", n, download.GetUrl())
 		}
 		seen[download.GetUrl()] = true
+		if download.GetSha512() != "" || download.GetFile() != "" {
+			file := download.GetFile()
+			rest, home := strings.CutPrefix(file, "~/")
+			if !sha512Hex.MatchString(download.GetSha512()) || len(downloads) != 1 || download.GetSha256() != "" || download.GetInto() != "" || len(download.GetParts()) != 0 ||
+				!home || !pattern.Local(rest) || path.Clean(rest) != rest || rest == "." || len(outputs) != 1 || outputs[0].GetPath() != file {
+				return fmt.Errorf("the shared action %q must keep a single SHA-512 verified archive as its only home file", n)
+			}
+			continue
+		}
 		if len(download.GetParts()) > 0 {
 			cut++
 			if err := checkParts(n, download, outputs, kept); err != nil {
@@ -1259,6 +1278,7 @@ func leaves(output, file string) bool {
 }
 
 // sha256Hex is a sha256 as a lock writes one: 64 lower-case hex digits.
+var sha512Hex = regexp.MustCompile(`^[0-9a-f]{128}$`)
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // sha1Hex is a sha1 in hex: 40 lower-case digits.
@@ -1396,8 +1416,8 @@ var programName = regexp.MustCompile(`^run/[A-Za-z0-9._-]+$`)
 func checkProgram(action *pluginv1.Action) error {
 	n := action.GetName()
 	switch {
-	case len(n) > SharedNameAtMost:
-		return fmt.Errorf("the program name %.40q... is %d bytes, more than the %d allowed", n, len(n), SharedNameAtMost)
+	case len(n) > pattern.SharedNameAtMost:
+		return fmt.Errorf("the program name %.40q... is %d bytes, more than the %d allowed", n, len(n), pattern.SharedNameAtMost)
 	case !programName.MatchString(n) || strings.HasSuffix(n, "/.") || strings.HasSuffix(n, "/.."):
 		return fmt.Errorf("the action %q is a program to run, and is not named run, a slash and what it runs", n)
 	}

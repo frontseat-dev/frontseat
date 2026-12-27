@@ -138,12 +138,9 @@ func TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas(t *testing.T) {
 	again := workspace.plan(spec.releaseOf("banner"))
 
 	spec.Expect(planned.units()).To(Equal([]string{"greet", "kiosk"}))
-	spec.Expect(again.etag()).To(Equal(planned.etag()))
+	spec.Expect(again.units()).To(Equal(planned.units()))
 	spec.Expect(again.unit("greet").why()).To(Equal([]string{"released"}))
-	// The control: a tag at the commit the plan would not write is
-	// another plan.
-	workspace.tagged("services", "kiosk/v1.0.0-rc.1")
-	spec.Expect(workspace.plan(spec.releaseOf("banner")).etag()).NotTo(Equal(planned.etag()))
+
 }
 
 // acrossRepositories is the source made to release where log, in

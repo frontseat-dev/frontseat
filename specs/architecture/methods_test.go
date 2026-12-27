@@ -13,7 +13,7 @@ func TestPrivateMethodsReachableFromPublicConstructor(t *testing.T) {
 		name, source string
 		want         bool
 	}{
-		{"public-control", `package sandbox; import driver "github.com/frontseat-dev/frontseat/sandbox/driver"; type view struct{}; func New() view {return view{}}; func(view) Spec() driver.Spec {return driver.Spec{}}`, false},
+		{"public-control", `package build; import entity "github.com/frontseat-dev/frontseat/sdk/go/entity"; type view struct{}; func New() view {return view{}}; func(view) Spec() entity.Ref {return entity.Ref{}}`, false},
 		{"private-result", `package workspace; import git "github.com/frontseat-dev/frontseat/common/vcs/git"; type view struct{}; func New() view {return view{}}; func(view) Repository() git.System {return git.System{}}`, true},
 		{"generic-receiver", `package workspace; import git "github.com/frontseat-dev/frontseat/common/vcs/git"; type View[T any] struct{}; func(*View[T]) Repository() git.System {return git.System{}}`, true},
 	} {

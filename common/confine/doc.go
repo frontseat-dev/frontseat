@@ -2,7 +2,7 @@
 // program a runner starts around every action's command,
 // frontseat-confine, and what the daemon tells it. It is the one
 // implementation of that, for the daemon that writes an action's file
-// (exec/tools), for the runner that starts it (grid/runner) and for the
+// (exec/tools), for the runner that starts it and for the
 // program on the worker (cmd/frontseat-confine).
 //
 // The daemon sends an action's own command, as its plugin wrote it, and
@@ -44,7 +44,7 @@
 //
 // What is confined: the action's file, in its input root's digest, and
 // what its runner gives it, said by one platform property, the digest
-// of a measured record (common/runner/given). Nothing of which program
+// of a measured record. Nothing of which program
 // confines: no path, no digest of this source, no format. A change here
 // that the record's probe does not see changes no key, and what the grid
 // kept before it is answered after it; a change it sees changes the

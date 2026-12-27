@@ -83,10 +83,10 @@ impl Plugin for GibPlugin {
                     .at_line(&manifest, line));
                 }
             }
-            let (given, beside) = given(repo, &read)?;
+            let given = given(repo, &read)?;
             hidden(repo, &read, &manifest)?;
             directory_base(repo, &read, &manifest)?;
-            let image = actions::image(repo, root, &read, &given, beside, platform)?;
+            let image = actions::image(repo, root, &read, &given, platform)?;
             for provision in &image.provides {
                 for artifact in &provision.artifacts {
                     push.push(format!("./{}", artifact.output));
@@ -216,33 +216,24 @@ fn held_at(held: &[String], path: &str) -> Option<Held> {
     })
 }
 
-/// The paths beside the image's directory that it reads, and whether
-/// the checkout holds any of them. One the checkout does not hold is what
-/// another project's action leaves, handed to it by its coordinate. One
-/// it holds is read of the repository, which the build is given whole
-/// (`actions::image`), as gib in the checkout reads it: the build is kept
-/// by what gib touched of it, as every action that reaches no network is.
-/// The checkout is asked only where a path beside the directory is read.
+/// Paths absent from the checkout must be supplied by another action.
 fn given<'a>(
     repo: &Repository,
     read: &'a build_file::BuildFile,
-) -> Result<(Vec<&'a build_file::Read>, bool), Error> {
+) -> Result<Vec<&'a build_file::Read>, Error> {
     let candidates: Vec<_> = read
         .reads()
         .filter(|read| !read.relative.is_empty() || !read.within)
         .collect();
     if candidates.is_empty() {
-        return Ok((candidates, false));
+        return Ok(candidates);
     }
     let held = listed(repo, &candidates)?;
     let mut produced = Vec::new();
-    let mut beside = false;
     for read in candidates {
         if held_at(&held, &read.path).is_none() {
             produced.push(read);
-        } else if !read.within {
-            beside = true;
         }
     }
-    Ok((produced, beside))
+    Ok(produced)
 }

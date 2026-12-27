@@ -159,7 +159,19 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     assert_eq!(
         evaluate.inputs,
         [
-            Input::whole_repository(),
+            Input::repository_discovery(
+                Vec::new(),
+                [
+                    "**",
+                    "!**/*.toml",
+                    "!**/.cargo/config",
+                    "!**/Cargo.lock",
+                    "!**/mise.lock",
+                    "!**/rust-toolchain"
+                ]
+                .map(String::from)
+                .to_vec()
+            ),
             Input::source(".cargo/config.toml"),
             Input::source(".cargo/config")
         ]
@@ -827,8 +839,74 @@ fn left(content: String) -> [Evaluation; 1] {
 /// `workspace`, depending on what is given.
 fn hello_said(at: &str, workspace: &str, dependencies: &str) -> String {
     format!(
-        "{{\"packages\":[{{\"id\":\"hello\",\"manifest_path\":\"{at}/hello/Cargo.toml\",\"dependencies\":[{dependencies}],\"targets\":[]}}],\"workspace_members\":[\"hello\"],\"workspace_root\":\"{workspace}\"}}"
+        "{{\"packages\":[{{\"id\":\"hello\",\"name\":\"hello\",\"manifest_path\":\"{at}/hello/Cargo.toml\",\"dependencies\":[{dependencies}],\"targets\":[]}}],\"workspace_members\":[\"hello\"],\"workspace_root\":\"{workspace}\"}}"
     )
+}
+
+#[test]
+fn cargo_paths_are_relative_to_each_dynamic_worker_root() {
+    let (_written, host, context, _) = told("dynamic");
+    let context = context.root("");
+    for at in ["/worker/one", "/worker/two/hello"] {
+        let plan = |path: &str| {
+            let dependency = format!(r#"{{"name":"greet","path":"{path}"}}"#);
+            plugin().plan(
+                &host,
+                &context,
+                "hello",
+                &left(hello_said(at, at, &dependency)),
+            )
+        };
+        let accepted = plan(&format!("{at}/greet")).answered();
+        assert!(host.reads().iter().any(|read| matches!(read,frontseat_plugin_test::Read::File{path,found:true} if path=="greet/Cargo.toml")));
+        assert_eq!(names(&accepted.actions), ["evaluate/path/greet"]);
+        for outside in [format!("{at}-other/greet"), format!("{at}/../greet")] {
+            plan(&outside).refused("dependency-outside-repository");
+        }
+    }
+}
+
+#[test]
+fn dynamic_metadata_requires_an_unambiguous_manifest_at_the_package_path() {
+    let (_written, host, context, _) = told("dynamic-manifest");
+    let context = context.root("");
+    let valid = hello_said("/worker/project", "/worker/project", "");
+    let mut duplicate: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    let member = duplicate["packages"][0].clone();
+    duplicate["packages"].as_array_mut().unwrap().push(member);
+    let secondary = |path: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        let mut other = value["packages"][0].clone();
+        other["id"] = "other".into();
+        other["name"] = "other".into();
+        other["manifest_path"] = format!("/worker/project/{path}").into();
+        value["packages"].as_array_mut().unwrap().push(other);
+        value["workspace_members"]
+            .as_array_mut()
+            .unwrap()
+            .push("other".into());
+        value.to_string()
+    };
+    for content in [
+        duplicate.to_string(),
+        secondary("hello/Cargo.toml"),
+        secondary("otherCargo.toml"),
+        secondary("greet/Cargo.toml").replace(r#"["hello","other"]"#, r#"["hello"]"#),
+        secondary("bad\0path/Cargo.toml"),
+        valid.replace("[\"hello\"]", "[]"),
+        valid.replace(r#"["hello"]"#, r#"["hello","hello"]"#),
+        valid.replace("/hello/", "/other-hello/"),
+        valid.replace("/worker/", "relative/"),
+        valid.replace("/worker/", "/worker/./"),
+        valid.replace("\"name\":\"hello\"", "\"name\":\"other\""),
+    ] {
+        plugin()
+            .plan(&host, &context, "hello", &left(content))
+            .refused("unread-evaluation");
+    }
+    plugin()
+        .plan(&host, &context, "hello", &left(valid))
+        .answered();
 }
 
 /// The lock a package's crates are fetched from is that of the workspace

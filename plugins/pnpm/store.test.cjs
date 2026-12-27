@@ -87,6 +87,47 @@ test("pnpm reuses the common archive across different frozen locks", async t => 
     assert.deepEqual(archives(), [common, common, ...unique]);
     requests.length = 0;
 
+    // Stage one verified response in independent clean homes.
+    const archiveRoot = join(root, "archives");
+    const hash = createHash("sha512").update(packages.get("common").bytes).digest("hex");
+    const response = await fetch(registry + common);
+    const payload = Buffer.from(await response.arrayBuffer());
+    assert.equal(createHash("sha512").update(payload).digest("hex"),hash);
+    fs.mkdirSync(join(archiveRoot, ".npm-archives"),{ recursive:true });
+    fs.writeFileSync(join(archiveRoot, ".npm-archives", hash + ".tgz"),payload);
+    function stage(cwd) {
+        fs.cpSync(join(archiveRoot, ".npm-archives"), join(cwd, ".npm-archives"), { recursive: true });
+    }
+    for (const side of sides) {
+        const cwd = project("archive-" + side, ["common", side]);
+        stage(cwd);
+        fs.writeFileSync(join(cwd, ".pnpmfile.cjs"), 'throw Error("project hook ran during fetch")');
+        await pnpm(cwd, "install", "--frozen-lockfile", "--ignore-pnpmfile");
+    }
+    assert.deepEqual(archives(), [common, ...unique]);
+    const npmHome = join(root, "npm");
+    stage(npmHome);
+    fs.writeFileSync(join(npmHome, "package.json"), JSON.stringify({ name: "test", dependencies: { common: version } }));
+    fs.writeFileSync(join(npmHome, "package-lock.json"), JSON.stringify({lockfileVersion: 3, packages: {
+        "": { name: "test", dependencies: { common: version } },
+        "node_modules/common": { version, resolved: registry + common, integrity: packages.get("common").integrity },
+    }}));
+    const npm = fs.readFileSync(join(__dirname, "../npm/src/fetch.cjs"), "utf8");
+    const npmFetch = () => run(process.execPath, ["--input-type=commonjs", "-e", npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        { cwd: npmHome, env: { HOME: npmHome, PATH: process.env.PATH, npm_config_registry: registry, npm_config_update_notifier: "false" }, timeout: 15000 });
+    await npmFetch();
+    assert.deepEqual(archives(), [common, ...unique]);
+    const corrupt = cwd => fs.writeFileSync(join(cwd, ".npm-archives", hash + ".tgz"), packages.get("left").bytes);
+    corrupt(npmHome);
+    await assert.rejects(npmFetch(), error => /integrity|checksum/i.test(error.stderr));
+    const tampered = project("tampered", ["common"]);
+    stage(tampered);
+    corrupt(tampered);
+    await assert.rejects(pnpm(tampered, "install", "--frozen-lockfile", "--ignore-pnpmfile"),
+        error => /integrity|checksum/i.test(error.stdout + error.stderr));
+    assert.deepEqual(archives(), [common, ...unique]);
+    requests.length = 0;
+
     const seed = project("seed", ["common"], false);
     await pnpm(seed, "fetch", "--ignore-pnpmfile");
     assert.deepEqual(archives(), [common]);
@@ -96,23 +137,38 @@ test("pnpm reuses the common archive across different frozen locks", async t => 
         await pnpm(cwd, "install", "--frozen-lockfile", "--ignore-pnpmfile");
     }));
     assert.deepEqual(archives(), [common, ...unique]);
-    const before = requests.length;
-    const offline = sides.map((n, i) => {
-        const cwd = join(root, "offline-" + n);
-        fs.mkdirSync(join(cwd, "app"), { recursive: true });
-        for (const path of ["package.json", "app/package.json", "pnpm-lock.yaml",
-            "pnpm-workspace.yaml", ".pnpm-store", ".pnpm-cache"]) {
-            fs.cpSync(join(workspaces[i], path), join(cwd, path), { recursive: true });
+    // One native store can also supply both frozen installs offline.
+    // Keep each consumer's manifests and lock. Only the store and the
+    // registry verification cache come from the combined fetch.
+    requests.length = 0;
+    const combined = project("combined", ["common", ...sides], false);
+    await pnpm(combined, "fetch", "--ignore-pnpmfile");
+    assert.deepEqual(archives(), [common, ...unique]);
+    async function verifyOffline(prefix, stores) {
+        const before = requests.length;
+        const offline = sides.map((n, i) => {
+            const cwd = join(root, prefix + n);
+            fs.mkdirSync(join(cwd, "app"), { recursive: true });
+            for (const path of ["package.json", "app/package.json", "pnpm-lock.yaml",
+                "pnpm-workspace.yaml", ".pnpm-store", ".pnpm-cache"]) {
+                const from = path.startsWith(".pnpm-") ? stores[i] : workspaces[i];
+                fs.cpSync(join(from, path), join(cwd, path), { recursive: true });
+            }
+            return cwd;
+        });
+        for (const [i, cwd] of offline.entries()) {
+            await pnpm(cwd, "install", "--offline", "--frozen-lockfile");
+            for (const name of ["common", sides[i]]) {
+                const file = join(cwd, "app/node_modules", name, "package.json");
+                assert.deepEqual(JSON.parse(fs.readFileSync(file)), packages.get(name).manifest);
+            }
         }
-        return cwd;
-    });
-    for (const [i, cwd] of offline.entries()) {
-        await pnpm(cwd, "install", "--offline", "--frozen-lockfile");
-        for (const name of ["common", sides[i]]) {
-            const file = join(cwd, "app/node_modules", name, "package.json");
-            assert.deepEqual(JSON.parse(fs.readFileSync(file)), packages.get(name).manifest);
-        }
+        assert.equal(requests.length, before);
+        return offline;
     }
+    await verifyOffline("offline-", workspaces);
+    const offline = await verifyOffline("combined-", sides.map(() => combined));
+    const before = requests.length;
     // Keep the same workspace and metadata. Change only the expected hash.
     const bad = offline[0];
     for (const path of ["node_modules", "app/node_modules"]) {

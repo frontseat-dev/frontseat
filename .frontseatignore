@@ -4,3 +4,6 @@
 /target/
 /dist/
 /site/
+
+# Local credentials and installs left by older checkouts.
+/portal/

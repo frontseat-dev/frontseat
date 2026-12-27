@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
-	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
 )
 
 // Suite-owned fixture data survives the requesting test, while each caller's
@@ -20,9 +19,6 @@ func TestSharedCompanyOutlivesItsFirstTest(t *testing.T) {
 	}
 	defer listener.Close()
 	t.Setenv(testgrid.Variable, listener.Addr().String())
-	// The grid is this test's own stand-in, so it needs no stack, and runs
-	// in the gate that runs with none.
-	t.Setenv(testrequired.Variable, "")
 	var directory string
 	var first *scenario
 	cleaned := false

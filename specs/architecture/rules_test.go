@@ -4,7 +4,7 @@ package architecture
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -21,9 +21,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/specs/internal/gatecommand"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"github.com/frontseat-dev/frontseat/specs/internal/generated"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
 const module = "github.com/frontseat-dev/frontseat"
@@ -35,13 +34,12 @@ type policy struct {
 }
 
 var policies = []policy{
-	// The Go SDK: one client (sdk/go, package frontseat), over one
-	// transport; the generated API beneath it; entity references. It
-	// imports nothing of this repository but itself
-	// (TestTheGoSDKRequiresNothingOfThisRepository).
+
 	{"sdk/go/api/**", []string{"sdk/go/api/**"}},
 	{"sdk/go/entity", []string{"sdk/go/api/**"}},
-	{"sdk/go", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "sdk/go/internal/transport", "sdk/go/bearer"}},
+	// Rule names, filtering and enforcement are shared by both executors and the CLI.
+	{"sdk/go/rules", []string{"sdk/go/api/frontseat/build/v1alpha1", "sdk/go/enum"}},
+	{"sdk/go/buildclient", []string{"sdk/go/api/frontseat/build/**", "sdk/go/api/frontseat/type/**", "sdk/go/entity", "sdk/go/internal/transport"}},
 	// A value of the API's enums said by its name or in words: one way,
 	// for the SDK, the command line and the server, importing nothing of
 	// the SDK beyond the API its tests say values of.
@@ -58,120 +56,48 @@ var policies = []policy{
 	// The command line starts the build daemon of the directory it builds
 	// of itself: it knows the daemon's life, and where a workspace's
 	// manifest is.
-	{"cli/internal/machine", []string{"sdk/go/api/**", "sdk/go", "sdk/go/bearer", "cli/internal/vcs", "cli/internal/vcs/git", "stack/local", "core/ports", "build/daemon/life", "common/record/manifest"}},
-	{"cli/internal/vcs", []string{}},
-	{"cli/internal/vcs/git", []string{"cli/internal/vcs", "common/git"}},
+	{"cli/internal/machine", []string{"sdk/go/api/**", "sdk/go/bearer", "build/daemon/lifecycle", "common/record/manifest"}},
 	{"cli/internal/ui/**", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/ui/**"}},
 	// The binary is a thin main over the commands, which are the command
 	// line's own (cli/internal/cmd).
 	{"cli/cmd/frontseat", []string{"cli/internal/cmd", "core/telemetry"}},
-	// The commands are flags and printing over the SDK's one client, which
-	// they hand the command's telemetry to instrument what they ask. What
-	// a person writes that the control plane reads too (a port) is read
-	// by the reader both have (core/plain).
-	{"cli/internal/cmd", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "sdk/go", "cli/internal/machine", "cli/internal/ui/**", "core/telemetry", "core/plain", "build/daemon/life"}},
+
+	{"cli/internal/cmd", []string{"sdk/go/rules", "sdk/go/buildclient", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/machine", "cli/internal/ui/**", "core/telemetry", "core/plain", "build/daemon/lifecycle"}},
 	{"core/telemetry", []string{}},
 	// Git as frontseat runs it, hardened, and how it writes a remote: one
 	// implementation for the client's adapter and a workspace's.
 	{"common/git", []string{"common/confine"}},
-	// The test support at the top is beneath every module but the SDK, and
-	// reads nothing of what is above it: what the local stack is, and its
-	// ports, are read by the test support beside the stack.
-	{"testsupport/**", []string{"testsupport/**"}},
-	// Test support of the local stack's own: the box, the gateway, the
-	// grid and the owner's token a test is given, beside what they start.
-	// It reads what the local stack is from its files (stack/local),
-	// never through the stack's control plane (frontseat-server), which
-	// links what the test support tests, and never builds the box, which
-	// is built from the source of other packages: the gate builds it
-	// before the tests (fromSource).
-	{"stack/testsupport/**", []string{"stack/local", "stack/testsupport/**", "core/ports"}},
-	// The stack's one container is started for a test as the stack starts
-	// it: by its own flags and profile.
-	{"stack/testsupport/testbox", []string{"testsupport/**", "stack/local", "stack"}},
-	// The grid's runner runs only a confined command: what another tool
-	// sends it begins as the daemon's do, which the confiner says.
-	{"stack/testsupport/testgrid", []string{"testsupport/**", "stack/local", "stack/testsupport/**", "core/ports", "common/runner/given", "core/poll"}},
-	// A test logs in to a workspace's shell with its own key, through the
-	// SDK's tunnel, presenting the token its control plane knows it by.
-	{"testsupport/testidentity", []string{"sdk/go"}},
-	// The owner's token is a person's own: a test presents it as the
-	// SDK does, to its origin alone and following no redirect.
-	{"stack/testsupport/testowner", []string{"stack/local", "core/ports", "sdk/go/bearer"}},
-	// The sandbox API is no part of the SDK: a test asks it, and opens a
-	// tunnel to a sandbox's port, through this.
-	{"sandbox/testsupport/testsandbox", []string{"sdk/go/api/**", "sandbox/api/**", "testsupport/testwire"}},
-	// A workspace is built from inside it: a test outside asks the build
-	// daemon of a box through the SDK, which carries it to a port there
-	// and reads what the daemon builds, presenting the daemon's token as
-	// the SDK presents one; where the daemon says it serves is where
-	// every program finds it. It knows nothing of the daemon itself. What
-	// a build says of its actions it reads as the API says it: which a
-	// worker ran, and each one's digest on the grid.
-	{"sandbox/testsupport/testbuild", []string{"sdk/go", "sdk/go/api/**", "sdk/go/bearer", "core/ports"}},
-	// What the local stack is, read from its files: one reader, for the
-	// stack's control plane, the box and the test support, which links
-	// nothing of the server.
-	{"stack/local", []string{"core/ports", "stack/image", "common/confine", "common/runner/given"}},
-	// The stack's image, beside what it is built of: the files of it a
-	// program carries.
-	{"stack/image", []string{}},
-	// The ports frontseat's programs are reached on, each said once: the
-	// supervisor's defaults, the control plane, the command line, the stack's
-	// own control plane and the test support all read them here.
-	{"core/ports", []string{}},
-	// The box's one build, from what the stack says it is laid on; and
-	// the stack brought up and down, running the box it builds, its one
-	// container publishing the ports where they are said.
-	{"stack/box", []string{"stack/local", "core/poll"}},
-	{"stack", []string{"stack/local", "stack/box", "core/ports", "core/poll"}},
+
+	{"internal/testing/**", []string{"internal/testing/**"}},
+
 	{"core/httpserver", []string{}},
 	{"core/image", []string{}},
 	{"common/confine", []string{}},
-	{"common/runner/given", []string{"common/confine"}},
-	// Asking again until what is asked is done: one loop, for the
-	// build daemon's dial, the control plane, the sandbox service and its
-	// gateway's driver, the runner, the stack's program, the box's build
-	// and the test support that waits so.
+
 	{"core/poll", []string{}},
-	// A lock for each key, let go of once no one holds it or waits for
-	// it: one, for the control plane's making of a workspace by its name
-	// and the build daemon's bringing of a tool's tree.
+
 	{"core/keyed", []string{}},
 	// A directory taken for one process by the lock of a file in it,
 	// waited a moment for where a program being started holds it still:
 	// one, for a build daemon's state and the directory of its builds.
 	{"core/lockfile", []string{}},
-	// Whether what leads out of a sandbox is written plainly: one reader
-	// of a host, an origin, a path and a program, for the control plane
-	// and the gateway's driver.
+
 	{"core/plain", []string{}},
-	// A directory of records, each written whole and read strictly: one
-	// store, for the workspaces, the sandboxes, the credentials and a
-	// workspace's manifest.
+
 	{"common/record/records", []string{}},
 	// The file a build daemon is told its settings in, as it is written:
 	// its shape alone, for whoever writes it and whoever reads it.
 	{"common/record/buildfile", []string{"common/record/records"}},
-	// A secret kept in a file that is the server's alone: the owner's
-	// token, and the token presented to Backstage.
-	{"core/secretfile", []string{}},
-	// The Backstage catalog the control plane resolves entities through,
-	// asked by one client held to its origin; its tests ask a fake.
-	{"workspace/server/backstage", []string{"sdk/go/entity", "sdk/go/bearer", "core/plain", "core/secretfile", "common/record", "testsupport/backstagetest"}},
 	// What a test service is held to: one check, for the daemon and the grid's runner.
 	{"common/runner/testservice", []string{"sdk/go/api/**", "sdk/go/entity", "core/image", "core/plain"}},
-	// The build reads its directory (build/daemon/directory) and
-	// nothing of what fills it, its tests neither: they fill one with the
-	// version control system and the manifest
-	// (TestTheBuildReadsItsDirectoryAndNothingOfWhatFillsIt).
-	{"build/daemon/build", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "core/poll", "build/engine/pluginapi/**", "build/engine/exec/publish", "build/engine/exec/tools", "core/telemetry", "build/daemon/build", "build/engine/engine/evaluate", "build/engine/engine/graph", "build/engine/engine/plan", "build/engine/engine/release", "build/engine/engine/source", "build/engine/exec", "build/engine/exec/access", "build/engine/exec/download", "build/engine/exec/program", "build/engine/exec/run", "build/engine/history", "build/engine/model", "build/engine/wire", "build/engine/pluginhost", "common/record", "common/vcs", "build/daemon/directory", "common/record/manifest", "core/page", "core/refusal"}},
+	// The service reads the directory and delegates actions to execution.
+	{"build/daemon/service", []string{"build/execution/cache", "sdk/go/rules", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "core/poll", "build/engine/pluginapi/**", "build/execution/publish", "build/execution/tools", "core/telemetry", "build/daemon/service", "build/engine/evaluate", "build/engine/graph", "build/engine/plan", "build/engine/release", "build/engine/source", "build/execution", "build/execution/access", "build/execution/download", "build/execution/program", "build/execution/run", "build/engine/history", "build/engine/model", "build/engine/wire", "build/engine/pluginhost", "common/record", "common/vcs", "build/daemon/directory", "common/record/manifest", "core/page", "core/refusal"}},
 	// A directory as a build reads it: the workspace's manifest in it,
 	// and its repositories' history through the version control port.
 	{"build/daemon/directory", []string{"build/daemon/directory", "common/record/manifest", "common/record", "common/vcs"}},
 	// The workspace's manifest, which what fills a directory writes and
 	// a build reads.
-	{"common/record/manifest", []string{"common/record/manifest", "common/record/records", "common/record", "sdk/go/entity", "testsupport/testfiles"}},
+	{"common/record/manifest", []string{"common/record/manifest", "common/record/records", "common/record", "sdk/go/entity", "internal/testing/testfiles"}},
 	{"build/engine/history", []string{"sdk/go/api/**", "core/lockfile"}},
 	// The plugin contract's Go, generated for the daemon alone.
 	{"build/engine/pluginapi/**", []string{"sdk/go/api/**"}},
@@ -182,170 +108,91 @@ var policies = []policy{
 	// Buildbarn's record of what an observed action touched, generated
 	// from the copy of its proto (api/buf.gen.observe.yaml) for the
 	// daemon's grid client alone.
-	{"build/engine/exec/reapi/recordapi/**", []string{}},
-	// The supervisor's internal API, generated from the contracts
-	// (api/buf.gen.source.yaml): the supervisor serves it and the control
-	// plane alone asks it, through the one translation between it and
-	// the workspace API (common/told). Nothing a client
-	// links names it.
-	{"common/told/sourceapi/**", []string{"sdk/go/api/**", "common/told/sourceapi/**"}},
+	{"build/execution/reapi/recordapi/**", []string{}},
 	// How a List is cut into pages, and how a service refuses by name:
 	// shared by the services, and importing nothing of this repository.
 	{"core/page", nil},
 	{"core/refusal", nil},
+	{"dice", []string{}},
 	{"build/engine/model", []string{}},
 	{"build/engine/wire", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/model"}},
 	{"build/engine/pattern", []string{}},
 	{"build/engine/pins", []string{}},
 	{"build/engine/pluginhost", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "core/telemetry", "build/engine/pattern", "core/plain", "common/runner/testservice"}},
 	{"build/engine/pluginhost/conformance", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pluginhost"}},
-	{"build/engine/engine/evaluate", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "core/telemetry", "build/engine/engine/catalog", "build/engine/engine/config", "build/engine/engine/evaluate", "build/engine/engine/graph", "build/engine/engine/internal/yamlnode", "build/engine/engine/plan", "build/engine/engine/source", "build/engine/model", "build/engine/wire", "build/engine/pins", "build/engine/pluginhost", "build/engine/pattern", "common/record", "common/runner/testservice", "common/runner/runnerapi/**"}},
-	{"build/engine/engine/catalog", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**"}},
-	{"build/engine/engine/release", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/engine/release", "build/engine/engine/config", "build/engine/model", "common/vcs"}},
-	{"build/engine/engine/graph", []string{"build/engine/pattern", "sdk/go/entity", "build/engine/engine/graph", "build/engine/engine/config", "build/engine/model", "common/record"}},
-	{"build/engine/engine/plan", []string{"build/engine/pattern", "sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/engine/plan", "build/engine/engine/graph", "build/engine/model", "common/record"}},
-	{"build/engine/engine/config", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/model", "build/engine/engine/catalog", "build/engine/engine/internal/yamlnode", "common/runner/testservice"}},
-	{"build/engine/engine/source", []string{"build/engine/engine/source", "build/engine/pattern"}},
-	{"build/engine/engine/internal/yamlnode", []string{}},
-	{"build/engine/exec", []string{}},
+	{"build/engine/evaluate", []string{"dice", "sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "core/telemetry", "build/engine/catalog", "build/engine/config", "build/engine/evaluate", "build/engine/graph", "build/engine/internal/yamlnode", "build/engine/plan", "build/engine/source", "build/engine/model", "build/engine/wire", "build/engine/pins", "build/engine/pluginhost", "build/engine/pattern", "common/record", "common/runner/testservice", "common/runner/runnerapi/**"}},
+	{"build/engine/catalog", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**"}},
+	{"build/engine/release", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/release", "build/engine/config", "build/engine/model", "common/vcs"}},
+	{"build/engine/graph", []string{"build/engine/pattern", "sdk/go/entity", "build/engine/graph", "build/engine/config", "build/engine/model", "common/record"}},
+	{"build/engine/plan", []string{"build/engine/pins", "dice", "build/engine/pattern", "sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/plan", "build/engine/graph", "build/engine/model", "common/record"}},
+	{"build/engine/config", []string{"build/engine/pattern", "sdk/go/rules", "sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "build/engine/model", "build/engine/catalog", "build/engine/internal/yamlnode", "common/runner/testservice"}},
+	{"build/engine/source", []string{"dice", "build/engine/source", "build/engine/pattern"}},
+	{"build/engine/internal/yamlnode", []string{}},
+	{"build/execution", []string{}},
+	{"build/execution/cache", []string{"build/execution", "build/execution/cache"}},
 	// How a grid that asks who a daemon is, is asked: one answer, for the
 	// grid's dial and its asset service's, and for nothing else.
-	{"build/engine/exec/access", []string{}},
-	{"build/engine/exec/reapi", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access", "build/engine/exec/reapi/recordapi/**", "common/confine", "common/runner/given"}},
-	{"build/engine/exec/download", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access"}},
-	{"build/engine/exec/tools", []string{"core/telemetry", "build/engine/exec", "build/engine/pins", "common/runner/testservice", "common/confine", "common/runner/given"}},
-	{"build/engine/exec/tools/toolstest", []string{"build/engine/exec"}},
+	{"build/execution/access", []string{}},
+	{"build/execution/reapi", []string{"core/telemetry", "build/execution", "build/execution/access", "build/execution/reapi/recordapi/**", "common/confine"}},
+	{"build/execution/download", []string{"core/telemetry", "build/execution", "build/execution/access"}},
+	{"build/execution/tools", []string{"build/execution/cache", "core/telemetry", "build/execution", "build/engine/pins", "common/runner/testservice", "common/confine"}},
+	{"build/execution/tools/toolstest", []string{"build/execution"}},
 	// It tells the host where a test program keeps what it compiles
 	// (KeepCompiled), and knows nothing else of the build.
 	{"build/engine/pluginhost/pluginhosttest", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pattern", "build/engine/pluginhost"}},
-	{"build/engine/engine/catalog/catalogtest", []string{}},
-	{"build/engine/engine/source/sourcetest", []string{"build/engine/engine/source"}},
+	{"build/engine/catalog/catalogtest", []string{}},
+	{"build/engine/source/sourcetest", []string{"build/engine/source"}},
 	// A daemon's life asked, for a test, as the command line asks it: with
 	// the daemon's token, presented to the daemon alone (bearer).
-	{"build/daemon/life/lifetest", []string{"sdk/go/bearer"}},
-	{"build/engine/exec/reapi/reapitest", []string{"build/engine/exec", "build/engine/exec/reapi"}},
-	{"build/engine/engine/plan/plantest", []string{"build/engine/engine/plan", "build/engine/model"}},
-	{"build/engine/exec/stage", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/download", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pluginhost", "common/confine", "core/image", "common/runner/testservice", "common/runner/runnerapi/**"}},
-	{"build/engine/exec/schedule", []string{"core/telemetry", "build/engine/exec", "build/engine/engine/plan", "build/engine/model"}},
-	{"build/engine/exec/here", []string{"build/engine/exec", "build/engine/exec/tools", "build/engine/engine/source", "build/engine/pluginapi/**", "core/keyed"}},
-	{"build/engine/exec/publish", []string{"common/confine", "build/engine/exec", "build/engine/exec/here", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "core/plain", "build/engine/pluginhost"}},
-	{"build/engine/exec/fix", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/here", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "build/engine/model", "build/engine/pattern", "build/engine/pins"}},
-	{"build/engine/exec/program", []string{"build/engine/engine/source", "build/engine/exec/here", "build/engine/exec/stage", "sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/exec", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/model", "common/confine"}},
-	{"build/engine/exec/run", []string{"sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "core/telemetry", "build/engine/exec", "build/engine/exec/download", "build/engine/exec/tools", "build/engine/exec/fix", "build/engine/exec/stage", "build/engine/exec/schedule", "build/engine/engine/plan", "build/engine/engine/source", "build/engine/model", "common/runner/runnerapi/**"}},
-	{"workspace/box/source/**", []string{"sdk/go/api/**", "sdk/go/entity", "workspace/box/source/**", "core/refusal", "common/told/sourceapi/**", "common/confine", "common/record/records", "common/record/manifest", "common/record", "common/vcs", "common/vcs/chosen", "common/told"}},
+	{"build/daemon/lifecycle/lifetest", []string{"sdk/go/bearer"}},
+	{"build/execution/reapi/reapitest", []string{"build/execution", "build/execution/reapi"}},
+	{"build/engine/plan/plantest", []string{"build/engine/plan", "build/engine/model"}},
+	{"build/execution/stage", []string{"dice", "build/engine/pattern", "core/telemetry", "build/execution", "build/execution/download", "build/execution/tools", "build/engine/plan", "build/engine/source", "sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pluginhost", "common/confine", "core/image", "common/runner/testservice", "common/runner/runnerapi/**"}},
+	{"build/execution/schedule", []string{"dice", "core/telemetry", "build/execution", "build/engine/plan", "build/engine/model"}},
+	{"build/execution/here", []string{"build/execution", "build/execution/tools", "build/engine/source", "build/engine/pluginapi/**", "core/keyed"}},
+	{"build/execution/publish", []string{"common/confine", "build/execution", "build/execution/here", "build/execution/tools", "build/engine/plan", "build/engine/source", "core/plain", "build/engine/pluginhost"}},
+	{"build/execution/fix", []string{"core/telemetry", "build/execution", "build/execution/here", "build/execution/tools", "build/engine/plan", "build/engine/source", "build/engine/model", "build/engine/pattern", "build/engine/pins"}},
+	{"build/execution/program", []string{"build/engine/source", "build/execution/here", "build/execution/stage", "sdk/go/api/**", "build/engine/pluginapi/**", "build/execution", "build/execution/tools", "build/engine/plan", "build/engine/model", "common/confine"}},
+	{"build/execution/run", []string{"build/execution/cache", "sdk/go/rules", "sdk/go/enum", "sdk/go/api/**", "sdk/go/entity", "build/engine/pluginapi/**", "core/telemetry", "build/execution", "build/execution/download", "build/execution/tools", "build/execution/fix", "build/execution/stage", "build/execution/schedule", "build/engine/plan", "build/engine/source", "build/engine/model", "common/runner/runnerapi/**"}},
 	{"common/record", []string{"sdk/go/entity", "common/record"}},
-	// A supervisor told, for a test, what the control plane would tell it:
-	// its entities resolved through a fake Backstage.
-	{"workspace/server/toldtest", []string{"sdk/go/api/**", "sdk/go/entity", "workspace/server/backstage", "common/told", "common/told/sourceapi/**", "testsupport/backstagetest"}},
-	// What a box's supervisor is told of what a workspace is asked for, and
-	// what it says back: the control plane's and the supervisor's alike.
-	{"common/told", []string{"sdk/go/api/**", "sdk/go/entity", "common/record", "common/told/sourceapi/**"}},
 	{"common/vcs", []string{"common/vcs"}},
 	{"common/vcs/git", []string{"common/vcs", "common/git"}},
 	// The one package that names the version control system the server's
 	// programs use, which each program that composes one is given by.
 	{"common/vcs/chosen", []string{"common/vcs/git"}},
-	// A sandbox is the isolation and knows nothing of what lives in one.
-	// A driver's tests, and the service's, are held to the conformance
-	// and run over the driver held in memory (drivertest).
-	{"sandbox/**", []string{"sdk/go/api/**", "sandbox/**", "core/image", "sandbox/testsupport/drivertest", "core/page", "core/refusal", "core/plain", "common/record/records", "core/poll"}},
-	{"sandbox/driver/openshell", []string{"sdk/go/api/**", "sandbox/**", "sandbox/testsupport/drivertest", "core/plain", "core/poll", "core/ports"}},
-	// A driver of the container runtime, for tests alone: what an image
-	// starts is asked through the image package, as the gateway's way
-	// asks it. Its tests start a box and ask its supervisor.
-	// Test support of the sandbox's own, beside it: each piece says what
-	// it imports, and one that says nothing imports nothing.
-	{"sandbox/testsupport/**", []string{}},
-	{"sandbox/testsupport/testcontainer", []string{"sandbox/testsupport/**", "sandbox/driver", "core/image", "testsupport/**", "core/ports", "sdk/go/api/**", "common/told", "common/told/sourceapi/**"}},
-	// The control plane keeps workspaces over the sandboxes they live in,
-	// and asks the version control system through its port (vcs.Fetching)
-	// what reaching a repository takes. It tells a workspace's supervisor
-	// what to hold through the supervisor's source API, and reads back
-	// what it holds.
-	// Its tests hold it over the real sandbox service, over the driver
-	// that holds sandboxes in memory (drivertest.Memory): that driver is
-	// for tests, and is refused to what is none. It opens a box's ports
-	// (core/ports), and is told nothing of the stack.
-	// It resolves entities through the Backstage its operator gives it
-	// (workspace/server/backstage), held over a fake one in its tests.
-	{"workspace/server/controlplane/**", []string{"sdk/go/api/**", "sandbox/api/**", "sdk/go/entity", "workspace/server/controlplane/**", "sandbox", "workspace/server/backstage", "core/secretfile", "common/record", "common/vcs", "common/told", "common/told/sourceapi/**", "sandbox/testsupport/drivertest", "testsupport/backstagetest", "core/plain", "core/ports", "sdk/go", "core/page", "core/refusal", "common/record/records", "core/poll", "core/keyed"}},
-	// A test starts a build over a directory with what fills it beside,
-	// and a control plane as frontseat-server does, each with the test
-	// support beside it.
-	{"specs/buildtest", []string{"build/daemon/build", "core/telemetry", "testsupport/**", "sdk/go/api/**", "workspace/box/source", "common/told", "workspace/server/toldtest", "common/told/sourceapi/**", "common/vcs/chosen"}},
-	// A fake Backstage, of entities written as catalog files write them.
-	{"testsupport/backstagetest", []string{"sdk/go/entity"}},
-	// What any sandbox driver is held to, and the driver held in memory.
-	{"sandbox/testsupport/drivertest", []string{"sandbox/driver", "sandbox/testsupport/drivertest", "core/poll"}},
-	// It serves the sandbox service beneath the plane to the test alone,
-	// and says how the plane's owner is known as the SDK's clients take it.
-	{"workspace/server/controlplanetest", []string{"sandbox/api/**", "workspace/server/controlplane", "core/page", "workspace/server/backstage", "sandbox", "testsupport/**", "sdk/go/api/**", "sdk/go", "common/vcs/chosen"}},
-	// A box's supervisor: a thin main over what holds the sandbox's lock,
-	// fills the workspace as the control plane tells it and serves its
-	// shell, and knows no build.
-	{"cmd/frontseat-box", []string{"workspace/box/supervisor"}},
-	{"workspace/box/supervisor", []string{"workspace/box/source", "core/httpserver", "core/telemetry", "core/ports", "common/told/sourceapi/**", "common/record/buildfile"}},
-	// What a build daemon is told, read from one file: the build's own
-	// types, and nothing of a workspace, a sandbox or a control plane.
-	{"build/daemon/settings", []string{"build/daemon/build", "common/record/buildfile", "common/runner/given"}},
-	// A build daemon's life, for a directory: the build it serves, what
-	// it is told, and where a workspace's manifest is. Nothing of a box,
-	// a sandbox or a control plane, so that the command line may link it.
-	// It looks at what the daemon is made of before it reads it, by the
-	// engine's own look, for whoever waits for what a build read to
-	// change.
-	{"build/daemon/life", []string{"build/daemon/build", "build/daemon/settings", "build/engine/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/lockfile", "core/refusal", "core/telemetry"}},
 
-	// The local stack's control plane: the control plane, told what the
-	// stack is by the stack's own package.
-	{"cmd/frontseat-server", []string{"workspace/server/controlplane", "workspace/server/backstage", "core/httpserver", "core/secretfile", "core/telemetry", "stack/local", "core/ports", "common/vcs/chosen"}},
-	// What brings the local stack up and down from a checkout, and builds
-	// the box and the stack's image: the stack's own packages alone.
-	{"cmd/frontseat-stack", []string{"stack", "stack/box", "stack/local"}},
-	{"cmd/frontseat-confine", []string{"common/confine"}},
-	// The grid's runner: a thin main over the runner, which serves the
-	// sandbox API over the container runtime to itself.
-	{"cmd/frontseat-runner", []string{"grid/runner"}},
-	// The runner keeps the grid's pool of runner sandboxes with the
-	// OpenShell driver itself: their bound directories and private policy
-	// are the driver's to say, and no client's of the sandbox API.
-	{"grid/runner", []string{"sandbox/api/**", "core/page", "sandbox", "sandbox/driver", "sandbox/driver/openshell", "sandbox/registry", "sandbox/testsupport/drivertest", "sandbox/testsupport/testregistry", "core/httpserver", "core/image", "sdk/go/api/**", "sdk/go/entity", "common/runner/testservice", "common/confine", "common/runner/given", "sdk/go", "common/runner/runnerapi/**", "core/poll"}},
-	// The box's one build, asked by the spec that holds a box to what it
-	// was built with; no other spec builds one. That spec asks the
-	// stack's Podman as the stack does (local.Podman).
-	// The command line's specs read what a build daemon the command line
-	// started said of itself, and stop it.
-	{"specs/cli", []string{"sdk/go", "sdk/go/api/**", "sandbox/api/**", "sdk/go/entity", "testsupport/**", "core/ports", "build/daemon/life"}},
-	{"specs/local", []string{"testsupport/**", "stack/local", "core/ports", "stack/box", "specs/internal/**"}},
-	{"specs/compare", []string{"sdk/go", "sdk/go/api/**", "sandbox/api/**", "testsupport/**"}},
-	{"specs/**", []string{"sdk/go", "sdk/go/api/**", "sandbox/api/**", "sdk/go/entity", "testsupport/**", "core/telemetry", "specs/internal/**", "core/ports"}},
-	// The gate programs: what runs the specs and every other test, and
-	// builds the box before the tests that need it; what reads a gate's
-	// command, and what the contracts' generators are held to.
-	{"specs/cmd/**", []string{"specs/internal/**", "testsupport/**", "stack/local"}},
-	// The gate builds the box by its one build, which no test does, and
-	// asks that the stack answers where core/ports says, before the
-	// tests that need it.
-	{"specs/cmd/gate", []string{"specs/internal/**", "testsupport/**", "stack/local", "stack/box", "core/ports"}},
+	{"specs/buildtest", []string{"build/daemon/service", "core/telemetry", "internal/testing/**", "sdk/go/api/**", "common/vcs/chosen"}},
+
+	{"build/daemon/settings", []string{"build/daemon/service", "common/record/buildfile"}},
+
+	{"build/grid/internal/action", []string{"common/confine"}},
+	{"build/grid/internal/protocol", []string{}},
+	{"build/grid/storage", []string{"build/grid/internal/protocol"}},
+	{"build/grid/embedded", []string{"build/grid/internal/action", "build/grid/internal/protocol", "common/confine"}},
+	{"build/grid/worker", []string{"build/grid/internal/action", "common/confine"}},
+	{"build/grid/cmd/runner", []string{"build/grid/worker"}},
+	{"build/daemon/lifecycle", []string{"build/grid/storage", "build/daemon/service", "build/daemon/settings", "build/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/lockfile", "core/refusal", "core/telemetry"}},
+
+	{"specs/**", []string{"common/record", "common/record/manifest", "common/vcs/chosen", "sdk/go/buildclient", "sdk/go/api/**", "sdk/go/entity", "internal/testing/**", "core/telemetry", "specs/internal/**"}},
+
+	{"specs/cmd/**", []string{"specs/internal/**", "internal/testing/**"}},
 	{"specs/internal/**", []string{"specs/internal/**"}},
 }
 
-var forTests = []string{"testsupport", "stack/testsupport", "sandbox/testsupport", "workspace/server/controlplanetest", "specs", "workspace/server/toldtest", "build/engine/pluginhost/conformance", "build/engine/exec/tools/toolstest", "build/engine/engine/source/sourcetest", "build/daemon/life/lifetest", "build/engine/exec/reapi/reapitest", "build/engine/engine/plan/plantest", "build/engine/pluginhost/pluginhosttest", "build/engine/engine/catalog/catalogtest"}
+var forTests = []string{"internal/testing", "specs", "build/engine/pluginhost/conformance", "build/execution/tools/toolstest", "build/engine/source/sourcetest", "build/daemon/lifecycle/lifetest", "build/execution/reapi/reapitest", "build/engine/plan/plantest", "build/engine/pluginhost/pluginhosttest", "build/engine/catalog/catalogtest"}
 
 func beneath(path, root string) bool { return path == root || strings.HasPrefix(path, root+"/") }
 
 // theBuild are the daemon's packages: the build service, its engine,
 // its execution and its plugin host, and buildtest, and not its binary.
-var theBuild = []string{"build/daemon/build", "build/engine/engine", "build/engine/exec", "build/engine/history", "build/engine/model", "build/engine/pattern", "build/engine/pins", "build/engine/pluginapi", "build/engine/pluginhost", "build/engine/wire", "specs/buildtest"}
+var theBuild = []string{"build/daemon/service", "build/engine", "build/execution", "specs/buildtest"}
 
 // ofTheBuild is whether a directory is of the daemon's build.
 func ofTheBuild(dir string) bool {
 	return slices.ContainsFunc(theBuild, func(root string) bool { return beneath(dir, root) })
 }
 
-// starters are the test support that starts an implementation: a daemon,
-// a control plane, a sandbox held in memory.
-var starters = []string{"specs/buildtest", "workspace/server/controlplanetest", "sandbox/testsupport/drivertest"}
+var starters = []string{"specs/buildtest"}
 
 func testSupport(path string) bool {
 	for _, root := range forTests {
@@ -388,7 +235,21 @@ func owner(rules []policy, file string) *policy {
 	return found
 }
 
+func TestOnlyGridImportsBuildbarn(t *testing.T) {
+	t.Parallel()
+	const library = "github.com/buildbarn/bb-storage/pkg/blobstore"
+	if !permits("build/grid/storage/storage.go", library) || permits("build/daemon/lifecycle/storage.go", library) || permits("build/execution/executor.go", "github.com/buildbarn/bb-remote-execution/pkg/runner") {
+		t.Fatal("only build/grid may import Buildbarn libraries")
+	}
+	if !permits("build/daemon/lifecycle/storage.go", module+"/build/grid/storage") || permits("cli/internal/cmd/daemon.go", module+"/build/grid/storage") {
+		t.Fatal("the daemon owns the grid integration")
+	}
+}
+
 func permits(file, imported string) bool {
+	if beneath(imported, "github.com/buildbarn") {
+		return beneath(filepath.ToSlash(file), "build/grid")
+	}
 	path, local := strings.CutPrefix(imported, module+"/")
 	if !local {
 		return true
@@ -412,19 +273,15 @@ func permits(file, imported string) bool {
 			return false
 		}
 		starts := slices.ContainsFunc(starters, func(root string) bool { return beneath(path, root) })
-		// Test support uses nothing it is there to test: what starts a
-		// daemon, a control plane or a driver is no other test support's.
-		// The driver of the container runtime is held to what any driver
-		// is held to (drivertest.Conforms), as the gateway's is.
-		driven := dir == containerDriver && path == "sandbox/testsupport/drivertest"
-		if starts && !driven && (beneath(dir, "testsupport") || besideItsModule(dir)) && !slices.ContainsFunc(starters, func(root string) bool { return beneath(path, root) && beneath(dir, root) }) {
+
+		if starts && (beneath(dir, "internal/testing")) && !slices.ContainsFunc(starters, func(root string) bool { return beneath(path, root) && beneath(dir, root) }) {
 			return false
 		}
 		// Acceptance specs can start implementations only in their setup file.
 		if starts && beneath(dir, "specs") {
 			return filepath.Base(file) == "support_test.go"
 		}
-		if (beneath(path, "testsupport") || besideItsModule(path)) && !starts {
+		if (beneath(path, "internal/testing")) && !starts {
 			return true
 		}
 	}
@@ -432,99 +289,83 @@ func permits(file, imported string) bool {
 	// bypass the feature boundary or make a client link a server. They read
 	// a stream to its end as any client of the API does, with the SDK's
 	// reader (sdk/go).
-	if test && ofTheBuild(dir) && (beneath(path, "sdk/go/api") || path == "sdk/go/entity" || path == "sdk/go" || beneath(path, "build/engine/pluginapi") || path == "build/engine/engine/source" || path == "build/engine/exec/reapi") {
+	if test && ofTheBuild(dir) && (beneath(path, "sdk/go/api") || path == "sdk/go/entity" || beneath(path, "build/engine/pluginapi") || path == "build/engine/source" || path == "build/execution/reapi") {
 		return true
 	}
 	// A server's test reads what it was refused by its reason as any
 	// client of the API does, with the SDK's one reader of it
 	// (frontseat.Reason).
-	if test && path == "sdk/go" && slices.ContainsFunc(serverParts, func(part string) bool { return beneath(dir, part) }) {
+	if test && dir == "build/daemon/service" && path == "sdk/go/buildclient" {
 		return true
 	}
+
 	// Evaluation's tests load a real plugin as the host's own tests do.
-	if test && (dir == "build/engine/pluginhost" || dir == "build/engine/engine/evaluate") && path == "build/engine/pluginhost/conformance" {
+	if test && (dir == "build/engine/pluginhost" || dir == "build/engine/evaluate") && path == "build/engine/pluginhost/conformance" {
 		return true
 	}
 	// A test is given a repository held in memory as pluginhosttest holds
 	// it, and the catalog files catalogtest writes.
-	if test && ofTheBuild(dir) && (path == "build/engine/pluginhost/pluginhosttest" || path == "build/engine/engine/catalog/catalogtest") {
+	if test && ofTheBuild(dir) && (path == "build/engine/pluginhost/pluginhosttest" || path == "build/engine/catalog/catalogtest") {
 		return true
 	}
-	// A test whose grid runs nothing answers what the tools package asks
-	// of a grid as toolstest does.
-	if test && ofTheBuild(dir) && path == "build/engine/exec/tools/toolstest" {
+	// These tests exercise cache reuse with a real consumer.
+	if test && (dir == "build/execution/reapi" || dir == "build/execution/stage" || dir == "build/execution/publish") && path == "build/execution/cache" {
+		return true
+	}
+	// A test grid can use the same tool fixtures across packages.
+	if test && ofTheBuild(dir) && path == "build/execution/tools/toolstest" {
 		return true
 	}
 	// A test is given a repository of the files it names, as a run sees
 	// it, as sourcetest gives it, and the test grid as reapitest dials it.
-	if test && ofTheBuild(dir) && (path == "build/engine/engine/source/sourcetest" || path == "build/engine/exec/reapi/reapitest") {
+	if test && ofTheBuild(dir) && (path == "build/engine/source/sourcetest" || path == "build/execution/reapi/reapitest") {
 		return true
 	}
 	// The test of a build daemon's life over the build daemon itself
-	// composes them as the daemon's program does (life.Serve), in a
+	// composes them as the daemon's program does (lifecycle.Serve), in a
 	// package of its own, the life importing the build: no part of the
 	// build imports the life.
-	if test && dir == "build/daemon/build" && strings.HasSuffix(file, "/yields_test.go") && path == "build/daemon/life" {
+	if test && dir == "build/daemon/service" && strings.HasSuffix(file, "/yields_test.go") && path == "build/daemon/lifecycle" {
 		return true
 	}
 	// A daemon's life is asked by its tests, and by that one, as the
 	// command line asks it, as lifetest asks it.
-	if test && (dir == "build/daemon/life" || dir == "build/daemon/build" && strings.HasSuffix(file, "/yields_test.go")) && path == "build/daemon/life/lifetest" {
+	if test && (dir == "build/daemon/lifecycle" || dir == "build/daemon/service" && strings.HasSuffix(file, "/yields_test.go")) && path == "build/daemon/lifecycle/lifetest" {
 		return true
 	}
 	// A watch's tests are given daemons that wait for what a build read
 	// to change as a build daemon waits, by the engine's own look, as
 	// sourcetest gives it: the command line itself looks at no file.
-	if test && dir == "cli/internal/cmd" && path == "build/engine/engine/source/sourcetest" {
+	if test && dir == "cli/internal/cmd" && path == "build/engine/source/sourcetest" {
 		return true
 	}
 	// A test of the plan, and of what schedules it, is given the actions
 	// it is about as plantest writes them.
-	if test && ofTheBuild(dir) && path == "build/engine/engine/plan/plantest" {
+	if test && ofTheBuild(dir) && path == "build/engine/plan/plantest" {
 		return true
 	}
 	if test && ofTheBuild(dir) && (path == "build/engine/pattern" || path == "build/engine/pins") {
 		return true
 	}
-	// The control plane's tests, and the build's, are given the version
-	// control system the programs choose (chosen.System), so that what
-	// they prove is proven of that system; the control plane and the
-	// build ask it through its port alone, and are given it by the
-	// program that composes them.
-	if test && (beneath(dir, "workspace/server/controlplane") || dir == "build/daemon/build") && path == "common/vcs/chosen" {
+
+	if test && dir == "build/daemon/service" && path == "common/vcs/chosen" {
 		return true
 	}
-	// The tests of what fills a workspace plant what the version control
-	// system would find, with that system itself; what fills a workspace
-	// is given it by the one package that chooses it.
-	if test && beneath(dir, "workspace/box/source") && path == "common/vcs/git" {
+	if test && file == "build/daemon/lifecycle/output_cache_test.go" && (path == "build/execution/cache" || path == "build/execution" || path == "build/execution/reapi" || path == "build/execution/reapi/reapitest") {
 		return true
 	}
-	// The gateway's driver's tests ask the container runtime what an
-	// image starts, as the sandbox service does; the driver does not.
-	if test && dir == "sandbox/driver/openshell" && path == "core/image" {
+	if test && file == "build/daemon/lifecycle/embedded_test.go" && (path == "build/execution/cache" || path == "build/execution" || path == "common/confine") {
 		return true
 	}
-	if file == "build/daemon/build/build.go" && path == "build/engine/exec/reapi" {
+	if file == "build/daemon/service/build.go" && (path == "build/execution/reapi" || path == "build/grid/embedded") {
 		return true
 	}
 	for _, allowed := range p.imports {
 		if root, all := strings.CutSuffix(allowed, "/**"); all && beneath(path, root) || path == allowed {
 			return true
 		}
-		// The test support is one thing to whoever may use it, wherever
-		// each piece of it is: beside the module it starts, or at the top.
-		if allowed == "testsupport/**" && besideItsModule(path) {
-			return true
-		}
 	}
 	return false
-}
-
-// besideItsModule is whether a package is test support that is beside
-// the module it serves, and not at the top.
-func besideItsModule(path string) bool {
-	return beneath(path, "stack/testsupport") || beneath(path, "sandbox/testsupport") || beneath(path, "workspace/server/controlplanetest")
 }
 
 func TestEverySourceFileHasAnOwnerAndObeysItsImports(t *testing.T) {
@@ -586,8 +427,7 @@ func repositoryRoot(t *testing.T) string {
 // its history, and the client's, which reads a checkout of this machine.
 // Each is chosen by the one package beside it and by nothing else.
 var versionControl = map[string]string{
-	"common/vcs/git":       "common/vcs/chosen",
-	"cli/internal/vcs/git": "cli/internal/machine",
+	"common/vcs/git": "common/vcs/chosen",
 }
 
 // gitItself is git as both version control packages run it and read
@@ -672,98 +512,6 @@ func TestOnlyOnePackageNamesAVersionControlSystem(t *testing.T) {
 				t.Errorf("%s names git (%s): only a version control package runs it", file, literal.Value)
 			}
 			return true
-		})
-	}
-}
-
-// containerDriver is the one driver of the container runtime: test
-// support, which no program links.
-const containerDriver = "sandbox/testsupport/testcontainer"
-
-// driverPort is the port the sandbox service drives its drivers through,
-// and gatewayDriver the one driver beneath it: the OpenShell gateway's.
-const (
-	driverPort    = "sandbox/driver"
-	gatewayDriver = "sandbox/driver/openshell"
-)
-
-// containerRuntimeUses is what a file does that could make a sandbox
-// with the container runtime where it may not: every sandbox a program
-// makes is the OpenShell gateway's, and the driver of the container
-// runtime is for tests alone. A test of the journey is held as a
-// program is, since one that made a workspace so would prove nothing of
-// what a person is given. A package beneath the drivers' port
-// (sandbox/driver) that is not the gateway's driver, where there is none,
-// is refused to tests too: it would be a second driver beside the
-// gateway's, which the sandbox's one implementation leaves no room for.
-func containerRuntimeUses(file string, source []byte) ([]string, error) {
-	file = filepath.ToSlash(file)
-	parsed, err := parser.ParseFile(token.NewFileSet(), file, source, parser.ImportsOnly)
-	if err != nil {
-		return nil, err
-	}
-	test := strings.HasSuffix(file, "_test.go")
-	var refused []string
-	for _, spec := range parsed.Imports {
-		path := strings.TrimPrefix(strings.Trim(spec.Path.Value, "\"`"), module+"/")
-		beside := beneath(path, driverPort) && path != driverPort && !beneath(path, gatewayDriver)
-		if path != containerDriver && !beside {
-			continue
-		}
-		if !test || strings.HasPrefix(file, "specs/") || beside {
-			refused = append(refused, fmt.Sprintf("%s makes sandboxes with the container runtime (%s): a program's are the gateway's, and that driver is for a test of a server alone", file, path))
-		}
-	}
-	return refused, nil
-}
-
-func TestNoProgramMakesSandboxesWithTheContainerRuntime(t *testing.T) {
-	t.Parallel()
-	root := repositoryRoot(t)
-	for file := range importsUnder(t, root, root) {
-		source, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		refused, err := containerRuntimeUses(file, source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, why := range refused {
-			t.Error(why)
-		}
-	}
-}
-
-// What the rule above refuses, each tried, beside what it allows.
-func TestEveryWayToTheContainerRuntimeIsSeen(t *testing.T) {
-	t.Parallel()
-	driver := module + "/" + containerDriver
-	for name, c := range map[string]struct {
-		file, source string
-		refused      bool
-	}{
-		"a server's test":                 {"grid/runner/attempt_test.go", `package runner; import "` + driver + `"`, false},
-		"the sandbox service's test":      {"sandbox/runner_test.go", `package sandbox_test; import "` + driver + `"`, false},
-		"under another name, in a test":   {"sandbox/runner_test.go", `package sandbox_test; import made "` + driver + `"`, false},
-		"the grid's runner":               {"grid/runner/runner.go", `package runner; import "` + driver + `"`, true},
-		"the sandbox service":             {"sandbox/sandbox.go", `package sandbox; import made "` + driver + `"`, true},
-		"a program":                       {"cmd/frontseat-server/main.go", `package main; import _ "` + driver + `"`, true},
-		"a test of the journey":           {"specs/cli/local_test.go", `package cli; import "` + driver + `"`, true},
-		"a driver beside the gateway's":   {"grid/runner/pool.go", `package runner; import "` + module + `/sandbox/driver/podman"`, true},
-		"a driver beside, even in a test": {"sandbox/runner_test.go", `package sandbox_test; import "` + module + `/sandbox/driver/podman"`, true},
-		"the gateway's driver":            {"grid/runner/pool.go", `package runner; import "` + module + `/sandbox/driver/openshell"`, false},
-		"the drivers' port":               {"sandbox/sandbox.go", `package sandbox; import "` + module + `/sandbox/driver"`, false},
-		"what an image starts, asked":     {"sandbox/sandbox.go", `package sandbox; import "` + module + `/core/image"`, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			refused, err := containerRuntimeUses(c.file, []byte(c.source))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (len(refused) > 0) != c.refused {
-				t.Fatalf("refused = %v, want refused %v", refused, c.refused)
-			}
 		})
 	}
 }
@@ -1137,11 +885,11 @@ func generatedElsewhere(files, outs []string) []string {
 func TestGeneratedGoElsewhereIsFound(t *testing.T) {
 	t.Parallel()
 	outs := []string{"sdk/go/api", "build/engine/pluginapi"}
-	held := []string{"sdk/go/api/frontseat/build/v1alpha1/run.pb.go", "sdk/go/api/x/xconnect/x.connect.go", "build/engine/pluginapi/p/p.pb.go", "build/daemon/build/build.go"}
+	held := []string{"sdk/go/api/frontseat/build/v1alpha1/run.pb.go", "sdk/go/api/x/xconnect/x.connect.go", "build/engine/pluginapi/p/p.pb.go", "build/daemon/service/build.go"}
 	if stray := generatedElsewhere(held, outs); len(stray) != 0 {
 		t.Errorf("generated Go where a template writes it was refused: %v", stray)
 	}
-	refused := []string{"build/daemon/build/hand.pb.go", "client/x.connect.go", "sdk/go/apix/y.pb.go"}
+	refused := []string{"build/daemon/service/hand.pb.go", "client/x.connect.go", "sdk/go/apix/y.pb.go"}
 	if stray := generatedElsewhere(append(slices.Clone(held), refused...), outs); !slices.Equal(stray, refused) {
 		t.Errorf("found %v, want %v", stray, refused)
 	}
@@ -1204,29 +952,14 @@ var clientShares = map[string]string{
 	"common/git":     "git, as frontseat runs it over a checkout: the command line reads a checkout of this machine with it",
 	"common/confine": "what git ends a process group with, the confiner's one way past a sandbox's refusal of a signal to a group (owner's ruling, 2026-11-19)",
 	"core/telemetry": "the command line's telemetry, which it hands the SDK's client",
-	"core/ports":     "where the local stack's control plane is reached, said once",
-	"stack/local":    "what the command line keeps on this machine is where the stack and the test support find it (local.Config)",
-	"stack/image":    "the stack's files, which stack/local reads what the stack is from",
 }
 
-// clientBuilds is the build daemon, which the command line starts of
-// itself for the directory it builds, as Bazel's and Buck2's clients do
-// (owner, 2026-11-23): its life, what it is told, the build it serves
-// and the engine beneath it, with what those are built on. It is the
-// build's alone: nothing of a box, of a control plane, of a sandbox, of
-// the grid's runner or of the stack's programs.
 var clientBuilds = []string{
-	"build/daemon/life", "build/daemon/settings", "build/daemon/build", "build/daemon/directory", "build/engine",
+	"build/daemon/lifecycle", "build/daemon/settings", "build/daemon/service", "build/daemon/directory", "dice", "build/engine", "build/execution", "build/grid/embedded", "build/grid/storage", "build/grid/internal",
 	"common/record", "common/runner", "common/vcs",
 	"core/httpserver", "core/image", "core/keyed", "core/lockfile", "core/page", "core/plain", "core/poll", "core/refusal",
 }
 
-// notAClients says why a package the command line links is none it may
-// link, or "" where it may: its own, the Go SDK's, one of clientShares,
-// the build daemon's (clientBuilds), or no package of this repository.
-// Test support is refused wherever it is, and so is every other
-// package: a box's, a control plane's, a sandbox's, the runner's, the
-// stack's programs, the specs.
 func notAClients(linked string) string {
 	path, local := strings.CutPrefix(linked, module+"/")
 	switch {
@@ -1288,37 +1021,35 @@ func TestClientProductionDependencyClosure(t *testing.T) {
 	}
 }
 
-// The controls: what the command line may link is allowed, and a
-// package of a server, of the stack's programs or of the test support,
-// wherever it is, is refused.
 func TestWhatIsNoClientsIsFound(t *testing.T) {
 	t.Parallel()
 	for linked, refused := range map[string]bool{
-		"connectrpc.com/connect":                        false,
-		module + "/cli/internal/cmd":                    false,
-		module + "/sdk/go/api/frontseat/build/v1alpha1": false,
-		module + "/common/git":                          false,
-		module + "/stack/local":                         false,
-		module + "/stack":                               true,
-		module + "/stack/box":                           true,
-		module + "/build/daemon/build":                  false,
-		module + "/build/daemon/life":                   false,
-		module + "/build/engine/model":                  false,
-		module + "/common/vcs/chosen":                   false,
-		module + "/workspace/box/supervisor":            true,
-		module + "/build/engine/exec/tools/toolstest":   true,
-		module + "/grid/runner":                         true,
-		module + "/sandbox":                             true,
-		module + "/workspace/server/controlplane":       true,
-		module + "/workspace/box/source":                true,
-		module + "/core/secretfile":                     true,
-		module + "/testsupport/testfiles":               true,
-		module + "/stack/testsupport/testgrid":          true,
-		module + "/sandbox/testsupport/testsandbox":     true,
-		module + "/sandbox/testsupport/testbuild":       true,
-		module + "/workspace/server/controlplanetest":   true,
-		module + "/workspace/server/toldtest":           true,
-		module + "/specs/buildtest":                     true,
+		"connectrpc.com/connect":                         false,
+		module + "/cli/internal/cmd":                     false,
+		module + "/sdk/go/api/frontseat/build/v1alpha1":  false,
+		module + "/common/git":                           false,
+		module + "/stack/local":                          true,
+		module + "/stack/image":                          true,
+		module + "/stack":                                true,
+		module + "/stack/box":                            true,
+		module + "/build/daemon/service":                 false,
+		module + "/build/daemon/lifecycle":               false,
+		module + "/build/engine/model":                   false,
+		module + "/common/vcs/chosen":                    false,
+		module + "/workspace/box/supervisor":             true,
+		module + "/build/execution/tools/toolstest":      true,
+		module + "/build/grid/worker":                    true,
+		module + "/sandbox":                              true,
+		module + "/workspace/server/controlplane":        true,
+		module + "/workspace/box/source":                 true,
+		module + "/core/secretfile":                      true,
+		module + "/internal/testing/testfiles":           true,
+		module + "/internal/testing/testgrid":            true,
+		module + "/sandbox/internal/testing/testsandbox": true,
+		module + "/sandbox/internal/testing/testbuild":   true,
+		module + "/workspace/server/controlplanetest":    true,
+		module + "/workspace/server/toldtest":            true,
+		module + "/specs/buildtest":                      true,
 	} {
 		if why := notAClients(linked); (why != "") != refused {
 			t.Errorf("%s: %q, want refused %v", linked, why, refused)
@@ -1328,383 +1059,6 @@ func TestWhatIsNoClientsIsFound(t *testing.T) {
 
 // gate is how a task asks the gate program (specs/cmd/gate)
 // to run a verb over every module go.work uses.
-const gate = "go run ./specs/cmd/gate "
-
-// asked reads a task's command as the gate reads it, where it runs the
-// gate; ok is false for a command that runs something else, or that the
-// gate would refuse, which a task's run then fails by itself.
-func asked(command string) (gatecommand.Command, bool) {
-	rest, is := strings.CutPrefix(command, gate)
-	if !is {
-		return gatecommand.Command{}, false
-	}
-	read, err := gatecommand.Parse(strings.Fields(rest))
-	return read, err == nil
-}
-
-// stack is what a task's tests are told of the stack: a task that needs
-// no stack tells them there is none, and one that needs it never does.
-type stack bool
-
-const (
-	noStack   stack = false
-	needStack stack = true
-)
-
-// uncovered says what a task's commands leave out of a verb of the gate
-// program, or run weaker than it must: "every module" where no command
-// runs the verb over all of them; each directory one command leaves to
-// another (-except DIR) that no later command runs whole (-only DIR, by
-// the same reading of what is beneath it, of test, or of chosen, which
-// runs every spec of it whose key has no recorded pass); and, for test,
-// a command that
-// weaker refuses. A gate that leaves nothing out covers every module,
-// which the gate program's own tests hold
-// (TestEveryModuleTheWorkspaceUsesIsGated).
-func uncovered(commands []string, verb string, needs stack) []string {
-	var missing []string
-	gated := false
-	for i, command := range commands {
-		read, ok := asked(command)
-		if !ok || read.Verb != verb || len(read.Only) > 0 {
-			continue
-		}
-		gated = true
-		if verb != "test" {
-			continue
-		}
-		missing = append(missing, weaker(command, read, needs)...)
-		for _, dir := range read.Except {
-			ran := false
-			for _, later := range commands[i+1:] {
-				if then, ok := asked(later); ok && (then.Verb == "test" || then.Verb == "chosen") && slices.Contains(then.Only, dir) {
-					ran = true
-					missing = append(missing, weaker(later, then, needs)...)
-				}
-			}
-			if !ran {
-				missing = append(missing, dir)
-			}
-		}
-	}
-	if !gated {
-		return []string{"every module"}
-	}
-	return missing
-}
-
-// weaker says how a gate's test command runs weaker than a gate must:
-// what it passes to go is not only what a gate may (-count=1, -race, -v,
-// -timeout and -parallel, each once at most, the race detector and
-// -count=1 always),
-// so that no test is left out by name, length, listing or another runner;
-// it runs only the packages whose tests can ask for the stack
-// (-needs-stack) where the task runs with none, which is the task that
-// runs every other; and what it tells its tests of the stack is not what
-// the task needs.
-func weaker(command string, read gatecommand.Command, needs stack) []string {
-	var out []string
-	seen := map[string]bool{}
-	for f := 0; f < len(read.Go); f++ {
-		field := read.Go[f]
-		name, value, valued := strings.Cut(field, "=")
-		switch {
-		case field == "-count=1" || field == "-race" || field == "-v":
-		case (name == "-timeout" || name == "-parallel") && valued && value != "":
-		case (field == "-timeout" || field == "-parallel") && f+1 < len(read.Go) && !strings.HasPrefix(read.Go[f+1], "-"):
-			f++
-		default:
-			out = append(out, fmt.Sprintf("what %s may leave out, in %s", field, command))
-			continue
-		}
-		if seen[name] {
-			out = append(out, fmt.Sprintf("%s twice, in %s", name, command))
-		}
-		seen[name] = true
-	}
-	if !seen["-race"] {
-		out = append(out, "the race detector, in "+command)
-	}
-	if !seen["-count"] {
-		out = append(out, "-count=1, which runs every test again, in "+command)
-	}
-	if read.NeedsStack && needs == noStack {
-		out = append(out, "the packages whose tests ask for no stack, in "+command)
-	}
-	if read.NoStack != bool(!needs) {
-		if needs {
-			out = append(out, "the stack its tests need, in "+command)
-		} else {
-			out = append(out, "the word that it runs with no stack, in "+command)
-		}
-	}
-	return out
-}
-
-// mise owns TOML parsing. What `check` vets and tests, and what `test`
-// tests, is every module, through the gate program, with the race
-// detector and nothing else that could leave a test out: a new module or
-// package cannot escape them. `check` tells its tests there is no stack,
-// and runs every package; `test`, which needs it, never does, and may
-// run only the packages whose tests can ask for it
-// (TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack): the two
-// together run every test, each as it is run where its stack is.
-func TestValidationTasksCoverEveryModule(t *testing.T) {
-	t.Parallel()
-	root := repositoryRoot(t)
-	run := func(task string) []string {
-		cmd := exec.Command("mise", "tasks", "info", task, "--json")
-		cmd.Dir = root
-		raw, err := cmd.Output()
-		if err != nil {
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				t.Fatalf("mise tasks info %s: %v\n%s", task, err, exit.Stderr)
-			}
-			t.Fatal(err)
-		}
-		var config struct{ Run []string }
-		if err = json.Unmarshal(raw, &config); err != nil {
-			t.Fatal(err)
-		}
-		return config.Run
-	}
-	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}, "test:all": {"test"}} {
-		steps := taskSteps(run(task), run)
-		commands := make([]string, len(steps))
-		for i, each := range steps {
-			commands[i] = each.command
-		}
-		for _, verb := range verbs {
-			if missing := uncovered(commands, verb, stack(task != "check")); len(missing) > 0 {
-				t.Errorf("mise %s does not run gate %s over %s", task, verb, strings.Join(missing, "; "))
-			}
-		}
-		for _, command := range besideABudget(steps) {
-			t.Errorf("mise %s holds a budget beside another branch: %s", task, command)
-		}
-		// test:all runs every spec, choosing none by its key.
-		for _, command := range commands {
-			if read, ok := asked(command); ok && read.Verb == "chosen" && task != "test" {
-				t.Errorf("mise %s chooses specs by their keys: %s", task, command)
-			}
-		}
-	}
-}
-
-// step is a command a task runs, and whether it runs beside another
-// branch of the task: within a task named, with others, by one step
-// that runs tasks with mise.
-type step struct {
-	command string
-	beside  bool
-}
-
-// taskSteps is what a task's run runs, in order: each step that runs
-// tasks with mise (ranTasks) in place of the steps of the tasks it
-// names (run says a task's run, as mise reads it), beside each other
-// where it names more than one.
-func taskSteps(commands []string, run func(task string) []string) []step {
-	var out []step
-	for _, command := range commands {
-		named, runs := ranTasks(command)
-		if !runs {
-			out = append(out, step{command: command})
-			continue
-		}
-		for _, task := range named {
-			for _, each := range taskSteps(run(task), run) {
-				out = append(out, step{command: each.command, beside: each.beside || len(named) > 1})
-			}
-		}
-	}
-	return out
-}
-
-// ranTasks reads a step that runs tasks with mise (mise run A ::: B …),
-// after whatever it runs first and with what it is given in its
-// environment (… && NAME=value mise run …), and returns the tasks
-// it names. It is told only that every task runs
-// to its end whatever another does (--continue-on-error), and how many
-// run at once (--jobs); a step told anything else, or that gives a task
-// arguments, is read as no step that runs tasks, so that nothing a gate
-// is asked for is hidden in it: it covers no module.
-func ranTasks(command string) ([]string, bool) {
-	if at := strings.LastIndex(command, " && "); at >= 0 {
-		command = command[at+len(" && "):]
-	}
-	fields := strings.Fields(command)
-	// What it is given in its environment (NAME=value mise run …).
-	for len(fields) > 0 && strings.Contains(fields[0], "=") && !strings.HasPrefix(fields[0], "-") {
-		fields = fields[1:]
-	}
-	if len(fields) < 3 || fields[0] != "mise" || fields[1] != "run" {
-		return nil, false
-	}
-	rest := fields[2:]
-	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
-		switch {
-		case rest[0] == "--continue-on-error" || rest[0] == "-c" || strings.HasPrefix(rest[0], "--jobs="):
-			rest = rest[1:]
-		case (rest[0] == "--jobs" || rest[0] == "-j") && len(rest) > 1:
-			rest = rest[2:]
-		default:
-			return nil, false
-		}
-	}
-	var named []string
-	for i, field := range rest {
-		if i%2 == 1 {
-			if field != ":::" {
-				return nil, false
-			}
-			continue
-		}
-		if field == ":::" || strings.HasPrefix(field, "-") {
-			return nil, false
-		}
-		named = append(named, field)
-	}
-	if len(named) == 0 || len(rest)%2 == 0 {
-		return nil, false
-	}
-	return named, true
-}
-
-// besideABudget is each command that holds a budget (gate budget)
-// beside another branch of its task: a budget's time is held only with
-// nothing beside it (testsupport/testbudget).
-func besideABudget(steps []step) []string {
-	var out []string
-	for _, each := range steps {
-		if read, ok := asked(each.command); ok && read.Verb == "budget" && each.beside {
-			out = append(out, each.command)
-		}
-	}
-	return out
-}
-
-// A step that runs tasks with mise is read as their steps, so a gate
-// asked for in one of them covers what it runs; one told what could
-// leave a task unrun covers nothing, and a budget held in a branch
-// beside another is found, where one held after the branches is not.
-func TestATaskThatRunsTasksBesideEachOtherIsReadAsTheirSteps(t *testing.T) {
-	t.Parallel()
-	tasks := map[string][]string{
-		"go":     {gate + "vet", gate + "test -no-stack -- -count=1 -race"},
-		"static": {gate + "fmt"},
-		"budget": {gate + "budget"},
-	}
-	run := func(task string) []string { return tasks[task] }
-	commands := func(steps []step) []string {
-		var out []string
-		for _, each := range steps {
-			out = append(out, each.command)
-		}
-		return out
-	}
-	beside := taskSteps([]string{`modules="$(prepare)" && MODULES="$modules" mise run --continue-on-error --jobs 3 go ::: static`, gate + "budget"}, run)
-	for _, verb := range []string{"vet", "test", "fmt", "budget"} {
-		if missing := uncovered(commands(beside), verb, noStack); len(missing) > 0 {
-			t.Errorf("gate %s run in a task beside another left out %v", verb, missing)
-		}
-	}
-	if got := besideABudget(beside); len(got) != 0 {
-		t.Errorf("a budget held after the branches is found beside one: %v", got)
-	}
-	if got := besideABudget(taskSteps([]string{"mise run -c -j 2 go ::: budget"}, run)); !slices.Equal(got, []string{gate + "budget"}) {
-		t.Errorf("a budget held beside another branch is found as %v", got)
-	}
-	if got := besideABudget(taskSteps([]string{"mise run budget"}, run)); len(got) != 0 {
-		t.Errorf("a budget held in a task alone is found beside another: %v", got)
-	}
-	for _, command := range []string{
-		"mise run --force go ::: static",
-		"mise run go static",
-		"mise run go ::: static :::",
-		"mise run go ::: --jobs 2",
-		"mise run",
-		"mise go",
-	} {
-		if missing := uncovered(commands(taskSteps([]string{command}, run)), "vet", noStack); !slices.Equal(missing, []string{"every module"}) {
-			t.Errorf("%q: gate vet left out %v, want every module", command, missing)
-		}
-	}
-}
-
-func TestMissingValidationModuleIsRefused(t *testing.T) {
-	t.Parallel()
-	refused := func(commands []string, verb string, needs stack, want string) {
-		t.Helper()
-		if got := strings.Join(uncovered(commands, verb, needs), "; "); got != want {
-			t.Errorf("%q: left out %q, want %q", commands, got, want)
-		}
-	}
-	all := gate + "test -- -count=1 -race -v -timeout 45m -parallel 6"
-	refused([]string{all}, "test", needStack, "")
-	refused([]string{gate + "test -no-stack -- -count=1 -race"}, "test", noStack, "")
-	refused([]string{gate + "vet"}, "test", needStack, "every module")
-	refused([]string{gate + "tests -- -count=1 -race"}, "test", needStack, "every module")
-	refused([]string{"go test -race ./cli/... ./server/..."}, "test", needStack, "every module")
-	// A command that runs some packages alone covers no module.
-	refused([]string{gate + "test -only specs/build -- -count=1 -race"}, "test", needStack, "every module")
-	// What one command leaves to another is run whole by a later one, and
-	// by nothing else: an earlier command, a go test of one package (which
-	// misses a package added beneath it), another directory, or a word
-	// after -args does not run it.
-	except := gate + "test -except specs/build -- -count=1 -race"
-	refused([]string{except, gate + "test -only specs/build -- -count=1 -race -parallel 6"}, "test", needStack, "")
-	refused([]string{gate + "test -except=specs/build -- -count=1 -race", gate + "test --only=specs/build -- -count=1 -race"}, "test", needStack, "")
-	refused([]string{gate + "test --except specs/build -- -count=1 -race"}, "test", needStack, "specs/build")
-	refused([]string{except}, "test", needStack, "specs/build")
-	// What one command leaves to another may be chosen by its keys, the
-	// flags held as a test command's are; a chosen command of another
-	// directory runs none of it.
-	refused([]string{except, gate + "chosen -only specs/build -- -count=1 -race -parallel 12"}, "test", needStack, "")
-	refused([]string{except, gate + "chosen -only specs/build -- -race"}, "test", needStack, "-count=1, which runs every test again, in "+gate+"chosen -only specs/build -- -race")
-	refused([]string{except, gate + "chosen -only specs/builds -- -count=1 -race"}, "test", needStack, "specs/build")
-	// A task against the stack may run only the packages whose tests can
-	// ask for it (-needs-stack), what it leaves to a later command still
-	// run whole by one; a task with no stack runs every package, and one
-	// told both words is no gate's command, so it runs nothing.
-	needing := gate + "test -needs-stack -except specs/build -- -count=1 -race"
-	refused([]string{needing, gate + "test -only specs/build -- -count=1 -race"}, "test", needStack, "")
-	refused([]string{needing}, "test", needStack, "specs/build")
-	refused([]string{gate + "test -needs-stack -- -count=1 -race"}, "test", noStack, "the packages whose tests ask for no stack, in "+gate+"test -needs-stack -- -count=1 -race; the word that it runs with no stack, in "+gate+"test -needs-stack -- -count=1 -race")
-	refused([]string{gate + "test -no-stack -needs-stack -- -count=1 -race"}, "test", noStack, "every module")
-	refused([]string{gate + "test -only specs/build -- -count=1 -race", except}, "test", needStack, "specs/build")
-	refused([]string{except, gate + "go-test -race ./specs/build/..."}, "test", needStack, "specs/build")
-	refused([]string{except, gate + "test -only specs/builds -- -count=1 -race"}, "test", needStack, "specs/build")
-	// What follows -- is go's, and leaves no directory out; but only what a
-	// gate may pass is passed there.
-	refused([]string{gate + "test -- -count=1 -race -except specs/build"}, "test", needStack, "what -except may leave out, in "+gate+"test -- -count=1 -race -except specs/build; what specs/build may leave out, in "+gate+"test -- -count=1 -race -except specs/build")
-	refused([]string{gate + "test -- -count=1"}, "test", needStack, "the race detector, in "+gate+"test -- -count=1")
-	refused([]string{gate + "test -- -race -v"}, "test", needStack, "-count=1, which runs every test again, in "+gate+"test -- -race -v")
-	refused([]string{gate + "test -- -race -count=2"}, "test", needStack, "what -count=2 may leave out, in "+gate+"test -- -race -count=2; -count=1, which runs every test again, in "+gate+"test -- -race -count=2")
-	refused([]string{gate + "test -- -count=1 -race -race"}, "test", needStack, "-race twice, in "+gate+"test -- -count=1 -race -race")
-	for _, chosen := range []string{"-run TestA", "-run=TestA", "--run=TestA", "-test.run=TestA", "-test.short", "-skip TestA", "-short", "-list .", "-exec true", "-args -x", "-timeout", "-race=false", "-cover"} {
-		command := gate + "test -- -count=1 -race " + chosen
-		if got := uncovered([]string{command}, "test", needStack); len(got) == 0 {
-			t.Errorf("%q was taken", command)
-		}
-		later := gate + "test -only specs/build -- -count=1 -race " + chosen
-		if got := uncovered([]string{except, later}, "test", needStack); len(got) == 0 {
-			t.Errorf("%q was taken where it runs what another left", later)
-		}
-	}
-	// A task that needs the stack is never told there is none, with one
-	// dash or two; one that runs with none always says so.
-	for _, nostack := range []string{gate + "test -no-stack -- -count=1 -race", gate + "test --no-stack -- -count=1 -race", gate + "test -no-stack=true -- -count=1 -race"} {
-		refused([]string{nostack}, "test", needStack, "the stack its tests need, in "+nostack)
-		refused([]string{nostack}, "test", noStack, "")
-	}
-	refused([]string{all}, "test", noStack, "the word that it runs with no stack, in "+all)
-	refused([]string{except, gate + "test -no-stack -only specs/build -- -count=1 -race"}, "test", needStack, "the stack its tests need, in "+gate+"test -no-stack -only specs/build -- -count=1 -race")
-	// Verbs other than test are covered by being run, as the gate reads them.
-	refused([]string{gate + "vet"}, "vet", noStack, "")
-	refused([]string{gate + "vet ./..."}, "vet", noStack, "every module")
-}
-
 // A public constructor must not force callers to name its private runtime.
 func TestPublicFeatureSignaturesHideImplementationTypes(t *testing.T) {
 	t.Parallel()
@@ -1931,50 +1285,6 @@ func TestEquallySpecificOwnersAreRejected(t *testing.T) {
 	}
 }
 
-// whatFills is what fills a workspace's directory as the control plane
-// tells it: what a build is no part of.
-const whatFills = "workspace/box/source"
-
-// buildsOfWhatFills returns each file of the build, or of the directory
-// it reads, that imports what fills the directory, its tests too.
-func buildsOfWhatFills(imports map[string][]string) []string {
-	var out []string
-	for file, imported := range imports {
-		file = filepath.ToSlash(file)
-		if !strings.HasPrefix(file, "build/daemon/build/") && !strings.HasPrefix(file, "build/daemon/directory/") {
-			continue
-		}
-		if slices.Contains(imported, module+"/"+whatFills) {
-			out = append(out, file)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// A build needs a directory, and not whoever filled it: the build and
-// the directory it reads, and their tests, import nothing of what fills
-// a workspace, which a box's supervisor holds and no build does.
-func TestTheBuildReadsItsDirectoryAndNothingOfWhatFillsIt(t *testing.T) {
-	t.Parallel()
-	root := repositoryRoot(t)
-	for _, file := range buildsOfWhatFills(importsUnder(t, root, root)) {
-		t.Errorf("%s imports %s: a build reads its directory, and knows nothing of what fills it", file, whatFills)
-	}
-	// The controls: a file of the build that imports it is found, a test
-	// of the build too; a box's supervisor, which holds it, is not.
-	planted := map[string][]string{
-		"build/daemon/build/runs.go":             {module + "/" + whatFills},
-		"build/daemon/build/builds_test.go":      {module + "/" + whatFills},
-		"workspace/box/supervisor/supervisor.go": {module + "/" + whatFills},
-		"build/daemon/directory/read.go":         {module + "/common/record"},
-		"build/daemon/directory/other.go":        {module + "/" + whatFills},
-	}
-	if found := buildsOfWhatFills(planted); !slices.Equal(found, []string{"build/daemon/build/builds_test.go", "build/daemon/build/runs.go", "build/daemon/directory/other.go"}) {
-		t.Errorf("of what was planted, found %v", found)
-	}
-}
-
 // moduleOrder is the Go modules of the repository from the bottom up:
 // each requires only modules beneath it in this list, which is what the
 // repository is built of, in the order it is built. Go holds none of
@@ -1991,28 +1301,24 @@ var moduleOrder = []string{
 	"sdk/go",
 	// What a test of any module is helped by, and what every program is
 	// built on.
-	"testsupport",
+	"internal/testing",
 	"core",
 	// What some parts use and others do not, each a module of its own.
 	"common/confine",
 	"common/git",
 	"common/vcs",
 	"common/record",
-	"common/told",
+
 	"common/runner",
-	"stack",
-	"sandbox",
+
+	"dice",
+	"build/grid",
 	"build/engine",
+	"build/execution",
 	"build/daemon",
-	"grid",
-	"workspace/box",
-	"workspace/server",
+
 	// The programs, each a thin main over the part it runs.
-	"cmd/frontseat-confine",
-	"cmd/frontseat-runner",
-	"cmd/frontseat-box",
-	"cmd/frontseat-server",
-	"cmd/frontseat-stack",
+
 	"cli",
 	"specs",
 }
@@ -2142,27 +1448,27 @@ func TestAPackageImportsOnlyWhatItsModuleRequiresBeneathIt(t *testing.T) {
 	// is required, and of what is not this repository's are allowed; an
 	// import of a module above, of one beneath that go.mod does not
 	// require, and of what is of no module are found, in a test too.
-	required := map[string][]string{"core": {"testsupport"}, "stack": {"core"}, "sandbox": {"stack", "testsupport"}}
+	required := map[string][]string{"core": {"internal/testing"}, "build/engine": {"core"}, "cli": {"build/engine", "internal/testing"}}
 	allowed := map[string][]string{
-		"stack/box/box.go":         {module + "/stack/local", module + "/core/ports", "os"},
-		"core/poll/poll_test.go":   {module + "/testsupport/testrun"},
-		"sandbox/service_test.go":  {module + "/stack/testsupport/testgrid", module + "/sandbox/testsupport/drivertest", "connectrpc.com/connect"},
-		"sandbox/driver/driver.go": {module + "/sandbox"},
+		"build/engine/box/box.go": {module + "/build/engine/local", module + "/core/plain", "os"},
+		"core/poll/poll_test.go":  {module + "/internal/testing/testrun"},
+		"cli/service_test.go":     {module + "/build/engine/internal/testing/testgrid", module + "/cli/internal/testing/drivertest", "connectrpc.com/connect"},
+		"cli/driver/driver.go":    {module + "/cli"},
 	}
 	if found := crossings(required, allowed); len(found) != 0 {
 		t.Errorf("imports beneath and required were found: %v", found)
 	}
 	refused := map[string][]string{
-		"testsupport/testfiles/tree.go": {module + "/stack/local"},
-		"core/poll/poll_test.go":        {module + "/sandbox/testsupport/testsandbox"},
-		"sandbox/service.go":            {module + "/core/poll"},
-		"stack/stack.go":                {module + "/server/internal/build"},
+		"internal/testing/testfiles/tree.go": {module + "/build/engine/local"},
+		"core/poll/poll_test.go":             {module + "/cli/internal/testing/testcli"},
+		"cli/service.go":                     {module + "/core/poll"},
+		"build/engine/engine.go":             {module + "/server/internal/build"},
 	}
 	want := []string{
-		"core/poll/poll_test.go imports sandbox/testsupport/testsandbox, of the module sandbox, which is not beneath its own, core, in moduleOrder",
-		"sandbox/service.go imports core/poll, of the module core, which sandbox/go.mod does not require itself",
-		"stack/stack.go imports server/internal/build: one of them is of no module in moduleOrder",
-		"testsupport/testfiles/tree.go imports stack/local, of the module stack, which is not beneath its own, testsupport, in moduleOrder",
+		"build/engine/engine.go imports server/internal/build: one of them is of no module in moduleOrder",
+		"cli/service.go imports core/poll, of the module core, which cli/go.mod does not require itself",
+		"core/poll/poll_test.go imports cli/internal/testing/testcli, of the module cli, which is not beneath its own, core, in moduleOrder",
+		"internal/testing/testfiles/tree.go imports build/engine/local, of the module build/engine, which is not beneath its own, internal/testing, in moduleOrder",
 	}
 	if found := crossings(required, maps.Clone(refused)); !slices.Equal(found, want) {
 		t.Errorf("of the imports planted, found %v, want %v", found, want)

@@ -9,10 +9,31 @@ const { spawnSync } = require("node:child_process");
 
 const npm = join(dirname(dirname(process.execPath)), "lib", "node_modules", "npm");
 const cli = join(npm, "bin", "npm-cli.js");
-const ran = spawnSync(process.execPath, [cli, ...process.argv.slice(1)], { stdio: "inherit" });
-if (ran.error) throw ran.error;
-if (ran.signal) process.kill(process.pid, ran.signal);
-if (ran.status !== 0) process.exit(ran.status);
+// Use npm's bundled content cache. No workspace file chooses a cache path.
+async function fetchLocked() {
+    const fs = require("node:fs");
+    const dir = join(process.env.HOME, ".npm-archives");
+    if (fs.existsSync(dir)) {
+        const { pipeline } = require("node:stream/promises");
+        const cacache = require(join(npm, "node_modules", "cacache"));
+        const cache = join(process.env.npm_config_cache || join(process.env.HOME, ".npm"), "_cacache");
+        const files = fs.readdirSync(dir);
+        async function seed() {
+            while (files.length) {
+                const file = files.pop();
+                if (!/^[a-f0-9]{128}\.tgz$/.test(file)) throw Error("Invalid npm archive name");
+                const integrity = "sha512-" + Buffer.from(file.slice(0, -4), "hex").toString("base64");
+                await pipeline(fs.createReadStream(join(dir, file)), cacache.put.stream(cache, integrity, { integrity }));
+            }
+        }
+        await Promise.all(Array.from({length: Math.min(8, files.length)}, seed));
+    }
+    const ran = spawnSync(process.execPath, [cli, ...process.argv.slice(1)], { stdio: "inherit" });
+    if (ran.error) throw ran.error;
+    if (ran.signal) process.kill(process.pid, ran.signal);
+    if (ran.status !== 0) process.exit(ran.status);
+    return missing();
+}
 
 // What npm installs here is the tree npm ci builds, with npm's own
 // configuration, less what it leaves out: an optional package this
@@ -69,7 +90,7 @@ async function missing() {
     return wanted.filter((_, index) => !held[index]).map((node) => node.location + "@" + node.version);
 }
 
-missing().then(
+fetchLocked().then(
     (ids) => {
         if (ids.length > 0) {
             console.error("npm did not bring " + [...new Set(ids)].join(", ") + ", which it installs on this platform");

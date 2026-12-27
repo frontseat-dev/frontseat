@@ -3,7 +3,7 @@ package httpserver
 import (
 	"context"
 	"fmt"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 	"net/http"
 	"sync"
 	"testing"

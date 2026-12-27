@@ -6,9 +6,8 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
 // typescriptPackage is a package of TypeScript, whose build script no
@@ -33,10 +32,7 @@ func typescriptProjects() *typev1.OptionValue {
 
 func typescriptFixture(t *testing.T) conformance.Fixture {
 	t.Helper()
-	show, err := testmodule.Read("plugins/typescript/src/plugin/evaluate.mjs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	show := evaluationProgram(t, "sdk/plugin/src/javascript/paths.mjs", "sdk/plugin/src/javascript/angular.mjs", "plugins/typescript/src/plugin/evaluate.mjs")
 	fixture := installedFixture("typescript", "typescript-project", typescriptSource(),
 		files{"app/package.json": `{"name":"library"}`, "app/tsconfig.json": `{}`},
 		files{"app/package.json": `{"name":" ","devDependencies":{"typescript":"7.0.2"}}`, "app/tsconfig.json": `{}`},
@@ -44,7 +40,7 @@ func typescriptFixture(t *testing.T) conformance.Fixture {
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "read", Argument: "app/tsconfig.json", Found: true},
 		},
-		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", string(show), ".frontseat-typescript.json", "tsconfig.json"), ".frontseat-typescript.json")))
+		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", show, ".frontseat-typescript.json", "../", installedRoot, "tsconfig.json"), ".frontseat-typescript.json")))
 	fixture.Description.Options = []*pluginv1.OptionDeclaration{{Name: "projects", Default: typescriptProjects(), EntitySettable: true}}
 	options := map[string]*typev1.OptionValue{"projects": typescriptProjects()}
 	fixture.Analyze.Context.Options = options

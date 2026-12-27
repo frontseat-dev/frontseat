@@ -13,13 +13,7 @@ const claimed = new Set();
 
 // Read Angular's workspace model, including the unit-test builder's default.
 if (dependsOn('@angular/cli') && existsSync('angular.json')) {
-  const requireFromCli = createRequire(requireFromPackage.resolve('@angular/cli/package.json'));
-  const { workspaces } = requireFromCli('@angular-devkit/core');
-  const { NodeJsSyncHost } = requireFromCli('@angular-devkit/core/node');
-  const { workspace } = await workspaces.readWorkspace(
-    resolve('angular.json'),
-    workspaces.createWorkspaceHost(new NodeJsSyncHost()),
-  );
+  const { workspace } = await angularWorkspace(requireFromPackage);
   for (const project of workspace.projects.values()) {
     for (const target of project.targets.values()) {
       for (const options of [target.options, ...Object.values(target.configurations ?? {})]) {
@@ -99,7 +93,7 @@ function configPath(project) {
 const configs = Object.create(null);
 const queue = projects.map((project) => configPath(resolve(project)));
 for (const file of queue) {
-  if (Object.hasOwn(configs, file)) continue;
+  if (Object.hasOwn(configs, repositoryPath(file))) continue;
   const shown = spawnSync(process.execPath, [tsc, '--showConfig', '--project', file], {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -108,7 +102,7 @@ for (const file of queue) {
   if (shown.status !== 0) {
     const diagnostic = shown.stdout + shown.stderr;
     if (/^error TS1800[23]:/.test(diagnostic) && !/\nerror TS(?!1800[23]:)/.test(diagnostic)) {
-      configs[file] = { compilerOptions: {}, files: [], references: [] };
+      configs[repositoryPath(file)] = { compilerOptions: {}, files: [], references: [] };
       continue;
     }
     process.stderr.write(diagnostic);
@@ -119,15 +113,15 @@ for (const file of queue) {
   const options = config.compilerOptions ?? {};
   const directory = dirname(file);
   for (const key of ['outDir', 'declarationDir', 'outFile', 'rootDir', 'tsBuildInfoFile']) {
-    if (typeof options[key] === 'string') options[key] = resolve(directory, options[key]);
+    if (typeof options[key] === 'string') options[key] = repositoryPath(resolve(directory, options[key]));
   }
   const references = (config.references ?? []).map(({ path }) => configPath(resolve(directory, path)));
-  configs[file] = {
+  configs[repositoryPath(file)] = {
     compilerOptions: options,
-    files: (config.files ?? []).map((path) => resolve(directory, path)),
-    references,
+    files: (config.files ?? []).map((path) => repositoryPath(resolve(directory, path))),
+    references: references.map(repositoryPath),
   };
   queue.push(...references);
 }
 
-writeFileSync(result, JSON.stringify({ configs, claimed: [...claimed] }));
+writeFileSync(result, JSON.stringify({ configs, claimed: [...claimed].map(repositoryPath) }));

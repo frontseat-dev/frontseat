@@ -235,7 +235,9 @@ fn line(arguments: &[String], module: &str) -> String {
     let mut out = Vec::new();
     let mut before: Option<&str> = None;
     for argument in arguments {
-        out.push(held(before, argument, module));
+        if argument != "-buildid" {
+            out.push(held(before, argument, module));
+        }
         before = Some(argument.as_str());
     }
     out.join(" ")
@@ -395,6 +397,9 @@ fn held_to_the_go_command(
             // After `go tool`, and after the shell that starts the
             // linker, by the name it is given.
             let arguments = &action.command.as_ref().unwrap().arguments;
+            assert!(arguments
+                .windows(2)
+                .any(|w| w == ["-buildid", "{frontseat.action_id}"]));
             let from = if action.name.starts_with("compile/") {
                 2
             } else {
@@ -440,6 +445,17 @@ fn held_to_the_go_command(
         .unwrap();
     let id = String::from_utf8(id.stdout).unwrap();
     let ours = kept_of(&module.written).join(&link.name).join(&out);
+    let actual = crate::programs::go_command(&module.written.kept, "go")
+        .arg("tool")
+        .arg("buildid")
+        .arg(&ours)
+        .output()
+        .unwrap();
+    assert!(actual.status.success());
+    assert_eq!(
+        String::from_utf8(actual.stdout).unwrap().trim(),
+        crate::vet_tests::TEST_ACTION_ID
+    );
     let version = |program: &Path| {
         let printed = crate::programs::go_command(&module.written.kept, "go")
             .args(["version", "-m", program.to_str().unwrap()])
@@ -462,8 +478,8 @@ fn held_to_the_go_command(
     let command = again.command.as_mut().unwrap();
     let mut output = false;
     for argument in &mut command.arguments {
-        if argument.starts_with("-buildid=") {
-            *argument = format!("-buildid={linked_with}");
+        if argument == frontseat_plugin::placeholders::ACTION_ID {
+            argument.clone_from(&linked_with);
         } else if output {
             *argument = module.module().join(renamed).to_str().unwrap().to_string();
         }

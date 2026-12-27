@@ -1,8 +1,98 @@
 # The command line
 
-`frontseat --help` and each command's own `--help` say what each command
-does. This page holds what a program that runs `frontseat` relies on:
-how it ends.
+The local build creates both `dist/bin/frontseat` and its shorthand
+`dist/bin/fs`. Run either name without arguments to see commands grouped
+under Build, Explore and System. Use `fs <command> --help` for examples
+and options. Help works outside a checkout and starts no build daemon.
+
+## Choosing targets
+
+Use `gateway` for a unique component name, `payments/gateway` to specify
+its namespace, or `component:payments/gateway` for the full Backstage
+reference. Use `./payments/gateway` to select a directory. A missing
+namespaced component is an error even when a directory has that name.
+
+## Common options
+
+`build`, `test`, `generate` and `run` use the development configuration by
+default. Select production with `--config production`. Put Frontseat options
+before the program in `run`. Everything after the program goes to the program.
+
+```sh
+fs build gateway --config production
+fs test gateway -w
+fs generate -q
+fs run --config production gateway -- --port 8080
+fs query projects gateway -o json
+```
+
+Use `-o` or `--output` to choose `auto`, `plain` or `json`. A query writes
+one JSON document. A build, test or generation writes one event per line.
+These commands and the rule commands also accept `-w` for watch, `-v` for verbose and
+`-q` for quiet. Watching cannot be combined with `--fix`.
+
+## Rules
+
+Run `fs check` without flags for all checks in the current build root.
+Select a project with `fs check gateway`. Use `fs lint` to check code quality
+and `fs format --check` to verify formatting. The default `fs format`
+writes fixes to the checkout. Both `check` and `lint` require `--fix` to
+write. Only selected checks can apply fixes. A cross-platform fix requires
+the pinned host installation in mise. The check still runs on the configured grid.
+
+```sh
+fs query rules
+fs query rules gateway --type compliance
+fs check gateway --category format
+fs check --rule go/format
+fs lint gateway --fix
+fs format gateway
+```
+
+Filters intersect. A check with explicit filters that match no rules fails.
+A filtered check describes only the selected scope. See
+[repository rule policy](configuration.md#rule-policy) for enforcement.
+Generation remains a separate operation.
+
+## Exploring the build
+
+```sh
+fs status
+fs query projects gateway
+fs query dependencies gateway
+fs query dependents gateway
+fs query why gateway ledger
+fs query actions gateway
+fs query inputs //gateway:go.format
+fs query outputs //gateway:go.compile
+```
+
+`status` reports the build root and configured executor without starting a
+build. Graph queries may evaluate project metadata. They never execute the
+requested build actions. Action and rule queries default to development.
+Use `--config production` to see production declarations.
+
+## Execution history
+
+```sh
+fs execution list
+fs execution describe ID
+fs execution cancel ID
+fs execution events BUILD --from 12
+fs execution actions BUILD
+fs execution logs BUILD ACTION
+fs execution logs RUN
+```
+
+Use the ID printed by `execution list`. Runs and releases link to their
+build when one exists. Release cancellation is available before tagging.
+
+## Releasing projects
+
+`fs release gateway` runs a production release. Name at
+least one entity. Git or CI selects the commit by checking it out.
+Frontseat builds and tags that commit, even if the remote branch advances.
+Keep the checkout clean and unchanged until tagging finishes.
 
 ## Running a program
 
@@ -20,29 +110,33 @@ to `run`. Service references still use full action names.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`ship`), `query --why` that found no path, a program that was not run (`run`) |
-| 2 | the command line was written wrongly (an unknown flag, an argument missing, flags that do not go together), what this machine keeps cannot be read, or the command line refused it of itself, asking no server: `build`, `test`, `generate`, `run`, `query` or `ship` run outside a sandbox while a workspace is selected, which says to run it in the workspace (`frontseat workspace ssh`) or to forget the selection (`frontseat workspace close`) |
-| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `generate`, `build events`): 3 a test failed (`test`, or a `build` that reads what a test left), 4 no tests were found (`NO_TESTS_FOUND`), or nothing that generates source was (`generate`, `NO_GENERATORS_FOUND`), 8 interrupted |
+| 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`release`), `query why` that found no path, a program that was not run (`run`) |
+| 2 | Invalid arguments or unreadable local settings |
+| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `generate`, `execution events`): 3 a test failed (`test`, or a `build` that reads what a test left), 4 no tests were found (`NO_TESTS_FOUND`), or nothing that generates source was (`generate`, `NO_GENERATORS_FOUND`), 8 interrupted |
 | 36 | the server refused who asked: no token, or a token it does not take (`UNAUTHENTICATED`, `PERMISSION_DENIED`) |
 | 37 | the server did not answer (`UNAVAILABLE`, `DEADLINE_EXCEEDED`), or stopped answering before what was followed ended |
-| 130 | interrupted (Ctrl-C, `SIGTERM`); nothing more is printed. `workspace forward` serves until it is interrupted, and so ends this way; so do `build --watch`, `test --watch` and `generate --watch`, which build until they are |
-| 255 | `workspace ssh`: the SSH client could not get in |
+| 130 | interrupted (Ctrl-C, `SIGTERM`); nothing more is printed. This includes `build --watch`, `test --watch` and `generate --watch`, which build until interrupted |
 
 `frontseat run` exits with its program's own exit code, so 1, 2, 36, 37
 and 130 from it may be the program's.
 
 What went wrong is said on standard error, after `frontseat:`: the
-server's message, the reason it refused by (`[WORKSPACE_NOT_FOUND]`,
+server's message, the reason it refused by (`[BUILD_NOT_FOUND]`,
 listed with each call in the API's contract), and what to do where the
 command line knows.
 
-## Following a build or test
+## Following builds, tests and generation
 
-`frontseat build` and `frontseat test` show progress in place on a terminal.
+`build`, `test` and `generate` show progress in place on a terminal.
 The display shows elapsed time, the fraction of actions complete and the
 longest active actions first. Active time includes waiting for the grid
 and checking its cache. The percentage counts actions, so a single slow
 action can keep a build near 100% for some time.
+
+When both stage timestamps are available, the terminal and plain summaries
+show evaluation and execution separately. Evaluation includes the time
+plugins spend running discovery actions on the grid. The executed and
+cached counts cover the resulting build plan.
 
 A successful check can print a warning on the first line of standard
 error. The display includes that line when it begins with `warning: `
@@ -67,7 +161,7 @@ wait. These numbers arrive as actions finish. Cache hits and actions
 with missing or out-of-order timestamps contribute no measurement.
 A zero wait counts. If the grid combines requests for one execution,
 the queue time starts with the first request. After a restart the
-queue summary covers the last attempt. Use `frontseat build actions BUILD` for the wait
+queue summary covers the last attempt. Use `frontseat execution actions BUILD` for the wait
 on each action or read `actionFinished.result.queueTime` in JSON.
 
 | Option | Output |
@@ -86,26 +180,15 @@ Failures remain in the terminal history. The summary counts actions,
 including for `test`. A worker executes an action, the grid can answer
 from cache, or the daemon can perform a check itself. After a restart,
 the execution cost includes earlier attempts. Use the build ID to
-inspect the details, for example `frontseat build actions BUILD` and
-`frontseat build logs BUILD LABEL`. An action with no result yet is
-listed as pending. `frontseat build events BUILD` replays the full log.
+inspect the details, for example `frontseat execution actions BUILD` and
+`frontseat execution logs BUILD LABEL`. An action with no result yet is
+listed as pending. `frontseat execution events BUILD` replays the full log.
 
-## What a command that builds asks
+## Build root
 
-`build`, `test`, `generate`, `run`, `query` and `ship` work on what is
-where they are run, and ask a build daemon `frontseat` starts for itself (this
-program again, `frontseat daemon`), on the loopback, with that daemon's
-own token; no control plane is asked. A daemon serves one directory,
-and ends itself once it has had nothing to do for long enough.
-
-| Where the command is run | What it builds | What the daemon is told |
-|---|---|---|
-| inside a workspace's sandbox | the workspace: its directory, the nearest above that holds `.frontseat/workspace.yaml`. A workspace that was told nothing to hold yet has none, and the command says so | `/var/lib/frontseat/build.yaml`, which the sandbox's supervisor wrote from what the control plane told it |
-| outside a sandbox, with no workspace selected | the directory it is run in: the workspace or repository it is part of | `build.yaml` in frontseat's configuration directory ([What a build daemon is told](build-settings.md)) |
-| outside a sandbox, while a workspace is selected | nothing: it is refused, exit 2, and says to run it in the workspace, or to forget the selection | |
-
-A workspace is built from inside it: nothing builds one from outside,
-and a control plane neither serves nor forwards the build API.
+Commands use the nearest directory owned by the current user that holds
+`frontseat.yaml` or `.frontseat/workspace.yaml`. The CLI starts a daemon
+for that directory using the [build settings](build-settings.md).
 
 ## What `build` and `test` run
 
@@ -211,8 +294,7 @@ as `build --fix --watch` is.
 `frontseat build --watch` and `frontseat test --watch` build what they
 were pointed at, and then again each time something a build reads
 changed, until they are interrupted. They take what `build` and `test`
-take (targets, `--only`, `--profile`), inside a workspace's sandbox and
-outside one.
+take (targets, `--only`, `--config`).
 
 Each round is a build of its own, printed as `build` prints one. It
 lists and reads the files itself, and runs what the change reaches: the
@@ -274,50 +356,3 @@ Not held: on a file system that does not date a file's changes itself
 its times set back looks as it did; and the daemon's program is held
 as the daemon read its file, while what runs is what the system loaded
 when it started.
-
-## Which workspace is selected
-
-Opening a workspace (`workspace open`, `workspace create`) selects it
-on this machine: a `workspace` command told no name asks it, and
-`build`, `test`, `run`, `query` and `ship` are run in it, and refused
-outside it. The selection is this machine's alone, kept in
-`context.json` in frontseat's configuration directory.
-
-| What forgets it | What it does besides |
-|---|---|
-| `frontseat workspace close` | nothing: no control plane is asked, and the workspace goes on. `workspace open NAME` selects it again. A `context.json` the command line cannot read is removed |
-| `frontseat workspace delete NAME`, of the workspace selected | ends the workspace; the selection is forgotten too where the control plane answers that there is no such workspace |
-| opening another workspace | selects that one |
-
-A workspace last opened of another control plane than the one the
-command line asks now is none selected here: `build` and the rest work
-on the directory, and a `workspace` command told no name says whose it
-is. Two addresses are one control plane where they are one origin: the
-scheme and the host in whatever case, with or without a scheme's own
-port (80 of `http`, 443 of `https`). Nothing is resolved: `localhost`
-and `127.0.0.1` are two.
-
-A command that builds this machine's directory reads neither the
-control plane's address nor its token. Where a server did not answer
-(37) or refused who asked (36), the command says which it asked: the
-control plane, or the build daemon of the directory, with the file that
-holds what that daemon printed.
-
-Inside a sandbox is where the sandbox's supervisor runs: the command
-line knows it by the sandbox's lock (`/var/lib/frontseat/box.lock`),
-which names the workspace and which the supervisor holds for as long as
-it runs. A file of that name that no one holds, left by an earlier
-program, is not a sandbox.
-
-## What a carried port is open to
-
-`workspace forward` listens on this machine's loopback and nowhere
-else, so nothing on another machine reaches it. Every program of this
-machine does, whoever runs it: while the command runs, any of them
-reaches the workspace's port through it, and is asked nothing. What the
-port serves is what decides who may use it.
-
-A workspace is carried 64 connections at once, its shells among them;
-one more is refused (`TUNNELS_EXHAUSTED`) until one has ended. A port
-nothing listens on in the sandbox is refused too (`PORT_UNREACHED`),
-and a workspace that is in no sandbox yet (`WORKSPACE_NOT_READY`).

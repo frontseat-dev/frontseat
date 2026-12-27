@@ -25,7 +25,7 @@ built, enabled and tested is in `sdk/plugin/README.md`.
 | `src/inputs.rs` | Named source sets: what the go command is asked of, what a module is linted, compiled and tested from, and what a module that requires it is given |
 | `src/listed.rs` | The evaluations of a module (`go list`, offline, for each platform) and the reading of what they printed |
 | `src/actions.rs` | Go fetch, metadata, lint, format, compile and test actions, a test for each package that has any, run with a program built apart; the format check's fix; profile choices; the findings `report` reads |
-| `src/graph.rs` | The evaluation of what a module is built of, whole (`evaluate/graph/linux-amd64`, and, where the repository has a go.work, `evaluate/graph/<os>-<arch>` for each other platform it ships for and `evaluate/graph/worker` for the worker's own: `go list -e -deps -test` under that go.work, given the whole repository where there is one, after what `go env` says of the flags, levels, experiments and FIPS module the actions built apart do not repeat, the go command's version, and each file that says `//go:debug`), declared where the repository pins go 1.21 or later; its reading, and whether the module is built one package at a time or keeps today's actions, and why, by name |
+| `src/graph.rs` | The evaluation of what a module is built of, whole (`evaluate/graph/linux-amd64`, and, where the repository has a go.work, `evaluate/graph/<os>-<arch>` for each other worker or release platform, reusing the graph matching `go env GOOS GOARCH` from module discovery: `go list -e -deps -test` under that go.work, given the whole repository where there is one, after what `go env` says of the flags, levels, experiments and FIPS module the actions built apart do not repeat, the go command's version, and each file that says `//go:debug`), declared where the repository pins go 1.21 or later; its reading, and whether the module is built one package at a time or keeps today's actions, and why, by name |
 | `src/link.rs` | The programs of an admitted module whose repository has a go.work, built one package at a time: what the go command compiled of every package from outside, laid out (`link-dependencies/<os>-<arch>[-unoptimized]`), each package a program is built of compiled as the go command compiles it (`compile/<dir>@<os>-<arch>[-unoptimized]`, or vet's `compile/<dir>`), and each program linked as it links it, told the `modinfo` it writes: `link/<name>` for the worker (left in `_go/bin/`, what `run/<name>` runs) and `package/<name>-<os>-<arch>` for each platform shipped; the module's `compile` and `go build` packages are then no more. And each package's test program, for the worker, as `go test -c -trimpath` builds it whatever the profile: the package with its tests, its external tests and the test main the graph's evaluation generated (`compile/<dir>@<os>-<arch>-test`, `-xtest`, `-testmain`), linked by `link/<dir>@test`, which `test/<dir>` runs; `compile-tests` is then no more |
 | `src/vet.rs` | Vet one package at a time, for an admitted module: what is learnt once of what it imports from outside (`vet-dependencies`), each package's compile for its importers and facts (`compile/<dir>`, `vet-facts/<dir>`, with `@test` for a package with its tests), and the checks, lints `lint/<dir>` and `lint/<dir>@xtest`, each told the `vet.cfg` the go command writes |
 | `src/programs.rs` | The name of a package's test program, which programs are offered, and the action that runs each |
@@ -87,7 +87,7 @@ command that reads it, so a lock without a `go.mod`'s line shares the
 archive's fetch with one that has it; built alone, its project is given
 no `go.mod` of the module, and its go command refuses it before reading
 one, as it does itself. A malformed `go.sum` line is refused where it is. Lint, format,
-compile and test run offline. Lint and format are checks: `go vet -trimpath` and
+compile and test run offline. Lint and format are checks: `go vet -json -trimpath` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's
 fix, `gofmt -w`, runs only where the checkout is, under `frontseat build
@@ -167,7 +167,7 @@ imports), so that lint and `compile-tests` vet the module, and what it
 is handed, and none of the rest: a package of one file and its test,
 in a module that stands in as the listed one does, imports each
 package compiled that any package may (none of an `internal`
-directory), and is vetted by `go vet -trimpath` and by `go test -c
+directory), and is vetted by `go vet -json -trimpath` and by `go test -c
 -trimpath`, with the module's tags written as lint and `compile-tests`
 write them. The go command keeps facts by how a package was vetted: as
 an import, and with vet's flags, which `go test` chooses otherwise than
@@ -588,8 +588,8 @@ on the grid is held by the API specs below.
 | Profiles and plugin options | `specs/build/profiles_test.go`, `configuration_test.go` |
 | Structured plugin diagnostics through graph and run APIs | `specs/build/diagnostics_test.go` |
 | Programs consumed by other actions | `specs/build/programs_test.go` |
-| A program for each `package main`, run where the daemon is (`run/<name>`) | `specs/sandbox/runs_test.go` |
-| Real client/server module builds and input invalidation | `specs/build/modules_test.go` |
+| A program for each `package main`, run where the daemon is (`run/<name>`) | `cli/internal/cmd/run_test.go` |
+| Real CLI and grid module builds and input invalidation | `specs/checkout/modules_test.go` |
 | Confinement and input immutability | `specs/build/safety_test.go` |
 
 Run `mise run check` for native, Wasm conformance, architecture and budget checks.
@@ -615,9 +615,12 @@ or one replaced by a directory) is handed where its directory is
 (`{root}`), so that a go.mod's `replace` and a go.work's `use` lead
 where they lead in a checkout: the evaluation `evaluate/modules` asks
 the go command for the graph of modules (`go list -m all`), in a
-workspace or where the go.mod replaces a module by a directory; the
-graph evaluation is then given the whole repository too, and so are a
-module's own listings where it is of a go before 1.17, whose go command
+workspace or where the go.mod replaces a module by a directory.
+It receives `go.mod`, `go.sum`, `go.work`, `go.work.sum` and
+`vendor/modules.txt` across the repository. For downloaded modules it
+receives only metadata (`.mod` and `.info` files). The separate package
+graph evaluation receives the repository with Go excerpts. So do a
+module's own listings for Go versions before 1.17, whose go command
 reads every go.mod of its graph first, and a module
 that requires one of those only through another is required, by its
 Plan, at the line that replaces it.

@@ -1,12 +1,11 @@
 package build_test
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	. "github.com/onsi/gomega"
 )
 
@@ -93,7 +92,7 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 // dependencies on a worker of each platform its entity ships for, and is
 // refused by name, PLATFORM_NOT_SERVED, before anything runs, for a
 // platform whose workers the daemon's settings do not name: the local
-// stack's grid has workers of its own architecture alone, so a backend
+// test grid serves one worker architecture, so a backend
 // shipped for the other is refused there, never built on the wrong
 // workers. The control: shipped for the grid's own architecture, which
 // the settings name, the install runs and leaves the backend's
@@ -103,7 +102,7 @@ func TestABackendsProductionInstallIsRefusedAPlatformTheSettingsDoNotName(t *tes
 	spec := newScenario(t)
 
 	native, other := "arm64", "amd64"
-	if runtime.GOARCH == "amd64" {
+	if testgrid.Architecture() == "amd64" {
 		native, other = other, native
 	}
 	served := map[string]map[string]string{"linux/" + native: testgrid.Platform()}
@@ -147,7 +146,7 @@ func TestABackstageBackendsImageHoldsItsAppAsBackstageLaysItOut(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	arch := runtime.GOARCH
+	arch := testgrid.Architecture()
 	served := map[string]map[string]string{"linux/" + arch: testgrid.Platform()}
 	workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}, gib: {}", "backstage", "", served, "gib")
 	testpins.Gib(spec.TB, workspace.directory)

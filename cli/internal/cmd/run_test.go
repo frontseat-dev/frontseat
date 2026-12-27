@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 // programs is a daemon's run service as a test has it answer, and
 // what it was asked.
 type programs struct {
+	buildv1alpha1connect.UnimplementedReleaseServiceHandler
 	buildv1alpha1connect.UnimplementedRunServiceHandler
 	buildv1alpha1connect.UnimplementedBuildServiceHandler
 	// ends is how the run ends, and prints what its program printed.
@@ -93,6 +95,12 @@ func (l *programs) CancelBuild(_ context.Context, request *buildv1.CancelBuildRe
 	return &buildv1.CancelBuildResponse{Build: &buildv1.Build{Id: request.GetBuildId(), State: buildv1.Build_STATE_CANCELLED}}, nil
 }
 
+func (l *programs) ListReleases(context.Context, *buildv1.ListReleasesRequest) (*buildv1.ListReleasesResponse, error) {
+	return &buildv1.ListReleasesResponse{Releases: []*buildv1.Release{{Id: "rel_2", State: buildv1.Release_STATE_SUCCEEDED, CreateTime: timestamppb.New(time.Unix(2, 0))}}}, nil
+}
+func (l *programs) ListBuilds(context.Context, *buildv1.ListBuildsRequest) (*buildv1.ListBuildsResponse, error) {
+	return &buildv1.ListBuildsResponse{Builds: []*buildv1.Build{{Id: "build_1", State: buildv1.Build_STATE_RUNNING, CreateTime: timestamppb.New(time.Unix(1, 0))}}}, nil
+}
 func (l *programs) ListRuns(context.Context, *buildv1.ListRunsRequest) (*buildv1.ListRunsResponse, error) {
 	return &buildv1.ListRunsResponse{Runs: []*buildv1.Run{
 		{Id: "run_2", Target: "//x:go.run/x", Arguments: []string{"--port", "1"}, State: buildv1.Run_STATE_RUNNING},
@@ -105,6 +113,7 @@ func (l *programs) ListRuns(context.Context, *buildv1.ListRunsRequest) (*buildv1
 func running(t *testing.T, ctx context.Context, l *programs, args ...string) (string, int, error) {
 	t.Helper()
 	return runAt(t, ctx, serving(t, func(api *connect.Server) {
+		buildv1alpha1connect.RegisterReleaseServiceHandler(api, l)
 		buildv1alpha1connect.RegisterRunServiceHandler(api, l)
 		buildv1alpha1connect.RegisterBuildServiceHandler(api, l)
 	}), args...)
@@ -128,7 +137,7 @@ func TestRunGivesTheProgramWhatFollowsAndExitsAsItDid(t *testing.T) {
 		ends:   &buildv1.Run{Id: "run_1", State: buildv1.Run_STATE_SUCCEEDED, ExitCode: 3},
 		prints: []string{"hello", "moves \x1b[2J the screen"},
 	}
-	printed, code, err := running(t, context.Background(), l, "run", "--profile", "production", "//x:go.run/x", "--", "--name", "two words", "--endpoint", "its own")
+	printed, code, err := running(t, context.Background(), l, "run", "--config", "production", "//x:go.run/x", "--", "--name", "two words", "--endpoint", "its own")
 	if err != nil || code != 3 {
 		t.Fatalf("exit %d, %v\n%s", code, err, printed)
 	}
@@ -136,7 +145,7 @@ func TestRunGivesTheProgramWhatFollowsAndExitsAsItDid(t *testing.T) {
 		t.Fatalf("it asked for %d runs", len(l.created))
 	}
 	asked := l.created[0]
-	if asked.GetTarget() != "//x:go.run/x" || asked.GetProfile() != typev1.Profile_PROFILE_PRODUCTION || strings.Join(asked.GetArguments(), "|") != "--name|two words|--endpoint|its own" {
+	if asked.GetTarget() != "//x:go.run/x" || asked.GetConfig() != typev1.Profile_PROFILE_PRODUCTION || strings.Join(asked.GetArguments(), "|") != "--name|two words|--endpoint|its own" {
 		t.Errorf("it asked for %v", asked)
 	}
 	if !strings.Contains(printed, "hello\n") || !strings.Contains(printed, `moves \x1b[2J the screen`) || strings.Contains(printed, "\x1b") {
@@ -182,32 +191,29 @@ func TestAnInterruptedRunStopsItsProgram(t *testing.T) {
 	stoppedTheRunItMade(t, l)
 }
 
-// run list lists the programs the daemon has run.
-func TestRunListListsThePrograms(t *testing.T) {
+// execution list lists the programs the daemon has run.
+func TestExecutionListsBuildsRunsAndReleases(t *testing.T) {
 	l := &programs{}
-	printed, code, err := running(t, context.Background(), l, "run", "list")
+	printed, code, err := running(t, context.Background(), l, "execution", "list")
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d, %v", code, err)
 	}
-	want := "run_2  running  //x:go.run/x -- --port 1\nrun_1  exited 3  //x:go.run/y\nrun_0  failed: it is no program\\x1b[2J  //x:go.compile\n"
+	want := "rel_2  succeeded\nbuild_1  running\nrun_2  running  //x:go.run/x\nrun_1  exited 3  //x:go.run/y\nrun_0  failed: it is no program\\x1b[2J  //x:go.compile\n"
 	if printed != want {
 		t.Errorf("it printed\n%q\nwant\n%q", printed, want)
 	}
 }
 
-// A run is stopped by run cancel and a build by build cancel, each by
-// its id, as run list and build list list them. The verb is the API's,
-// beneath the noun it is of: there is no cancel of its own, and no
-// other spelling.
-func TestARunAndABuildAreEachCancelledByTheirOwnCommand(t *testing.T) {
+// Cancellation is routed only to the service named by the ID.
+func TestExecutionCancelsByID(t *testing.T) {
 	l := &programs{}
-	if _, code, err := running(t, context.Background(), l, "run", "cancel", "run_2"); err != nil || code != 0 || len(l.stopped) != 1 || l.stopped[0] != "run_2" || len(l.halted) != 0 {
-		t.Errorf("run cancel: %v, cancelled runs %v and builds %v", err, l.stopped, l.halted)
+	if _, code, err := running(t, context.Background(), l, "execution", "cancel", "run_2"); err != nil || code != 0 || len(l.stopped) != 1 || l.stopped[0] != "run_2" || len(l.halted) != 0 {
+		t.Errorf("execution cancel: %v, cancelled runs %v and builds %v", err, l.stopped, l.halted)
 	}
-	if _, code, err := running(t, context.Background(), l, "build", "cancel", "build_7"); err != nil || code != 0 || len(l.halted) != 1 || l.halted[0] != "build_7" || len(l.stopped) != 1 {
-		t.Errorf("build cancel: %v, cancelled runs %v and builds %v", err, l.stopped, l.halted)
+	if _, code, err := running(t, context.Background(), l, "execution", "cancel", "build_7"); err != nil || code != 0 || len(l.halted) != 1 || l.halted[0] != "build_7" || len(l.stopped) != 1 {
+		t.Errorf("execution cancel: %v, cancelled runs %v and builds %v", err, l.stopped, l.halted)
 	}
-	for _, args := range [][]string{{"cancel", "run_2"}, {"cancel", "build_7"}, {"runs", "cancel", "run_2"}, {"run", "cancel"}, {"build", "cancel"}} {
+	for _, args := range [][]string{{"cancel", "run_2"}, {"cancel", "build_7"}, {"runs", "cancel", "run_2"}, {"execution", "cancel"}, {"execution", "cancel", "unknown"}} {
 		if _, _, err := running(t, context.Background(), l, args...); err == nil {
 			t.Errorf("%v was taken", args)
 		}
@@ -226,8 +232,8 @@ func TestWhatFollowsAProgramIsItsOwn(t *testing.T) {
 		{"--help"},
 		{"--name", "world"},
 		{"serve", "--endpoint", "http://127.0.0.1:1"},
-		{"--profile", "production"},
-		{"--", "--profile", "production"},
+		{"--config", "production"},
+		{"--", "--config", "production"},
 		{"--", "--", "x"},
 	} {
 		l := &programs{ends: &buildv1.Run{Id: "run_1", State: buildv1.Run_STATE_SUCCEEDED}}
@@ -240,8 +246,8 @@ func TestWhatFollowsAProgramIsItsOwn(t *testing.T) {
 		if want[0] == "--" {
 			want = want[1:]
 		}
-		if got := l.created[0]; strings.Join(got.GetArguments(), "|") != strings.Join(want, "|") || got.GetProfile() != typev1.Profile_PROFILE_UNSPECIFIED {
-			t.Errorf("%v: the program was given %q, built with %q", after, got.GetArguments(), got.GetProfile())
+		if got := l.created[0]; strings.Join(got.GetArguments(), "|") != strings.Join(want, "|") || got.GetConfig() != typev1.Profile_PROFILE_UNSPECIFIED {
+			t.Errorf("%v: the program was given %q, built with %q", after, got.GetArguments(), got.GetConfig())
 		}
 	}
 }

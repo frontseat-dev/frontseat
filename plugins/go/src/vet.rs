@@ -17,10 +17,10 @@
 //! that package with its tests, compiled and learnt apart
 //! (`compile/<dir>@test`, `vet-facts/<dir>@test`).
 
-use crate::graph::{Admitted, Fallback, Node, APART};
+use crate::graph::{Admitted, Fallback, Node};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal, Evaluation};
+use frontseat_plugin::repository::{join, literal};
 use std::collections::BTreeMap;
 
 /// Where what vets a module apart leaves what it makes, beneath the
@@ -105,6 +105,7 @@ const LEARNT: &str = concat!(
 /// What is vetted of each package of a module apart: planned from its
 /// graph, before any action of it is made.
 pub(super) struct Planned {
+    platform: (String, String),
     /// The module's directory where every action runs, whole.
     at: String,
     /// The go command's version, as it says it.
@@ -183,9 +184,9 @@ pub(super) fn apart(
     repo: &Repository,
     root: &str,
     module: &crate::manifest::Module,
-    evaluations: &[Evaluation],
+    graphs: &crate::graph::Graphs,
 ) -> Result<Result<Planned, Fallback>, Error> {
-    match crate::graph::admit(repo, root, module, evaluations)? {
+    match crate::graph::admit(repo, root, module, graphs)? {
         Ok(admitted) => plan(repo, root, &admitted),
         Err(fallback) => Ok(Err(fallback)),
     }
@@ -334,7 +335,9 @@ pub(super) fn plan(
     }
     // The go command's own version, which it tells the compiler, as the
     // graph's evaluation said it.
+    let (os, arch) = crate::graph::vet_platform(repo);
     Ok(Ok(Planned {
+        platform: (os.into(), arch.into()),
         at,
         version: admitted.version.clone(),
         lang: admitted.lang(),
@@ -502,7 +505,8 @@ impl Planned {
             ("PackageVetx", map(&package_vetx, false)),
             ("VetxOnly", facts.to_string()),
             ("VetxOutput", quoted(&vetx)),
-            ("Stdout", quoted(&self.whole("_vet/vet.stdout"))),
+            // The check returns its JSON to the plugin via the execution log.
+            ("Stdout", quoted("")),
             ("GoVersion", quoted(&go_version)),
             ("FixArchive", quoted("")),
             ("SucceedOnTypecheckFailure", "false".to_string()),
@@ -559,8 +563,8 @@ const VET_FACTS: &str = "vet-facts";
 pub(super) const VET: &str = kinds::LINT;
 
 /// A go command's tool, for the platform vet is for.
-fn tool(arguments: Vec<String>) -> Command {
-    crate::link::tool(arguments, APART)
+fn tool(planned: &Planned, arguments: Vec<String>) -> Command {
+    crate::link::tool(arguments, (&planned.platform.0, &planned.platform.1))
 }
 
 use crate::link::told;
@@ -585,6 +589,7 @@ pub(super) fn actions(
             .collect();
         let tags = format!("-tags={}", tags.join(","));
         let command = tool(
+            planned,
             ["sh", "-c", LEARNT, VET_DEPENDENCIES, &tags]
                 .map(str::to_string)
                 .to_vec(),
@@ -627,14 +632,14 @@ pub(super) fn actions(
             }
             .arguments();
             actions.push(
-                Action::new(unit.named(kinds::COMPILE), tool(arguments))
+                Action::new(unit.named(kinds::COMPILE), tool(planned, arguments))
                     .tool("go")
                     .inputs(planned.given(unit, false))
                     .output(Output::required(unit.kept("a")))
                     .file(told(IMPORTS, planned.importcfg(unit))),
             );
             actions.push(
-                Action::new(unit.named(VET_FACTS), vet_command(planned))
+                Action::new(unit.named(VET_FACTS), vet_command(planned, false))
                     .tool("go")
                     .inputs(planned.given(unit, true))
                     .output(Output::required(unit.kept("vetx")))
@@ -643,7 +648,7 @@ pub(super) fn actions(
         }
         if unit.checked {
             actions.push(
-                Action::new(unit.named(VET), vet_command(planned))
+                Action::new(unit.named(VET), vet_command(planned, true))
                     .tool("go")
                     .inputs(planned.given(unit, true))
                     .file(told(CONFIG, planned.config(unit, false)))
@@ -655,14 +660,14 @@ pub(super) fn actions(
 }
 
 /// vet, as the go command runs it over one package: told its
-/// configuration, and no flag, as `go vet` runs every analysis.
-fn vet_command(planned: &Planned) -> Command {
-    tool(vec![
-        "go".into(),
-        "tool".into(),
-        "vet".into(),
-        planned.whole(CONFIG),
-    ])
+/// configuration. Only checks emit diagnostics. Facts keep their ordinary exit status.
+fn vet_command(planned: &Planned, check: bool) -> Command {
+    let mut args = vec!["go".into(), "tool".into(), "vet".into()];
+    if check {
+        args.push("-json".into());
+    }
+    args.push(planned.whole(CONFIG));
+    tool(planned, args)
 }
 
 /// Whether an action is one that checks a package apart.

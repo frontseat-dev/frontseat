@@ -669,6 +669,7 @@ pub(crate) fn plan(
             .at(manifest.as_str())
             .help("Keep a project's <build><directory> beneath it, as target is.")
         })?;
+    let top = actions::top(repo, root)?;
     let shape = shape(own);
 
     // What each action of the project is handed of the projects it needs:
@@ -731,7 +732,7 @@ pub(crate) fn plan(
             "{}:{}:{extension}={}",
             project.id,
             project.version,
-            join(repo.root(), &join(reactor, &artifact.path))
+            actions::mojo_path(&top, reactor, &join(reactor, &artifact.path))
         ));
     }
 
@@ -770,7 +771,7 @@ pub(crate) fn plan(
         main_artifact
             .as_ref()
             .filter(|_| packager == Some(name))
-            .map(|file| join(repo.root(), &join(root, file)))
+            .map(|file| actions::mojo_path(&top, reactor, &join(root, file)))
     };
 
     let mut selected = BTreeSet::new();
@@ -823,7 +824,7 @@ pub(crate) fn plan(
                 stage.coordinate(id)
             })
             .collect(),
-            top: repo.root(),
+            top: &top,
             reactor,
             id: &own.id,
             only: if assemble { &only } else { &own.id },
@@ -1210,10 +1211,20 @@ pub(crate) fn plan(
     let mut origins = BTreeMap::new();
     for upstream in &upstream {
         let upstream = upstream.as_str();
+        // A standard REAPI worker returns no read trace. Confirm the POM
+        // of the dependency Maven resolved in this project's own Plan.
+        let member = projects[upstream];
+        let pom = join(reactor, &join(&member.path, POM));
+        if !plain_output(&pom) || repo.read(&pom)?.is_none() {
+            return Err(unread(
+                &manifest,
+                &format!("missing reactor POM {pom} for {upstream}"),
+            ));
+        }
         // A bundle or a feature of a Tycho reactor is needed as p2 needs it:
         // by the unit Tycho resolved, at the line of the manifest that
         // requires it, where the manifest says so.
-        let unit = projects.get(upstream).and_then(|p| p2_unit(p));
+        let unit = p2_unit(member);
         let origin = match &unit {
             Some(unit) => tycho_origin(repo, root, unit)?,
             None => None,
