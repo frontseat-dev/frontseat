@@ -67,7 +67,7 @@ func said(out *bytes.Buffer, letter, value string) {
 // said to be incomplete, as the go command says one whose imports it
 // could not load: the module keeps today's actions, as a module does
 // whose graph lists what it could not load.
-func GoGraphed(files map[string]string, at string) []byte {
+func GoGraphed(files map[string]string, at, platform string) []byte {
 	module, packages := goPackages(files)
 	var out bytes.Buffer
 	write := func(id, test, forTest, name, there string, sources, more, embeds []string) {
@@ -83,7 +83,7 @@ func GoGraphed(files map[string]string, at string) []byte {
 		said(&out, "M", module)
 		out.WriteString("m\x00")
 		said(&out, "D", there)
-		out.WriteString("Olinux/amd64\x00")
+		said(&out, "O", platform)
 		for _, files := range [][]string{sources, more} {
 			for _, source := range files {
 				said(&out, "g", source)
@@ -227,13 +227,13 @@ func passedBy(dir, name string, nested map[string]bool) bool {
 // its packages are (GoListed). Where a shell runs the listing, a module's
 // first listing, it says first each Go file given whose line begins
 // `//go:generate` and a space or a tab (GoDirected).
-func GoAnswered(arguments []string, files map[string]string, at string) []byte {
+func GoAnswered(arguments []string, label string, files map[string]string, at string) []byte {
 	var out bytes.Buffer
 	if len(arguments) > 0 && arguments[0] == "sh" {
 		out.Write(GoDirected(files))
 	}
 	if slices.Contains(arguments, "-deps") {
-		out.Write(GoGraphed(files, at))
+		out.Write(GoGraphed(files, at, strings.Replace(path.Base(label), "-", "/", 1)))
 	} else {
 		out.Write(GoListed(files, at))
 	}

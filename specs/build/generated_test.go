@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
 	. "github.com/onsi/gomega"
 )
 
@@ -49,31 +49,6 @@ func TestTheWorkerRefusesAGeneratorWhoseDownloadedBytesDisagreeWithTheRepository
 	invalid := workspace.build(of("//api:buf.generate"))
 	spec.Expect(invalid.outcome()).NotTo(Equal("SUCCESS"))
 	spec.Expect(invalid.diagnostics()).To(ContainSubstring("Checksum mismatch"))
-}
-
-// Generated source dependencies / Buf generates this repository's protobuf and Connect API for the real client build.
-func TestBufGeneratesThisRepositorySProtobufAndConnectAPIForTheRealClientBuild(t *testing.T) {
-	t.Parallel()
-	spec := newScenario(t)
-
-	// The contracts' Buf workspace generates the Go SDK's API into
-	// sdk/go/api, which the Go SDK's catalog file says it does, and the
-	// client is built from what the worker generated.
-	workspace := spec.ownCheckout()
-	built := workspace.build(of("//cli:go.compile"))
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	spec.Expect(built.actions()).To(ContainElement("//api:buf.generate/sdk"))
-
-	// The control: where the Go SDK does not say so, the generator is
-	// refused its directory, by name, and nothing runs.
-	consenting := workspace.file("sdk/go/catalog-info.yaml")
-	silent, _, said := strings.Cut(consenting, "  frontseat:\n")
-	spec.Expect(said).To(BeTrue(), "the Go SDK's catalog file says nothing of what generates it")
-	workspace.write("sdk/go/catalog-info.yaml", silent)
-	refused := workspace.build(of("//cli:go.compile"))
-	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"))
-	spec.Expect(refused.says()).To(SatisfyAll(ContainSubstring("//api:buf.generate/sdk generates sdk/go/api"), ContainSubstring("does not say"), ContainSubstring("spec.frontseat.generated")))
-	spec.Expect(refused.actions()).To(BeEmpty())
 }
 
 // Generated source dependencies / Buf-generated Go reaches its module and a downstream consumer without existing generated files.

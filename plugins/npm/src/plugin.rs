@@ -16,7 +16,7 @@ impl Plugin for NpmPlugin {
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        let Some(package) = crate::manifest::read(repo, root)? else {
+        let Some((package, archives)) = crate::manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
         let manifests = install_manifests(&package);
@@ -25,7 +25,7 @@ impl Plugin for NpmPlugin {
             &package.install_name(root),
             "npm-package",
             (crate::actions::INSTALL, &[crate::actions::INSTALLED.into()]),
-            crate::actions::of(),
+            crate::actions::of(repo, &archives),
         );
         Ok(javascript::with_install_manifests(analysis, &manifests))
     }
@@ -33,6 +33,6 @@ impl Plugin for NpmPlugin {
     frontseat_plugin::arrange_javascript_install!("npm", |repo, root| {
         Ok(crate::manifest::read(repo, root)?
             .as_ref()
-            .map_or_else(Vec::new, install_manifests))
+            .map_or_else(Vec::new, |(package, _)| install_manifests(package)))
     });
 }

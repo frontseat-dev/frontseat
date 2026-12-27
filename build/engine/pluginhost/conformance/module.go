@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // Load gives a test the real Wasm plugin and joins its lifetime to the test.

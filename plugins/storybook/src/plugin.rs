@@ -1,16 +1,16 @@
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Package, WorkspaceRunner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
-pub(crate) const STORYBOOK: Runner = Runner {
+pub(crate) const STORYBOOK: WorkspaceRunner = WorkspaceRunner {
+    configured,
+    actions,
+    allow_unlisted: false,
     name: "storybook",
     tool: "Storybook",
     kind: "storybook-site",
-    uses: &["storybook"],
-    actions,
-    plan: None,
-    options: Vec::new,
+    dependency: "storybook",
     test_report: None,
 };
 
@@ -29,13 +29,19 @@ const MAIN: [&str; 8] = [
 
 const SITE: &str = "storybook-static";
 
-fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
-    // Runner requires a handoff at this package, so a member served by
-    // another directory must not become an unbuildable project.
-    if repo.glob(root, &MAIN)?.is_empty()
-        || (package.depends_on("@storybook/angular")
-            && repo.read(&join(root, "angular.json"))?.is_some())
-        || javascript::install_of(repo, root)?.is_some_and(|install| install.root != root)
+fn configured(repo: &Repository, root: &str) -> Result<bool, Error> {
+    Ok(!repo.glob(root, &MAIN)?.is_empty())
+}
+
+fn actions(
+    repo: &Repository,
+    root: &str,
+    package: &Package,
+    installation: &Package,
+    up: &str,
+) -> Result<Vec<Action>, Error> {
+    if (package.depends_on("@storybook/angular") || installation.depends_on("@storybook/angular"))
+        && repo.read(&join(root, "angular.json"))?.is_some()
     {
         return Ok(Vec::new());
     }
@@ -43,11 +49,13 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     // The CLI loads executable configuration. It alone knows the stories,
     // addons and static directories. The whole repository omits hidden
     // directories, so include the main module and its siblings explicitly.
-    let command = javascript::entry(
+    let command = javascript::workspace_entry(
         "storybook",
         ["build", "--output-dir", SITE, "--disable-telemetry"],
+        up,
+        package.depends_on("storybook"),
     );
-    let site = javascript::observed(kinds::COMPILE, command, package)
+    let site = javascript::observed(kinds::COMPILE, command, installation)
         .inputs([
             Input::source(".storybook/**"),
             Input::source("!.storybook/**/node_modules/**"),

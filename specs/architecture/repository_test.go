@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"go/types"
-	"maps"
+
 	"os"
 	"os/exec"
 	"path"
@@ -17,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+
 	"strings"
 	"sync"
 	"testing"
@@ -156,9 +156,17 @@ func namedAbsent(file string, content []byte, aPath *regexp.Regexp, there func(s
 // repository, or of a directory the file stands for, or a fixture a
 // program writes.
 var namedElsewhere = map[string][]string{
+	// Example project paths and dependencies' own internal packages.
+	"build/engine/config/config.go":       {"internal/db"},
+	"docs/configuration.md":               {"internal/db"},
+	"build/engine/pluginhost/compiled.go": {"internal/version.GetWazeroVersion"},
+	"common/git/git.go":                   {"internal/hostgit"},
+	"plugins/go/src/composition_tests.rs": {"internal/ledger"},
+	"plugins/go/src/go_command_tests.rs":  {"internal/deep/d.go"},
+	"grid/buildbarn/Dockerfile":           {"internal/action"},
 	// The fixture repository the forge writes for a test.
-	"testsupport/testforge/generated.go": {"api/buf.gen.lib.yaml", "api/buf.gen.yaml", "api/gen/go/go.mod", "api/gen/go/go.sum", "api/gen/go/keep.go", "api/hello/v1/hello.proto"},
-	"testsupport/testforge/testforge.go": {"docs/guide.md"},
+	"internal/testing/testforge/generated.go": {"api/buf.gen.lib.yaml", "api/buf.gen.yaml", "api/gen/go/go.mod", "api/gen/go/go.sum", "api/gen/go/keep.go", "api/hello/v1/hello.proto"},
+	"internal/testing/testforge/testforge.go": {"docs/guide.md"},
 	// An output of a Buf workspace, as the Buf plugin's tests spell one.
 	"plugins/buf/src/manifest.rs": {"api/gen/go"},
 	// Words that read as paths: local, git and linked.
@@ -171,11 +179,6 @@ var namedElsewhere = map[string][]string{
 	"sdk/plugin/src/diagnostics.rs": {"cmd/vet"},
 	// The fixture Backstage repository of the Backstage plugin's tests.
 	"plugins/backstage/src/packages.rs": {"plugins/hello", "plugins/hello-react", "plugins/hello-backend", "plugins/hello-backend/package.json", "plugins/hello/package.json", "plugins/hello-react/src/Greeting.tsx", "plugins/hello/catalog-info.yaml"},
-	// A program of a package the portal installs, as its lock names it.
-	"portal/yarn.lock": {"build/bin/proto-loader-gen-types.js"},
-	// The portal's state on the local stack's volume, which init lays
-	// out beneath /var/lib/frontseat, and no directory of the portal.
-	"stack/init.go": {"portal/"},
 	// The Remote Execution API's protos, copied in, and what names them:
 	// by their path in the Buf module of copied-in protos
 	// (api/third-party-proto), not in this repository; and the instance
@@ -186,15 +189,6 @@ var namedElsewhere = map[string][]string{
 	"api/third-party-proto/buildbarn/inputrootaccess/inputrootaccess.proto":        {"build/bazel/remote/execution/v2/remote_execution.proto"},
 	// GitHub's command line, as mise's lock names where it comes from.
 	"mise.lock": {"cli/cli"},
-	// Buildbarn's files, of the source the stack's worker is built from
-	// and of the patches it is built with, and the directory its worker
-	// runs an action in, beneath a slot's build directory.
-	"stack/image/Dockerfile": {"cmd/bb_worker"},
-	"stack/image/buildbarn/0002-Record-which-parts-of-an-input-root-an-action-observ.patch": {"build/bazel/remote/execution/v2/remote_execution.proto"},
-	"stack/image/buildbarn/0003-Let-bb_worker-attach-input-root-access-records-to-ac.patch": {"cmd/bb_worker/main.go"},
-	"stack/image/buildbarn/0004-Index-recorded-actions-by-a-weak-key-in-the-Action-C.patch": {"cmd/bb_worker/main.go"},
-	"stack/image/buildbarn/0005-Let-build-directories-run-every-action-in-a-director.patch": {"cmd/bb_worker/main.go", "build/action"},
-	"stack/image/buildbarn/0010-Let-bb_worker-give-actions-writable-input-roots-and-.patch": {"cmd/bb_worker/main.go"},
 }
 
 // N3: every path of this repository that a file names is there: a doc, a
@@ -260,16 +254,16 @@ func held(files []string) func(string) bool {
 // disk that folds case would find; a directory of its files is.
 func TestAPathIsThereWhereGitHoldsIt(t *testing.T) {
 	t.Parallel()
-	there := held([]string{"build/daemon/build/build.go", "docs/index.md"})
+	there := held([]string{"build/daemon/service/build.go", "docs/index.md"})
 	for named, want := range map[string]bool{
-		"build/daemon/build/build.go": true,
-		"build/daemon/build":          true,
-		"build":                       true,
-		"docs/index.md":               true,
-		"Build/daemon/build/build.go": false,
-		"docs/Index.md":               false,
-		"dist/bin/frontseat":          false,
-		"build/daemo":                 false,
+		"build/daemon/service/build.go": true,
+		"build/daemon/service":          true,
+		"build":                         true,
+		"docs/index.md":                 true,
+		"Build/daemon/service/build.go": false,
+		"docs/Index.md":                 false,
+		"dist/bin/frontseat":            false,
+		"build/daemo":                   false,
 	} {
 		if got := there(named); got != want {
 			t.Errorf("%s is there: %v, want %v", named, got, want)
@@ -279,26 +273,26 @@ func TestAPathIsThereWhereGitHoldsIt(t *testing.T) {
 
 func TestAPathNamedButAbsentIsFound(t *testing.T) {
 	t.Parallel()
-	there := func(named string) bool { return named == "build/daemon/build" || named == "docs/index.md" }
+	there := func(named string) bool { return named == "build/daemon/service" || named == "docs/index.md" }
 	// The top-level directories are read from the files, with those the
 	// repository had: a hidden one is none, nor a file at the top.
-	found := tops([]string{"build/daemon/build/build.go", "docs/index.md", "cli/go.mod", ".github/workflows/ci.yml", "AGENTS.md"})
+	found := tops([]string{"build/daemon/service/build.go", "docs/index.md", "cli/go.mod", ".github/workflows/ci.yml", "AGENTS.md"})
 	if want := []string{"build", "cli", "docs", "local", "server"}; !slices.Equal(found, want) {
 		t.Fatalf("the top-level directories are %v, want %v", found, want)
 	}
 	paths := aPath(found)
 	cases := map[string]string{
-		"see docs/rulings/tests.md.":                        "docs/rulings/tests.md",
-		"`build/daemon/build/` and `server/gone`":           "server/gone",
-		"go test ./build/daemon/build/... ./cli/...":        "cli",
-		"(docs/local-development.md says how)":              "docs/local-development.md",
-		"docs/index.md, build/daemon/build, plugins/<name>": "",
-		"github.com/frontseat-dev/frontseat/server/gone":    "",
-		"genproto/googleapis/{api/annotations,rpc/x}":       "",
-		"plugins/*/Cargo.toml and /var/lib/x-local/y":       "",
-		"frontseat-local/openshell, cmd/../server/../etc":   "",
-		"`build/daemon/gone` and core/poll":                 "build/daemon/gone",
-		"local/ports said them once":                        "local/ports",
+		"see docs/rulings/tests.md.":                          "docs/rulings/tests.md",
+		"`build/daemon/service/` and `server/gone`":           "server/gone",
+		"go test ./build/daemon/service/... ./cli/...":        "cli",
+		"(docs/local-development.md says how)":                "docs/local-development.md",
+		"docs/index.md, build/daemon/service, plugins/<name>": "",
+		"github.com/frontseat-dev/frontseat/server/gone":      "",
+		"genproto/googleapis/{api/annotations,rpc/x}":         "",
+		"plugins/*/Cargo.toml and /var/lib/x-local/y":         "",
+		"frontseat-local/openshell, cmd/../server/../etc":     "",
+		"`build/daemon/gone` and core/poll":                   "build/daemon/gone",
+		"local/ports said them once":                          "local/ports",
 	}
 	for text, want := range cases {
 		if got := strings.Join(namedAbsent("f", []byte(text), paths, there, nil), " "); got != want {
@@ -529,7 +523,7 @@ func TestAListOfModulesOrPluginsInMiseIsFound(t *testing.T) {
 	refused := [][2][]string{
 		{{"go vet ./cli/... ./specs/..."}},
 		{nil, {"core/telemetry/**/*.go"}},
-		{{"go test -count=1 ./sandbox/ ./build/daemon/build/"}},
+		{{"go test -count=1 ./sandbox/ ./build/daemon/service/"}},
 		{{"cargo build -p frontseat-plugin-go"}},
 		{{"cp target/wasm32-wasip1/release/frontseat_plugin_cargo.wasm dist/plugins/cargo.wasm"}},
 		{nil, {"dist/plugins/go.wasm"}},
@@ -763,545 +757,159 @@ func TestWhatIsSaidTwiceAgrees(t *testing.T) {
 	if len(slices.Compact(slices.Sorted(slices.Values(images)))) > 1 {
 		t.Errorf("mise.toml runs TechDocs as %d images: %v", len(slices.Compact(slices.Sorted(slices.Values(images)))), images)
 	}
-	lock, err := os.ReadFile(filepath.Join(root, "mise.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dockerfile, err := os.ReadFile(filepath.Join(root, "stack", "image", "Dockerfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, missing := range downloadedOtherwise(string(lock), string(dockerfile)) {
-		t.Errorf("stack/image/Dockerfile does not download %s as mise.lock records it", missing)
-	}
-	for _, other := range goOtherwise(string(dockerfile), golang) {
-		t.Errorf("stack/image/Dockerfile builds with the Go image golang:%s, and mise pins %s", other, golang)
-	}
 }
 
-// goOtherwise returns each tag of the Go image a Dockerfile builds from
-// (FROM golang:<tag>) that is not the Go mise pins, and "none" where it
-// builds from none: the worker it builds is Go, built by the Go of this
-// repository.
-func goOtherwise(dockerfile, golang string) []string {
-	images := regexp.MustCompile(`(?m)^FROM golang:([^@\s]+)`).FindAllStringSubmatch(dockerfile, -1)
-	if len(images) == 0 {
-		return []string{"none"}
-	}
-	var out []string
-	for _, image := range images {
-		if image[1] != golang {
-			out = append(out, image[1])
+// Only arguments that supply plugin names count. A fixture directory, a
+// source path or an unrelated append may happen to have a plugin's name.
+func fixturePluginArguments(c *ast.CallExpr) []ast.Expr {
+	switch fun := c.Fun.(type) {
+	case *ast.Ident:
+		if fun.Name == "loadPlugins" {
+			return c.Args
+		}
+	case *ast.SelectorExpr:
+		switch fun.Sel.Name {
+		case "plugins", "Plugin":
+			return c.Args
+		case "fixtureWorkspace":
+			return append(slices.Clone(c.Args[:1]), c.Args[2:]...)
+		case "npmWorkspace", "mountedWith", "loading", "mavenWorkspace":
+			return c.Args[1:]
+		case "npmFixture", "pnpmWorkspace", "uvWorkspace":
+			return c.Args[2:]
+		case "yarnWorkspaceOn":
+			return c.Args[4:]
+		case "lists":
+			return c.Args[1:2]
 		}
 	}
-	return out
+	return nil
 }
 
-// The control: a Dockerfile that builds with another Go than mise pins
-// is found, and one that builds with the same is not.
-func TestAGoImageTheStackSaysOtherwiseThanMiseIsFound(t *testing.T) {
-	t.Parallel()
-	const same = "FROM golang:1.27.3@sha256:abc AS worker\n"
-	if got := goOtherwise(same, "1.27.3"); len(got) != 0 {
-		t.Errorf("a Dockerfile of the Go mise pins is found to build with %v", got)
-	}
-	if got := goOtherwise(strings.Replace(same, "1.27.3", "1.27.2", 1), "1.27.3"); !slices.Equal(got, []string{"1.27.2"}) {
-		t.Errorf("a Dockerfile of another Go is found to build with %v", got)
-	}
-	if got := goOtherwise("FROM scratch\n", "1.27.3"); !slices.Equal(got, []string{"none"}) {
-		t.Errorf("a Dockerfile of no Go is found to build with %v", got)
-	}
-}
-
-// lockedInTheImage are the tools the stack's image downloads that mise
-// pins too, each for the Linux platforms an image is built for: the
-// Node and the Yarn its portal is built with.
-var lockedInTheImage = []struct{ tool, platform string }{
-	{"node", "linux-arm64"}, {"node", "linux-x64"}, {`"http:yarn"`, "linux-arm64"}, {`"http:yarn"`, "linux-x64"},
-}
-
-// downloadedOtherwise returns each tool and platform of lockedInTheImage that a
-// Dockerfile does not download by the URL and checksum a mise.lock
-// records for it (ADD --checksum=<checksum> <url>), or that the lock
-// records none of.
-func downloadedOtherwise(lock, dockerfile string) []string {
-	var out []string
-	for _, each := range lockedInTheImage {
-		table := regexp.MustCompile(`(?m)^\[tools\.` + regexp.QuoteMeta(each.tool) + `\."platforms\.` + regexp.QuoteMeta(each.platform) + `"\]\nchecksum = "(sha256:[0-9a-f]{64})"\nurl = "([^"]+)"\n`).FindStringSubmatch(lock)
-		if table == nil || !strings.Contains(dockerfile, "ADD --checksum="+table[1]+" "+table[2]+" ") {
-			out = append(out, each.tool+" for "+each.platform)
-		}
-	}
-	return out
-}
-
-// The control: a Dockerfile that downloads another Node than the lock
-// records is found, and one that downloads it as recorded is not.
-func TestADownloadTheImageSaysOtherwiseThanTheLockIsFound(t *testing.T) {
-	t.Parallel()
-	lock := "[tools.node.\"platforms.linux-arm64\"]\nchecksum = \"sha256:" + strings.Repeat("a", 64) + "\"\nurl = \"https://n/a.tgz\"\n\n" +
-		"[tools.node.\"platforms.linux-x64\"]\nchecksum = \"sha256:" + strings.Repeat("b", 64) + "\"\nurl = \"https://n/b.tgz\"\n\n" +
-		"[tools.\"http:yarn\".\"platforms.linux-arm64\"]\nchecksum = \"sha256:" + strings.Repeat("c", 64) + "\"\nurl = \"https://y/c.tgz\"\n\n" +
-		"[tools.\"http:yarn\".\"platforms.linux-x64\"]\nchecksum = \"sha256:" + strings.Repeat("c", 64) + "\"\nurl = \"https://y/c.tgz\"\n"
-	agrees := "ADD --checksum=sha256:" + strings.Repeat("a", 64) + " https://n/a.tgz /node.tar.gz\n" +
-		"ADD --checksum=sha256:" + strings.Repeat("b", 64) + " https://n/b.tgz /node.tar.gz\n" +
-		"ADD --checksum=sha256:" + strings.Repeat("c", 64) + " https://y/c.tgz /tmp/yarn.tgz\n"
-	if got := downloadedOtherwise(lock, agrees); len(got) != 0 {
-		t.Errorf("a Dockerfile that agrees with the lock is found to download %v otherwise", got)
-	}
-	other := strings.Replace(agrees, strings.Repeat("b", 64), strings.Repeat("d", 64), 1)
-	if got := downloadedOtherwise(lock, other); !slices.Equal(got, []string{"node for linux-x64"}) {
-		t.Errorf("a Dockerfile that downloads another Node for linux-x64 is found to differ in %v", got)
-	}
-}
-
-// reachesTheRuntime reports whether a test file reaches the container
-// runtime itself: it runs `docker` (os/exec's Command or CommandContext,
-// under any name, with "docker" as the program) or serves sandboxes over
-// it (the sandbox service's Runner).
-func reachesTheRuntime(file *ast.File) bool {
-	execs, sandboxes := map[string]bool{}, map[string]bool{}
-	for _, spec := range file.Imports {
-		imported, _ := strconv.Unquote(spec.Path.Value)
-		name := path.Base(imported)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		switch imported {
-		case "os/exec":
-			execs[name] = true
-		case module + "/sandbox":
-			sandboxes[name] = true
-		}
-	}
-	found := false
-	ast.Inspect(file, func(node ast.Node) bool {
-		switch node := node.(type) {
-		case *ast.SelectorExpr:
-			if x, ok := node.X.(*ast.Ident); ok && sandboxes[x.Name] && node.Sel.Name == "Runner" {
-				found = true
-			}
-		case *ast.CallExpr:
-			selector, ok := node.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			x, ok := selector.X.(*ast.Ident)
-			if !ok || !execs[x.Name] {
-				return true
-			}
-			at, known := map[string]int{"Command": 0, "CommandContext": 1}[selector.Sel.Name]
-			if !known || len(node.Args) <= at {
-				return true
-			}
-			if program, ok := node.Args[at].(*ast.BasicLit); ok && program.Value == `"docker"` {
-				found = true
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-// testing reports whether a function is given a test (a parameter of
-// testing's T or TB), and so can say what it needs itself.
-func given(function *ast.FuncDecl, testingAs map[string]bool) bool {
-	for _, field := range function.Type.Params.List {
-		kind := field.Type
-		if star, ok := kind.(*ast.StarExpr); ok {
-			kind = star.X
-		}
-		if selector, ok := kind.(*ast.SelectorExpr); ok {
-			if x, ok := selector.X.(*ast.Ident); ok && testingAs[x.Name] && (selector.Sel.Name == "T" || selector.Sel.Name == "TB") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// unstacked returns each function of the test files given by path that
-// reaches the container runtime, itself or through a function of its
-// package that is given no test, and does not say testrequired.Stack, itself
-// or through a function of its package it calls plainly. A function given
-// no test cannot say it, so what it reaches is its callers' to say; a
-// method is called by its name. It reads names, not types or the order of
-// what runs, so it can miss a way to the runtime: what holds the gate is
-// that a gate with no stack fails where the runtime is asked at all
-// (specs/cmd/gate); this check names the test to change. It returns too
-// each function that says testrequired.Stack, itself or so, and skips
-// itself: what it needs of the stack is said missing through the test
-// support (testrequired.Missing, testbox.Runtime), which fails the test
-// where the gate runs against the stack, and a skip of its own would
-// end that gate green with the test not run.
-func unstacked(sources map[string][]byte) ([]string, error) {
-	type function struct {
-		file  string
-		given bool
-	}
-	packages := map[string]map[string]function{}
-	reaches, says, skips := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
-	calls := map[string]map[string][]string{}
-	files, err := parsedSources(sources)
-	if err != nil {
-		return nil, err
-	}
-	for name, file := range files {
-		dir := path.Dir(name)
-		if packages[dir] == nil {
-			packages[dir], reaches[dir], says[dir], skips[dir], calls[dir] = map[string]function{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string][]string{}
-		}
-		requires, testingAs := map[string]bool{}, map[string]bool{}
-		for _, spec := range file.Imports {
-			imported, _ := strconv.Unquote(spec.Path.Value)
-			as := path.Base(imported)
-			if spec.Name != nil {
-				as = spec.Name.Name
-			}
-			requires[as] = requires[as] || imported == module+"/testsupport/testrequired"
-			testingAs[as] = testingAs[as] || imported == "testing"
-		}
-		for _, declared := range file.Decls {
-			decl, ok := declared.(*ast.FuncDecl)
-			if !ok || decl.Body == nil {
-				continue
-			}
-			named := decl.Name.Name
-			if decl.Recv != nil && len(decl.Recv.List) == 1 {
-				named = "(" + types.ExprString(decl.Recv.List[0].Type) + ")." + named
-			}
-			packages[dir][named] = function{file: name, given: given(decl, testingAs) || packages[dir][named].given}
-			if reachesTheRuntime(&ast.File{Name: file.Name, Imports: file.Imports, Decls: []ast.Decl{decl}}) {
-				reaches[dir][named] = true
-			}
-			ast.Inspect(decl.Body, func(node ast.Node) bool {
-				call, ok := node.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				switch fun := call.Fun.(type) {
-				case *ast.SelectorExpr:
-					if x, ok := fun.X.(*ast.Ident); ok && requires[x.Name] && fun.Sel.Name == "Stack" {
-						says[dir][named] = true
-					} else {
-						skips[dir][named] = skips[dir][named] || slices.Contains([]string{"Skip", "Skipf", "SkipNow"}, fun.Sel.Name)
-						calls[dir][named] = append(calls[dir][named], "."+fun.Sel.Name)
-					}
-				case *ast.Ident:
-					calls[dir][named] = append(calls[dir][named], fun.Name)
-				}
-				return true
-			})
-		}
-	}
-	var out []string
-	for dir, functions := range packages {
-		// What a call names: a function by its name, and through a
-		// selector a function or a method of that name.
-		named := func(callee string, holds func(string) bool) bool {
-			for key := range functions {
-				method := strings.Contains(key, ").")
-				if (key == strings.TrimPrefix(callee, ".") && (!method || strings.HasPrefix(callee, "."))) ||
-					(strings.HasPrefix(callee, ".") && strings.HasSuffix(key, ")"+callee)) {
-					if holds(key) {
-						return true
-					}
-				}
-			}
-			return false
-		}
-		for changed := true; changed; {
-			changed = false
-			for caller, callees := range calls[dir] {
-				// What a function says spreads to its callers by a plain call
-				// alone: a call through a selector may be any type's method of
-				// that name (cmd.Run), and is not taken to say anything.
-				if !says[dir][caller] && slices.ContainsFunc(callees, func(callee string) bool {
-					return !strings.HasPrefix(callee, ".") && named(callee, func(key string) bool { return says[dir][key] })
-				}) {
-					says[dir][caller], changed = true, true
-				}
-				if !reaches[dir][caller] && slices.ContainsFunc(callees, func(callee string) bool {
-					return named(callee, func(key string) bool { return reaches[dir][key] && !functions[key].given })
-				}) {
-					reaches[dir][caller], changed = true, true
-				}
-			}
-		}
-		for named, each := range functions {
-			if each.given && reaches[dir][named] && !says[dir][named] {
-				out = append(out, each.file+": "+named+" reaches the container runtime and does not say testrequired.Stack")
-			}
-			if says[dir][named] && skips[dir][named] {
-				out = append(out, each.file+": "+named+" says testrequired.Stack and skips itself")
-			}
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-// A test that reaches the container runtime says it needs the stack
-// before it does, so that the gate that runs with none (`mise run check`)
-// skips it: a test that reached it otherwise would start containers in
-// that gate on a machine that runs them, and fail on one that does not.
-func TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack(t *testing.T) {
-	t.Parallel()
-	root := repositoryRoot(t)
-	sources := map[string][]byte{}
-	for _, file := range repositoryFiles(t, root) {
-		if !strings.HasSuffix(file, "_test.go") || slices.Contains(strings.Split(file, "/"), "testdata") {
-			continue
-		}
-		content, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sources[file] = content
-	}
-	found, err := unstacked(sources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, each := range found {
-		t.Error(each)
-	}
-}
-
-func TestATestThatReachesTheContainerRuntimeUnsaidIsFound(t *testing.T) {
-	t.Parallel()
-	const head = "package p\n\nimport (\n\t\"context\"\n\trun \"os/exec\"\n\t\"testing\"\n\n\ttestrequired \"" + module + "/testsupport/testrequired\"\n\tbox \"" + module + "/sandbox\"\n)\n\n"
-	sources := map[string][]byte{"a/a_test.go": []byte(head + `
-func TestSaid(t *testing.T) { testrequired.Stack(t); run.Command("docker", "ps").Run() }
-func helper(t *testing.T) { testrequired.Stack(t) }
-func TestThroughAHelper(t *testing.T) { helper(t); run.CommandContext(context.Background(), "docker").Run() }
-func TestAnotherProgram(t *testing.T) { run.Command("git", "docker").Run() }
-func TestUnsaid(t *testing.T) { run.Command("docker", "info").Run() }
-func TestUnsaidWithAContext(t *testing.T) { run.CommandContext(context.Background(), "docker", "ps").Run() }
-func TestARunner(t *testing.T) { _ = box.Runner{} }
-func TestStackOfAnotherPackage(t *testing.T) { other.Stack(t); run.Command("docker").Run() }
-func logs(id string) { run.Command("docker", "logs", id).Run() }
-func TestThroughAnUnsaidHelper(t *testing.T) { logs("x") }
-func TestThroughAHelperItSays(t *testing.T) { testrequired.Stack(t); logs("x") }
-type probe struct{ t *testing.T }
-func (p *probe) create() { run.Command("docker", "create").Run() }
-func newProbe(t *testing.T) *probe { testrequired.Stack(t); return &probe{t} }
-func TestAMethodOfWhatWasSaid(t *testing.T) { newProbe(t).create() }
-func TestAMethodUnsaid(t *testing.T) { (&probe{t}).create() }
-func (p *probe) Run() { testrequired.Stack(p.t) }
-func TestARunOfAnotherType(t *testing.T) { run.Command("docker").Run() }
-var _ = testrequired.Stack
-`)}
-	found, err := unstacked(sources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want []string
-	for _, each := range []string{"TestAMethodUnsaid", "TestARunOfAnotherType", "TestARunner", "TestStackOfAnotherPackage", "TestThroughAnUnsaidHelper", "TestUnsaid", "TestUnsaidWithAContext"} {
-		want = append(want, "a/a_test.go: "+each+" reaches the container runtime and does not say testrequired.Stack")
-	}
-	if !slices.Equal(found, want) {
-		t.Errorf("found %q, want %q", found, want)
-	}
-}
-
-// A test that says it needs the stack, itself or through a helper of its
-// package, and then skips itself is found, and so is the helper that
-// does; one that says what is missing through the test support, and one
-// that skips and says nothing of the stack, are not.
-func TestATestThatSkipsItselfAfterSayingItNeedsTheStackIsFound(t *testing.T) {
-	t.Parallel()
-	const head = "package p\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n\n\t\"" + module + "/stack/testsupport/testbox\"\n\t\"" + module + "/testsupport/testrequired\"\n)\n\n"
-	sources := map[string][]byte{"a/a_test.go": []byte(head + `
-func TestSkipsAfterIt(t *testing.T) { testrequired.Stack(t); if _, err := exec.LookPath("docker"); err != nil { t.Skip("no runtime") } }
-func TestSkipsNowAfterIt(t *testing.T) { testrequired.Stack(t); t.SkipNow() }
-func helper(t *testing.T) { testrequired.Stack(t) }
-func TestSkipsfAfterAHelper(t *testing.T) { helper(t); t.Skipf("no %s", "engine") }
-func newProbe(t *testing.T) { testrequired.Stack(t); t.Skip("no runtime") }
-func TestSaysItMissing(t *testing.T) { testrequired.Stack(t); testbox.Runtime(t); testrequired.Missing(t, "no engine") }
-func TestSkipsAndNeedsNoStack(t *testing.T) { if _, err := exec.LookPath("ssh"); err != nil { t.Skip("no ssh") } }
-`)}
-	found, err := unstacked(sources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want []string
-	for _, each := range []string{"TestSkipsAfterIt", "TestSkipsNowAfterIt", "TestSkipsfAfterAHelper", "newProbe"} {
-		want = append(want, "a/a_test.go: "+each+" says testrequired.Stack and skips itself")
-	}
-	if !slices.Equal(found, want) {
-		t.Errorf("found %q, want %q", found, want)
-	}
-}
-
-// A catalog file that gives its tests the plugins' wasm modules gives
-// them every plugin's, and the plugin SDK's examples: a test handed some
-// of them loads what it was not given, or builds a box of fewer plugins,
-// and says nothing (gate -modules). The list is said in each catalog file
-// whose tests load plugins, so each is held to the plugin crates there
-// are. The control: a list that leaves one out is found.
-func TestEveryCatalogThatGivesItsTestsThePluginsGivesThemAll(t *testing.T) {
-	t.Parallel()
+// Engine conformance runs every plugin. Other packages name the ones they use.
+func TestPluginInputsMatchWhatTestsLoad(t *testing.T) {
 	root := repositoryRoot(t)
 	plugins, err := testmodule.Crates(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range repositoryFiles(t, root) {
-		if path.Base(file) != "catalog-info.yaml" {
+	const examples = "//sdk/plugin:cargo.compile/wasm32-wasip1-examples"
+	pluginInput := func(name string) string { return "//plugins/" + name + ":cargo.package/wasm32-wasip1" }
+	all := []string{examples}
+	for _, name := range plugins {
+		all = append(all, pluginInput(name))
+	}
+	files := repositoryFiles(t, root)
+	var daemon, fixtures []string
+	for _, file := range files {
+		fixture := path.Dir(file) == "specs/build" && strings.HasSuffix(file, "_test.go") || file == "specs/buildtest/buildtest.go"
+		if !fixture && (!strings.HasPrefix(file, "build/daemon/") || !strings.HasSuffix(file, "_test.go")) {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(root, file))
+		tree, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, file), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if missing := pluginsNotGiven(string(content), plugins); len(missing) > 0 {
-			t.Errorf("%s gives its tests some plugins' wasm modules and not %v", file, missing)
+		for call := range ast.Preorder(tree) {
+			c, ok := call.(*ast.CallExpr)
+			if !ok {
+				continue
+			}
+			if fixture {
+				for _, arg := range fixturePluginArguments(c) {
+					for node := range ast.Preorder(arg) {
+						lit, ok := node.(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							continue
+						}
+						name, err := strconv.Unquote(lit.Value)
+						if err == nil && slices.Contains(plugins, name) {
+							fixtures = append(fixtures, pluginInput(name))
+						}
+					}
+				}
+				if method, ok := c.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "SDKExample" {
+					fixtures = append(fixtures, examples)
+				}
+				continue
+			}
+			method, ok := c.Fun.(*ast.SelectorExpr)
+			if !ok {
+				continue
+			}
+			pkg, ok := method.X.(*ast.Ident)
+			if !ok || pkg.Name != "testmodule" {
+				continue
+			}
+			switch method.Sel.Name {
+			case "Plugin", "PluginOrExit":
+				name, ok := c.Args[0].(*ast.BasicLit)
+				if !ok || name.Kind != token.STRING {
+					t.Fatalf("%s must name its plugin", file)
+				}
+				daemon = append(daemon, pluginInput(strings.Trim(name.Value, "\"")))
+			case "SDKExample":
+				daemon = append(daemon, examples)
+			case "Plugins", "PluginsIn":
+				t.Fatalf("%s loads every plugin", file)
+			}
 		}
 	}
-	if missing := pluginsNotGiven("- //plugins/go:cargo.package/wasm32-wasip1\n", []string{"go", "npm"}); !slices.Equal(missing, []string{"//plugins/npm:cargo.package/wasm32-wasip1", examplesGiven}) {
-		t.Errorf("the control: a list of the go plugin alone is missing %v", missing)
+	slices.Sort(daemon)
+	slices.Sort(fixtures)
+	slices.Sort(all)
+	expected := map[string][]string{"build/daemon": slices.Compact(daemon), "build/engine": all, "specs": slices.Compact(fixtures)}
+	actions := map[string]string{"build/daemon": "go.test/service", "build/engine": "go.test/pluginhost", "specs": "go.test/build"}
+	for dir, want := range expected {
+		content, err := os.ReadFile(filepath.Join(root, dir, "catalog-info.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := entitiesIn(content)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%s: expected one component (%v)", dir, err)
+		}
+		var got []string
+		for _, input := range entries[0].Spec.Frontseat.Test.InputsByAction[actions[dir]] {
+			if strings.HasPrefix(input, "//") {
+				got = append(got, input)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s declares %v, tests load %v", dir, got, want)
+		}
 	}
 }
 
-// examplesGiven is how a catalog file gives its tests the plugin SDK's
-// example modules, which the plugins' are given beside.
-const examplesGiven = "//sdk/plugin:cargo.compile/wasm32-wasip1-examples"
-
-// pluginsNotGiven is what a catalog file that gives its tests any
-// plugin's wasm module does not give them of every plugin's and the
-// SDK's examples; nothing, for one that gives none.
-func pluginsNotGiven(catalog string, plugins []string) []string {
-	given := func(input string) bool { return strings.Contains(catalog, "- "+input+"\n") }
-	var missing []string
-	any := false
-	for _, plugin := range plugins {
-		input := "//plugins/" + plugin + ":cargo.package/wasm32-wasip1"
-		if given(input) {
-			any = true
-		} else {
-			missing = append(missing, input)
-		}
-	}
-	if !any {
-		return nil
-	}
-	if !given(examplesGiven) {
-		missing = append(missing, examplesGiven)
-	}
-	return missing
-}
-
-// stackWords are the variables by which a gate tells a test of the
-// stack: that there is one or none, and what of it the gate made.
-var stackWords = []string{"FRONTSEAT_TEST_STACK", "FRONTSEAT_TEST_BOX", "FRONTSEAT_TEST_LOCAL_IMAGE", "FRONTSEAT_TEST_GRID"}
-
-// `mise run test` runs only the packages whose test program links
-// testsupport/testrequired (gate test -needs-stack, stacktests.Of), and
-// `mise run check` every package with no stack. So that the two run
-// every test as it runs where its stack is, a test program that does
-// not link testrequired is told nothing of the stack: each variable a
-// gate tells of it by is named in one package, testrequired or one that
-// imports it, and read through that package by every other. A test that
-// reaches the container runtime without a word of the stack is another
-// rule's (TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack).
-func TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack(t *testing.T) {
-	t.Parallel()
+// The public checkout can build Backstage projects without shipping a portal.
+func TestBuildDoesNotPackageThePortal(t *testing.T) {
 	root := repositoryRoot(t)
-	sources := map[string][]byte{}
-	for _, file := range repositoryFiles(t, root) {
-		// This file names the variables to hold them.
-		if !strings.HasSuffix(file, ".go") || slices.Contains(strings.Split(file, "/"), "testdata") || file == "specs/architecture/repository_test.go" {
-			continue
-		}
-		content, err := os.ReadFile(filepath.Join(root, file))
+	// Upgraded checkouts can still hold ignored local configuration or installs.
+	for _, name := range []string{".gitignore", ".frontseatignore"} {
+		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		sources[file] = content
-	}
-	found, err := toldOfTheStackUnlinked(sources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, each := range found {
-		t.Error(each)
-	}
-}
-
-func TestAStackVariableNamedWhereTestrequiredIsNotLinkedIsFound(t *testing.T) {
-	t.Parallel()
-	const required = "\"" + module + "/testsupport/testrequired\""
-	found, err := toldOfTheStackUnlinked(map[string][]byte{
-		"testsupport/testrequired/required.go": []byte("package testrequired\n\nconst Variable = \"FRONTSEAT_TEST_STACK\"\n"),
-		"stack/testsupport/testbox/testbox.go": []byte("package testbox\n\nimport _ " + required + "\n\nconst Variable = \"FRONTSEAT_TEST_BOX\"\n"),
-		"stack/testsupport/testbox/stack.go":   []byte("package testbox\n\nconst StackVariable = \"FRONTSEAT_TEST_LOCAL_IMAGE\"\n"),
-		"a/a_test.go":                          []byte("package a\n\nimport \"os\"\n\nvar none = os.Getenv(\"FRONTSEAT_TEST_STACK\") == \"none\"\n"),
-		"b/b.go":                               []byte("package b\n\nconst grid = `FRONTSEAT_TEST_GRID`\n"),
-		"c/c_test.go":                          []byte("package c\n\n// FRONTSEAT_TEST_STACK is said in prose.\nconst other = \"FRONTSEAT_TEST_STACKED\"\n"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"a/a_test.go names FRONTSEAT_TEST_STACK, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package",
-		"b/b.go names FRONTSEAT_TEST_GRID, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package",
-	}
-	if !slices.Equal(found, want) {
-		t.Errorf("found %q, want %q", found, want)
-	}
-}
-
-// toldOfTheStackUnlinked names each Go file that writes one of the
-// parsedSources is each Go source parsed, by its name.
-func parsedSources(sources map[string][]byte) (map[string]*ast.File, error) {
-	files := map[string]*ast.File{}
-	for name, source := range sources {
-		file, err := parser.ParseFile(token.NewFileSet(), name, source, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
+		if !slices.Contains(strings.Split(string(data), "\n"), "/portal/") {
+			t.Errorf("%s must exclude credentials left in the retired app directory", name)
 		}
-		files[name] = file
 	}
-	return files, nil
-}
-
-// stackWords as a string in a package that neither is testrequired nor
-// imports it in any of its files, its tests' among them: what one file
-// of a package imports, every test program of it links.
-func toldOfTheStackUnlinked(sources map[string][]byte) ([]string, error) {
-	const required = module + "/testsupport/testrequired"
-	linked := map[string]bool{"testsupport/testrequired": true}
-	written := map[string][]string{}
-	files, err := parsedSources(sources)
-	if err != nil {
-		return nil, err
-	}
-	for name, file := range files {
-		for _, each := range file.Imports {
-			if imported, err := strconv.Unquote(each.Path.Value); err == nil && imported == required {
-				linked[path.Dir(name)] = true
-			}
+	for _, file := range repositoryFiles(t, root) {
+		if strings.HasPrefix(file, "portal/") {
+			t.Errorf("Build includes a portal file: %s", file)
 		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			literal, ok := node.(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING {
-				return true
-			}
-			if word, err := strconv.Unquote(literal.Value); err == nil && slices.Contains(stackWords, word) {
-				written[name] = append(written[name], word)
-			}
-			return true
-		})
 	}
-	var found []string
-	for _, name := range slices.Sorted(maps.Keys(written)) {
-		if linked[path.Dir(name)] {
+	for _, name := range []string{"grid/buildbarn/compose.yaml", "catalog-info.yaml"} {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if os.IsNotExist(err) && strings.HasPrefix(name, "stack/") {
 			continue
 		}
-		for _, word := range written[name] {
-			found = append(found, fmt.Sprintf("%s names %s, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package", name, word))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(data)), "portal") {
+			t.Errorf("%s still includes the portal", name)
 		}
 	}
-	return found, nil
 }

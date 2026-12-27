@@ -45,23 +45,7 @@ const EVALUATED: &str = ".frontseat-tsdown.json";
 /// entry is configured and the default `src/index.ts` is not there),
 /// tsdown builds nothing, and nothing is said it writes; whatever else
 /// that resolving says is the compile's to say.
-const RESOLVE: &str = "const {build} = await import(\"tsdown\"); \
-const stop = new Error(\"frontseat: resolved\"); \
-const outDirs = []; \
-const rewrites = []; \
-const optionalOutDirs = []; \
-const {resolve} = await import(\"node:path\"); \
-const plugin = {name: \"frontseat-resolved\", async tsdownConfigResolved(config) { outDirs.push(config.outDir); \
-const copies = typeof config.copy === \"function\" ? await config.copy(config) : config.copy; \
-for (const entry of [copies ?? []].flat()) if (entry && typeof entry === \"object\" && entry.to) optionalOutDirs.push(resolve(config.cwd, entry.to)); \
-if (config.exe) outDirs.push(resolve(config.cwd, config.exe.outDir || \"build\")); \
-if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {\"build:prepare\": () => { throw stop; }}; }}; \
-try { await build({entry: {frontseat: \"package.json\"}, logLevel: \"silent\", plugins: [plugin]}); } \
-catch (error) { if (error !== stop) throw error; } \
-const entries = {name: \"frontseat-entries\", tsdownConfigResolved(config) { config.hooks = {\"build:prepare\": () => { throw stop; }}; }}; \
-try { await build({logLevel: \"silent\", plugins: [entries]}); } \
-catch (error) { if (error !== stop && String(error?.message).includes(\"No input files\")) { outDirs.length = 0; optionalOutDirs.length = 0; rewrites.length = 0; } } \
-await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.stringify({outDirs, optionalOutDirs, rewrites}));";
+const RESOLVE: &str = include_str!("evaluate.mjs");
 
 /// A package that depends on tsdown itself is a project, which tsdown
 /// evaluates, loading its configuration, a file of the package's or
@@ -73,14 +57,16 @@ await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.strin
 /// is a program, which may read and load anything: each action is given
 /// the whole repository and the installation, and kept by what it was
 /// seen to read.
-fn actions(_repo: &Repository, _root: &str, package: &Package) -> Result<Vec<Action>, Error> {
+fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     // tsdown resolves its entries, which may be generated into the
     // package: one that finds none writes nothing.
-    Ok(vec![javascript::evaluation(
+    Ok(vec![javascript::path_evaluation(
+        repo,
+        root,
         EVALUATED,
         (RESOLVE, &[]),
         package,
-    )
+    )?
     .inputs([Input::set(javascript::SOURCE)])])
 }
 
@@ -151,7 +137,7 @@ mod tests {
             assert!(evaluate.as_evaluation().is_some());
             let arguments = &evaluate.command.as_ref().unwrap().arguments;
             assert!(arguments[3].contains("tsdownConfigResolved"));
-            assert_eq!(arguments[4..], [".frontseat-tsdown.json"]);
+            assert_eq!(arguments[4..], [".frontseat-tsdown.json", "../", ""]);
             assert_eq!(
                 evaluate.as_evaluation().unwrap().result,
                 Some(ResultSource::file(".frontseat-tsdown.json"))

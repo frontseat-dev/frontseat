@@ -32,6 +32,9 @@ func TestOnlyAnEvaluationAndABuildAreGivenExcerpts(t *testing.T) {
 	}
 	build := func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}} }
 	excerpts := []string{"**/*.go", "!**/*_test.go"}
+	dep := &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{Selection: &pluginv1.DependencyInput_All{All: &pluginv1.AllRequirements{}}, Into: "deps/{name}", Excerpted: excerpts}}}
+	refusedAs(t, "a test given dependency excerpts", CheckAnalysis("go", []string{"app"}, analysis(nil, test, dep)),
+		`the action act is given files as their excerpt, which only an evaluation and a build are given`)
 	refusedAs(t, "a test", CheckAnalysis("go", []string{"app"}, analysis(excerpts, test, SetInput("listed"))),
 		`the action act is given files as their excerpt, which only an evaluation and a build are given`)
 	refusedAs(t, "a test of a set within", CheckAnalysis("go", []string{"app"}, analysis(excerpts, test, SetInput("within"))),
@@ -41,9 +44,18 @@ func TestOnlyAnEvaluationAndABuildAreGivenExcerpts(t *testing.T) {
 		`the action act is given files as their excerpt, which only an evaluation and a build are given`)
 	refusedAs(t, "an excerpt above the project", CheckAnalysis("go", []string{"app"}, analysis([]string{"../**/*.go"}, build, SetInput("listed"))),
 		`the input set listed, of what it excerpts,`)
+	placeholder := func(pattern string, kind func(*pluginv1.Action)) *pluginv1.AnalyzeResponse {
+		response := analysis(nil, kind, SetInput("within"))
+		response.Analyses[0].Projects[0].InputSets[0].Placeholders = []string{pattern}
+		return response
+	}
+	refusedAs(t, "a placeholder outside the project", CheckAnalysis("go", []string{"app"}, placeholder("../**", build)), "of its placeholders")
+	refusedAs(t, "a test using placeholders", CheckAnalysis("go", []string{"app"}, placeholder("**", test)), "only an evaluation and a build")
 	for name, response := range map[string]*pluginv1.AnalyzeResponse{
-		"a build": analysis(excerpts, build, SetInput("listed")),
+		"a build using placeholders": placeholder("**", build),
+		"a build":                    analysis(excerpts, build, SetInput("listed")),
 		"a build given the whole repository's excerpts": analysis(nil, build, &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Excerpted: excerpts}}}),
+		"a build given dependency excerpts":             analysis(nil, build, dep),
 		"a test given the files whole":                  analysis(nil, test, SetInput("listed")),
 	} {
 		if err := CheckAnalysis("go", []string{"app"}, response); err != nil {
@@ -79,13 +91,13 @@ func TestAFileIsExcerptedOnlyWhereEverySelectionThatTakesItExcerptsIt(t *testing
 		"app/go.mod":      false,
 		"app/embedded.go": false,
 	} {
-		if got := pattern.Excerpts([]pattern.Group{group}, file); got != want {
+		if got := pattern.ContentOf([]pattern.Group{group}, file) == pattern.Excerpt; got != want {
 			t.Errorf("%s is given as its excerpt: %v; want %v", file, got, want)
 		}
 	}
 	// Another group that takes it whole: it is given whole.
 	other := pattern.Group{Directory: "", Patterns: []string{"**"}}
-	if pattern.Excerpts([]pattern.Group{group, other}, "app/a.go") {
+	if pattern.ContentOf([]pattern.Group{group, other}, "app/a.go") == pattern.Excerpt {
 		t.Error("a file a whole repository takes whole was given as its excerpt")
 	}
 	// A set that takes the same files whole beside: whole.
@@ -93,7 +105,7 @@ func TestAFileIsExcerptedOnlyWhereEverySelectionThatTakesItExcerptsIt(t *testing
 		t.Fatal(err)
 	}
 	group.Takings = takings
-	if pattern.Excerpts([]pattern.Group{group}, "app/a.go") {
+	if pattern.ContentOf([]pattern.Group{group}, "app/a.go") == pattern.Excerpt {
 		t.Error("a file another set takes whole was given as its excerpt")
 	}
 	// Nothing excerpts: no takings at all.

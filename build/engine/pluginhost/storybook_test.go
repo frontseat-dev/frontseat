@@ -7,7 +7,7 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 )
 
 func storybookSource() files {

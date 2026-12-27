@@ -148,25 +148,25 @@ url_api = "https://api.github.com/repos/kucherenko/jscpd/releases/assets/7231690
 provenance = "github-attestations"
 
 [[tools.go]]
-version = "1.27.3"
+version = "1.27.4"
 backend = "core:go"
-specifiers = ["1.27.3"]
+specifiers = ["1.27.4"]
 
 [tools.go."platforms.linux-arm64"]
-checksum = "sha256:a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"
-url = "https://dl.google.com/go/go1.27.3.linux-arm64.tar.gz"
+checksum = "sha256:3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+url = "https://dl.google.com/go/go1.27.4.linux-arm64.tar.gz"
 
 [tools.go."platforms.linux-x64"]
-checksum = "sha256:65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
-url = "https://dl.google.com/go/go1.27.3.linux-amd64.tar.gz"
+checksum = "sha256:7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+url = "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz"
 
 [tools.go."platforms.macos-arm64"]
-checksum = "sha256:dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
-url = "https://dl.google.com/go/go1.27.3.darwin-arm64.tar.gz"
+checksum = "sha256:91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
+url = "https://dl.google.com/go/go1.27.4.darwin-arm64.tar.gz"
 
 [tools.go."platforms.macos-x64"]
-checksum = "sha256:b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"
-url = "https://dl.google.com/go/go1.27.3.darwin-amd64.tar.gz"
+checksum = "sha256:2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43"
+url = "https://dl.google.com/go/go1.27.4.darwin-amd64.tar.gz"
 
 [[tools."http:redocly"]]
 version = "2.77.0"
@@ -237,30 +237,6 @@ url = "https://static.rust-lang.org/dist/rust-std-1.99.1-wasm32-wasip1.tar.xz"
 [tools."http:rust-std-wasm32-wasip1"."platforms.macos-x64"]
 checksum = "sha256:d498fbff3fd032f2f5fabc299e5cbf7bc9d64abac6e389fc1a315b69821b48c4"
 url = "https://static.rust-lang.org/dist/rust-std-1.99.1-wasm32-wasip1.tar.xz"
-
-[[tools."http:yarn"]]
-version = "4.19.0"
-backend = "http:yarn"
-specifiers = ["4.19.0"]
-
-[tools."http:yarn".options]
-strip_components = "1"
-
-[tools."http:yarn"."platforms.linux-arm64"]
-checksum = "sha256:96a5c3ec72472c44e16042caded154ad4c5cf267ab42ed337a9aa1f501a4f735"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz"
-
-[tools."http:yarn"."platforms.linux-x64"]
-checksum = "sha256:96a5c3ec72472c44e16042caded154ad4c5cf267ab42ed337a9aa1f501a4f735"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz"
-
-[tools."http:yarn"."platforms.macos-arm64"]
-checksum = "sha256:96a5c3ec72472c44e16042caded154ad4c5cf267ab42ed337a9aa1f501a4f735"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz"
-
-[tools."http:yarn"."platforms.macos-x64"]
-checksum = "sha256:96a5c3ec72472c44e16042caded154ad4c5cf267ab42ed337a9aa1f501a4f735"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz"
 
 [[tools.node]]
 version = "24.22.3"

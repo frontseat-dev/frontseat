@@ -7,7 +7,7 @@ package dated
 // it: where a workspace is on one, what its build daemon knows of its
 // files is kept for the daemon started after it. It mirrors the build
 // engine's own list (linuxDates, in
-// build/engine/engine/source/filesystem.go), which a spec may not import
+// build/engine/source/filesystem.go), which a spec may not import
 // and which says why each is on it; the architecture test holds the two
 // to each other (TestTheFileSystemsASpecTrustsAreTheOnesABuildDaemonTrusts).
 var Linux = map[uint32]string{

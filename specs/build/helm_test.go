@@ -179,16 +179,16 @@ func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
 	spec.Expect(changed.ranOnAWorker()).To(Equal(4), changed.ranSince(both))
 	spec.Expect(changed.printed("//web:helm.template/other")).To(ContainSubstring(owner))
 
-	// Where the chart's .helmignore leaves ci/ out, Helm reads only the
-	// file it is given of it: a change to another's checks that one
-	// again alone.
+	// Helm ignores ci/ when loading chart files. Each invocation still
+	// receives the whole chart and reads its own explicit values file.
 	workspace.write("web/.helmignore", "ci/\n")
-	ignoring := workspace.build(of("web/"))
-	spec.Expect(ignoring.outcome()).To(Equal("SUCCESS"), ignoring.diagnostics())
-	workspace.write("web/ci/other-values.yaml", "owner:\n  name: "+nonce(spec)+"\n")
-	alone := workspace.build(of("web/"))
-	spec.Expect(alone.outcome()).To(Equal("SUCCESS"), alone.diagnostics())
-	spec.Expect(alone.ranOnAWorker()).To(Equal(2), alone.ranSince(ignoring))
+	ignoring := workspace.build(of("web/")).succeeded()
+	next := nonce(spec)
+	workspace.write("web/ci/other-values.yaml", "owner:\n  name: "+next+"\n")
+	updated := ignoring.afterUnreadChange(of("web/"))
+	const unchanged = "//web:helm.template/named"
+	spec.Expect(updated.printed(unchanged)).To(Equal(ignoring.printed(unchanged)))
+	spec.Expect(updated.printed("//web:helm.template/other")).To(ContainSubstring(next))
 }
 
 // podinfo is a chart that depends on podinfo twice, from an OCI registry
@@ -254,12 +254,12 @@ func TestAChartRepositoryTheGridCannotReachFailsTheFetchByName(t *testing.T) {
 
 	const fetch = "//web:helm.fetch"
 	workspace := spec.helmWorkspace()
-	// No slot of the grid reaches prometheus-community.github.io.
-	workspace.write("web/Chart.yaml", "apiVersion: v2\nname: web\nversion: 0.1.0\nicon: https://example.com/web.png\ndependencies:\n  - name: prometheus-node-exporter\n    version: 4.47.0\n    repository: https://prometheus-community.github.io/helm-charts\n")
-	workspace.write("web/Chart.lock", "dependencies:\n- name: prometheus-node-exporter\n  repository: https://prometheus-community.github.io/helm-charts\n  version: 4.47.0\ndigest: sha256:4dd4d6fa61d04f9f5399895ff34a454d69425d3f8ecbb89cde56c2e64828c203\ngenerated: \"2026-12-05T07:42:06.36609+01:00\"\n")
+	// The worker may have ordinary Internet access. Use a reserved
+	// invalid hostname so failure does not depend on its allowlist.
+	workspace.write("web/Chart.yaml", "apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    version: 6.6.3\n    repository: https://charts.invalid/helm\n")
 	unreached := workspace.build(of("//web:helm.template"))
 	spec.Expect(unreached.outcomeOf(fetch)).To(Equal("failed"), unreached.diagnostics())
-	spec.Expect(unreached.printed(fetch)).To(ContainSubstring("prometheus-community.github.io"))
+	spec.Expect(unreached.printed(fetch)).To(ContainSubstring("charts.invalid"))
 
 	// The control: a repository the grid reaches.
 	workspace.write("web/Chart.yaml", fmt.Sprintf(podinfo, "6.6.3"))

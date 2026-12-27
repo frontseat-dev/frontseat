@@ -9,7 +9,7 @@ import (
 )
 
 // Answer is what frontseat query answers, as it is printed and as its
-// --json writes it: the entities and projects asked about, or why one
+// --output json writes it: the entities and projects asked about, or why one
 // entity depends on another. Its JSON names are kept, for a program
 // that reads them; an entity is written in full, kind:namespace/name.
 type Answer struct {

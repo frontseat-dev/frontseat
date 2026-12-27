@@ -5,7 +5,7 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
 )
 
 // Nobody writes what a project needs of another. Its ecosystem's own

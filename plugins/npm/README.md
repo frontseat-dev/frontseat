@@ -10,7 +10,7 @@ The actions of a package in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:npm.fetch` | `npm ci --ignore-scripts --no-audit --no-fund`, through the registry proxy, failed where what npm left is short of what the lock says this platform installs; retains only npm's content cache |
+| `//web:npm.fetch` | `npm ci --ignore-scripts --no-audit --no-fund`, using verified archives and the configured registry. Checks that the cache contains every package required on this platform and retains only npm's content cache |
 | `//web:npm.install` | `npm ci --offline --no-audit --no-fund`; retains `node_modules/` |
 
 The project provides `javascript-install:<package name>` (a package that
@@ -42,10 +42,13 @@ read offline by every install after it. Dependency install hooks
 run only during offline installation. A root manifest may declare scripts
 such as `prepare` or `postinstall`. The offline install stages a copy of the
 manifest with those lifecycle entries removed, at the usual package path.
-Acquisition currently uses the whole lock: npm's single-URL cache command cannot be given the lock's integrity,
-and Frontseat's archive download contract does not yet support npm's SHA-512
-tarball handoff. This costs extraction twice and invalidates acquisition when
-the lock changes.
+Frontseat fetches required public npm registry tarballs as separate,
+cacheable actions. Frontseat or the grid’s Remote Asset service checks the
+lock’s SHA-512 digest before publishing each archive. A custom registry
+in the repository’s mise environment leaves acquisition to npm. The fetch action imports these files through
+npm's bundled cacache, which verifies them again. A lock change reruns
+npm's tree checks and can reuse unchanged archives. Optional packages
+stay under npm's native platform selection.
 
 A `packageManager` that names npm, at whatever version (`npm@11.19.1`, as
 `ng new` writes it), is npm's: the npm the pinned Node brings installs the

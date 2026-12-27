@@ -63,7 +63,7 @@ func TestTheFileSystemsASpecTrustsAreTheOnesABuildDaemonTrusts(t *testing.T) {
 		}
 		return string(content)
 	}
-	trusted := numbered(t, read("build/engine/engine/source/filesystem.go"), "linuxDates")
+	trusted := numbered(t, read("build/engine/source/filesystem.go"), "linuxDates")
 	if len(trusted) == 0 {
 		t.Fatal("the build engine names no file system it trusts (linuxDates): nothing was held to it")
 	}

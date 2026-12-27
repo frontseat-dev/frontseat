@@ -67,7 +67,11 @@ func checkWholeRepository(action *pluginv1.Action) error {
 		}
 		// What it says it reads of it is a pattern of the repository's
 		// files, as a source is of the project's.
-		for i, read := range input.GetRepository().GetReads() {
+		selection := input.GetRepository()
+		if selection.GetOnlyReads() && !slices.ContainsFunc(selection.GetReads(), func(p string) bool { return !strings.HasPrefix(p, "!") }) {
+			return fmt.Errorf("%s: only_reads requires a positive repository pattern", what())
+		}
+		for i, read := range selection.GetReads() {
 			if !pattern.Valid(read) {
 				return fmt.Errorf("%s says it reads of the whole repository what is no pattern of its files (entry %d of its reads)", what(), i+1)
 			}
@@ -82,6 +86,14 @@ func checkWholeRepository(action *pluginv1.Action) error {
 // whole; and the patterns of the whole repository's excerpt are each a
 // pattern of a source.
 func checkExcerpts(project *pluginv1.Project, action *pluginv1.Action) error {
+	if repo := WholeRepositoryOf(action); repo != nil {
+		if err := checkReductions("the action "+action.GetName(), repo.GetExcerpted(), repo.GetPlaceholders()); err != nil {
+			return err
+		}
+	}
+	if _, build := action.GetKind().(*pluginv1.Action_Build); build || action.GetKind() == nil || IsEvaluation(action) {
+		return nil
+	}
 	sets := make(map[string]*pluginv1.InputSet, len(project.GetInputSets()))
 	for _, set := range project.GetInputSets() {
 		sets[set.GetName()] = set
@@ -89,26 +101,20 @@ func checkExcerpts(project *pluginv1.Project, action *pluginv1.Action) error {
 	var excerpts func(inputs []*pluginv1.Input, within []string) bool
 	excerpts = func(inputs []*pluginv1.Input, within []string) bool {
 		for _, input := range inputs {
-			if len(input.GetRepository().GetExcerpted()) > 0 {
+			if len(input.GetDependency().GetExcerpted())+len(input.GetRepository().GetExcerpted())+len(input.GetRepository().GetPlaceholders()) > 0 {
 				return true
 			}
 			name := input.GetInputSet()
 			if name == "" || slices.Contains(within, name) {
 				continue
 			}
-			if set := sets[name]; len(set.GetExcerpted()) > 0 || excerpts(set.GetInputs(), append(within, name)) {
+			if set := sets[name]; len(set.GetExcerpted())+len(set.GetPlaceholders()) > 0 || excerpts(set.GetInputs(), append(within, name)) {
 				return true
 			}
 		}
 		return false
 	}
-	for _, excerpted := range WholeRepositoryOf(action).GetExcerpted() {
-		if err := checkSourcePattern(fmt.Sprintf("the action %s, of what it excerpts of the whole repository,", action.GetName()), excerpted); err != nil {
-			return err
-		}
-	}
-	_, build := action.GetKind().(*pluginv1.Action_Build)
-	if build || action.GetKind() == nil || IsEvaluation(action) || !excerpts(action.GetInputs(), nil) {
+	if !excerpts(action.GetInputs(), nil) {
 		return nil
 	}
 	return fmt.Errorf("the action %s is given files as their excerpt, which only an evaluation and a build are given", action.GetName())

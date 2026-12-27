@@ -1,4 +1,4 @@
-//! Static Storybook sites built by the CLI in the package's own installation.
+//! Static Storybook sites built by the CLI in a standalone or shared pnpm installation.
 mod plugin;
 
 frontseat_plugin::serve!(plugin::STORYBOOK);

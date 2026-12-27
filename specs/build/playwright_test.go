@@ -76,3 +76,48 @@ func TestPlaywrightDrivesChromiumInAResource(t *testing.T) {
 	spec.Expect(first.cameFrom(test)).To(Equal("executed"))
 	workspace.tested(test).ranNothingSince(first)
 }
+
+// Playwright / A locked workspace member runs from its own directory
+// using the installation produced at the pnpm root.
+func TestPlaywrightUsesTheSharedPnpmInstallation(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.pnpmWorkspace("playwright", "pnpm: {}, playwright: {}", "playwright")
+	const suite = "//apps/e2e:playwright.test"
+	workspace.write("apps/e2e/package.json", workspace.file("package.json"))
+	workspace.write("package.json", `{"name":"root","private":true}`)
+	workspace.write("pnpm-workspace.yaml", "packages:\n  - apps/*\n")
+	workspace.write("pnpm-lock.yaml", strings.Replace(workspace.file("pnpm-lock.yaml"), "  .:\n", "  .: {}\n  apps/e2e:\n", 1))
+	workspace.write("playwright.base.ts", "export { testDir } from './defaults';\n")
+	workspace.write("defaults.ts", "export const testDir = './tests';\n")
+	workspace.write("apps/e2e/playwright.config.ts", "import { testDir } from '../../playwright.base';\nexport default { testDir };\n")
+	workspace.remove("playwright.config.ts")
+	workspace.write("shared/value.json", "{\"value\":42}\n")
+	workspace.write("shared/helper.ts", "export const suffix = '/apps/e2e';\n")
+	workspace.write("apps/e2e/tests/member.spec.ts", `import { test, expect } from '@playwright/test';
+import { suffix } from '../../../shared/helper';
+const data = require('../../../shared/value.json');
+test('member', () => {
+  expect(process.cwd().endsWith(suffix)).toBe(true);
+  expect(data.value).toBe(42);
+});
+`)
+	first := workspace.tested(suite)
+	spec.Expect(first.outcomeOf(suite)).To(Equal("passed"), "%s\n%s", first.diagnostics(), first.printed(suite))
+	spec.Expect(first.needsOf(suite)).To(ContainElement(pnpmInstall))
+	workspace.write("unrelated.ts", "export const value = true;\n")
+	repeat := workspace.tested(suite)
+	spec.Expect(repeat.outcomeOf(suite)).To(Equal("passed"), repeat.diagnostics())
+	spec.Expect(repeat.cameFrom(suite)).NotTo(Equal("executed"))
+	workspace.write("defaults.ts", "export const testDir = './tests/.'; // "+nonce(spec)+"\n")
+	changed := workspace.tested(suite)
+	spec.Expect(changed.outcomeOf(suite)).To(Equal("passed"), changed.diagnostics())
+	spec.Expect(changed.cameFrom(suite)).To(Equal("executed"))
+	workspace.write("shared/value.json", "{\"value\":43}\n")
+	wrong := workspace.tested(suite)
+	spec.Expect(wrong.outcomeOf(suite)).To(Equal("failed"), wrong.diagnostics())
+	spec.Expect(wrong.printed(suite)).To(ContainSubstring("43"))
+	workspace.remove("defaults.ts")
+	missing := workspace.tested(suite)
+	spec.Expect(missing.diagnostics()).To(ContainSubstring("./defaults"))
+}

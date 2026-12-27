@@ -25,6 +25,7 @@ const HELP: &str = "Lock every dependency with `pnpm install` of pnpm 9 or later
 /// any other, and copied by no one.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Lock {
+    pub(super) archives: frontseat_plugin::javascript::Archives,
     pub(super) importers: Vec<String>,
     pub(super) copied: Vec<String>,
     pub(super) tarballs: Vec<String>,
@@ -35,8 +36,10 @@ pub(super) struct Lock {
 /// integrity, or a directory or a tarball beneath the workspace's root.
 pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
     let mut version = None;
-    let mut section = "";
     let mut lock = Lock::default();
+    let mut key = "";
+    let mut candidates = Vec::new();
+    let mut native = std::collections::BTreeSet::new();
     let mut importer = String::new();
     // The package whose fields are read, by the line its key is on, and
     // whether it said how it is resolved.
@@ -45,30 +48,23 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
         Some((line, false)) => Err(invalid(path, line, "a package says no resolution")),
         _ => Ok(()),
     };
-    for (index, line) in text.lines().enumerate() {
-        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            continue;
-        }
+    for row in frontseat_plugin::javascript::lock_lines(text) {
+        let line = row.text;
+        let number = row.number;
         if !line.starts_with(' ') {
             close(package.take())?;
             let (name, value) = line.split_once(':').unwrap_or((line, ""));
             if name == "lockfileVersion" {
                 version = Some(value.trim().trim_matches(['\'', '"']).to_string());
             }
-            section = match name {
-                "importers" => "importers",
-                "packages" => "packages",
-                _ => "",
-            };
             continue;
         }
-        let entry = line
-            .strip_prefix("  ")
-            .filter(|rest| !rest.starts_with(' '));
-        match (section, entry) {
-            ("importers", Some(key)) => {
-                importer = unquoted(key.rsplit_once(':').map_or(key, |(key, _)| key)).to_string();
+        match (row.section, row.field()) {
+            ("importers", Some(_)) => {
+                importer = row
+                    .importer()
+                    .ok_or_else(|| invalid(path, number, "an importer has no key"))?
+                    .into_owned();
                 if importer != "." {
                     // Neither beyond the root nor the root by another
                     // name, whose manifest is the root's own.
@@ -102,7 +98,14 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
                     within(path, number, unquoted(target))?;
                 }
             }
-            ("packages", Some(_)) => {
+            ("snapshots", Some(field)) => {
+                key = unquoted(field.split_once(':').map_or(field, |(name, _)| name));
+            }
+            ("snapshots", None) if line.trim() == "optional: true" => {
+                native.insert(key.split_once('(').map_or(key, |(base, _)| base));
+            }
+            ("packages", Some(field)) => {
+                key = unquoted(field.trim_end_matches(':'));
                 close(package.take())?;
                 package = Some((number, false));
             }
@@ -110,12 +113,29 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
                 let Some(current) = package.as_mut() else {
                     continue;
                 };
+                if ["    cpu:", "    os:", "    libc:", "    optional: true"]
+                    .iter()
+                    .any(|field| line.starts_with(field))
+                {
+                    native.insert(key);
+                }
                 let Some(resolution) = line.strip_prefix("    resolution:").map(str::trim) else {
                     continue;
                 };
                 current.1 = true;
                 match checked(path, number, resolution)? {
-                    Resolved::Registry => {}
+                    Resolved::Registry(integrity, explicit) => {
+                        if let Some(url) = explicit {
+                            candidates.push((key, url, integrity));
+                        } else if let Some((name, version)) = key.rsplit_once('@') {
+                            let base = name.rsplit('/').next().unwrap_or(name);
+                            candidates.push((
+                                key,
+                                format!("{REGISTRY}{name}/-/{base}-{version}.tgz"),
+                                integrity,
+                            ));
+                        }
+                    }
                     Resolved::Directory(directory) => lock.copied.push(directory),
                     Resolved::Tarball(tarball) => lock.tarballs.push(tarball),
                 }
@@ -131,6 +151,12 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
             "the lock is of another version than 9.0, which pnpm 9 and later write",
         ));
     }
+    // Let pnpm decide which optional and platform packages are needed.
+    for (id, url, integrity) in candidates {
+        if !native.contains(id) {
+            lock.archives.add(&url, &integrity);
+        }
+    }
     for paths in [&mut lock.importers, &mut lock.copied, &mut lock.tarballs] {
         paths.sort();
         paths.dedup();
@@ -141,7 +167,7 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
 /// How a package is resolved: from npm's registry, or from a directory or
 /// a tarball beneath the workspace's root.
 enum Resolved {
-    Registry,
+    Registry(String, Option<String>),
     Directory(String),
     Tarball(String),
 }
@@ -178,7 +204,8 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
         ));
     };
     let mut integrity = None;
-    let mut resolved = Resolved::Registry;
+    let mut resolved = None;
+    let mut explicit = None;
     let mut directory = None;
     let mut kind = None;
     for (name, value) in &fields {
@@ -187,11 +214,11 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
             "integrity" => integrity = Some(value),
             // A package npm's registry serves from a tarball of its own,
             // which pnpm names beside its integrity; checked as any other.
-            "tarball" if value.starts_with(REGISTRY) => {}
+            "tarball" if value.starts_with(REGISTRY) => explicit = Some(value.to_string()),
             // A tarball of the workspace's, checked by its integrity too.
             "tarball" if value.starts_with("file:") => {
                 let file = value.strip_prefix("file:").unwrap_or(value);
-                resolved = Resolved::Tarball(within(path, line, file)?);
+                resolved = Some(Resolved::Tarball(within(path, line, file)?));
             }
             "directory" => directory = Some(value),
             "type" => kind = Some(value),
@@ -229,7 +256,8 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
             "a package is locked with no integrity pnpm can check",
         ));
     }
-    Ok(resolved)
+    Ok(resolved
+        .unwrap_or_else(|| Resolved::Registry(integrity.unwrap_or_default().to_string(), explicit)))
 }
 
 /// The fields of a flow mapping on one line, as pnpm writes a
@@ -434,6 +462,16 @@ packages:
         i32::try_from(before.matches('\n').count() + 1).unwrap()
     }
 
+    #[test]
+    fn optional_and_platform_packages_stay_with_pnpm() {
+        let read = |text: &str| super::read("pnpm-lock.yaml", text).unwrap().archives;
+        let platform = LOCK.replace("    engines:", "    os: [linux]\n    engines:");
+        let optional = LOCK.replace(": {}", ":\n    optional: true");
+        assert_ne!(read(LOCK), Default::default());
+        assert_eq!(read(&platform), Default::default());
+        assert_eq!(read(&optional), Default::default());
+    }
+
     /// What pnpm copies into an install is read: a workspace package it
     /// copies, its peers being its importer's, and a directory and a
     /// tarball beneath the root a package depends on by `file:`, a name
@@ -445,6 +483,8 @@ packages:
     #[test]
     fn what_pnpm_copies_into_an_install_is_read_from_its_lock() {
         let lock = super::read("pnpm-lock.yaml", COPIED).expect("read");
+        let mut archives = frontseat_plugin::javascript::Archives::default();
+        archives.add("https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz","sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==");
         assert_eq!(
             lock,
             super::Lock {
@@ -459,6 +499,7 @@ packages:
                     "vendor/tool".into()
                 ],
                 tarballs: vec!["vendor/thing-1.0.0.tgz".into()],
+                archives,
             }
         );
         let quoted = COPIED.replacen("'vendor/a,b'", "'vendor/it''s, \"a\"'", 1);
@@ -514,6 +555,12 @@ packages:
         assert_eq!(
             super::read("pnpm-lock.yaml", LOCK).expect("read").importers,
             ["packages/app", "packages/lib"]
+        );
+        let annotated =
+            "lockfileVersion: '9.0'\nimporters:\n  'apps/it''s: demo': {} # owner: team\n  \"apps/a: b\": {}\n";
+        assert_eq!(
+            super::read("pnpm-lock.yaml", annotated).unwrap().importers,
+            ["apps/a: b", "apps/it's: demo"]
         );
         let integrity = "{integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}";
         for (from, to, reason, line) in [

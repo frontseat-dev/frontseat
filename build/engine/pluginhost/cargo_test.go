@@ -21,7 +21,7 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 	with := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: tools, Options: options}
 	without := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: options}
 	return conformance.Fixture{
-		ABI: 50, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
+		ABI: 53, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
 		Name: "cargo", Source: fixtureSource(t, "cargo", "valid"),
 		Absent: files{}, Malformed: fixtureSource(t, "cargo", "malformed"), ErrorCode: "INVALID_TOML",
 		Projects: []*pluginv1.Project{{
@@ -59,7 +59,7 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 // What a package's Analyze declares: a shared fetch of each crate of
 // crates.io the lock holds, which downloads the crate's archive by the
 // lock's checksum into cargo's home, and the evaluation that asks cargo
-// what the package is, given the whole repository and observed. What
+// what the package is, given the repository with target and README placeholders. What
 // builds it, its Plan declares from what cargo said.
 func expectedCargoActions() []*pluginv1.Action {
 	fetch := func(name, version, checksum string) *pluginv1.Action {
@@ -78,7 +78,7 @@ func expectedCargoActions() []*pluginv1.Action {
 		Name:    "evaluate",
 		Command: &pluginv1.Command{Arguments: []string{"cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"}},
 		Inputs: []*pluginv1.Input{
-			{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}},
+			{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Placeholders: []string{"**", "!**/*.toml", "!**/.cargo/config", "!**/Cargo.lock", "!**/mise.lock", "!**/rust-toolchain"}}}},
 			pluginhost.SourceInput(".cargo/config.toml"),
 			pluginhost.SourceInput(".cargo/config"),
 		},

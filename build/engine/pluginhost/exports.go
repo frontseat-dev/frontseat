@@ -150,7 +150,7 @@ func checkExports(action *pluginv1.Action, named map[string]bool) error {
 	for _, export := range action.GetExports() {
 		e := export.GetName()
 		switch {
-		case !name.MatchString(e):
+		case !pattern.Name(e):
 			return fmt.Errorf("the action %q exports %q, which is not lower-case words of [a-z0-9] joined by single hyphens", n, e)
 		case named[e]:
 			return fmt.Errorf("the action %q exports %q, which its project exports already: an export is named once in its project", n, e)

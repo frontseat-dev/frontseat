@@ -34,10 +34,7 @@ plugins:
 # googleapis and the Remote Execution API, whose Go their owners publish,
 # Buildbarn's record of what an observed action touched, whose Go is the
 # daemon's alone (buf.gen.observe.yaml), the plugin contract, whose
-# Go is the daemon's alone (buf.gen.daemon.yaml), and what the runner is
-# told, the supervisor's internal API and the sandbox API, whose Go is the
-# server's alone (buf.gen.runner.yaml, buf.gen.source.yaml,
-# buf.gen.sandbox.yaml).
+# Go belongs to the engine, and the runner protocol.
 inputs:
   - directory: .
     exclude_paths:
@@ -46,5 +43,3 @@ inputs:
       - third-party-proto/buildbarn
       - plugin-proto/frontseat
       - runner-proto/frontseat
-      - source-proto/frontseat
-      - sandbox-proto/frontseat

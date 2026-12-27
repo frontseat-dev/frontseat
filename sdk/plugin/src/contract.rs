@@ -586,6 +586,14 @@ impl<'a> ToolReport<'a> {
 
 /// What every plugin implements.
 pub trait Plugin {
+    /// Compute a plugin-private value from the key and repository reads alone.
+    fn shared(&self, _repo: &Repository, _key: &str) -> Result<Vec<u8>, Error> {
+        Err(Error::not_served(
+            "shared",
+            "this plugin declares no shared computations",
+        ))
+    }
+
     /// Says what the plugin is. It reads nothing.
     fn describe(&self) -> Description;
 
@@ -746,7 +754,7 @@ pub trait Plugin {
 
     /// Says what of a file its tool reads, for an action given the file
     /// as its excerpt ([`crate::InputSet::excerpted`],
-    /// [`crate::Input::whole_repository_excerpted`]): the bytes the tool
+    /// [`crate::Input::repository_discovery`]): the bytes the tool
     /// reads, the whole file where it reads all of it. It is told the
     /// file's path, relative to the repository, and its content, and reads
     /// nothing else: the host keeps an excerpt by the path and the

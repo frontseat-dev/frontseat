@@ -9,9 +9,7 @@ import (
 
 // A package that depends on TypeScript and holds a tsconfig.json is
 // compiled as `tsc --build` compiles it, with the TypeScript of its own
-// installation, on the grid. The compile is observed, given the whole
-// repository: what TypeScript reads, a base configuration above the
-// package among it, keeps it, and nothing else does.
+// installation, on the grid. The compile includes the base configuration above the package.
 
 const typescriptCompile = "//web:typescript.compile"
 
@@ -29,10 +27,8 @@ func TestAPackageIsCompiledAsTscBuildCompilesItAndKeptByWhatTypeScriptRead(t *te
 	spec.Expect(first.cameFrom(typescriptCompile)).To(Equal("executed"))
 	spec.Expect(workspace.build(of(typescriptCompile)).cameFrom(typescriptCompile)).NotTo(Equal("executed"))
 
-	// A file TypeScript does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated := workspace.build(of(typescriptCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
+	first.afterUnreadChange(of(typescriptCompile))
 
 	// The control: the base above the package, which TypeScript read
 	// through the package's extends, changed to refuse what the package

@@ -315,6 +315,14 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 /// and either is taken; one that ended otherwise fails the action.
 const LISTED_UNLIKE: &str = "'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]'";
 
+// Go keys cached vet facts by flags. Use exactly the same invocation in
+// the dependency layer and in module lint, including the output format.
+macro_rules! module_vet {
+    () => {
+        "go vet -json -trimpath"
+    };
+}
+
 /// What vet learns of each package compiled apart (its facts: which
 /// function is a printf wrapper, say), which it reads of every package
 /// a package it analyses imports, and the go command keeps in its build
@@ -363,7 +371,8 @@ const VETTED: &str = concat!(
     "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\n",
     "bare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\n",
     "cd \"$v\"\n",
-    "go vet -trimpath \"$@\" . || [ $? -eq 1 ]\n",
+    module_vet!(),
+    " \"$@\" . || [ $? -eq 1 ]\n",
     "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n",
     "cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\n",
     "fi\n",
@@ -1024,24 +1033,24 @@ impl<'a> Options<'a> {
         // is written 0: it is refused too. The value is not repeated.
         if crate::duration::nanoseconds(timeout).is_none_or(|nanoseconds| nanoseconds < 0) {
             return Err(Error::invalid(
-            "invalid-test-timeout",
-            &join(root, "go.mod"),
-            "test-timeout for this module is no length of time as the go command writes one, or is less than nothing",
-            "Set test-timeout to a number and a unit, as 90s, 10m or 1h30m, or to 0 for no limit, in frontseat.yaml or the entity's catalog file.",
-        ));
+                "invalid-test-timeout",
+                &join(root, "go.mod"),
+                "test-timeout for this module is no length of time as the go command writes one, or is less than nothing",
+                "Set test-timeout to a number and a unit, as 90s, 10m or 1h30m, or to 0 for no limit, in frontseat.yaml or the entity's catalog file.",
+            ));
         }
         let shards = repo.option_int(plugin::TEST_SHARDS)?;
         if shards < 1 {
             // A plugin is told what an option is set to and not where: the
             // mistake is said of the module it was set for.
             return Err(Error::invalid(
-            "invalid-test-shards",
-            &join(root, "go.mod"),
-            format!(
-                "test-shards is {shards} for this module: a package's tests are cut into one action or more"
-            ),
-            "Set test-shards to 1 or more, in frontseat.yaml or the entity's catalog file.",
-        ));
+                "invalid-test-shards",
+                &join(root, "go.mod"),
+                format!(
+                    "test-shards is {shards} for this module: a package's tests are cut into one action or more"
+                ),
+                "Set test-shards to 1 or more, in frontseat.yaml or the entity's catalog file.",
+            ));
         }
         Ok(Self {
             tags,
@@ -1118,8 +1127,11 @@ pub(super) fn actions(
     // What the module is built with, compiled for the platform its
     // packages are vetted apart for, where they are.
     let mut apart_cache: Option<Input> = None;
+    fn workspace_layer(name: &str) -> String {
+        name.replacen(COMPILE_DEPENDENCIES, COMPILE_WORKSPACE, 1)
+    }
     // Each layer made for a platform, by its name.
-    let mut made: std::collections::BTreeMap<String, Input> = Default::default();
+    let mut made = std::collections::BTreeSet::new();
     let listed = (!packages.is_empty() || !tested.is_empty()) && !vendored;
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
@@ -1134,6 +1146,13 @@ pub(super) fn actions(
         let mut list = action(LIST_DEPENDENCIES, listing, IMPORTED, &[embeds, test_embeds])
             .output(Output::required(BUILT_WITH))
             .output(Output::required(BUILT_IN_WORKSPACE));
+        for input in &mut list.inputs {
+            if let Some(frontseat_plugin::wire::input::Kind::Dependency(dependency)) =
+                &mut input.kind
+            {
+                dependency.excerpted = crate::inputs::excerpted();
+            }
+        }
         // One order of what is listed, whatever the worker's is.
         if let Some(command) = list.command.as_mut() {
             command.environment.insert("LC_ALL".into(), "C".into());
@@ -1155,7 +1174,7 @@ pub(super) fn actions(
                 if handed.is_empty() {
                     return Input::output(name);
                 }
-                let over = name.replacen(COMPILE_DEPENDENCIES, COMPILE_WORKSPACE, 1);
+                let over = workspace_layer(name);
                 layers.push(made(compile_workspace(
                     &over,
                     name,
@@ -1170,7 +1189,7 @@ pub(super) fn actions(
         // compiled as the go command's own flags have it, and it alone
         // keeps what vet learns.
         let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
-        made.insert(COMPILE_DEPENDENCIES.to_string(), given.clone());
+        made.insert(COMPILE_DEPENDENCIES.to_string());
         plain = Some(given.clone());
         debugged = Some(
             if repo.profile()? == Profile::Production || linked.is_some() {
@@ -1198,18 +1217,18 @@ pub(super) fn actions(
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
                 let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
-                if (os.as_str(), arch.as_str()) == crate::graph::APART {
+                if (os.as_str(), arch.as_str()) == crate::graph::vet_platform(repo) {
                     apart_cache = Some(given.clone());
                 }
-                made.insert(name, given.clone());
+                made.insert(name);
                 for_platform.push(given);
             }
         }
         if apart.is_some() && apart_cache.is_none() {
-            let (os, arch) = crate::graph::APART;
+            let (os, arch) = crate::graph::vet_platform(repo);
             let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
             let given = layer(&name, &[], false, Some((os, arch)));
-            made.insert(name, given.clone());
+            made.insert(name);
             apart_cache = Some(given);
         }
         // And for each platform and flags a module's programs are built
@@ -1217,10 +1236,9 @@ pub(super) fn actions(
         for build in linked.iter().flat_map(|linked| linked.builds.iter()) {
             let (piece, platform, unoptimized) = build.layer();
             let name = format!("{COMPILE_DEPENDENCIES}{piece}");
-            if let std::collections::btree_map::Entry::Vacant(entry) = made.entry(name) {
+            if made.insert(name.clone()) {
                 let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
-                let given = layer(entry.key(), flags, false, platform);
-                entry.insert(given);
+                layer(&name, flags, false, platform);
             }
         }
     }
@@ -1253,15 +1271,23 @@ pub(super) fn actions(
     if version.is_some() {
         compile = compile.versioned();
     }
-    // vet passes or fails on what it finds, and what it found is read
-    // from what it printed (report).
+    // JSON separates findings from tool failures. Include the worker’s actual
+    // module directory so cached absolute positions can be made relative.
     let lint = action(
         LINT,
         // -trimpath as every build of the module says, so that what
         // vet compiles to read is what the cache it is given holds: the
         // go command keeps a package built without it under another
         // name. What vet prints is the same either way.
-        over_module(&["go", "vet", "-trimpath"], tags),
+        over_module(
+            &[
+                "sh",
+                "-ec",
+                concat!("pwd -P; exec ", module_vet!(), " \"$@\""),
+                "vet",
+            ],
+            tags,
+        ),
         TESTED,
         &[embeds, test_embeds],
     )
@@ -1271,10 +1297,39 @@ pub(super) fn actions(
     // Its fix, gofmt -w, runs where the checkout is and nowhere else. It
     // reads the module's Go files and resolves nothing they import: it
     // is given no module, fetched or handed, and waits for none.
-    let format = Action::new(FORMAT, Command::new(["gofmt", "-l", "."]))
+    // The worker stages tools beside the sources, including the Go SDK's
+    // intentionally invalid test fixtures. Never scan them or Git metadata.
+    let format_go = {
+        Command::new([
+            "find",
+            ".",
+            "-path",
+            "./.frontseat",
+            "-prune",
+            "-o",
+            "-path",
+            "./.git",
+            "-prune",
+            "-o",
+            "-type",
+            "f",
+            "-name",
+            "*.go",
+            "!",
+            "-name",
+            ".*",
+            "-exec",
+            "gofmt",
+            "-l",
+            "{}",
+            "+",
+        ])
+    };
+    let format = Action::new(FORMAT, format_go)
         .tool("go")
         .inputs([Input::set(FORMATTED)])
         .check()
+        // The fix receives only copied source inputs. Its tool is outside that tree.
         .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
     // What the module ships: each of its programs, made for each
     // platform its entity ships for, as the go command makes one for
@@ -1358,9 +1413,11 @@ pub(super) fn actions(
                 .unwrap_or_default();
             let layer = |build: &crate::link::Build| {
                 let name = format!("{COMPILE_DEPENDENCIES}{}", build.layer().0);
-                made.get(&name)
-                    .cloned()
-                    .unwrap_or_else(|| Input::output(name))
+                if made.contains(&name) && !handed.is_empty() {
+                    Input::output(workspace_layer(&name))
+                } else {
+                    Input::output(name)
+                }
             };
             actions.extend(crate::link::actions(linked, layer, tags, &versioned, given));
         }
@@ -1716,33 +1773,89 @@ fn selecting(names: &[&str], shard: usize, count: usize) -> String {
     )
 }
 
-/// What a check found, read from what it printed, each finding named
-/// with the module's root, as the repository names its files. The go
-/// command's vet writes each as `path:line:col: message`, the path
-/// relative to the module, under a `# package` line for each package.
-/// gofmt -l names each file it would change, one a line.
+/// A completed vet emits a stream of package reports. On a nonzero exit,
+/// retain the tool's failure, including any diagnostics it printed.
 pub(super) fn report(
     root_whole: &str,
     root: &str,
     action: &str,
     printed: &Printed,
-) -> Vec<Diagnostic> {
-    match action {
-        LINT => String::from_utf8_lossy(&printed.stderr)
-            .lines()
-            .filter_map(|line| vet(root, line))
-            .collect(),
-        // vet of one package names each file by its path whole.
-        checked if crate::vet::checks(checked) => String::from_utf8_lossy(&printed.stderr)
-            .lines()
-            .filter_map(|line| vet(root, crate::vet::relative(root_whole, root, line)))
-            .collect(),
+) -> Result<Vec<Diagnostic>, Error> {
+    let mut found = match action {
+        _ if action == LINT || crate::vet::checks(action) => {
+            if printed.exit_code != 0 {
+                String::from_utf8_lossy(&printed.stderr)
+                    .lines()
+                    .filter_map(|line| vet(root, crate::vet::relative(root_whole, root, line)))
+                    .collect()
+            } else {
+                vet_reports(root_whole, root, action, printed).ok_or_else(|| {
+                    Error::invalid(
+                        "invalid-vet-report",
+                        &join(root, "go.mod"),
+                        "go vet did not provide a complete diagnostic report",
+                        "Inspect the lint action log for malformed output or a failed analyzer.",
+                    )
+                })?
+            }
+        }
         FORMAT => unformatted(root, printed),
         _ => Vec::new(),
+    };
+    found.extend(unlocked(root, printed));
+    Ok(found)
+}
+
+fn vet_reports(
+    root_whole: &str,
+    root: &str,
+    action: &str,
+    printed: &Printed,
+) -> Option<Vec<Diagnostic>> {
+    let text = std::str::from_utf8(&printed.stdout).ok()?;
+    let (module, reports) = if action == LINT {
+        let (dir, reports) = text.split_once('\n')?;
+        if !dir.starts_with('/') {
+            return None;
+        }
+        (dir.to_owned(), reports)
+    } else {
+        (join(root_whole, root), text)
+    };
+    // Go 1.24 sends the package reports through the go command's build
+    // log, prefixed by package headers. Newer Go writes JSON to stdout.
+    let headerless;
+    let reports = if action == LINT && reports.trim().is_empty() {
+        let log = std::str::from_utf8(&printed.stderr).ok()?;
+        headerless = log
+            .lines()
+            .filter(|line| !line.starts_with("# "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        &headerless
+    } else {
+        reports
+    };
+    // Even a clean package emits an empty JSON object.
+    if reports.trim().is_empty() {
+        return None;
     }
-    .into_iter()
-    .chain(unlocked(root, printed))
-    .collect()
+    let prefix = format!("{}/", module.trim_end_matches('/'));
+    let mut found = Vec::new();
+    for item in serde_json::Deserializer::from_str(reports).into_iter::<serde_json::Value>() {
+        let item = item.ok()?;
+        for package in item.as_object()?.values() {
+            for analyzer in package.as_object()?.values() {
+                // A failed analyzer returns an error object instead of a list.
+                for finding in analyzer.as_array()? {
+                    let pos = finding.get("posn")?.as_str()?.strip_prefix(&prefix)?;
+                    let message = finding.get("message")?.as_str()?;
+                    found.push(vet(root, &format!("{pos}: {message}"))?);
+                }
+            }
+        }
+    }
+    Some(found)
 }
 
 /// What the go command could not fetch because nothing locks it: it says
@@ -1803,7 +1916,7 @@ fn unformatted(root: &str, printed: &Printed) -> Vec<Diagnostic> {
 /// One finding of vet's, from a line it printed: `path:line:col:
 /// message` or `path:line: message`, the path relative to the module,
 /// with no directory above it. Any other line is no finding.
-fn vet(root: &str, line: &str) -> Option<Diagnostic> {
+pub(super) fn vet(root: &str, line: &str) -> Option<Diagnostic> {
     const VET: Finding = Finding {
         rule_id: "go/vet",
         help: "Fix what vet reports; see `go doc cmd/vet`.",
@@ -2583,7 +2696,7 @@ mod report_tests {
     #[test]
     fn vet_findings_are_read_with_their_file_and_line() {
         let printed = Printed::new(1, Vec::new(), b"# example.com/app\n./main.go:6:14: fmt.Printf format %d has arg \"x\" of wrong type string\nsub/other.go:3: unreachable code\n".to_vec());
-        let found = report("", "app", "lint", &printed);
+        let found = report("", "app", "lint", &printed).unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].rule_id, "go/vet");
         assert_eq!(
@@ -2602,13 +2715,44 @@ mod report_tests {
         assert_eq!(found[1].source_location.as_ref().unwrap().line, 3);
         // The root module's files are named from the repository's root.
         assert_eq!(
-            report("", "", "lint", &printed)[0]
+            report("", "", "lint", &printed).unwrap()[0]
                 .source_location
                 .as_ref()
                 .unwrap()
                 .path,
             "main.go"
         );
+    }
+
+    #[test]
+    fn vet_reports_bind_positions_and_refuse_invalid_evidence() {
+        let report_of = |data: &str| {
+            report(
+                "",
+                "app",
+                "lint",
+                &Printed::new(0, format!("/worker/app\n{data}").into_bytes(), Vec::new()),
+            )
+        };
+        let item =
+            r#"{"pkg":{"printf":[{"posn":"/worker/app/main.go:7:3","message":"wrong type"}]}}"#;
+        let with_headers = Printed::new(
+            0,
+            b"/worker/app\n".to_vec(),
+            format!("# pkg\n{{}}\n# pkg/sub\n{item}\n").into_bytes(),
+        );
+        assert_eq!(report("", "app", "lint", &with_headers).unwrap().len(), 1);
+        let found = report_of(&format!("{{}}\n{item}\n{item}")).unwrap();
+        assert_eq!(found.len(), 2);
+        let at = found[0].source_location.as_ref().unwrap();
+        assert_eq!(at.path, "app/main.go");
+        assert_eq!(at.line, 7);
+        assert!(report_of("{}").unwrap().is_empty());
+        assert!(report_of("").is_err());
+        assert!(report("", "app", "lint/.", &Printed::default()).is_err());
+        assert!(report_of(&format!("{item} {{")).is_err());
+        assert!(report_of(r#"{"pkg":{"printf":{"error":"analysis failed"}}}"#).is_err());
+        assert!(report_of(&item.replace("/worker/app/", "/worker/elsewhere/")).is_err());
     }
 
     #[test]
@@ -2635,6 +2779,7 @@ mod report_tests {
                 Vec::new(),
             ),
         );
+        let formatted = formatted.unwrap();
         assert_eq!(formatted.len(), 2);
         assert_eq!(formatted[0].rule_id, "go/format");
         assert_eq!(
@@ -2645,6 +2790,8 @@ mod report_tests {
             formatted[1].source_location.as_ref().unwrap().path,
             "app/sub/x.go"
         );
-        assert!(report("", "app", "format", &Printed::default()).is_empty());
+        assert!(report("", "app", "format", &Printed::default())
+            .unwrap()
+            .is_empty());
     }
 }

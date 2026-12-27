@@ -28,6 +28,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// GraphServiceListPlannedActionsProcedure is the procedure name of the GraphService's
+	// ListPlannedActions RPC.
+	GraphServiceListPlannedActionsProcedure = "/frontseat.build.v1alpha1.GraphService/ListPlannedActions"
 	// GraphServiceListEntitiesProcedure is the procedure name of the GraphService's ListEntities RPC.
 	GraphServiceListEntitiesProcedure = "/frontseat.build.v1alpha1.GraphService/ListEntities"
 	// GraphServiceListProjectsProcedure is the procedure name of the GraphService's ListProjects RPC.
@@ -38,6 +41,14 @@ const (
 )
 
 var (
+	graphServiceListPlannedActionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_frontseat_build_v1alpha1_graph_proto.Services().ByName("GraphService").Methods().ByName("ListPlannedActions"),
+			Procedure:        GraphServiceListPlannedActionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 	graphServiceListEntitiesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -66,6 +77,13 @@ var (
 
 // GraphServiceClient is a client for the frontseat.build.v1alpha1.GraphService service.
 type GraphServiceClient interface {
+	// ListPlannedActions reads declarations without executing the selected actions.
+	//
+	// ### Errors
+	// - INVALID_ARGUMENT: invalid page token (PAGE_TOKEN_INVALID) or configuration (PROFILE_UNKNOWN) or filter (SELECTION_INVALID).
+	// - FAILED_PRECONDITION: source errors (SOURCE_MISTAKEN) or unavailable checkout (WORKSPACE_NOT_READY).
+	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+	ListPlannedActions(context.Context, *v1alpha1.ListPlannedActionsRequest) (*v1alpha1.ListPlannedActionsResponse, error)
 	// ListEntities returns the workspace's entities, each with the
 	// repository and the directories it governs, and what it depends on,
 	// a page at a time, in the order of their references. A page token
@@ -135,6 +153,13 @@ func NewGraphServiceClient(client *connect.Client) GraphServiceClient {
 
 // GraphServiceHandler is an implementation of the frontseat.build.v1alpha1.GraphService service.
 type GraphServiceHandler interface {
+	// ListPlannedActions reads declarations without executing the selected actions.
+	//
+	// ### Errors
+	// - INVALID_ARGUMENT: invalid page token (PAGE_TOKEN_INVALID) or configuration (PROFILE_UNKNOWN) or filter (SELECTION_INVALID).
+	// - FAILED_PRECONDITION: source errors (SOURCE_MISTAKEN) or unavailable checkout (WORKSPACE_NOT_READY).
+	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
+	ListPlannedActions(context.Context, *v1alpha1.ListPlannedActionsRequest) (*v1alpha1.ListPlannedActionsResponse, error)
 	// ListEntities returns the workspace's entities, each with the
 	// repository and the directories it governs, and what it depends on,
 	// a page at a time, in the order of their references. A page token
@@ -201,6 +226,7 @@ type GraphServiceHandler interface {
 func RegisterGraphServiceHandler(server *connect.Server, svc GraphServiceHandler) {
 	adapter := graphServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: graphServiceListPlannedActionsSpec(), Handler: adapter.listPlannedActions},
 		connect.Method{Spec: graphServiceListEntitiesSpec(), Handler: adapter.listEntities},
 		connect.Method{Spec: graphServiceListProjectsSpec(), Handler: adapter.listProjects},
 		connect.Method{Spec: graphServiceListGeneratorConfigurationsSpec(), Handler: adapter.listGeneratorConfigurations},
@@ -209,6 +235,10 @@ func RegisterGraphServiceHandler(server *connect.Server, svc GraphServiceHandler
 
 // UnimplementedGraphServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedGraphServiceHandler struct{}
+
+func (UnimplementedGraphServiceHandler) ListPlannedActions(context.Context, *v1alpha1.ListPlannedActionsRequest) (*v1alpha1.ListPlannedActionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "frontseat.build.v1alpha1.GraphService.ListPlannedActions is not implemented")
+}
 
 func (UnimplementedGraphServiceHandler) ListEntities(context.Context, *v1alpha1.ListEntitiesRequest) (*v1alpha1.ListEntitiesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "frontseat.build.v1alpha1.GraphService.ListEntities is not implemented")
@@ -224,6 +254,14 @@ func (UnimplementedGraphServiceHandler) ListGeneratorConfigurations(context.Cont
 
 type graphServiceClient struct {
 	client *connect.Client
+}
+
+func (c *graphServiceClient) ListPlannedActions(ctx context.Context, req *v1alpha1.ListPlannedActionsRequest) (*v1alpha1.ListPlannedActionsResponse, error) {
+	var res v1alpha1.ListPlannedActionsResponse
+	if err := c.client.CallUnary(ctx, graphServiceListPlannedActionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *graphServiceClient) ListEntities(ctx context.Context, req *v1alpha1.ListEntitiesRequest) (*v1alpha1.ListEntitiesResponse, error) {
@@ -251,6 +289,18 @@ func (c *graphServiceClient) ListGeneratorConfigurations(ctx context.Context, re
 }
 
 type graphServiceHandler struct{ svc GraphServiceHandler }
+
+func (h graphServiceHandler) listPlannedActions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ListPlannedActionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListPlannedActions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
 
 func (h graphServiceHandler) listEntities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1alpha1.ListEntitiesRequest

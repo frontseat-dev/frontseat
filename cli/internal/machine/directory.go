@@ -14,15 +14,7 @@ import (
 // plugins build it.
 const repositoryFile = "frontseat.yaml"
 
-// Directory returns the directory a command run here builds: the
-// nearest, from the working directory upwards, that is a workspace,
-// holding its manifest, or a repository, holding frontseat.yaml,
-// whichever is nearer. A command run beneath one builds it, as one run
-// at its root does, so a directory has one build daemon wherever in it a
-// command is run. Inside a workspace's sandbox it is the workspace's
-// directory and no other: a repository there is part of the workspace,
-// never a checkout to build alone, and a workspace that was told nothing
-// to hold yet has no manifest, and is not built.
+// Directory finds the nearest source manifest or repository marker.
 //
 // A directory is taken only where it is the user's the command runs as
 // (mine): a marker says what is built and by which plugins, and in a
@@ -33,7 +25,7 @@ const repositoryFile = "frontseat.yaml"
 // nothing else is found. What cannot be asked of a directory above, one
 // that may not be entered or a file named as the manifest's directory
 // is, is no marker there, and not a failure.
-func Directory(inside bool) (string, error) {
+func Directory() (string, error) {
 	here, err := os.Getwd()
 	if err != nil {
 		return "", err
@@ -43,7 +35,7 @@ func Directory(inside bool) (string, error) {
 	}
 	passed := ""
 	for at := here; ; at = filepath.Dir(at) {
-		if marked(at, inside) {
+		if marked(at) {
 			if info, err := os.Stat(at); err == nil && mine(info) {
 				return at, nil
 			}
@@ -59,20 +51,14 @@ func Directory(inside bool) (string, error) {
 	if passed != "" {
 		another = fmt.Sprintf("; %s is marked as one and is not taken, since the directory is another user's", passed)
 	}
-	if inside {
-		return "", fmt.Errorf("there is nothing to build here: neither %s nor a directory above it is this workspace's, which holds %s once the workspace was told what to hold, from outside; a command that builds is run in the workspace's directory%s", here, manifest.File, another)
-	}
 	return "", fmt.Errorf("there is nothing to build here: neither %s nor a directory above it holds a %s%s", here, repositoryFile, another)
 }
 
 // marked is whether a directory says it is built: a workspace, by its
-// manifest, or, outside a sandbox, a repository, by its frontseat.yaml.
-func marked(at string, inside bool) bool {
+// manifest, or a repository, by its frontseat.yaml.
+func marked(at string) bool {
 	if _, err := os.Stat(filepath.Join(at, filepath.FromSlash(manifest.File))); err == nil {
 		return true
-	}
-	if inside {
-		return false
 	}
 	_, err := os.Stat(filepath.Join(at, repositoryFile))
 	return err == nil

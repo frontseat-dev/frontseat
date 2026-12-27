@@ -2,6 +2,7 @@ package pluginhost_test
 
 import (
 	"fmt"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"strings"
 	"testing"
 
@@ -224,7 +225,7 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 		"a file that is a directory":             func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[1].Path = "go.mod/x" },
 		"an output of its whole home":            func(a *pluginv1.AnalyzeResponse) { fetch(a).Outputs[0].Path = "~/." },
 		"a name longer than the contract": func(a *pluginv1.AnalyzeResponse) {
-			rename(a, "fetch/"+strings.Repeat("a", pluginhost.SharedNameAtMost))
+			rename(a, "fetch/"+strings.Repeat("a", pattern.SharedNameAtMost))
 		},
 		"files larger than the contract": func(a *pluginv1.AnalyzeResponse) {
 			fetch(a).Files[0].Content = make([]byte, pluginhost.FilesAtMost+1)
@@ -252,7 +253,7 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	}
 	// The control for the length: as long a name as the contract allows.
 	a = shared()
-	fetch(a).Name = "fetch/" + strings.Repeat("a", pluginhost.SharedNameAtMost-len("fetch/"))
+	fetch(a).Name = "fetch/" + strings.Repeat("a", pattern.SharedNameAtMost-len("fetch/"))
 	a.GetAnalyses()[0].GetProjects()[0].GetActions()[1].Inputs = []*pluginv1.Input{pluginhost.SetInput("sources"), pluginhosttest.OutputInput("fetch"), pluginhosttest.OutputInput(fetch(a).Name)}
 	if err := pluginhost.CheckAnalysis("go", roots, a); err != nil {
 		t.Errorf("a name as long as allowed was refused: %v", err)
@@ -596,7 +597,7 @@ func TestAnActionThatIsAProgramIsHeldToWhatOneIs(t *testing.T) {
 		"a name that sets another":         {func(a *pluginv1.Action) { a.Command.Environment["HOME=/x"] = "y" }, "no name of a variable"},
 		"an empty name":                    {func(a *pluginv1.Action) { a.Command.Environment[""] = "y" }, "no name of a variable"},
 		"a name with a nul":                {func(a *pluginv1.Action) { a.Command.Environment["A\x00B"] = "y" }, "no name of a variable"},
-		"a name past the longest":          {func(a *pluginv1.Action) { a.Name = "run/" + strings.Repeat("a", pluginhost.SharedNameAtMost) }, "more than the"},
+		"a name past the longest":          {func(a *pluginv1.Action) { a.Name = "run/" + strings.Repeat("a", pattern.SharedNameAtMost) }, "more than the"},
 	} {
 		a := running()
 		c.change(a.GetAnalyses()[0].GetProjects()[0].GetActions()[2])
@@ -666,7 +667,7 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 		"a piece with a space":       {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/a b" }, "nor a kind, a slash"},
 		"a piece with a colon":       {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/a:b" }, "nor a kind, a slash"},
 		"a piece longer than the contract": {func(a *pluginv1.AnalyzeResponse) {
-			piece(a).Name = "test/" + strings.Repeat("a", pluginhost.SharedNameAtMost)
+			piece(a).Name = "test/" + strings.Repeat("a", pattern.SharedNameAtMost)
 		}, "more than the"},
 		"a name with an @ that is no shard's": {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/internal/ledger@x" }, "is no shard's"},
 		"a shard that is none of its many":    {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/internal/ledger@3of2" }, "is no shard's"},
@@ -914,6 +915,36 @@ func TestAnyPluginCanPlanSharedCommandsAndDownloads(t *testing.T) {
 		fetch.Inputs = []*pluginv1.Input{pluginhost.SourceInput("project.lock")}
 		if _, err := pluginhost.CheckPlan("example", analyzedRequiring(), planned); err == nil {
 			t.Errorf("%s was allowed to read a project lock directly", fetch.Name)
+		}
+	}
+}
+
+func TestLockedArchiveMustBeOneVerifiedHomeFile(t *testing.T) {
+	valid := func() *pluginv1.AnalyzeResponse {
+		a := downloading()
+		f := lastAction(a)
+		f.Files = nil
+		f.Outputs = []*pluginv1.Output{{Path: "~/.npm-archives/pkg.tgz"}}
+		f.GetSharedFetch().Downloads = []*pluginv1.Download{{Url: "https://registry.npmjs.org/pkg/-/pkg-1.tgz", Sha512: strings.Repeat("ab", 64), File: f.Outputs[0].Path}}
+		return a
+	}
+	check := func(a *pluginv1.AnalyzeResponse) error {
+		return pluginhost.CheckAnalysis("cargo", []string{"services"}, a)
+	}
+	if err := check(valid()); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*pluginv1.Download){
+		"short":        func(d *pluginv1.Download) { d.Sha512 = "ab" },
+		"escape":       func(d *pluginv1.Download) { d.File = "~/../x" },
+		"extra":        func(d *pluginv1.Download) { d.Into = "~/dir" },
+		"wrong output": func(d *pluginv1.Download) { d.File = "~/other" },
+		"two sums":     func(d *pluginv1.Download) { d.Sha256 = strings.Repeat("a", 64) },
+	} {
+		a := valid()
+		change(lastAction(a).GetSharedFetch().Downloads[0])
+		if check(a) == nil {
+			t.Errorf("accepted %s", name)
 		}
 	}
 }

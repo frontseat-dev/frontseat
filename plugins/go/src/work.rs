@@ -9,7 +9,7 @@
 //! say: an evaluation asks it for the module graph (`go list -m all`),
 //! and the module's Plan reads that (`Listed`).
 
-use crate::manifest::{directives, unquoted, Entry, Locked, Module};
+use crate::manifest::{directives, unquoted, Entry, Locked, Module, Sums};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal, resolve, Evaluation, NOT_FIXTURES};
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,24 +141,57 @@ pub(super) fn locked(
     module: &Module,
     workspace: &Workspace,
 ) -> Result<Locked, Error> {
-    let mut files = vec![workspace.sum()];
+    let value = repo.compute(&workspace.sum())?;
+    // Shared returns canonical go.sum lines grouped by module version,
+    // with a blank line between groups. An archive sorts before /go.mod.
+    let invalid = || {
+        Error::new(
+            frontseat_plugin::Code::Internal,
+            "workspace-sums",
+            "invalid shared workspace sums",
+        )
+    };
+    let mut entries = Vec::new();
+    for group in std::str::from_utf8(&value)
+        .map_err(|_| invalid())?
+        .split_terminator("\n\n")
+    {
+        let mut fields = group.split_whitespace();
+        let path = fields.next().ok_or_else(invalid)?;
+        if module.replaces(path) && !workspace.replaced.iter().any(|name| name == path) {
+            continue;
+        }
+        let raw = fields.next().ok_or_else(invalid)?;
+        let version = raw.strip_suffix("/go.mod").unwrap_or(raw);
+        entries.push(Entry {
+            module: format!("{path}@{version}"),
+            path: path.into(),
+            version: version.into(),
+            archive: raw == version,
+            lines: format!("{group}\n"),
+            // Go reads the go.mod of every selected workspace dependency.
+            go_mod: true,
+        });
+    }
+    Ok(Locked { entries })
+}
+
+/// Replacements vary by consumer. Only the merged sums are shared.
+pub(super) fn workspace_sums(repo: &Repository, sum: &str) -> Result<Vec<u8>, Error> {
+    let mut files = vec![sum.to_owned()];
     files.extend(repo.glob("", &["**/go.sum", NOT_FIXTURES])?);
-    let mut all = Locked::default();
+    let mut sums = Sums::default();
     for file in files {
         if let Some(raw) = repo.text(&file)? {
-            all.merge(Locked::parse(&file, &raw)?);
+            sums.read(&file, &raw)?;
         }
     }
-    // But what the module's go.mod replaces by a directory, which is
-    // never fetched, unless the go.work replaces it again.
-    all.entries
-        .retain(|entry| !module.replaces(&entry.path) || workspace.replaced.contains(&entry.path));
-    // The go command of a workspace reads the go.mod of each module of its
-    // graph, whether a lock locks it or not (`crate::manifest::Entry`).
-    for entry in &mut all.entries {
-        entry.go_mod = true;
+    let mut value = Vec::new();
+    for entry in sums.finish().entries {
+        value.extend_from_slice(entry.lines.as_bytes());
+        value.push(b'\n');
     }
-    Ok(all)
+    Ok(value)
 }
 
 /// The name of the evaluation of a module's graph of modules.
@@ -176,12 +209,14 @@ const ASKED: &str = concat!(
     r#"{{with .Dir}}D{{.}}{{"\x00"}}{{end}}"#,
 );
 
-/// What runs the listing of the modules: GOFLAGS first (F), then the
+/// What runs the listing of the modules: worker platform (W), GOFLAGS (F), then the
 /// listing, then each module at each version of the graph the go command
 /// reads a go.mod of (`go mod graph`), a G each, after a g that says the
 /// go command said it: where it could not, nothing narrows what of the
 /// module cache an action is given (`narrowed`).
 const GRAPHED: &str = concat!(
+    "printf 'A%s\\0' \"$PWD\"\n",
+    "printf 'W%s\\0' \"$(go env GOOS GOARCH)\"\n",
     "printf 'F%s\\0' \"$(go env GOFLAGS)\"\n",
     "\"$@\"\n",
     "listed=$?\n",
@@ -194,20 +229,35 @@ const GRAPHED: &str = concat!(
     "exit $listed\n",
 );
 
-/// The evaluation of the graph of modules the module is built with, run
-/// where the module is, in its workspace or alone, given the whole
-/// repository as far as its Go files' imports and what each fetch left:
-/// the go command reads each go.mod of the graph, of the repository's
-/// modules where they are, and nothing of the network.
+// With a dynamic worker root, let Go discover the enclosing staged
+// workspace. An explicit GOWORK must be absolute.
+pub(super) fn go_work(at: &str, workspace: Option<&str>) -> String {
+    match workspace {
+        None => "off".to_string(),
+        Some(_) if at.is_empty() => String::new(),
+        Some(work) => join(at, work),
+    }
+}
+
+pub(super) const MODULE_FILES: [&str; 5] = [
+    "**/go.mod",
+    "**/go.sum",
+    "**/go.work",
+    "**/go.work.sum",
+    "**/vendor/modules.txt",
+];
+
+/// Module discovery reads manifests and checksums, including those of
+/// local replacements. Package source and embeds belong to the separate
+/// package listings. Vendored workspaces also need vendor/modules.txt.
 pub(super) fn evaluate(
     repo: &Repository,
-    root: &str,
     workspace: Option<&Workspace>,
     vendored: bool,
-    fetched: &[String],
+    locked: &Locked,
 ) -> Action {
     let at = repo.root().trim_end_matches('/');
-    let work = workspace.map_or_else(|| "off".to_string(), |w| join(at, &w.work));
+    let work = go_work(at, workspace.map(|w| w.work.as_str()));
     let mut arguments = [
         "sh", "-c", GRAPHED, "modules", "go", "list", "-m", "-e", ASKED,
     ]
@@ -219,14 +269,18 @@ pub(super) fn evaluate(
     if !vendored {
         arguments.push("all".to_string());
     }
-    let command = crate::listed::listing(arguments, "linux", "amd64").env("GOWORK", work);
+    let command = crate::actions::offline(arguments).env("GOWORK", work);
     Action::new(MODULES, command)
         .tool("go")
         .evaluate(ResultSource::stdout())
-        .inputs([Input::whole_repository_excerpted(crate::graph::excerpted(
-            root,
-        ))])
-        .inputs(fetched.iter().map(Input::output))
+        .inputs([Input::repository_sources(MODULE_FILES)])
+        .inputs(
+            locked
+                .entries
+                .iter()
+                .filter(|entry| entry.go_mod)
+                .map(|entry| Input::output(crate::actions::metadata_fetched(entry))),
+        )
 }
 
 /// One module of the graph, as the go command says it.
@@ -253,6 +307,7 @@ impl Of {
 /// What the evaluation said: the graph, and GOFLAGS.
 pub(super) struct Listed {
     pub(super) modules: Vec<Of>,
+    pub(super) worker: Option<String>,
     pub(super) goflags: String,
     /// Each module at each version of the graph the go command reads a
     /// go.mod of, where it said them.
@@ -269,9 +324,23 @@ pub(super) fn listed(
     manifest: &str,
     evaluations: &[Evaluation],
 ) -> Result<Option<Listed>, Error> {
-    Ok(read_listed(repo, root, manifest, evaluations)
+    let listed = read_listed(repo, root, manifest, evaluations)
         .ok()
-        .flatten())
+        .flatten();
+    if let (Some(expected), Some(actual)) = (
+        repo.execution_platform(),
+        listed.as_ref().and_then(|m| m.worker.as_deref()),
+    ) {
+        if actual != expected {
+            return Err(Error::invalid(
+                "go-execution-platform",
+                manifest,
+                format!("Go reports {actual} for native actions on a {expected} worker"),
+                "Remove GOOS and GOARCH overrides and declare cross-build targets in the catalog.",
+            ));
+        }
+    }
+    Ok(listed)
 }
 
 fn read_listed(
@@ -283,14 +352,41 @@ fn read_listed(
     let Some(evaluated) = crate::graph::left(evaluations, root, MODULES) else {
         return Ok(None);
     };
-    let at = repo.root().trim_end_matches('/');
+    let mut at = repo.root().trim_end_matches('/');
     let mut listed = Listed {
         modules: Vec::new(),
+        worker: None,
         goflags: String::new(),
         graph: None,
     };
     for (what, value) in crate::listed::letters(manifest, MODULES, &evaluated.content)? {
         match what {
+            'A' => {
+                if at.is_empty() {
+                    at = if root.is_empty() {
+                        value
+                    } else {
+                        value.strip_suffix(&format!("/{root}")).unwrap_or_default()
+                    };
+                    if !at.starts_with('/')
+                        || at == "/"
+                        || at.split('/').any(|s| matches!(s, "." | ".."))
+                    {
+                        return Err(crate::listed::unread(
+                            manifest,
+                            MODULES,
+                            "invalid worker directory",
+                        ));
+                    }
+                }
+                continue;
+            }
+            'W' => {
+                listed.worker = value
+                    .split_once('\n')
+                    .map(|(os, arch)| format!("{os}/{arch}"));
+                continue;
+            }
             'F' => {
                 listed.goflags = value.to_string();
                 continue;
@@ -331,7 +427,9 @@ fn read_listed(
                 }
             }
             'D' => {
-                of.dir = if value == at {
+                of.dir = if at.is_empty() {
+                    None
+                } else if value == at {
                     Some(String::new())
                 } else {
                     value
@@ -345,7 +443,7 @@ fn read_listed(
                     manifest,
                     MODULES,
                     "it says what no evaluation asks",
-                ))
+                ));
             }
         }
     }
@@ -360,7 +458,9 @@ pub(super) fn plain_flags(manifest: &str, goflags: &str) -> Result<(), Error> {
         if flag.starts_with("-mod=") || flag.starts_with("-modfile=") {
             return Err(Error::not_served(
                 "goflags",
-                format!("GOFLAGS holds {flag}, which changes what the go command builds the module from"),
+                format!(
+                    "GOFLAGS holds {flag}, which changes what the go command builds the module from"
+                ),
             )
             .at(manifest)
             .help("Leave -mod and -modfile out of GOFLAGS where the repository builds."));
@@ -481,25 +581,25 @@ pub(super) fn narrowed<'a>(
         return all();
     };
     // What the graph selects of each module path, as what is fetched.
-    let mut selected: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut selected = BTreeMap::new();
     for of in listed.modules.iter().filter(|of| !of.main) {
         match &of.replace {
             Some((_, version)) if version.is_empty() => {}
             Some((path, version)) => {
-                selected.insert(&of.path, (path, version));
+                selected.insert(of.path.clone(), format!("{path}@{version}"));
             }
             None if !of.version.is_empty() => {
-                selected.insert(&of.path, (&of.path, &of.version));
+                selected.insert(of.path.clone(), format!("{}@{}", of.path, of.version));
             }
             None => {}
         }
     }
-    let mut wanted: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut wanted = BTreeSet::new();
     for path in paths {
         let mut prefix = path.as_str();
         loop {
             if let Some(chosen) = selected.get(prefix) {
-                wanted.insert(*chosen);
+                wanted.insert(chosen.as_str());
             }
             match prefix.rsplit_once('/') {
                 Some((up, _)) => prefix = up,
@@ -507,17 +607,13 @@ pub(super) fn narrowed<'a>(
             }
         }
     }
-    let replacing: BTreeSet<(&str, &str)> = selected.values().copied().collect();
+    let replacing: BTreeSet<_> = selected.values().map(String::as_str).collect();
     // The go.mod of each module of the graph, and of each that replaces
     // one by a version: each where it is fetched, as above.
     let read = |entry: &&Entry| {
-        entry.go_mod
-            && (graph.contains(&entry.module)
-                || replacing.contains(&(entry.path.as_str(), entry.version.as_str())))
+        entry.go_mod && (graph.contains(&entry.module) || replacing.contains(entry.module.as_str()))
     };
-    let held = |entry: &&Entry| {
-        entry.archive && wanted.contains(&(entry.path.as_str(), entry.version.as_str()))
-    };
+    let held = |entry: &&Entry| entry.archive && wanted.contains(entry.module.as_str());
     Narrowed {
         metadata: locked.entries.iter().filter(read).collect(),
         archives: locked.entries.iter().filter(held).collect(),
@@ -577,18 +673,23 @@ pub(super) fn gathered_whole(locked: &Locked) -> Option<Action> {
 fn gather(name: &str, fetches: impl IntoIterator<Item = (String, Vec<String>)>) -> Action {
     // Each fetch once, in one order, whichever of a workspace's locks
     // named it.
-    let fetches: BTreeMap<String, Vec<String>> = fetches.into_iter().collect();
+    let mut fetches: Vec<_> = fetches.into_iter().collect();
+    fetches.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    fetches.dedup_by(|a, b| a.0 == b.0);
     let mut arguments: Vec<String> = ["sh", "-c", ":", name].map(str::to_string).to_vec();
-    arguments.extend(fetches.keys().cloned());
+    arguments.extend(fetches.iter().map(|(name, _)| name.clone()));
     // Each file it gathers is one it leaves, by its own name: the
     // directory they are in holds the archives an action reads beside
     // them, which no place held whole may.
     // It reads each fetch whole, by its name: the files it leaves are
     // named as the fetch leaves them, and an input names an action or
     // what one action alone leaves.
-    let mut action = Action::new(name, Command::new(arguments))
-        .inputs(fetches.keys().map(|fetch| Input::output(fetch.clone())));
-    for file in fetches.into_values().flatten() {
+    let mut action = Action::new(name, Command::new(arguments)).inputs(
+        fetches
+            .iter()
+            .map(|(fetch, _)| Input::output(fetch.clone())),
+    );
+    for file in fetches.into_iter().flat_map(|(_, files)| files) {
         action = action.output(Output::required(file));
     }
     action

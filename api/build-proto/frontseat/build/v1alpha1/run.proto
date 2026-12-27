@@ -123,9 +123,9 @@ message Run {
   string target = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Arguments are what the program was given after its own.
   repeated string arguments = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Profile is the profile the program was built with: never
+  // Config is the configuration the program was built with: never
   // unspecified.
-  frontseat.type.v1alpha1.Profile profile = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  frontseat.type.v1alpha1.Profile config = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // State is where it is.
   State state = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `build_id` is the build of what the program is made of, a build of
@@ -177,9 +177,9 @@ message CreateRunRequest {
   string target = 1 [(google.api.field_behavior) = REQUIRED];
   // Arguments are given to the program after what its plugin gives it.
   repeated string arguments = 2;
-  // Profile is the profile the program is built with. Unspecified, it is
+  // Config is the configuration the program is built with. Unspecified, it is
   // PROFILE_DEVELOPMENT.
-  frontseat.type.v1alpha1.Profile profile = 3;
+  frontseat.type.v1alpha1.Profile config = 3;
   // `request_id` makes a retry return the run the first call made: a
   // client that lost the answer sends the same request again with it.
   // It is at most 128 bytes; a UUID serves. The daemon remembers the

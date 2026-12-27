@@ -1,10 +1,4 @@
-// Command frontseat is the client: the command line. A workspace
-// command asks the control plane; a command that builds asks the build
-// daemon of where it is run, over the build API, which is this program
-// again (frontseat daemon): the command line links the build daemon and
-// starts it for itself, and links nothing of a box, a control plane, a
-// sandbox or the runner. It runs on Linux and macOS, the platforms its
-// catalog file ships it for. Its commands are in cmd, one to a file.
+// Command frontseat runs the build CLI and its per-directory daemon.
 package main
 
 import (
@@ -38,6 +32,9 @@ func main() {
 // observedCommand owns the command's telemetry until it has flushed. main may
 // then call os.Exit without losing its last logs, measurements or root span.
 func observedCommand(ctx context.Context, args []string) (code int, err error) {
+	if cmd.LocalHelp(args) {
+		return cmd.Execute(ctx, args)
+	}
 	signals, stop, err := telemetry.Setup(ctx, "frontseat")
 	defer func() {
 		if flush := telemetry.Ended(stop); flush != nil {

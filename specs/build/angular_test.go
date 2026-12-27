@@ -9,9 +9,7 @@ import (
 
 // Each application of an Angular workspace is built by `ng build`, and
 // each project tested by `ng test` on Vitest, on the grid, with the CLI of
-// the package's own installation. Each action is observed, given the
-// whole repository: what the CLI read, a module the application imports
-// from above the package among it, keeps it, and nothing else does.
+// the package's own installation. The build includes shared modules above the package.
 
 const (
 	angularCompile = "//web:angular.compile/web"
@@ -41,11 +39,9 @@ func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *tes
 	spec.Expect(again.cameFrom(angularCompile)).NotTo(Equal("executed"))
 	spec.Expect(againTested.cameFrom(angularTest)).NotTo(Equal("executed"))
 
-	// A file the CLI does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated, unrelatedTested := both()
-	unrelated.ranNothingSince(again)
-	unrelatedTested.ranNothingSince(againTested)
+	again.afterUnreadChange(of(angularCompile))
+	againTested.afterUnreadChange(of(angularTest), testsOnly())
 
 	// The control: the module above the package that the application
 	// imports changed, both run again, and the test that holds the title
@@ -83,7 +79,8 @@ func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 	spec := newScenario(t)
 	workspace := spec.npmWorkspace("npm: {}, angular: {}, backstage: {}", "angular")
 	workspace.write("shared/greeting.ts", workspace.file("shared/greeting.ts")+"\n// "+nonce(spec)+"\n")
-	workspace.write("web/angular.json", strings.Replace(workspace.file("web/angular.json"), `"builder": "@angular/build:unit-test"`, `"builder": "@angular/build:karma"`, 1))
+	config := workspace.file("web/angular.json")
+	workspace.write("web/angular.json", strings.Replace(config, `"builder": "@angular/build:unit-test"`, `"builder": "@angular/build:karma"`, 1))
 
 	// The control: the application alone is built.
 	compiled := workspace.build(of(angularCompile))
@@ -101,6 +98,14 @@ func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 	// No test ran: the run is a build that failed, and not tests that
 	// failed.
 	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"), built.diagnostics())
+
+	// Use the same target with a runner selected by a chain of defaults.
+	const unit = `"builder": "@angular/build:unit-test"`
+	workspace.write("web/angular.json", strings.Replace(config, unit, unit+`,
+        "defaultConfiguration": "browser, common",
+        "configurations": {"browser":{"runner":"karma"}, "common":{"watch":false}}`, 1))
+	defaulted := workspace.build(of(angularTest), testsOnly())
+	spec.Expect(defaulted.saysOf(angularTest)).To(ContainSubstring("run in Karma"), defaulted.diagnostics())
 }
 
 // Angular / The CLI owns the configurations used to build the app and run its
@@ -121,7 +126,7 @@ func TestAngularAndTypeScriptEachBuildTheirOwnConfigurations(t *testing.T) {
 
 	solution := workspace.file("web/tsconfig.json")
 	workspace.write("web/tsconfig.json", strings.Replace(solution, `"references": [`, `"references": [{"path": "./tsconfig.tools.json"},`, 1))
-	workspace.write("web/tsconfig.tools.json", `{"include":["tools/**/*.ts"]}`)
+	workspace.write("web/tsconfig.tools.json", `{"compilerOptions":{"noEmit":true,"outDir":"../../unused"},"include":["tools/**/*.ts"]}`)
 	empty := workspace.build()
 	spec.Expect(empty.outcome()).To(Equal("SUCCESS"), empty.diagnostics())
 	spec.Expect(empty.actions()).NotTo(ContainElement(check))

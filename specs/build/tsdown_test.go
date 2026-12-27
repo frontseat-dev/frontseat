@@ -11,10 +11,7 @@ import (
 
 // A package that depends on tsdown and holds its configuration is bundled
 // as tsdown bundles it on the grid, with the tsdown of its own
-// installation. The configuration is a program: the compile is observed,
-// given the whole repository, and what tsdown read, a base the
-// configuration imports from above the package among it, keeps it, and
-// nothing else does.
+// installation. The configuration can import a base above the package.
 
 const tsdownCompile = "//web:tsdown.compile"
 
@@ -32,10 +29,8 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	spec.Expect(first.cameFrom(tsdownCompile)).To(Equal("executed"))
 	spec.Expect(workspace.build(of(tsdownCompile)).cameFrom(tsdownCompile)).NotTo(Equal("executed"))
 
-	// A file tsdown does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated := workspace.build(of(tsdownCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
+	first.afterUnreadChange(of(tsdownCompile))
 
 	// The control: the base above the package, which the configuration
 	// imports, changed to an entry that is not there, fails the build

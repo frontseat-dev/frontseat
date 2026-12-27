@@ -8,6 +8,90 @@ use crate::work::{rebased, up_to};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::TestPlugin;
 
+#[test]
+fn go_environment_must_match_the_execution_worker() {
+    let host = frontseat_plugin_test::TestHost::new(frontseat_plugin_test::Files::new());
+    let context = TestPlugin::new(crate::served())
+        .context(Profile::Development)
+        .execution_platform("linux/arm64")
+        .platform("linux/amd64");
+    let repo = context.repository(&host);
+    for arch in ["arm64", "amd64"] {
+        let result = frontseat_plugin::repository::Evaluation {
+            root: "app".into(),
+            action: crate::work::MODULES.into(),
+            content: format!("Wlinux\n{arch}\0").into_bytes(),
+            ..Default::default()
+        };
+        let listed = crate::work::listed(&repo, "app", "app/go.mod", &[result]);
+        if arch == "arm64" {
+            assert!(listed.unwrap().is_some());
+        } else {
+            assert!(listed.is_err());
+        }
+    }
+}
+
+#[test]
+fn resolved_external_modules_are_reported_without_extra_local_dependencies() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development).root("/repo");
+    let files = frontseat_plugin_test::Files::new()
+        .with("go.work", "go 1.21\n\nuse ./app\n")
+        .with(
+            "app/go.mod",
+            "module example.org/app\n\ngo 1.21\n\nrequire example.org/lib v1.0.0\n",
+        )
+        .with("app/go.sum", "example.org/lib v1.0.0 h1:A=\n");
+    let host = frontseat_plugin_test::TestHost::new(files);
+    for (suffix, external) in [("Mexample.org/lib\0Vv1.0.0\0", true), ("", false)] {
+        let modules = crate::vet_tests::left_of(
+            crate::work::MODULES,
+            format!("Mexample.org/app\0m\0D/repo/app\0{suffix}").into_bytes(),
+        );
+        let answer = plugin.plan(&host, &context, "app", &[modules]).answered();
+        assert_eq!(
+            answer
+                .replaced()
+                .is_some_and(|p| p.requires.iter().any(|r| r.outside)),
+            external
+        );
+    }
+}
+
+#[test]
+fn workspace_replacement_uses_the_lock_of_the_replacement() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development).root("/repo");
+    let files = frontseat_plugin_test::Files::new()
+        .with(
+            "go.work",
+            "go 1.21\n\nuse ./app\nreplace example.org/lib => example.org/fork v1.2.3\n",
+        )
+        .with(
+            "app/go.mod",
+            "module example.org/app\n\ngo 1.21\n\nrequire example.org/lib v1.0.0\n",
+        )
+        .with("go.work.sum", "example.org/fork v1.2.3 h1:A=\n");
+    let host = frontseat_plugin_test::TestHost::new(files);
+    let modules = crate::vet_tests::left_of(
+        crate::work::MODULES,
+        b"Mexample.org/app\0m\0D/repo/app\0Mexample.org/lib\0Vv1.0.0\0Rexample.org/fork\0rv1.2.3\0"
+            .to_vec(),
+    );
+    let answer = plugin.plan(&host, &context, "app", &[modules]).answered();
+    assert!(answer.replaced().unwrap().requires[0].outside);
+}
+
+#[test]
+fn a_workspace_never_sets_a_relative_gowork() {
+    use crate::work::go_work;
+    assert_eq!(go_work("", Some("go.work")), "");
+    assert_eq!(go_work("/repo", Some("go.work")), "/repo/go.work");
+    assert_eq!(go_work("", None), "off");
+    assert_eq!(go_work("/repo", None), "off");
+}
+
 /// app requires middle alone and replaces middle and leaf; middle
 /// requires leaf. `go_work` writes a go.work at the repository's root
 /// that uses all three.
@@ -588,15 +672,10 @@ fn only_a_go_work_that_uses_a_module_is_its_workspace() {
     }
 }
 
-/// What each evaluation of a module of a workspace is given of the
-/// fetches is every go.mod and every archive the workspace locks, its
-/// go.work.sum and each go.sum of it: the go command of a workspace takes
-/// a module whichever of them locks it, and an evaluation lists the
-/// packages a module's actions are then narrowed by
-/// (`crate::work::narrowed`), so what it is not given they are not
-/// either. A module locked by the go.work.sum alone is among them.
+/// Module graph discovery needs only .mod and .info. Package discovery
+/// still needs every potential source archive, including workspace-only pins.
 #[test]
-fn an_evaluation_is_given_every_archive_its_workspace_locks() {
+fn only_package_discovery_stages_workspace_archives() {
     let sums: String = (0..10)
         .map(|i| {
             format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
@@ -618,13 +697,21 @@ fn an_evaluation_is_given_every_archive_its_workspace_locks() {
             .map(|i| format!("example.com/dep{i}@v1.0.0"))
             .chain(["a.com/x@v1.0.0".to_string()])
         {
-            for fetch in [format!("fetch/{module}"), format!("fetch/{module}/go.mod")] {
-                assert!(
-                    evaluation.inputs.contains(&Input::output(fetch.clone())),
-                    "{} is not given {fetch}",
-                    evaluation.name
-                );
-            }
+            assert!(
+                evaluation
+                    .inputs
+                    .contains(&Input::output(format!("fetch/{module}/go.mod"))),
+                "missing {module} metadata in {}",
+                evaluation.name
+            );
+            assert_eq!(
+                evaluation
+                    .inputs
+                    .contains(&Input::output(format!("fetch/{module}"))),
+                evaluation.name != crate::work::MODULES,
+                "unexpected archive selection for {module} in {}",
+                evaluation.name
+            );
         }
     }
 }
@@ -649,4 +736,38 @@ pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> V
         .collect();
     assert!(!evaluations.is_empty());
     evaluations
+}
+
+#[test]
+fn module_discovery_selects_manifests_and_vendor_metadata_without_sources() {
+    let plugin = TestPlugin::new(crate::served());
+    let files = frontseat_plugin_test::Files::new()
+        .with("go.work", "go 1.23\nuse ./app\n")
+        .with("app/go.mod", "module example.org/app\ngo 1.23\n")
+        .with("other/go.mod", "module example.org/other\n")
+        .with("go.work.sum", "")
+        .with("app/go.sum", "")
+        .with("app/main.go", "package main")
+        .with("vendor/modules.txt", "")
+        .with("notes.md", "");
+    let projects = plugin
+        .analyze_pinning(files.clone(), &[("go", "1.27.4")], &["app"])
+        .projects();
+    let project = &projects[0];
+    let modules = project
+        .actions
+        .iter()
+        .find(|a| a.name == crate::work::MODULES)
+        .unwrap();
+    assert_eq!(
+        files.selected(project, modules),
+        [
+            "app/go.mod",
+            "app/go.sum",
+            "go.work",
+            "go.work.sum",
+            "other/go.mod",
+            "vendor/modules.txt"
+        ]
+    );
 }

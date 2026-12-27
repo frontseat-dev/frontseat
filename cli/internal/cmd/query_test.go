@@ -12,7 +12,6 @@ import (
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/workspace/v1alpha1/workspacev1alpha1connect"
 )
 
 // graphed is a workspace's build daemon whose graph is three components:
@@ -22,7 +21,6 @@ import (
 type graphed struct {
 	buildv1alpha1connect.UnimplementedGraphServiceHandler
 	buildv1alpha1connect.UnimplementedBuildServiceHandler
-	workspacev1alpha1connect.UnimplementedWorkspaceServiceHandler
 	built []*buildv1.CreateBuildRequest
 	// failed has money's evaluation fail: it is listed with why, and
 	// provides nothing, so what ledger requires of it is from outside.
@@ -99,14 +97,14 @@ func TestQueryListsTheEntitiesAndWhatEachDependsOn(t *testing.T) {
 // each of its projects with what it requires, where that is said and
 // what in the workspace provides it.
 func TestQueryOfAnEntitySaysWhatItNeedsAndWhatNeedsIt(t *testing.T) {
-	printed, code, err := asking(t, &graphed{}, "query", "ledger")
+	printed, code, err := asking(t, &graphed{}, "query", "projects", "ledger")
 	want := "ledger  platform  ledger\n  depends on money\n  needed by gateway\n" +
 		"  go-module example.com/ledger  platform/ledger\n    go:example.com/money  platform/ledger/go.mod:4  money\n"
 	if err != nil || code != 0 || printed != want {
 		t.Errorf("query ledger ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
 	}
 	// A path is the projects at or beneath it.
-	printed, _, err = asking(t, &graphed{}, "query", "libs/")
+	printed, _, err = asking(t, &graphed{}, "query", "projects", "libs/")
 	if want := "  go-module example.com/money  libs/money  money\n    go:github.com/spf13/cobra  libs/money/go.mod:3 at v1.8.0\n"; err != nil || printed != want {
 		t.Errorf("query of a path: %v, printing\n%s\nwant\n%s", err, printed, want)
 	}
@@ -117,17 +115,17 @@ func TestQueryOfAnEntitySaysWhatItNeedsAndWhatNeedsIt(t *testing.T) {
 // another requires of it is provided by no project. The control is the
 // same workspace with nothing failed, which says nothing failed.
 func TestQuerySaysWhyAProjectCouldNotBePlanned(t *testing.T) {
-	printed, code, err := asking(t, &graphed{failed: true}, "query", "ledger")
+	printed, code, err := asking(t, &graphed{failed: true}, "query", "projects", "ledger")
 	want := "ledger  platform  ledger\n  depends on money\n  needed by gateway\n" +
 		"  go-module example.com/ledger  platform/ledger\n    go:example.com/money  platform/ledger/go.mod:4\n"
 	if err != nil || code != 0 || printed != want {
 		t.Errorf("query ledger ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
 	}
-	printed, _, err = asking(t, &graphed{failed: true}, "query", "libs/")
+	printed, _, err = asking(t, &graphed{failed: true}, "query", "projects", "libs/")
 	if want := "  go-module example.com/money  libs/money  money\n    failed: its evaluation //libs/money:go.evaluate failed: it exited 1\n"; err != nil || printed != want {
 		t.Errorf("query of a path: %v, printing\n%s\nwant\n%s", err, printed, want)
 	}
-	printed, _, err = asking(t, &graphed{}, "query", "libs/")
+	printed, _, err = asking(t, &graphed{}, "query", "projects", "libs/")
 	if strings.Contains(printed, "failed:") || err != nil {
 		t.Errorf("a query of nothing that failed says something failed: %v\n%s", err, printed)
 	}
@@ -156,12 +154,12 @@ var standing = map[string]string{"platform": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // commit the entity required is at in its repository, as the daemon
 // says it of each entity.
 func TestQueryWhySaysWhyAndAtWhichCommit(t *testing.T) {
-	printed, code, err := asking(t, &graphed{}, "query", "gateway", "--why", "money")
+	printed, code, err := asking(t, &graphed{}, "query", "why", "gateway", "money")
 	want := "gateway -> ledger -> money\n" +
 		"  gateway -> ledger  go:example.com/ledger  platform/gateway/go.mod:5  ledger at platform@aaaaaaaaaaaa\n" +
 		"  ledger -> money  go:example.com/money  platform/ledger/go.mod:4  money at libs@bbbbbbbbbbbb\n"
 	if err != nil || code != 0 || printed != want {
-		t.Errorf("query --why ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
+		t.Errorf("query why ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
 	}
 	var at strings.Builder
 	plain.Printer{Out: &at}.Answer(reasoned(t, "gateway", "money", standing))
@@ -174,7 +172,7 @@ func TestQueryWhySaysWhyAndAtWhichCommit(t *testing.T) {
 	// What the workspace does not hold is named as it is required: each
 	// chain to what requires it, the line that says so, and the version
 	// the lock resolves it to there, which may differ from one to another.
-	printed, code, err = asking(t, &graphed{}, "query", "gateway", "--why", "go:github.com/spf13/cobra")
+	printed, code, err = asking(t, &graphed{}, "query", "why", "gateway", "go:github.com/spf13/cobra")
 	want = "gateway -> go:github.com/spf13/cobra\n" +
 		"  gateway -> go:github.com/spf13/cobra  platform/gateway/go.mod:6 at v1.9.1\n" +
 		"gateway -> ledger -> money -> go:github.com/spf13/cobra\n" +
@@ -182,7 +180,7 @@ func TestQueryWhySaysWhyAndAtWhichCommit(t *testing.T) {
 		"  ledger -> money  go:example.com/money  platform/ledger/go.mod:4  money at libs@bbbbbbbbbbbb\n" +
 		"  money -> go:github.com/spf13/cobra  libs/money/go.mod:3 at v1.8.0\n"
 	if err != nil || code != 0 || printed != want {
-		t.Errorf("query --why of a requirement ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
+		t.Errorf("query why of a requirement ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
 	}
 	at.Reset()
 	plain.Printer{Out: &at}.Answer(reasoned(t, "gateway", "go:github.com/spf13/cobra", standing))
@@ -197,23 +195,23 @@ func TestQueryWhySaysWhyAndAtWhichCommit(t *testing.T) {
 	}
 	// One that does not depend on the other says so, and exits 1: the
 	// control is the other way round, above.
-	printed, code, err = asking(t, &graphed{}, "query", "money", "--why", "gateway")
+	printed, code, err = asking(t, &graphed{}, "query", "why", "money", "gateway")
 	if err != nil || code != 1 || printed != "money does not depend on gateway\n" {
-		t.Errorf("query --why of what is not depended on ended %d, %v, printing %q", code, err, printed)
+		t.Errorf("query why of what is not depended on ended %d, %v, printing %q", code, err, printed)
 	}
 	// What names nothing of the workspace is refused, and so is an
 	// action, which is a build's.
-	for _, args := range [][]string{{"query", "gateway", "--why", "nothing-here"}, {"query", "nothing-here"}, {"query", "//platform/gateway:go.test"}, {"query", "--why", "money"}} {
+	for _, args := range [][]string{{"query", "why", "gateway", "nothing-here"}, {"query", "projects", "nothing-here"}, {"query", "projects", "//platform/gateway:go.test"}, {"query", "why", "money"}} {
 		if _, _, err := asking(t, &graphed{}, args...); err == nil {
 			t.Errorf("%v was answered", args)
 		}
 	}
 }
 
-// With --json, query writes one JSON document, for a program to read:
+// With --output json, query writes one JSON document, for a program to read:
 // the same answer, in a form that is kept stable.
 func TestQueryWritesJSONForAProgram(t *testing.T) {
-	printed, _, err := asking(t, &graphed{}, "query", "gateway", "--why", "money", "--json")
+	printed, _, err := asking(t, &graphed{}, "query", "why", "gateway", "money", "--output", "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +235,7 @@ func TestQueryWritesJSONForAProgram(t *testing.T) {
 		t.Fatalf("%v: %s", err, printed)
 	}
 	if got.Why.From != "component:default/gateway" || got.Why.To != "component:default/money" || len(got.Why.Paths) != 1 || len(got.Why.Paths[0]) != 2 {
-		t.Fatalf("query --json wrote %s", printed)
+		t.Fatalf("query --output json wrote %s", printed)
 	}
 	last := got.Why.Paths[0][1]
 	if last.From != "component:default/ledger" || last.To != "component:default/money" || last.Commit != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || last.Repository != "libs" || last.Because[0].Origin != "platform/ledger/go.mod:4" {
@@ -250,7 +248,7 @@ func TestQueryWritesJSONForAProgram(t *testing.T) {
 	}
 	// What is required from outside says the version its lock resolves
 	// it to, for a program too.
-	printed, _, err = asking(t, &graphed{}, "query", "gateway", "--why", "go:github.com/spf13/cobra", "--json")
+	printed, _, err = asking(t, &graphed{}, "query", "why", "gateway", "go:github.com/spf13/cobra", "--output", "json")
 	var versioned struct {
 		Why struct {
 			Paths [][]struct {
@@ -261,9 +259,9 @@ func TestQueryWritesJSONForAProgram(t *testing.T) {
 		} `json:"why"`
 	}
 	if err != nil || json.Unmarshal([]byte(printed), &versioned) != nil || len(versioned.Why.Paths) != 2 || versioned.Why.Paths[0][0].Because[0].Version != "v1.9.1" || versioned.Why.Paths[1][2].Because[0].Version != "v1.8.0" {
-		t.Errorf("query --why --json of a requirement: %v, wrote %s", err, printed)
+		t.Errorf("query why --output json of a requirement: %v, wrote %s", err, printed)
 	}
-	printed, _, err = asking(t, &graphed{}, "query", "--json")
+	printed, _, err = asking(t, &graphed{}, "query", "-o", "json")
 	var listed struct {
 		Entities []struct {
 			Ref       string   `json:"ref"`
@@ -271,10 +269,10 @@ func TestQueryWritesJSONForAProgram(t *testing.T) {
 		} `json:"entities"`
 	}
 	if err != nil || json.Unmarshal([]byte(printed), &listed) != nil || len(listed.Entities) != 3 || listed.Entities[0].DependsOn[0] != "component:default/ledger" {
-		t.Errorf("query --json of everything: %v, wrote %s", err, printed)
+		t.Errorf("query --output json of everything: %v, wrote %s", err, printed)
 	}
 	if strings.Count(printed, "\n") != 1 {
-		t.Errorf("query --json wrote more than one line: %q", printed)
+		t.Errorf("query --output json wrote more than one line: %q", printed)
 	}
 }
 
@@ -285,18 +283,18 @@ func TestQueryWritesJSONForAProgram(t *testing.T) {
 // keeps every action.
 func TestTestRunsTheTestActionsOfWhatItIsPointedAt(t *testing.T) {
 	g := &graphed{}
-	printed, code, err := asking(t, g, "test", "gateway", "platform/", "--profile", "production")
+	printed, code, err := asking(t, g, "test", "gateway", "platform/", "--config", "production")
 	if err != nil || code != 3 || !strings.Contains(printed, "TESTS_FAILED") {
 		t.Fatalf("test ended %d, %v, printing\n%s", code, err, printed)
 	}
-	if len(g.built) != 1 || !g.built[0].GetTests() || len(g.built[0].GetOnly()) != 0 || strings.Join(g.built[0].GetTargets(), ",") != "gateway,platform/" || g.built[0].GetProfile() != typev1.Profile_PROFILE_PRODUCTION || g.built[0].GetFix() {
+	if len(g.built) != 1 || (g.built[0].GetOperation() != buildv1.BuildOperation_BUILD_OPERATION_TEST) || len(g.built[0].GetOnly()) != 0 || strings.Join(g.built[0].GetTargets(), ",") != "gateway,platform/" || g.built[0].GetConfig() != typev1.Profile_PROFILE_PRODUCTION || g.built[0].GetFix() {
 		t.Errorf("test asked for %v", g.built)
 	}
-	if _, _, err := asking(t, g, "build", "gateway"); err != nil || len(g.built) != 2 || len(g.built[1].GetOnly()) != 0 || g.built[1].GetTests() {
+	if _, _, err := asking(t, g, "build", "gateway"); err != nil || len(g.built) != 2 || len(g.built[1].GetOnly()) != 0 || (g.built[1].GetOperation() == buildv1.BuildOperation_BUILD_OPERATION_TEST) {
 		t.Errorf("build asked for %v (%v)", g.built, err)
 	}
 	// --only keeps the tests of a name, as it keeps the actions of build.
-	if _, _, err := asking(t, g, "test", "gateway", "--only", "test"); err != nil || len(g.built) != 3 || !g.built[2].GetTests() || strings.Join(g.built[2].GetOnly(), ",") != "test" {
+	if _, _, err := asking(t, g, "test", "gateway", "--only", "test"); err != nil || len(g.built) != 3 || (g.built[2].GetOperation() != buildv1.BuildOperation_BUILD_OPERATION_TEST) || strings.Join(g.built[2].GetOnly(), ",") != "test" {
 		t.Errorf("test --only asked for %v (%v)", g.built, err)
 	}
 }
@@ -316,7 +314,7 @@ func TestTestOfWhatHoldsNoTestsExitsFour(t *testing.T) {
 	printed, code, err := runAt(t, context.Background(), serving(t, func(api *connect.Server) {
 		buildv1alpha1connect.RegisterBuildServiceHandler(api, n)
 	}), "test", "ledger")
-	if err != nil || code != 4 || !strings.Contains(printed, "NO_TESTS_FOUND") || !strings.Contains(printed, "runs tests") || len(n.built) != 1 || !n.built[0].GetTests() {
+	if err != nil || code != 4 || !strings.Contains(printed, "NO_TESTS_FOUND") || !strings.Contains(printed, "runs tests") || len(n.built) != 1 || (n.built[0].GetOperation() != buildv1.BuildOperation_BUILD_OPERATION_TEST) {
 		t.Errorf("test of what holds no tests ended %d, %v, printing\n%s", code, err, printed)
 	}
 }
@@ -343,7 +341,6 @@ func askingAmbiguous(t *testing.T) func(args ...string) (string, int, error) {
 		t.Helper()
 		return runAt(t, context.Background(), serving(t, func(api *connect.Server) {
 			buildv1alpha1connect.RegisterGraphServiceHandler(api, a)
-			workspacev1alpha1connect.RegisterWorkspaceServiceHandler(api, a)
 		}), args...)
 	}
 }
@@ -354,13 +351,16 @@ func askingAmbiguous(t *testing.T) func(args ...string) (string, int, error) {
 // path of a daemon given one directory is the project's directory.
 func TestQuerySaysWhereANameIsOfTwoEntities(t *testing.T) {
 	ask := askingAmbiguous(t)
-	if _, _, err := ask("query", "gateway", "--why", "money"); err == nil || strings.Contains(err.Error(), "require") {
+	if _, _, err := ask("query", "why", "gateway", "money"); err == nil || strings.Contains(err.Error(), "require") {
 		t.Errorf("a name of two entities: %v, want it said to be ambiguous", err)
 	}
-	if _, code, err := ask("query", "gateway", "--why", "default/money"); err != nil || code != 0 {
+	if short, code, err := ask("query", "projects", "other/money"); err != nil || code != 0 || !strings.HasPrefix(short, "component:other/money") {
+		t.Errorf("namespace/name: %q, %d, %v", short, code, err)
+	}
+	if _, code, err := ask("query", "why", "gateway", "default/money"); err != nil || code != 0 {
 		t.Errorf("a name written with its kind: %d, %v", code, err)
 	}
-	if printed, _, err := ask("query", "cli/"); err != nil || !strings.Contains(printed, "go-module example.com/cli  cli") {
+	if printed, _, err := ask("query", "projects", "cli/"); err != nil || !strings.Contains(printed, "go-module example.com/cli  cli") {
 		t.Errorf("a project of a repository with no name: %v, printed %q", err, printed)
 	}
 }
@@ -386,7 +386,7 @@ func TestWhatQueryPrintsOfAnEntityIsReadAgainAsIt(t *testing.T) {
 		t.Fatalf("query printed\n%s\nwant each money said apart", listed)
 	}
 	for _, each := range said {
-		printed, code, err := ask("query", each)
+		printed, code, err := ask("query", "projects", each)
 		if err != nil || code != 0 || !strings.HasPrefix(printed, each+"  ") {
 			t.Errorf("query %s, as query printed it: %d, %v, printing\n%s", each, code, err, printed)
 		}
@@ -399,7 +399,7 @@ func TestABuildWhoseEventsEndBeforeItIsNoPass(t *testing.T) {
 	g := &cutShort{}
 	_, code, err := runAt(t, context.Background(), serving(t, func(api *connect.Server) {
 		buildv1alpha1connect.RegisterBuildServiceHandler(api, g)
-	}), "build", "events", "build_1")
+	}), "execution", "events", "build_1")
 	if err == nil || code != ExitUnanswered || !strings.Contains(err.Error(), "ended before it did") {
 		t.Errorf("events that ended before the build: %d, %v", code, err)
 	}
@@ -410,4 +410,38 @@ type cutShort struct{ graphed }
 
 func (*cutShort) StreamBuildEvents(_ context.Context, _ *buildv1.StreamBuildEventsRequest, stream buildv1alpha1connect.BuildServiceStreamBuildEventsServerStream) error {
 	return stream.Send(&buildv1.StreamBuildEventsResponse{Events: []*buildv1.BuildEvent{{Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: &buildv1.ActionResult{Outcome: buildv1.Outcome_OUTCOME_PASSED, Label: "//x:go.compile"}}}}}})
+}
+
+func TestRuleCommandsUseTheBuildAPI(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		fix  bool
+	}{
+		{[]string{"check", "gateway"}, false}, {[]string{"lint", "gateway"}, false}, {[]string{"lint", "gateway", "--fix"}, true}, {[]string{"format", "gateway"}, true}, {[]string{"format", "gateway", "--check"}, false},
+	} {
+		g := &graphed{}
+		if _, code, err := asking(t, g, tc.args...); err != nil || code != 3 || len(g.built) != 1 || g.built[0].GetOperation().String() != "BUILD_OPERATION_"+strings.ToUpper(tc.args[0]) || g.built[0].GetFix() != tc.fix || strings.Join(g.built[0].GetTargets(), ",") != "gateway" {
+			t.Errorf("%v: %v %v %v", tc.args, code, err, g.built)
+		}
+	}
+}
+func TestDirectionalQueries(t *testing.T) {
+	for verb, want := range map[string]string{"dependencies": "money", "dependents": "gateway"} {
+		got, _, err := asking(t, &graphed{}, "query", verb, "ledger")
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("%s: %v %q", verb, err, got)
+		}
+	}
+}
+
+func (g *graphed) ListPlannedActions(context.Context, *buildv1.ListPlannedActionsRequest) (*buildv1.ListPlannedActionsResponse, error) {
+	return &buildv1.ListPlannedActionsResponse{Actions: []*buildv1.PlannedAction{{Label: "//:go.compile"}, {Label: "//:go.format", Rule: &buildv1.Rule{Id: "go/format", Policy: buildv1.RulePolicy_RULE_POLICY_COMPLIANCE_WARN}}}}, nil
+}
+
+func TestQueryRulesNamesThePolicyInJSON(t *testing.T) {
+	out, code, err := asking(t, &graphed{}, "query", "rules", "--output", "json")
+	var rows []struct{ Rule struct{ Id, Policy string } }
+	if err != nil || code != 0 || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 || rows[0].Rule.Id != "go/format" || rows[0].Rule.Policy != "RULE_POLICY_COMPLIANCE_WARN" {
+		t.Fatalf("query rules got %s (%d, %v)", out, code, err)
+	}
 }

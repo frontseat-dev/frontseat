@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/core/telemetry"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"

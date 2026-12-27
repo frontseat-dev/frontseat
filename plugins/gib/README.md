@@ -98,10 +98,9 @@ that no project of the workspace provides is refused by name before anything
 runs (`graph/file-provided-by-nothing`), at that line. Each
 image provides its tarball so, and one image is built from another, or
 copies it into a layer, by naming its tarball. A path beside the directory
-that the checkout holds (`../shared/config.yaml`) is read of the repository,
-which the build is then given whole, as gib reads it in the checkout: the
-build is kept by what gib touched of it, so a change to another file of the
-repository builds nothing again. Such a build is given nothing of the checkout
+that the checkout holds (`../shared/config.yaml`) selects that file or
+directory from the repository. Editing an unrelated sibling keeps the
+same action digest on standard REAPI. Such a build is given nothing of the checkout
 where another action leaves what it makes, nor of generated source not
 handed to it: a file the checkout holds there that a layer copies, of its
 own directory or of one beside it (`../shared`, which the image says it

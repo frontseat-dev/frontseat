@@ -139,6 +139,44 @@ pub fn outputs(action: &frontseat_plugin::Action) -> Vec<&str> {
         .collect()
 }
 
+// Match pluginhost.Leaves, including reports that are not declared outputs.
+fn action_leaves(action: &frontseat_plugin::Action) -> Vec<&str> {
+    use frontseat_plugin::{
+        wire::{export::Contents, result_source::Source},
+        ActionKind,
+    };
+    fn file(source: &frontseat_plugin::ResultSource) -> Option<&str> {
+        match source.source.as_ref()? {
+            Source::File(path) => Some(path),
+            _ => None,
+        }
+    }
+    let mut paths = outputs(action);
+    match &action.kind {
+        Some(ActionKind::Evaluate(evaluation)) => {
+            paths.push(&evaluation.directory);
+            paths.extend(evaluation.result.as_ref().and_then(file));
+        }
+        Some(ActionKind::Test(test)) => {
+            paths.extend(
+                test.report
+                    .as_ref()
+                    .and_then(|r| r.source.as_ref())
+                    .and_then(file),
+            );
+        }
+        _ => {}
+    }
+    for export in &action.exports {
+        match &export.contents {
+            Some(Contents::Path(path)) => paths.push(path),
+            Some(Contents::Reported(r)) => paths.extend(r.report.as_ref().and_then(file)),
+            None => {}
+        }
+    }
+    paths
+}
+
 /// A repository held in memory: each file's bytes by its path relative
 /// to the root, with slashes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,16 +234,41 @@ impl Files {
         let mut selecting = Vec::new();
         patterns(&action.inputs, &project.input_sets, &mut selecting);
         let selecting: Vec<&str> = selecting.iter().map(String::as_str).collect();
-        // The whole repository is what the host lists of it.
-        let whole = action
-            .inputs
-            .iter()
-            .any(|input| matches!(input.kind, Some(Kind::Repository(_))));
+        let repository = action.inputs.iter().find_map(|input| match &input.kind {
+            Some(Kind::Repository(input)) if input.only_reads => {
+                Some(input.reads.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+            Some(Kind::Repository(_)) => Some(vec!["**"]),
+            _ => None,
+        });
+        // Only this project's actions are known to this helper.
+        let mut leaves = std::collections::BTreeSet::new();
+        if repository.is_some() {
+            leaves.insert(".frontseat".to_owned());
+            for declared in project.actions.iter().chain([action]) {
+                for path in action_leaves(declared) {
+                    if !path.is_empty() && !path.starts_with("~/") {
+                        leaves.insert(frontseat_plugin::repository::join(
+                            &project.root,
+                            path.trim_end_matches('/'),
+                        ));
+                    }
+                }
+            }
+        }
+        let excluded = |file: &str| {
+            Path::new(file)
+                .ancestors()
+                .any(|p| p.to_str().is_some_and(|p| leaves.contains(p)))
+        };
         self.0
             .keys()
+            .filter(|file| repository.is_none() || !excluded(file))
             .filter(|file| {
                 glob::listed(&project.root, file, &selecting)
-                    || (whole && glob::listed("", file, &["**"]))
+                    || repository
+                        .as_ref()
+                        .is_some_and(|patterns| glob::listed("", file, patterns))
             })
             .cloned()
             .collect()
@@ -445,6 +508,13 @@ impl TestContext {
         self
     }
 
+    /// Sets the default worker independently of shipping targets.
+    #[must_use]
+    pub fn execution_platform(mut self, platform: &str) -> Self {
+        self.0.execution_platform = platform.into();
+        self
+    }
+
     /// Adds a platform what the plugin is asked about is shipped for, as
     /// its entity's catalog file would say it: `linux/amd64`.
     #[must_use]
@@ -534,6 +604,20 @@ pub struct Answer<T> {
     /// Whether the call failed for what the host could not serve, and
     /// not as the plugin answered.
     host_failed: bool,
+}
+
+impl Answer<ReportResponse> {
+    /// Assert that the runner completed its report and ran exactly this many tests.
+    #[track_caller]
+    pub fn assert_executed(self, executed: u64) {
+        assert_eq!(
+            self.answered().test,
+            Some(wire::TestResult {
+                executed,
+                complete: true
+            })
+        );
+    }
 }
 
 impl Answer<AnalyzeResponse> {
@@ -1205,6 +1289,24 @@ mod tests {
         let own = frontseat_plugin::Action::new("own", command)
             .inputs([frontseat_plugin::Input::source("**")]);
         assert_eq!(files.selected(&project, &own), ["app/src/lib.rs"]);
+        let narrow =
+            frontseat_plugin::Action::new("package", frontseat_plugin::Command::new(["true"]))
+                .inputs([frontseat_plugin::Input::repository_sources(["app/**"])])
+                .output(frontseat_plugin::Output::required("dist/"))
+                .test_report(frontseat_plugin::ResultSource::file("report.json"))
+                .export("bundle", "bundle.js")
+                .export_reported(
+                    "files",
+                    frontseat_plugin::ResultSource::file("files.json"),
+                    "out",
+                );
+        let files = files
+            .with("app/dist/stale", "")
+            .with("app/report.json", "")
+            .with("app/bundle.js", "")
+            .with("app/files.json", "")
+            .with(".frontseat/home/private", "");
+        assert_eq!(files.selected(&project, &narrow), ["app/src/lib.rs"]);
     }
 
     #[test]
@@ -1275,7 +1377,9 @@ mod tests {
     fn a_readme_is_held_to_the_options_the_plugin_declares() {
         let plugin = TestPlugin::new(Manifests);
         let table = |row: &str| {
-            format!("## Options\n\n| Option | Kind | Default | Set by | What it does |\n|---|---|---|---|---|\n{row}\n\n## Catalog keys\n")
+            format!(
+                "## Options\n\n| Option | Kind | Default | Set by | What it does |\n|---|---|---|---|---|\n{row}\n\n## Catalog keys\n"
+            )
         };
         plugin.readme_says_its_options(&table(
             "| `strict` | bool | `true` | the repository | Whether a missing manifest is refused. |",

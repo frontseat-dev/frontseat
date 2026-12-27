@@ -88,3 +88,56 @@ mod tests {
         assert_eq!(super::installation("app").ecosystem, "python-install");
     }
 }
+
+/// The mutually exclusive sources in uv's SourceWire. The install and
+/// pytest's dry run both need local inputs before uv can report its plan.
+#[derive(Default, serde::Deserialize)]
+pub struct LockedSource {
+    /// Index recorded by uv.
+    pub registry: Option<String>,
+    /// Git source.
+    pub git: Option<String>,
+    /// Direct archive URL.
+    pub url: Option<String>,
+    /// Local distribution file.
+    pub path: Option<String>,
+    directory: Option<String>,
+    editable: Option<String>,
+    #[serde(rename = "virtual")]
+    virtual_project: Option<String>,
+}
+
+impl LockedSource {
+    /// A source with multiple keys could be checked as one kind but
+    /// installed as another. Never print the source values.
+    pub fn validate(&self, lock: &str, package: &str) -> Result<(), Error> {
+        let choices = [
+            &self.registry,
+            &self.git,
+            &self.url,
+            &self.path,
+            &self.directory,
+            &self.editable,
+            &self.virtual_project,
+        ];
+        if choices.into_iter().flatten().nth(1).is_some() {
+            return Err(Error::invalid(
+                "invalid-lock",
+                lock,
+                format!("{package} says more than one source, which uv does not write"),
+                "Regenerate the workspace lock with uv lock.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The local project directory and whether uv builds it.
+    #[must_use]
+    pub fn project(&self) -> Option<(&str, bool)> {
+        self.directory
+            .as_deref()
+            .or(self.editable.as_deref())
+            .map(|path| (path, true))
+            .or_else(|| self.virtual_project.as_deref().map(|path| (path, false)))
+    }
+}

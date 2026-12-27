@@ -81,7 +81,7 @@ func (p *Printer) Event(e *buildv1.BuildEvent) {
 }
 
 func warning(result *buildv1.ActionResult) bool {
-	return result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED && strings.HasPrefix(result.GetMessage(), "warning: ")
+	return result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED && (result.GetViolation() || strings.HasPrefix(result.GetMessage(), "warning: "))
 }
 
 // Action writes what one action did, as a build's event of it says.
@@ -103,7 +103,11 @@ func (p Printer) Action(result *buildv1.ActionResult) {
 		}
 		fmt.Fprintf(p.Out, "passed  %s  %s%s\n", shown(result.GetLabel()), took, cached)
 	case buildv1.Outcome_OUTCOME_FAILED:
-		fmt.Fprintf(p.Out, "FAILED  %s  exit %d  %s\n", shown(result.GetLabel()), result.GetExitCode(), took)
+		if result.GetViolation() {
+			fmt.Fprintf(p.Out, "FAILED  %s  compliance fail  %s\n", shown(result.GetLabel()), took)
+		} else {
+			fmt.Fprintf(p.Out, "FAILED  %s  exit %d  %s\n", shown(result.GetLabel()), result.GetExitCode(), took)
+		}
 		// One that failed for what it did not leave or what it was handed
 		// says so: its exit code does not.
 		if result.GetMessage() != "" {

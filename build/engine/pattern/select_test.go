@@ -2,7 +2,7 @@ package pattern
 
 import (
 	"encoding/json"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"testing"
 )
 

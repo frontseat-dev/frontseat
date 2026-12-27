@@ -10,9 +10,9 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
 // pnpmLock is a workspace's lock as pnpm 9 and later write it: app, which links
@@ -81,6 +81,8 @@ func pnpmFixture(t *testing.T) conformance.Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	six := expectedArchive(t, "is-number/-/is-number-6.0.0.tgz", "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==")
+	seven := expectedArchive(t, "is-number/-/is-number-7.0.0.tgz", npmIntegrity)
 	context := pnpmContext()
 	pnpm := func(arguments ...string) []string {
 		return append(append([]string{"node", "--input-type=commonjs", "-e", string(launch)}, arguments...), "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
@@ -97,12 +99,13 @@ func pnpmFixture(t *testing.T) conformance.Fixture {
 	}
 	return arrangingNothing(context, conformance.Fixture{
 		Name: "pnpm",
-		ABI:  50, Description: &pluginv1.DescribeResponse{Name: "pnpm", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		ABI:  53, Description: &pluginv1.DescribeResponse{Name: "pnpm", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: pnpmSource(),
 		Absent: files{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": pnpmLock, "app/package.json": `{"name":"web"}`}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "./app", Kind: "pnpm-install", Manifest: "app/package.json", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "./app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: "node_modules/"}, {Action: "install", Output: "packages/app/node_modules/"}, {Action: "install", Output: "packages/lib/node_modules/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("install", "--frozen-lockfile", "--ignore-pnpmfile", "--ignore-scripts")}, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			six, seven,
+			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("install", "--frozen-lockfile", "--ignore-pnpmfile", "--ignore-scripts")}, Inputs: append(read, pluginhosttest.OutputInput(six.Name), pluginhosttest.OutputInput(seven.Name)), Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 			{Name: "install", Command: install, Inputs: append(append([]*pluginv1.Input{}, read...), pluginhosttest.OutputInput("fetch")), Outputs: []*pluginv1.Output{{Path: "node_modules/", Optional: true}, {Path: "packages/app/node_modules/", Optional: true}, {Path: "packages/lib/node_modules/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{

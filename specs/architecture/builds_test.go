@@ -21,12 +21,7 @@ import (
 // way no go.mod says, so it says so here, and test support never does it
 // (the gate builds the box before the tests it runs), since a test of
 // the Component built would otherwise depend on itself unseen.
-var fromSource = map[string]string{
-	"stack/box/box.go":                      "the box image: frontseat (cli), and frontseat-box, frontseat-runner, frontseat-server, frontseat-stack and frontseat-confine (server), for Linux; run by mise run build, by the stack (frontseat-stack up) and by the gate, never by a test of the server or of the command line",
-	"sandbox/service_route_test.go":         "its own fixture (testdata/service-route), which links confine, of the server itself",
-	"stack/box/stamp_test.go":               "its own fixture, a program of a module the test writes, built as the box's programs are and plainly beside: nothing of the server or of the command line",
-	"build/engine/exec/tools/tools_test.go": "frontseat-confine, which the grid's runner starts an action by, and frontseat-runner, which says what the kernel confines an action by: of the server itself",
-}
+var fromSource = map[string]string{}
 
 // goRuns says, of a file, each way it has the go command build: a call
 // whose first two string literals are "go" and build, run or install,
@@ -128,15 +123,8 @@ func builtByTestSupport(listed map[string]string) []string {
 // box, and a test, are not.
 func TestTestSupportThatBuildsAProgramIsFound(t *testing.T) {
 	t.Parallel()
-	refused := []string{
-		"sandbox/testsupport/testcontainer/container.go",
-		"specs/buildtest/buildtest.go",
-		"stack/testsupport/testbox/testbox.go",
-		"testsupport/testpins/pins.go",
-		"workspace/server/controlplanetest/controlplanetest.go",
-		"workspace/server/toldtest/toldtest.go",
-	}
-	listed := map[string]string{"stack/box/box.go": "the box", "sandbox/service_route_test.go": "its fixture"}
+	refused := []string{"internal/testing/testpins/pins.go", "specs/buildtest/buildtest.go"}
+	listed := map[string]string{"build/engine/build.go": "the build"}
 	for _, rel := range refused {
 		listed[rel] = "a program"
 	}

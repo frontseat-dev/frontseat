@@ -13,7 +13,7 @@ var version, commit = "0.0.0-dev", ""
 // versionCmd says which release of frontseat this is.
 var versionCmd = &cobra.Command{
 	Use:   "version",
-	Short: "Say which release of frontseat this is",
+	Short: "Show version information",
 	Long: `Say the version this frontseat was released at, and the commit that
 release was made of. One that no release built says 0.0.0-dev. It asks
 no server.`,
@@ -26,8 +26,4 @@ no server.`,
 		said("frontseat %s (%s)", version, commit)
 		return nil
 	},
-}
-
-func init() {
-	rootCmd.AddCommand(versionCmd)
 }

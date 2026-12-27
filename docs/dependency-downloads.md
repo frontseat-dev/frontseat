@@ -14,9 +14,10 @@ testing this property. A warm mirror can hide duplicate client downloads.
 - The grid can reuse an identical cacheable action across builds. Different
   actions that run package managers can still download the same bytes.
   Storing identical outputs by digest saves space after the transfer.
-- For downloads through the [asset client](../build/engine/exec/download/download.go),
+- For downloads through the [asset client](../build/execution/download/download.go),
   concurrent requests for the same URL and checksum share one answer in
-  that client. A request with a freshness cutoff has separate rules.
+  that client. A request that missed the cache checks again before
+  contacting the asset service, in case another request just finished. A request with a freshness cutoff has separate rules.
   Package managers making their own HTTP requests do not use this client.
 
 ### Plugin audit
@@ -39,6 +40,12 @@ service startup and container runtime image caches have separate lifecycles.
 | [backstage](../plugins/backstage/src/packages.rs) | Production Yarn cache per application and platform | Independent production installations |
 | angular, esbuild, jest, playwright, storybook, tsdown, typescript, vite, pytest | Consume installations prepared by another plugin | Fix repeated downloads in the owning package manager |
 | buf, container, crossplane, github, openapi, openapi-generator, postgres, release | No separate package-manager fetch identified in the plugin actions | Check tool, service and release traffic separately |
+
+The [pnpm store experiment](../plugins/pnpm/store.test.cjs) checks both
+a shared dependency and a combined store populated by pnpm. The latter
+supports two frozen offline installs in the fixture. Copying independent
+stores over one another loses entries in pnpm 11's shared index. The
+plugin still fetches per workspace.
 
 ## Rules for extending sharing
 

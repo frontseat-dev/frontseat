@@ -30,3 +30,6 @@ mise.local.lock
 
 # The owner's working notes: kept beside the source, never published.
 /NOTES.md
+
+# Local credentials and installs left by older checkouts.
+/portal/

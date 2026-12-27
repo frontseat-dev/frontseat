@@ -43,7 +43,15 @@ var filled = []struct {
 // something the host fills, and close, is refused, so that nothing
 // written to be filled is ever sent as it was written.
 const begins = "{frontseat."
+
+const actionID = begins + "action_id}"
 const projectVersion = begins + "version:"
+
+// IsActionIDArgument identifies the slots filled when execution has the input root.
+func IsActionIDArgument(action *pluginv1.Action, i int) bool {
+	args := action.GetCommand().GetArguments()
+	return i > 0 && i < len(args) && args[i] == actionID && (action.GetBuild() != nil || action.GetPackage() != nil)
+}
 
 // beginning is begins, as a file's content is searched for it.
 var beginning = []byte(begins)
@@ -53,6 +61,9 @@ var beginning = []byte(begins)
 // does not close, or holds anything but small letters, is written as
 // far as it could be read.
 func named(rest string) (written string, known bool) {
+	if strings.HasPrefix(rest, actionID[len(begins):]) {
+		return actionID, true
+	}
 	if key, ok := strings.CutPrefix(rest, "version:"); ok {
 		name, _, closed := strings.Cut(key, "}")
 		ecosystem, coordinate, split := strings.Cut(name, ":")
@@ -160,7 +171,7 @@ func elsewhere(action *pluginv1.Action) string {
 		}
 	}
 	for _, download := range action.GetSharedFetch().GetDownloads() {
-		if strings.Contains(download.GetUrl(), begins) || strings.Contains(download.GetInto(), begins) {
+		if strings.Contains(download.GetUrl(), begins) || strings.Contains(download.GetInto(), begins) || strings.Contains(download.GetFile(), begins) {
 			return "what it downloads"
 		}
 	}
@@ -227,9 +238,14 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 		texts = append(texts, command.GetEnvironment()[name])
 	}
 	any := false
-	for _, text := range texts {
+	for i, text := range texts {
+		if IsActionIDArgument(action, i) {
+			continue
+		}
 		each(text, func(written string, known bool) bool {
 			switch {
+			case written == actionID:
+				mistake = fmt.Errorf("%s requires %s as a separate argument after the executable of a build or package action", what, actionID)
 			case !known:
 				fills := make([]string, len(filled))
 				for i, each := range filled {

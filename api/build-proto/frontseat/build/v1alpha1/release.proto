@@ -39,10 +39,7 @@
 // systems, a system's its members, and the nearest level that sets a key
 // wins, key by key.
 //
-// A release has two calls. Planning reads and changes nothing; it is what a
-// person or an agent looks at before releasing. Releasing carries out a
-// plan that was seen, named by its etag, and is refused if the source has
-// moved since.
+// CreateRelease starts a release from the current checkout.
 syntax = "proto3";
 
 package frontseat.build.v1alpha1;
@@ -57,11 +54,16 @@ import "google/protobuf/timestamp.proto";
 // Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
 // ending: it is asked again, of the daemon there is then.
 service ReleaseService {
-  // PlanRelease says what releasing entities would do now: the units it
-  // would release, the version each would get and why, and what each
-  // depends on. It reads the workspace as it stands and changes nothing.
+  // CreateRelease calculates versions from the current checkout, builds
+  // for production, verifies the commits and pushes each resulting tag.
+  // It returns immediately. WaitRelease waits for the result.
+  // Identical selections in the same order share a running release
+  // when their commits and calculated units match. Repeating a release
+  // can push tags that were created but not pushed on the first attempt.
+  // Use request_id to retry a call after losing its response.
   //
   // ### Errors
+  // - INVALID_ARGUMENT: request_id exceeds 128 bytes (REQUEST_ID_INVALID).
   // - INVALID_ARGUMENT: no entity is named, or an entity is named twice;
   //   or what a release plugin answered is not what the plugin contract
   //   lets it answer (RELEASE_INVALID).
@@ -80,29 +82,8 @@ service ReleaseService {
   // - UNIMPLEMENTED: what is released is part of a domain within a
   //   domain, whose release is not served (RELEASE_NOT_SERVED).
   // - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
-  rpc PlanRelease(PlanReleaseRequest) returns (PlanReleaseResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-
-  // CreateRelease carries out a plan: it builds the plan's units for
-  // production and tags each unit that moves, at the commit it was
-  // planned from, in the daemon's checkout, and pushes each tag to where
-  // its repository was cloned from, the tag alone.
-  // It returns at once, with the production build's build_id where the
-  // plan builds anything; WaitRelease ends when it does. Releasing what
-  // is already released tags nothing, pushes its tags where they are not
-  // yet, and succeeds where they then all are; and asking again
-  // for a plan that is being released returns that release.
-  //
-  // A daemon makes one release at a time.
-  //
-  // ### Errors
-  // - INVALID_ARGUMENT: the plan's etag is missing (ETAG_MISSING); or as
-  //   for PlanRelease.
-  // - ABORTED: the plan is no longer what releasing the same request
-  //   would do now; plan again (ETAG_MISMATCH).
-  // - FAILED_PRECONDITION: another release is being made (RELEASE_BUSY);
-  //   or as for PlanRelease.
+  // - FAILED_PRECONDITION: another release is being made (RELEASE_BUSY).
+  // - NOT_FOUND: a retry names a release no longer kept (RELEASE_NOT_FOUND).
   // - UNIMPLEMENTED: something publishes a unit the plan tags, and the
   //   daemon holds a workspace, whose sandbox reaches no forge or
   //   registry: a release from a workspace publishes nothing, and is
@@ -111,9 +92,7 @@ service ReleaseService {
   //   publishes a prerelease the plan tags and names nothing of a
   //   prerelease ({frontseat.prerelease}), so would publish it as a
   //   release: that release is refused before anything is built or
-  //   tagged. The message names what publishes (PUBLISH_NOT_SERVED). Or
-  //   as for PlanRelease.
-  // - NOT_FOUND, UNAVAILABLE: as for PlanRelease.
+  //   tagged. The message names what publishes (PUBLISH_NOT_SERVED).
   rpc CreateRelease(CreateReleaseRequest) returns (CreateReleaseResponse);
 
   // DescribeRelease returns one release, as it is now.
@@ -160,38 +139,16 @@ service ReleaseService {
   }
 }
 
-// PlanReleaseRequest names what to release.
-message PlanReleaseRequest {
-  // Entities are what to release. A component, an API or a resource is
-  // released with its group: alone where it is a group of its own, with
-  // its system where its system is synced. A system or a domain is
-  // released as the group it is. Each is named as a person typed it: a
-  // kind left empty is a component, and a namespace left empty is any,
-  // the workspace's one entity of that kind and name.
-  repeated frontseat.type.v1alpha1.EntityRef entities = 1 [(google.api.field_behavior) = REQUIRED];
-}
-
-// PlanReleaseResponse is the plan.
-message PlanReleaseResponse {
-  // Plan is what releasing would do now.
-  ReleasePlan plan = 1;
-}
-
 // ReleasePlan is the graph of a release: its units, and what each
 // depends on.
 message ReleasePlan {
-  // Etag names this plan; CreateRelease is given it, so that what is
-  // released is what was seen. It is a digest of what the plan says and
-  // of the commits it is planned from, so a daemon that plans the same
-  // request at the same commits comes to the same etag.
-  string etag = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Units are what the release would version, in an order where a unit
   // comes after every unit it depends on. A unit that holds is listed,
   // with why.
-  repeated ReleaseUnit units = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated ReleaseUnit units = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Commits are the commit each repository of the release is planned
   // from.
-  repeated RepositoryCommit commits = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated RepositoryCommit commits = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // RepositoryCommit is where a repository stands.
@@ -316,13 +273,20 @@ message ReleaseReason {
   }
 }
 
-// CreateReleaseRequest releases a plan.
+// CreateReleaseRequest names the entities to release.
 message CreateReleaseRequest {
-  // Entities are what was planned, as PlanReleaseRequest named them; they
-  // are planned again, and must come to the plan the etag names.
+  // Entities are what to release. A component, an API or a resource is
+  // released with its group: alone where it is a group of its own, with
+  // its system where its system is synced. A system or a domain is
+  // released as the group it is. Each is named as a person typed it: a
+  // kind left empty is a component, and a namespace left empty is any,
+  // the workspace's one entity of that kind and name.
   repeated frontseat.type.v1alpha1.EntityRef entities = 1 [(google.api.field_behavior) = REQUIRED];
-  // Etag is the plan's, from PlanRelease.
-  string etag = 2 [(google.api.field_behavior) = REQUIRED];
+  // Optional retry key, at most 128 bytes. The daemon remembers the
+  // newest 4096 keys. Reusing one returns its release without comparing
+  // the request contents, or fails if its release has expired.
+  // Leave empty for an independent request.
+  string request_id = 2;
 }
 
 // CreateReleaseResponse is the release that was made.
@@ -331,7 +295,7 @@ message CreateReleaseResponse {
   Release release = 1;
 }
 
-// Release is one carrying out of a plan.
+// Release records the selected commits, units and outcome.
 message Release {
   // Id is the release's id, "rel_" and what the server chose.
   string id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];

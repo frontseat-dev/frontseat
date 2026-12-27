@@ -6,13 +6,8 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 )
-
-// tsdownResolve is the program the tsdown plugin's evaluation runs:
-// tsdown's own build, stopped once each configuration is resolved,
-// saying where each writes and what package.json it writes exports over.
-const tsdownResolve = `const {build} = await import("tsdown"); const stop = new Error("frontseat: resolved"); const outDirs = []; const rewrites = []; const optionalOutDirs = []; const {resolve} = await import("node:path"); const plugin = {name: "frontseat-resolved", async tsdownConfigResolved(config) { outDirs.push(config.outDir); const copies = typeof config.copy === "function" ? await config.copy(config) : config.copy; for (const entry of [copies ?? []].flat()) if (entry && typeof entry === "object" && entry.to) optionalOutDirs.push(resolve(config.cwd, entry.to)); if (config.exe) outDirs.push(resolve(config.cwd, config.exe.outDir || "build")); if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {"build:prepare": () => { throw stop; }}; }}; try { await build({entry: {frontseat: "package.json"}, logLevel: "silent", plugins: [plugin]}); } catch (error) { if (error !== stop) throw error; } const entries = {name: "frontseat-entries", tsdownConfigResolved(config) { config.hooks = {"build:prepare": () => { throw stop; }}; }}; try { await build({logLevel: "silent", plugins: [entries]}); } catch (error) { if (error !== stop && String(error?.message).includes("No input files")) { outDirs.length = 0; optionalOutDirs.length = 0; rewrites.length = 0; } } await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs, optionalOutDirs, rewrites}));`
 
 // tsdownSource is a package that bundles itself with tsdown.
 func tsdownSource() files {
@@ -22,14 +17,14 @@ func tsdownSource() files {
 	}
 }
 
-func tsdownFixture() conformance.Fixture {
+func tsdownFixture(t *testing.T) conformance.Fixture {
 	return installedFixture("tsdown", "tsdown-package", tsdownSource(),
 		files{"app/package.json": `{"name":"web"}`, "app/tsdown.config.ts": `export default {};`},
 		files{"app/package.json": `{"name":" ","devDependencies":{"tsdown":"0.23.7"}}`},
 		[]conformance.Observation{
 			{Import: "read", Argument: "app/package.json", Found: true},
 		},
-		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", tsdownResolve, ".frontseat-tsdown.json"), ".frontseat-tsdown.json")))
+		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", evaluationProgram(t, "sdk/plugin/src/javascript/paths.mjs", "plugins/tsdown/src/evaluate.mjs"), ".frontseat-tsdown.json", "../", installedRoot), ".frontseat-tsdown.json")))
 }
 
 func BenchmarkTsdownAnalyze(b *testing.B) {

@@ -4,7 +4,7 @@
 mod assets;
 mod plugin;
 
-frontseat_plugin::serve!(plugin::Angular);
+frontseat_plugin::serve!(plugin::ANGULAR.with_plan(plugin::plan));
 
 #[cfg(test)]
 frontseat_plugin_test::readme_says_the_options!();

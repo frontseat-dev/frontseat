@@ -11,10 +11,21 @@ const TEST: &str = frontseat_plugin::kinds::TEST;
 /// What a suite's test is planned from.
 const EVALUATE: &str = frontseat_plugin::kinds::EVALUATE;
 
-/// What the plugin reads of a workspace's `pyproject.toml`: its name.
+/// What the plugin reads of a workspace's `pyproject.toml`: its name and whether uv must discover workspace members.
 #[derive(Deserialize)]
 struct Manifest {
     project: Option<Named>,
+    tool: Option<Tools>,
+}
+
+#[derive(Deserialize)]
+struct Tools {
+    uv: Option<Uv>,
+}
+
+#[derive(Deserialize)]
+struct Uv {
+    workspace: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -34,16 +45,7 @@ struct Lock {
 struct Locked {
     name: String,
     #[serde(default)]
-    source: LocalSource,
-}
-
-#[derive(Default, Deserialize)]
-struct LocalSource {
-    path: Option<String>,
-    directory: Option<String>,
-    editable: Option<String>,
-    #[serde(rename = "virtual")]
-    virtual_project: Option<String>,
+    source: frontseat_plugin::python::LockedSource,
 }
 
 /// The first release of uv whose report of a sync made dry says what it
@@ -125,7 +127,7 @@ fn installs_pytest(evaluations: &[Evaluation], manifest: &str) -> Result<bool, E
 }
 
 /// What the workspace at `root` is named, as the uv plugin names it.
-fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>, Error> {
+fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, bool)>, Error> {
     let path = join(root, "pyproject.toml");
     let Some(manifest) = repo.toml::<Manifest>(&path)?.map(|document| document.value) else {
         return Ok(None);
@@ -137,7 +139,12 @@ fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>
             .as_ref()
             .and_then(|project| project.name.as_deref()),
     );
-    Ok(Some((name, manifest)))
+    let members = manifest
+        .tool
+        .and_then(|tool| tool.uv)
+        .and_then(|uv| uv.workspace)
+        .is_some();
+    Ok(Some((name, members)))
 }
 
 /// Where pytest writes its JUnit XML report of the run, relative to the
@@ -147,11 +154,8 @@ const REPORT: &str = ".frontseat-pytest.xml";
 /// What a suite is planned from: uv asked what the workspace's install
 /// installs, on the worker, as the uv plugin's install syncs it
 /// (`python::SYNC`, offline and building nothing editable), made dry and
-/// keeping nothing and checking that the manifests still match the lock. It is given the
-/// whole repository, since uv reads its settings above the workspace
-/// where the workspace's root says none, and is kept by what uv is seen
-/// to read.
-fn evaluation(lock: Lock) -> Action {
+/// keeping nothing and checking that the manifests still match the lock.
+fn evaluation(root: &str, members: bool, lock: Lock, path: &str) -> Result<Action, Error> {
     let arguments = ["uv", "sync", "--locked"]
         .into_iter()
         .chain(frontseat_plugin::python::SYNC)
@@ -163,31 +167,53 @@ fn evaluation(lock: Lock) -> Action {
             "--output-format",
             "json",
         ]);
-    // A whole-repository input skips dot directories. Open exactly the
-    // locked files there that uv uses when it checks a local distribution.
-    let mut inputs = vec![Input::whole_repository()];
-    for package in lock.packages {
+    // uv discovers settings above the workspace. Include new member
+    // manifests too, so --locked can reject an out-of-date lock.
+    let mut settings = Vec::new();
+    let mut directory = root;
+    loop {
+        for file in ["pyproject.toml", "uv.toml", ".python-version"] {
+            settings.push(literal(&join(directory, file)));
+        }
+        if members && directory != root {
+            for file in [".ignore", ".gitignore"] {
+                settings.push(literal(&join(directory, file)));
+            }
+        }
+        if directory.is_empty() {
+            break;
+        }
+        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+    // A matching directory without a manifest can invalidate the workspace.
+    // Give uv the tree to apply its own globs and ignore rules.
+    if members {
+        settings.push(join(&literal(root), "**"));
+    }
+    let mut inputs = vec![Input::source("uv.lock"), Input::source("**/pyproject.toml")];
+    for (index, package) in lock.packages.into_iter().enumerate() {
         let source = package.source;
-        let manifests = [source.directory, source.editable, source.virtual_project]
-            .into_iter()
-            .flatten()
-            .map(|directory| join(&directory, "pyproject.toml"));
-        for file in source.path.into_iter().chain(manifests) {
-            if let Some(file) =
-                resolve("", &file).filter(|file| file.split('/').any(|part| part.starts_with('.')))
-            {
-                let input = Input::source(literal(&file));
-                if !inputs.contains(&input) {
-                    inputs.push(input);
+        source.validate(path, &format!("package {} of the lock", index + 1))?;
+        let manifest = source
+            .project()
+            .map(|(directory, _)| join(directory, "pyproject.toml"));
+        let distribution = source.path.is_some();
+        if let Some(file) = source.path.or(manifest) {
+            if let Some(local) = resolve("", &file) {
+                if distribution || local.split('/').any(|part| part.starts_with('.')) {
+                    inputs.push(Input::source(literal(&local)));
                 }
+            } else if let Some(file) = resolve(root, &file) {
+                settings.push(literal(&file));
             }
         }
     }
-    Action::new(EVALUATE, Command::new(arguments))
+    inputs.push(Input::repository_sources(settings));
+    Ok(Action::new(EVALUATE, Command::new(arguments))
         .tool("uv")
         .tool("python")
         .evaluate(ResultSource::stdout())
-        .inputs(inputs)
+        .inputs(inputs))
 }
 
 /// Activate the installed environment for pytest and the commands its tests
@@ -249,7 +275,7 @@ impl Plugin for PytestPlugin {
         {
             return Ok(Analysis::default());
         }
-        let Some((name, _)) = workspace(repo, root)? else {
+        let Some((name, members)) = workspace(repo, root)? else {
             return Ok(Analysis::default());
         };
         let manifest = join(root, "pyproject.toml");
@@ -271,7 +297,7 @@ impl Plugin for PytestPlugin {
             "pytest-suite",
             manifest,
             installed,
-            evaluation(locked),
+            evaluation(root, members, locked, &lock)?,
         ))
     }
 
@@ -305,9 +331,7 @@ impl Plugin for PytestPlugin {
         arranged: &[String],
         given: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        let name = workspace(repo, root)?
-            .map(|(name, _)| name)
-            .unwrap_or_default();
+        let (name, _) = workspace(repo, root)?.unwrap_or_default();
         let manifest = join(root, "pyproject.toml");
         // The install must be the workspace's own, at its own root: one of
         // another workspace, or placed elsewhere, is another environment.
@@ -347,6 +371,83 @@ mod tests {
             &[("uv", "0.13.10"), ("python", "3.13.18")],
             &["py"],
         )
+    }
+
+    #[test]
+    fn a_local_source_has_one_meaning_for_install_and_test() {
+        let source = |value: &str| {
+            workspace().with(
+                "py/uv.lock",
+                LOCK.replace(r#"editable = "packages/lib""#, value),
+            )
+        };
+        let local = analyzed(source(r#"directory = ".local/lib""#)).projects();
+        assert!(local[0].actions[0]
+            .inputs
+            .contains(&Input::source(".local/lib/pyproject.toml")));
+        analyzed(source(r#"directory = ".local/lib", editable = "other""#)).refused("invalid-lock");
+    }
+
+    #[test]
+    fn discovery_selects_ancestor_settings_and_workspace_metadata_without_test_sources() {
+        let wheel = "dist/pytest.whl";
+        let files = workspace()
+            .with(
+                "py/uv.lock",
+                LOCK.replace(
+                    r#"registry = "https://pypi.org/simple""#,
+                    &format!("path = {wheel:?}"),
+                ),
+            )
+            .with("py/dist/pytest.whl", "")
+            .with("uv.toml", "")
+            .with("py/packages/lib/pyproject.toml", "")
+            .with("py/packages/new/pyproject.toml", "")
+            .with("other/pyproject.toml", "")
+            .with("py/test_suite.py", "")
+            .with("docs/plugin-discovery.md", "");
+        let project = &analyzed(files.clone()).projects()[0];
+        assert_eq!(
+            files.selected(project, &project.actions[0]),
+            [
+                "py/dist/pytest.whl",
+                "py/packages/lib/pyproject.toml",
+                "py/packages/new/pyproject.toml",
+                "py/pyproject.toml",
+                "py/uv.lock",
+                "uv.toml"
+            ]
+        );
+    }
+
+    #[test]
+    fn discovery_keeps_missing_member_directories_for_uv_to_validate() {
+        let files = workspace()
+            .with(
+                "py/pyproject.toml",
+                "[tool.uv.workspace]\nmembers = ['packages/*']\n",
+            )
+            .with("py/packages/broken/src.py", "")
+            .with("py/packages/lib/pyproject.toml", "")
+            .with(".ignore", "py/packages/scratch/*")
+            .with(".gitignore", "")
+            .with("py/packages/.ignore", "")
+            .with("py/.gitignore", "")
+            .with("other/src.py", "");
+        let project = &analyzed(files.clone()).projects()[0];
+        assert_eq!(
+            files.selected(project, &project.actions[0]),
+            [
+                ".gitignore",
+                ".ignore",
+                "py/.gitignore",
+                "py/packages/.ignore",
+                "py/packages/broken/src.py",
+                "py/packages/lib/pyproject.toml",
+                "py/pyproject.toml",
+                "py/uv.lock"
+            ]
+        );
     }
 
     #[test]
@@ -414,7 +515,7 @@ mod tests {
     /// A workspace whose lock locks pytest is a suite, which asks uv
     /// whether its install installs pytest on the worker: the sync the uv
     /// plugin's install makes, dry, offline, reading the lock as it is
-    /// and keeping nothing, given the whole repository, since uv looks
+    /// and keeping nothing, including ancestor settings since uv looks
     /// above the workspace for its settings. Where uv says pytest is
     /// installed, its one test runs pytest directly in the workspace's
     /// install, at its root, with every file of the workspace but its
@@ -460,7 +561,7 @@ mod tests {
                 "json"
             ]
         );
-        assert_eq!(evaluation.inputs, [Input::whole_repository()]);
+        assert!(!evaluation.inputs.contains(&Input::whole_repository()));
         assert_eq!(evaluation.tools, ["uv", "python"]);
         let answered = planned(synced(&["app", "iniconfig", "pytest"])).answered();
         assert_eq!(answered.actions.len(), 1);

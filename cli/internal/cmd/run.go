@@ -7,36 +7,34 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/frontseat-dev/frontseat/cli/internal/ui/plain"
-	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
-
-var runProfile profile
 
 // runCmd builds a program and runs it.
 var runCmd = &cobra.Command{
 	Use:   "run PROGRAM [-- ARGUMENT...]",
-	Short: "Build a program of the workspace and run it",
-	Long: `Build a program of the workspace and run it where the build
-daemon runs: in the workspace's sandbox, where the command is run in
-one, else on this machine. Use //app when that project has one program.
+	Short: "Build and run a program",
+	Long: `Run a program on this machine. Use //app when that project has one program.
 When it has several, name one with //app:server. If plugins share a
 name, use the full label printed by Frontseat.
 
 Everything after the program is given to the program, with or without
---; a flag of this command is written before the program. A program
-named list, describe, logs or cancel is written in full, as it is
-printed. The command
+--; a flag of this command is written before the program. The command
 prints the build, then what the program prints, and exits with the
 program's exit code. Interrupted, or where it can follow the program no
 longer, it stops the program.`,
-	Example: `  frontseat run //services/greeter
-  frontseat run //app:server -- --port 8080
-  frontseat run --profile production //services/greeter:go.run/greeter`,
+	Example: examples(`run //services/greeter
+run //app:server -- --port 8080
+run --config production //services/greeter:go.run/greeter`),
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// One program, and what it is given: whatever follows the
 		// program is the program's, read by nobody here (init).
+		profile, err := buildConfig(cmd)
+		if err != nil {
+			return err
+		}
 		w, err := building()
 		if err != nil {
 			return err
@@ -48,7 +46,7 @@ longer, it stops the program.`,
 		if len(given) > 0 && given[0] == "--" {
 			given = given[1:]
 		}
-		run, err := w.Run(ctx, frontseat.RunRequest{Target: args[0], Arguments: given, Profile: runProfile.Profile})
+		run, err := w.Run(ctx, buildclient.RunRequest{Target: args[0], Arguments: given, Config: profile})
 		if err != nil {
 			return err
 		}
@@ -95,12 +93,10 @@ longer, it stops the program.`,
 }
 
 func init() {
-	rootCmd.AddCommand(runCmd)
-	worksWhereItIsRun(runCmd)
 	// What follows the program is the program's own, flags and all:
 	// nothing after it is read as a flag of this command.
 	runCmd.Flags().SetInterspersed(false)
-	profileFlag(runCmd, &runProfile)
+	configFlag(runCmd)
 }
 
 // after is what follows a word where there is more to say.
@@ -114,7 +110,7 @@ func after(more string) string {
 // followRun prints a run of a program to its end: the build of what
 // the program is made of, then what the program prints. It returns the
 // run as it ended.
-func followRun(cmd *cobra.Command, w *frontseat.Workspace, run *frontseat.Run) (*buildv1.Run, error) {
+func followRun(cmd *cobra.Command, w *buildclient.Client, run *buildclient.Run) (*buildv1.Run, error) {
 	built, err := run.BuildID(cmd.Context())
 	if err != nil {
 		return nil, err
@@ -135,7 +131,7 @@ func followRun(cmd *cobra.Command, w *frontseat.Workspace, run *frontseat.Run) (
 // stop cancels a run, and waits for it to have ended, in a moment of
 // its own, half a minute, whatever became of the context the command
 // ran in.
-func stop(ctx context.Context, run *frontseat.Run) {
+func stop(ctx context.Context, run *buildclient.Run) {
 	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if _, err := run.Cancel(stopping); err == nil {

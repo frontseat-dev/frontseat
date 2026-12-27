@@ -11,12 +11,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/frontseat-dev/frontseat/cli/internal/ui/plain"
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
-
-// watching is whether build or test builds again each time something
-// changed (--watch).
-var watching bool
 
 // askedAgain is how long a watch waits before it asks again for a round
 // the daemon refused of the directory as it was, having built nothing
@@ -54,9 +50,9 @@ const watchNamed = 3
 // where the wait after that cannot be answered either, the command
 // ends with why. What ends the command is an interrupt, and a daemon
 // that cannot be asked.
-func watched(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Build, error)) error {
+func watched(cmd *cobra.Command, start func(*buildclient.Client) (*buildclient.Build, error)) error {
 	ctx := cmd.Context()
-	of, err := directory(inside())
+	of, err := directory()
 	if err != nil {
 		return err
 	}
@@ -108,10 +104,10 @@ const endingAsked = 3
 // is by then, which the command line starts where there is none: no
 // change is waited for. Refused so again and again, the refusal is the
 // command's.
-func round(cmd *cobra.Command, start func(*frontseat.Workspace) (*frontseat.Build, error)) (*frontseat.Build, error) {
+func round(cmd *cobra.Command, start func(*buildclient.Client) (*buildclient.Build, error)) (*buildclient.Build, error) {
 	for asked := 1; ; asked++ {
 		build, err := made(cmd, start)
-		if reason, _ := frontseat.Reason(err); reason != frontseat.ReasonDaemonEnding || asked == endingAsked || cmd.Context().Err() != nil {
+		if reason, _ := buildclient.Reason(err); reason != buildclient.ReasonDaemonEnding || asked == endingAsked || cmd.Context().Err() != nil {
 			return build, err
 		}
 		watchNotice(cmd, "the build daemon was ending: asking the one there is now")

@@ -197,7 +197,6 @@ name = "frontseat-plugin"
 version = "0.0.0"
 dependencies = [
  "base64",
- "jsonc-parser",
  "prost",
  "prost-types",
  "quick-xml",
@@ -326,6 +325,7 @@ version = "0.0.0"
 dependencies = [
  "frontseat-plugin",
  "frontseat-plugin-test",
+ "serde_json",
 ]
 
 [[package]]

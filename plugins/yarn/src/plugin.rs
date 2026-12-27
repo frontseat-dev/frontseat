@@ -17,7 +17,7 @@ impl Plugin for YarnPlugin {
             &install.package,
             "yarn-install",
             &crate::actions::installed(&install),
-            crate::actions::of(&install),
+            crate::actions::of(repo, &install),
         );
         // What the install reads, for another plugin's action that runs
         // Yarn over the workspace's manifests alone.
@@ -177,6 +177,11 @@ pub(crate) mod tests {
             .expect("the install's manifests are provided");
         assert_eq!(manifests.sources, "manifests");
         assert_eq!(install.tools, ["node", "yarn"]);
+        let pinned = context.clone().tool("python", "3.13.18");
+        let native = plugin.analyze(&host, &pinned, &["js"]).projects();
+        let actions = &native[0].actions;
+        assert_eq!(named(actions, "install").tools, ["node", "yarn", "python"]);
+        assert_eq!(named(actions, "fetch").tools, ["node", "yarn"]);
         let fetch = project
             .actions
             .iter()

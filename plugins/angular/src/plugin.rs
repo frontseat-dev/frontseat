@@ -1,139 +1,57 @@
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Package, WorkspaceRunner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, up_from};
+use frontseat_plugin::repository::join;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// The plugin: an Angular workspace, built and tested by the Angular CLI.
-const ANGULAR: Runner = Runner {
+pub(crate) const ANGULAR: WorkspaceRunner = WorkspaceRunner {
     name: "angular",
     tool: "The Angular CLI",
     kind: "angular-workspace",
-    uses: &["@angular/cli"],
-    actions,
-    plan: None,
+    dependency: "@angular/cli",
     test_report: Some(frontseat_plugin::reports::junit),
-    options: Vec::new,
+    allow_unlisted: true,
+    configured: |repo, root| Ok(repo.read(&join(root, "angular.json"))?.is_some()),
+    actions: |repo, _, _, installation, _| {
+        const FILE: &str = ".frontseat-angular.json";
+        let program = javascript::angular_program(include_str!("evaluate.mjs"));
+        let mut evaluation = javascript::evaluation(
+            FILE,
+            (&program, &[configuration(repo)?.to_owned()]),
+            installation,
+        );
+        evaluation.inputs = vec![
+            Input::source("angular.json"),
+            Input::source("package.json"),
+            installation.installed(),
+        ];
+        Ok(vec![evaluation])
+    },
 };
 
-pub(crate) struct Angular;
-
-struct Member {
-    installation: Package,
-    up: String,
-}
-
-// Only a locked importer receives links from pnpm. Read just the keys in
-// pnpm's two-space layout, as the pnpm plugin does for large locks.
-fn member(repo: &Repository, root: &str) -> Result<Option<Member>, Error> {
-    if root.is_empty() || repo.read(&join(root, "angular.json"))?.is_none() {
-        return Ok(None);
-    }
-    let Some(install) = javascript::install_of(repo, root)? else {
-        return Ok(None);
-    };
-    let Some(relative) = beneath(&install.root, root) else {
-        return Ok(None);
-    };
-    if install.manager != javascript::Manager::Pnpm {
-        return Ok(None);
-    }
-    let Some(lock) = repo.text(&join(&install.root, javascript::PNPM_LOCK))? else {
-        return Ok(None);
-    };
-    let mut importers = false;
-    let listed = lock.lines().any(|line| {
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            return false;
-        }
-        if !line.starts_with(' ') {
-            importers = line.starts_with("importers:");
-        }
-        importers
-            && line
-                .strip_prefix("  ")
-                .filter(|key| !key.starts_with(' '))
-                .and_then(|key| key.rsplit_once(':'))
-                .is_some_and(|(key, _)| key.trim().trim_matches(['\'', '"']) == relative)
-    });
-    if !listed {
-        return Ok(None);
-    }
-    let Some(package) = repo.json::<Package>(&join(&install.root, "package.json"))? else {
-        return Ok(None);
-    };
-    Ok(Some(Member {
-        installation: package.value.at(&install.root),
-        up: up_from(relative)?,
-    }))
-}
-
-impl Plugin for Angular {
-    fn describe(&self) -> Description {
-        ANGULAR.describe()
-    }
-
-    fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        let Some(member) = member(repo, root)? else {
-            return ANGULAR.analyze(repo, root);
-        };
-        let Some(package) = repo.json::<Package>(&join(root, "package.json"))? else {
-            return Ok(Analysis::default());
-        };
-        let package = package.value.at(root);
-        let local = package.depends_on("@angular/cli");
-        if !local && !member.installation.depends_on("@angular/cli") {
-            return Ok(Analysis::default());
-        }
-        let cli = Cli {
-            member: &package,
-            installation: &member.installation,
-            prefix: &member.up,
-            prefer_local: local,
-            builder: if package.depends_on("@angular/build") {
-                &package
-            } else {
-                &member.installation
-            },
-        };
-        let actions = workspace_actions(repo, root, &cli)?;
-        if actions.is_empty() {
-            return Ok(Analysis::default());
-        }
-        let mut analysis =
-            javascript::runs_installed(root, member.installation, ANGULAR.kind, actions);
-        analysis.projects[0].name = package.name.unwrap_or_default();
-        Ok(analysis)
-    }
-
-    fn arrange(
-        &self,
-        repo: &Repository,
-        root: &str,
-        actions: &[String],
-        handed: &[Handoff],
-    ) -> Result<Vec<File>, Error> {
-        let Some(member) = member(repo, root)? else {
-            return ANGULAR.arrange(repo, root, actions, handed);
-        };
-        let manifest = join(root, "package.json");
-        let expected = member.installation.requires_installation(&manifest);
-        if matches!(handed, [one] if one.coordinate == expected.coordinate && one.into == member.up.trim_end_matches('/'))
-        {
-            return Ok(Vec::new());
-        }
-        Err(Error::invalid(
-            "missing-installation",
-            &manifest,
-            "The Angular CLI requires the pnpm installation at the workspace root",
-            "List pnpm beside angular and install the workspace from its lock.",
-        ))
-    }
-
-    fn test_result(&self, report: &ToolReport, exit_code: i32) -> Result<TestResult, Error> {
-        ANGULAR.test_result(report, exit_code)
-    }
+pub(crate) fn plan(
+    repo: &Repository,
+    root: &str,
+    member: &Package,
+    installation: &Package,
+    prefix: &str,
+    evaluation: &frontseat_plugin::Evaluation,
+) -> Result<Vec<Action>, Error> {
+    let workspace: Workspace = javascript::left(evaluation, &join(root, "angular.json"))?;
+    workspace_actions(
+        repo,
+        root,
+        &Cli {
+            member,
+            installation,
+            prefix,
+            prefer_local: member.depends_on("@angular/cli"),
+            builder_major: workspace.builder_major,
+        },
+        workspace,
+    )
 }
 
 struct Cli<'a> {
@@ -141,7 +59,7 @@ struct Cli<'a> {
     installation: &'a Package,
     prefix: &'a str,
     prefer_local: bool,
-    builder: &'a Package,
+    builder_major: Option<u64>,
 }
 
 /// The builders of an application the plugin builds: Angular's own, by
@@ -169,34 +87,19 @@ const REPORT: &str = ".frontseat-vitest.xml";
 /// report to a file (`outputFile`, added in 21.0.0).
 const REPORTS_FROM: u64 = 21;
 
-/// The lowest major of `@angular/build` the package's range for it can
-/// install, where the range holds its major: one release (`20.3.0`,
-/// `=20.3.0`) or a caret or tilde range of one (`^20.3.0`, `~20.3.0`),
-/// none of which installs another major. None where the package names
-/// none, or its range says no one major (`>=20`, `latest`).
-fn lowest_major(package: &Package) -> Option<u64> {
-    let range = package
-        .dev_dependencies
-        .get("@angular/build")
-        .or_else(|| package.dependencies.get("@angular/build"))?;
-    let release = range.strip_prefix(['^', '~', '=']).unwrap_or(range);
-    frontseat_plugin::tool_version::major(release)
-}
-
 const HELP: &str = "Test projects with @angular/build:unit-test on Vitest, and name each project in letters, digits and ._~+-/ alone.";
 
-/// `angular.json`, as far as what is built and tested goes.
+/// The installed DevKit's workspace model.
 #[derive(Deserialize)]
 struct Workspace {
-    #[serde(default)]
+    #[serde(rename = "builderMajor")]
+    builder_major: Option<u64>,
     projects: BTreeMap<String, AngularProject>,
 }
 
 #[derive(Deserialize)]
 struct AngularProject {
-    /// Its targets, which `angular.json` calls `architect` or `targets`.
-    #[serde(default, alias = "targets")]
-    architect: BTreeMap<String, Target>,
+    targets: BTreeMap<String, Target>,
 }
 
 #[derive(Deserialize)]
@@ -207,16 +110,14 @@ struct Target {
     #[serde(default)]
     options: TargetOptions,
     #[serde(default)]
-    configurations: BTreeMap<String, TargetOptions>,
-    default_configuration: Option<String>,
+    selected: bool,
 }
 
-impl Target {
-    fn default_configurations(&self) -> impl DoubleEndedIterator<Item = &str> {
-        self.default_configuration
-            .iter()
-            .flat_map(|configurations| configurations.split(',').map(str::trim))
-    }
+fn configuration(repo: &Repository) -> Result<&'static str, Error> {
+    Ok(match repo.profile()? {
+        Profile::Production => "production",
+        _ => "development",
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -261,32 +162,14 @@ fn piece(name: &str) -> Option<&str> {
 /// and what they extend, PostCSS and browserslist configuration, what is
 /// installed) only they know: each action is given the whole repository
 /// and the installation, and kept by what it was seen to read.
-fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
-    if !package.depends_on("@angular/cli") {
-        return Ok(Vec::new());
-    }
-    workspace_actions(
-        repo,
-        root,
-        &Cli {
-            member: package,
-            installation: package,
-            prefix: "",
-            prefer_local: false,
-            builder: package,
-        },
-    )
-}
-
-fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec<Action>, Error> {
+fn workspace_actions(
+    repo: &Repository,
+    root: &str,
+    package: &Cli,
+    workspace: Workspace,
+) -> Result<Vec<Action>, Error> {
     let path = join(root, "angular.json");
-    let Some(workspace) = javascript::jsonc::<Workspace>(repo, &path)? else {
-        return Ok(Vec::new());
-    };
-    let configuration = match repo.profile()? {
-        Profile::Production => "production",
-        _ => "development",
-    };
+    let configuration = configuration(repo)?;
     let mut actions = Vec::new();
     let mut pieces: BTreeMap<&str, &str> = BTreeMap::new();
     for (name, project) in &workspace.projects {
@@ -304,7 +187,7 @@ fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec
                 format!("the projects {other} and {name} would be one action's name"),
             ));
         }
-        if let Some(build) = project.architect.get("build") {
+        if let Some(build) = project.targets.get("build") {
             let compiled = compile(root, (name, piece), build, configuration, package)?;
             actions.push(compiled);
             let compiled = actions.last().unwrap();
@@ -317,7 +200,7 @@ fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec
                 ));
             }
         }
-        if let Some(test) = project.architect.get("test") {
+        if let Some(test) = project.targets.get("test") {
             actions.push(self::test((root, &path), (name, piece), test, package)?);
         }
     }
@@ -329,16 +212,8 @@ fn workspace_actions(repo: &Repository, root: &str, package: &Cli) -> Result<Vec
 
 /// The CLI, `ng`, as the package's installation holds it.
 fn ng(name: String, arguments: Vec<String>, package: &Cli) -> Action {
-    let mut command = javascript::entry("ng", arguments);
-    command.arguments[0].insert_str(0, package.prefix);
-    // A hoisted install can place even a directly declared CLI at
-    // the root. Pass both paths and every CLI argument as data.
-    if package.prefer_local {
-        const SELECT: &str = r#"if [ -x node_modules/.bin/ng ]; then exec node_modules/.bin/ng "$@"; fi; exec "$0" "$@""#;
-        command
-            .arguments
-            .splice(0..0, ["sh", "-c", SELECT].map(String::from));
-    }
+    let command =
+        javascript::workspace_entry("ng", arguments, package.prefix, package.prefer_local);
     javascript::observed(name, command, package.installation)
 }
 
@@ -360,22 +235,13 @@ fn compile(
     package: &Cli,
 ) -> Result<Action, Error> {
     let mut arguments = vec!["build".to_string(), name.to_string()];
-    let chosen: Vec<&str> = if build.configurations.contains_key(configuration) {
+    if build.selected {
         arguments.push(format!("--configuration={configuration}"));
-        vec![configuration]
-    } else {
-        build.default_configurations().collect()
-    };
-    let written = chosen
-        .iter()
-        .rev()
-        .filter_map(|chosen| build.configurations.get(*chosen))
-        .find_map(|options| options.output_path.as_ref())
-        .or(build.options.output_path.as_ref())
-        .map_or_else(
-            || format!("dist/{name}"),
-            |(OutputPath::Plain(base) | OutputPath::Parts { base })| base.clone(),
-        );
+    }
+    let written = build.options.output_path.as_ref().map_or_else(
+        || format!("dist/{name}"),
+        |(OutputPath::Plain(base) | OutputPath::Parts { base })| base.clone(),
+    );
     let manifest = join(root, "angular.json");
     let within = javascript::within(root, &written)
         .ok_or_else(|| javascript::written_outside("The Angular CLI", &manifest))?;
@@ -399,12 +265,7 @@ fn test(
     package: &Cli,
 ) -> Result<Action, Error> {
     let named = format!("{}/{piece}", kinds::TEST);
-    let runner = test
-        .default_configurations()
-        .rev()
-        .filter_map(|configuration| test.configurations.get(configuration))
-        .find_map(|options| options.runner.as_deref())
-        .or(test.options.runner.as_deref());
+    let runner = test.options.runner.as_deref();
     let karma = KARMA.contains(&test.builder.as_str())
         || (test.builder == UNIT_TEST && runner == Some("karma"));
     let refused = |what: &str, message: String| {
@@ -427,9 +288,13 @@ fn test(
             format!("the tests of {name} are not run by @angular/build:unit-test"),
         );
     }
-    // The builder writes its report to a file from 21 on: a range of an
-    // older major can install no release that does.
-    if let Some(major) = lowest_major(package.builder).filter(|major| *major < REPORTS_FROM) {
+    let Some(major) = package.builder_major else {
+        return refused(
+            "unit-test-builder",
+            format!("The installed workspace has no @angular/build for the tests of {name}"),
+        );
+    };
+    if major < REPORTS_FROM {
         return Ok(Action::refused(
             named,
             ActionKind::Test(Default::default()),
@@ -471,17 +336,15 @@ mod tests {
     const PACKAGE: &str = r#"{"name":"web","devDependencies":{"@angular/cli":"22.3.0"}}"#;
 
     const ANGULAR: &str = r#"{
-      // As ng new writes it.
-      "version": 1,
+      "builderMajor": 22,
       "projects": {
         "web": {
           "root": "",
-          "architect": {
+          "targets": {
             "build": {
               "builder": "@angular/build:application",
               "options": {"browser": "src/main.ts"},
-              "configurations": {"production": {}, "development": {}},
-              "defaultConfiguration": "production",
+              "selected": true
             },
             "serve": {"builder": "@angular/build:dev-server"},
             "test": {"builder": "@angular/build:unit-test"}
@@ -499,12 +362,22 @@ mod tests {
     fn analyze(files: Files, profile: Profile) -> Vec<Action> {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(profile);
-        plugin
-            .analyze(&TestHost::new(files), &context, &["app"])
+        let host = TestHost::new(files);
+        if plugin
+            .analyze(&host, &context, &["app"])
             .projects()
-            .into_iter()
-            .flat_map(|project| project.actions)
-            .collect()
+            .is_empty()
+        {
+            return Vec::new();
+        }
+        let model = frontseat_plugin::Host::read(&host, "app/angular.json")
+            .unwrap()
+            .unwrap();
+        let evaluation = frontseat_plugin_test::left("app", std::str::from_utf8(&model).unwrap());
+        plugin
+            .plan(&host, &context, "app", &[evaluation])
+            .answered()
+            .actions
     }
 
     fn arguments(action: &Action) -> Vec<String> {
@@ -542,6 +415,20 @@ mod tests {
 "#,
         );
         assert_eq!(analyze(unrelated, Profile::Development).len(), 3);
+        let inline = files().with(
+            "app/catalog-info.yaml",
+            r#"kind: Component
+spec:
+  frontseat:
+    actions:
+      stage:
+        generates: [{output: staged/, into: src/assets/platform}]
+        command:
+          - node
+          - ./scripts/copy-assets.js
+"#,
+        );
+        assert_eq!(analyze(inline, Profile::Development).len(), 2);
         let declared = files().with(
             "app/catalog-info.yaml",
             r#"kind: Component
@@ -562,13 +449,25 @@ spec:
     }
 
     #[test]
+    fn angular_defers_the_workspace_to_the_installed_devkit() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let host = TestHost::new(workspace("read by the CLI alone"));
+        let projects = plugin.analyze(&host, &context, &["app"]).projects();
+        let evaluation = &projects[0].actions[0];
+        assert!(evaluation.as_evaluation().is_some());
+        assert!(arguments(evaluation)[3].contains("getOptionsForTarget"));
+        assert_eq!(arguments(evaluation).last().unwrap(), "development");
+    }
+
+    #[test]
     fn pnpm_members_use_the_install_at_the_locked_root() {
         let files = |member: &str| {
             Files::new()
                 .with("source/package.json", PACKAGE)
                 .with(
                     "source/pnpm-lock.yaml",
-                    "lockfileVersion: '9.0'\nimporters:\n  .:\n  'apps/ui': {}\n",
+                    "lockfileVersion: '9.0'\nimporters:\n  .:\n  'apps/ui': {} # owner: team\n",
                 )
                 .with("source/apps/ui/package.json", member)
                 .with("source/apps/ui/angular.json", ANGULAR)
@@ -593,8 +492,16 @@ spec:
             let project = &projects[0];
             assert_eq!(project.name, "ui");
             assert_eq!(project.root, root);
-            assert_eq!(project.actions.len(), 2);
-            for action in &project.actions {
+            let planned = plugin
+                .plan(
+                    &host,
+                    &context,
+                    root,
+                    &[frontseat_plugin_test::left(root, ANGULAR)],
+                )
+                .answered();
+            assert_eq!(planned.actions.len(), 2);
+            for action in &planned.actions {
                 let args = arguments(action);
                 if local {
                     assert_eq!(args[..2], ["sh", "-c"]);
@@ -736,10 +643,8 @@ spec:
         assert!(arguments(built).contains(&"@acme/ui".to_string()));
         assert!(built.outputs[0].optional);
         // A configuration's outputPath is over the target's.
-        let configured = ANGULAR.replace(
-            r#""development": {}"#,
-            r#""development": {"outputPath": "out/dev"}"#,
-        );
+        let configured =
+            ANGULAR.replace(r#""browser": "src/main.ts""#, r#""outputPath": "out/dev""#);
         assert_eq!(
             analyze(workspace(&configured), Profile::Development)[0].outputs[0].path,
             "out/dev/"
@@ -760,21 +665,12 @@ spec:
             analyze(workspace(&placed), Profile::Development)[0].outputs[0].path,
             "out/web/"
         );
-        // Of several default configurations, the last that sets
-        // outputPath says where the build writes, as ng applies them in
-        // turn.
+        // Architect returned an effective option from the target's defaults.
         let defaults = ANGULAR
+            .replace(r#""selected": true"#, r#""selected": false"#)
             .replace(
-                r#""production": {}"#,
-                r#""production": {"outputPath": "out/prod"}"#,
-            )
-            .replace(
-                r#""development": {}"#,
-                r#""staging": {"outputPath": "out/staging"}, "qa": {}"#,
-            )
-            .replace(
-                r#""defaultConfiguration": "production""#,
-                r#""defaultConfiguration": "production,staging,qa""#,
+                r#""browser": "src/main.ts""#,
+                r#""outputPath": "out/staging""#,
             );
         let chosen = &analyze(workspace(&defaults), Profile::Development)[0];
         assert_eq!(arguments(chosen), ["node_modules/.bin/ng", "build", "web"]);
@@ -791,13 +687,11 @@ spec:
         .is_empty());
     }
 
-    /// Angular applies each default configuration in order. The last one
-    /// to name the runner decides whether the plugin may run the test.
     #[test]
     fn the_effective_angular_test_runner_decides_whether_the_test_is_served() {
-        for (chosen, refused) in [("browser, common", true), ("browser, node", false)] {
+        for (chosen, refused) in [("karma", true), ("vitest", false)] {
             let target = format!(
-                r#"{{"builder": "@angular/build:unit-test", "defaultConfiguration": "{chosen}", "configurations": {{"browser": {{"runner": "karma"}}, "node": {{"runner": "vitest"}}, "common": {{"watch": false}}}}}}"#,
+                r#"{{"builder": "@angular/build:unit-test", "options": {{"runner":"{chosen}"}}}}"#,
             );
             let config = ANGULAR.replace(r#"{"builder": "@angular/build:unit-test"}"#, &target);
             let actions = analyze(workspace(&config), Profile::Development);
@@ -868,7 +762,12 @@ spec:
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
         let analyze = |angular: String| {
-            plugin.analyze(&TestHost::new(workspace(&angular)), &context, &["app"])
+            plugin.plan(
+                &TestHost::new(workspace(ANGULAR)),
+                &context,
+                "app",
+                &[frontseat_plugin_test::left("app", &angular)],
+            )
         };
         analyze(ANGULAR.into()).answered();
         for (from, to, reason) in [
@@ -893,7 +792,7 @@ spec:
         }
         let collide = ANGULAR.replace(r#""web": {"#, r#""@acme/ui": {"#).replace(
             r#""projects": {"#,
-            r#""projects": {"acme/ui": {"architect": {}},"#,
+            r#""projects": {"acme/ui": {"targets": {}},"#,
         );
         let refused = analyze(collide).refused("project-name-not-served");
         assert!(
@@ -902,7 +801,7 @@ spec:
             refused.message
         );
         analyze(ANGULAR.replace(r#""web": {"#, r#""we-b": {"#)).answered();
-        analyze("{\"projects\": {".into()).refused("invalid-json");
+        analyze("{\"projects\": {".into()).refused("invalid-evaluation");
     }
 
     /// No script of the package is read: a build script that gives ng
@@ -934,30 +833,35 @@ spec:
     }
 
     /// The unit-test builder writes its report to a file
-    /// (`--output-file`) from `@angular/build` 21 on: a package whose
-    /// range for it holds an older major has its tests refused by name,
-    /// alone, saying the release that serves them. The controls: 21 and
-    /// later, and a range whose lowest release is not known, run.
+    /// from version 21 on, regardless of the requested version range.
     #[test]
     fn a_unit_test_builder_before_21_has_its_tests_refused_by_name() {
-        let tested = |range: &str| {
-            let package = format!(
-                r#"{{"name":"web","devDependencies":{{"@angular/cli":"22.3.0","@angular/build":"{range}"}}}}"#
+        let tested = |major: u32| {
+            let model = ANGULAR.replace(
+                r#""builderMajor": 22"#,
+                &format!(r#""builderMajor": {major}"#),
             );
-            let files = Files::new()
-                .with("app/package.json", package)
-                .with("app/angular.json", ANGULAR);
+            let files = workspace(&model).with(
+                "app/package.json",
+                r#"{"name":"web","devDependencies":{"@angular/cli":"22","@angular/build":">=17"}}"#,
+            );
             let actions = analyze(files, Profile::Development);
             actions.into_iter().find(|a| a.name == "test/web").unwrap()
         };
-        for range in ["^21.0.0", "22.3.0", "~21.2.1", ">=20.0.0", "latest"] {
+        let missing = analyze(
+            workspace(&ANGULAR.replace(r#""builderMajor": 22,"#, "")),
+            Profile::Development,
+        );
+        assert!(missing[0].command.is_some());
+        assert!(missing[1].refusal.is_some());
+        for range in [21, 22] {
             let control = tested(range);
             assert!(
                 control.refusal.is_none() && control.command.is_some(),
                 "{range}"
             );
         }
-        for range in ["^20.3.0", "~20.1.0", "20.0.0", "=19.2.0", "^17"] {
+        for range in [17, 19, 20] {
             let refused = tested(range);
             let refusal = Error::from_status(refused.refusal.clone().expect("the test is refused"));
             assert_eq!(

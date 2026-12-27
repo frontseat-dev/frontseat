@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/build/engine/source"
 )
 
 type snapshotSource struct{ snapshot *source.Snapshot }

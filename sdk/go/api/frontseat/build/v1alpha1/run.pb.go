@@ -125,9 +125,9 @@ type Run struct {
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
 	// Arguments are what the program was given after its own.
 	Arguments []string `protobuf:"bytes,3,rep,name=arguments,proto3" json:"arguments,omitempty"`
-	// Profile is the profile the program was built with: never
+	// Config is the configuration the program was built with: never
 	// unspecified.
-	Profile v1alpha1.Profile `protobuf:"varint,4,opt,name=profile,proto3,enum=frontseat.type.v1alpha1.Profile" json:"profile,omitempty"`
+	Config v1alpha1.Profile `protobuf:"varint,4,opt,name=config,proto3,enum=frontseat.type.v1alpha1.Profile" json:"config,omitempty"`
 	// State is where it is.
 	State Run_State `protobuf:"varint,5,opt,name=state,proto3,enum=frontseat.build.v1alpha1.Run_State" json:"state,omitempty"`
 	// `build_id` is the build of what the program is made of, a build of
@@ -205,9 +205,9 @@ func (x *Run) GetArguments() []string {
 	return nil
 }
 
-func (x *Run) GetProfile() v1alpha1.Profile {
+func (x *Run) GetConfig() v1alpha1.Profile {
 	if x != nil {
-		return x.Profile
+		return x.Config
 	}
 	return v1alpha1.Profile(0)
 }
@@ -276,9 +276,9 @@ type CreateRunRequest struct {
 	Target string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
 	// Arguments are given to the program after what its plugin gives it.
 	Arguments []string `protobuf:"bytes,2,rep,name=arguments,proto3" json:"arguments,omitempty"`
-	// Profile is the profile the program is built with. Unspecified, it is
+	// Config is the configuration the program is built with. Unspecified, it is
 	// PROFILE_DEVELOPMENT.
-	Profile v1alpha1.Profile `protobuf:"varint,3,opt,name=profile,proto3,enum=frontseat.type.v1alpha1.Profile" json:"profile,omitempty"`
+	Config v1alpha1.Profile `protobuf:"varint,3,opt,name=config,proto3,enum=frontseat.type.v1alpha1.Profile" json:"config,omitempty"`
 	// `request_id` makes a retry return the run the first call made: a
 	// client that lost the answer sends the same request again with it.
 	// It is at most 128 bytes; a UUID serves. The daemon remembers the
@@ -335,9 +335,9 @@ func (x *CreateRunRequest) GetArguments() []string {
 	return nil
 }
 
-func (x *CreateRunRequest) GetProfile() v1alpha1.Profile {
+func (x *CreateRunRequest) GetConfig() v1alpha1.Profile {
 	if x != nil {
-		return x.Profile
+		return x.Config
 	}
 	return v1alpha1.Profile(0)
 }
@@ -879,12 +879,12 @@ var File_frontseat_build_v1alpha1_run_proto protoreflect.FileDescriptor
 
 const file_frontseat_build_v1alpha1_run_proto_rawDesc = "" +
 	"\n" +
-	"\"frontseat/build/v1alpha1/run.proto\x12\x18frontseat.build.v1alpha1\x1a#frontseat/type/v1alpha1/types.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa5\x05\n" +
+	"\"frontseat/build/v1alpha1/run.proto\x12\x18frontseat.build.v1alpha1\x1a#frontseat/type/v1alpha1/types.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa3\x05\n" +
 	"\x03Run\x12\x14\n" +
 	"\x02id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x02id\x12\x1c\n" +
 	"\x06target\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\x06target\x12\"\n" +
-	"\targuments\x18\x03 \x03(\tB\x04\xe2A\x01\x03R\targuments\x12@\n" +
-	"\aprofile\x18\x04 \x01(\x0e2 .frontseat.type.v1alpha1.ProfileB\x04\xe2A\x01\x03R\aprofile\x12?\n" +
+	"\targuments\x18\x03 \x03(\tB\x04\xe2A\x01\x03R\targuments\x12>\n" +
+	"\x06config\x18\x04 \x01(\x0e2 .frontseat.type.v1alpha1.ProfileB\x04\xe2A\x01\x03R\x06config\x12?\n" +
 	"\x05state\x18\x05 \x01(\x0e2#.frontseat.build.v1alpha1.Run.StateB\x04\xe2A\x01\x03R\x05state\x12\x1f\n" +
 	"\bbuild_id\x18\x06 \x01(\tB\x04\xe2A\x01\x03R\abuildId\x12\x1a\n" +
 	"\x05label\x18\a \x01(\tB\x04\xe2A\x01\x03R\x05label\x12!\n" +
@@ -902,11 +902,11 @@ const file_frontseat_build_v1alpha1_run_proto_rawDesc = "" +
 	"\rSTATE_RUNNING\x10\x02\x12\x13\n" +
 	"\x0fSTATE_SUCCEEDED\x10\x03\x12\x13\n" +
 	"\x0fSTATE_CANCELLED\x10\x04\x12\x10\n" +
-	"\fSTATE_FAILED\x10\x05\"\xa9\x01\n" +
+	"\fSTATE_FAILED\x10\x05\"\xa7\x01\n" +
 	"\x10CreateRunRequest\x12\x1c\n" +
 	"\x06target\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x06target\x12\x1c\n" +
-	"\targuments\x18\x02 \x03(\tR\targuments\x12:\n" +
-	"\aprofile\x18\x03 \x01(\x0e2 .frontseat.type.v1alpha1.ProfileR\aprofile\x12\x1d\n" +
+	"\targuments\x18\x02 \x03(\tR\targuments\x128\n" +
+	"\x06config\x18\x03 \x01(\x0e2 .frontseat.type.v1alpha1.ProfileR\x06config\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x04 \x01(\tR\trequestId\"D\n" +
 	"\x11CreateRunResponse\x12/\n" +
@@ -978,12 +978,12 @@ var file_frontseat_build_v1alpha1_run_proto_goTypes = []any{
 	(*v1alpha1.LogLine)(nil),      // 16: frontseat.type.v1alpha1.LogLine
 }
 var file_frontseat_build_v1alpha1_run_proto_depIdxs = []int32{
-	14, // 0: frontseat.build.v1alpha1.Run.profile:type_name -> frontseat.type.v1alpha1.Profile
+	14, // 0: frontseat.build.v1alpha1.Run.config:type_name -> frontseat.type.v1alpha1.Profile
 	0,  // 1: frontseat.build.v1alpha1.Run.state:type_name -> frontseat.build.v1alpha1.Run.State
 	15, // 2: frontseat.build.v1alpha1.Run.create_time:type_name -> google.protobuf.Timestamp
 	15, // 3: frontseat.build.v1alpha1.Run.start_time:type_name -> google.protobuf.Timestamp
 	15, // 4: frontseat.build.v1alpha1.Run.end_time:type_name -> google.protobuf.Timestamp
-	14, // 5: frontseat.build.v1alpha1.CreateRunRequest.profile:type_name -> frontseat.type.v1alpha1.Profile
+	14, // 5: frontseat.build.v1alpha1.CreateRunRequest.config:type_name -> frontseat.type.v1alpha1.Profile
 	1,  // 6: frontseat.build.v1alpha1.CreateRunResponse.run:type_name -> frontseat.build.v1alpha1.Run
 	1,  // 7: frontseat.build.v1alpha1.DescribeRunResponse.run:type_name -> frontseat.build.v1alpha1.Run
 	1,  // 8: frontseat.build.v1alpha1.ListRunsResponse.runs:type_name -> frontseat.build.v1alpha1.Run

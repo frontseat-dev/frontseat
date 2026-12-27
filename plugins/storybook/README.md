@@ -16,16 +16,20 @@ from `web/`. The result is the directory `web/storybook-static/` on the
 grid. Another action in the same component can read it with
 `inputs: [":storybook.compile"]`.
 
-A `storybook-site` requires both a direct dependency or dev dependency on
-`storybook` and a `.storybook/main` module beside `package.json`. Supported
+A `storybook-site` requires a direct dependency or dev dependency on
+`storybook` in the package or its pnpm workspace root and a `.storybook/main`
+module beside the site's `package.json`. Supported
 extensions are `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx`.
 Storybook chooses the module, loads its presets and decides which files
 to render. Frontseat never invokes package scripts.
 
 ## Inputs and cache
 
-Use the package manager that owns the install at the package's root.
-Packages served by a parent pnpm or Yarn installation are skipped. The action
+For shared pnpm installs, enable `pnpm` and `storybook`. The nearest lock
+must list the site in `importers`. Declare Storybook in the member or at
+the workspace root. The build runs inside the member and prefers its locally
+declared launcher when present. Nested locks take precedence. A parent Yarn
+installation cannot supply the site. The action
 receives the installed dependencies, package sources including generated
 files, repository files and the hidden `.storybook/` configuration.
 The grid observes the files the CLI actually reads. A change to a

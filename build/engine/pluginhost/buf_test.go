@@ -4,8 +4,8 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +14,7 @@ import (
 func bufFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "buf", ABI: 50, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "**/buf.gen.yaml", "**/buf.gen.*.yaml", "!**/testdata/**"}, GeneratesSources: true, GeneratorConfigurations: []string{"**/buf.gen.yaml", "**/buf.gen.*.yaml"}},
+		Name: "buf", ABI: 53, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "**/buf.gen.yaml", "**/buf.gen.*.yaml", "!**/testdata/**"}, GeneratesSources: true, GeneratorConfigurations: []string{"**/buf.gen.yaml", "**/buf.gen.*.yaml"}},
 		Source: fixtureSource(t, "buf", "valid"), Absent: files{}, Malformed: fixtureSource(t, "buf", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "buf-workspace", Manifest: "app/buf.yaml",

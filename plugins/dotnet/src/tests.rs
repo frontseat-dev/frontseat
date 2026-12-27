@@ -1647,3 +1647,67 @@ fn plans_share_only_packages_pinned_for_the_worker_feed() {
         assert!(local.actions.iter().all(|a| a.as_shared_fetch().is_none()));
     }
 }
+
+#[test]
+fn plain_workers_resolve_each_dotnet_action_at_its_own_root() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin).root("");
+    let host = TestHost::new(repository());
+    let manifest = "tests/Lib.Tests/Lib.Tests.csproj";
+    let evaluation = evaluated(
+        &[
+            ("MSBuildProjectFullPath", &format!("{ROOT}/{manifest}")),
+            (
+                "RunArguments",
+                &format!("{ROOT} --repo={ROOT} --route=/__frontseat_dotnet_root__/docs"),
+            ),
+        ],
+        &[],
+    );
+    let moved = String::from_utf8(evaluation)
+        .unwrap()
+        .replace(ROOT, "/worker/two");
+    let planned = planned_whole(&host, &context, moved.into_bytes()).answered();
+    for name in ["evaluate/build", "compile", "test"] {
+        let command = named(&planned.actions, name).command.as_ref().unwrap();
+        assert!(!format!("{command:?}").contains(ROOT));
+        assert!(!format!("{command:?}").contains("/worker/two"));
+        assert!(command.arguments.iter().all(|arg| !arg.contains('\0')));
+    }
+    assert!(arguments(named(&planned.actions, "test"))
+        .contains(&"--route=/__frontseat_dotnet_root__/docs"));
+    let outside = evaluated(
+        &[("MSBuildProjectFullPath", &format!("{ROOT}/{manifest}"))],
+        &["/outside/untrusted.cs"],
+    );
+    planned_whole(&host, &context, outside).refused("outside-the-repository-not-served");
+}
+
+#[test]
+fn plain_vstest_restores_the_requested_configuration() {
+    let plugin = TestPlugin::new(crate::served());
+    let host = TestHost::new(repository().with("global.json", "{}"));
+    let project = format!("{ROOT}/tests/Lib.Tests/Lib.Tests.csproj");
+    for (profile, expected) in [
+        (Profile::Development, "Debug"),
+        (Profile::Production, "Release"),
+    ] {
+        let context = plugin.context(profile).tool("dotnet", "10.0.403").root("");
+        let plan = planned_whole(
+            &host,
+            &context,
+            evaluated(
+                &[
+                    ("MSBuildProjectFullPath", &project),
+                    ("IsTestProject", "true"),
+                    ("IsTestingPlatformApplication", ""),
+                ],
+                &[],
+            ),
+        )
+        .answered();
+        let args = arguments(named(&plan.actions, "test"));
+        assert!(args.contains(&"Lib.Tests.csproj"));
+        assert!(args.contains(&format!("-rp:Configuration={expected}").as_str()));
+    }
+}

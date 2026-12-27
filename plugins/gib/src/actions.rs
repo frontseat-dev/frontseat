@@ -80,9 +80,7 @@ pub(crate) struct Image {
 /// excludes keep of it, so the build is never kept for less than gib
 /// read; the checkout lists no hidden directory, ignored path or empty
 /// directory. A generated file is required by its repository-relative path.
-/// Where a layer copies a path of the checkout beside the directory
-/// (`beside`), the build is given the repository whole, and is kept by
-/// what gib touched of it.
+/// Paths outside the project are selected relative to the repository.
 /// A fetch pulls the registry base by digest for the selected platform.
 /// The offline package action reads that base and the staged layer inputs.
 pub(crate) fn image(
@@ -90,7 +88,6 @@ pub(crate) fn image(
     root: &str,
     build_file: &BuildFile,
     given: &[&Read],
-    beside: bool,
     target_platform: Option<&str>,
 ) -> Result<Image, Error> {
     let manifest = join(root, FILE);
@@ -211,9 +208,7 @@ pub(crate) fn image(
             dependencies.push(Input::dependency(coordinate, "{root}"));
             continue;
         }
-        // A path of the checkout beside the directory is read of the
-        // repository, given whole, and said to be read there, so that a
-        // copy where another action leaves what it makes is refused.
+        // Select sibling paths by name and keep output conflict checks.
         if !read.within {
             reads.push(literal(&read.path));
             reads.push(format!("{}/**", literal(&read.path)));
@@ -237,9 +232,10 @@ pub(crate) fn image(
     }
     let mut seen = std::collections::BTreeSet::new();
     inputs.retain(|pattern| seen.insert(pattern.clone()));
-    if beside {
+    if !reads.is_empty() {
+        reads.sort_unstable();
         reads.dedup();
-        dependencies.push(Input::whole_repository_reading(reads));
+        dependencies.push(Input::repository_sources(reads));
     }
     actions.push(
         Action::new(&package, Command::new(arguments))

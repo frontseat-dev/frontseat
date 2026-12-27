@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
 frontseat-plugin = { path = "../../sdk/plugin" }
 
 [dev-dependencies]

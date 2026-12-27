@@ -17,6 +17,21 @@ or host imports of its own.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
+ABI 53 adds provider-relative `DependencyInput.excerpted` patterns.
+The consuming plugin excerpts matching dependency sources.
+
+ABI 52 adds the `compute` import and the `Shared` plugin method.
+During `Analyze` or `Plan`, a plugin can request a computation by key.
+The host runs `Shared` on a fresh instance of the same plugin with that
+key and the same repository view. Only `read` and `glob` are available
+inside `Shared`. It receives no project options or evaluation outputs.
+The result must depend only on the key and those reads. Each consumer
+inherits those observations, including absent files and empty listings.
+A failed computation fails the caller. Plugins must allow the host to
+recompute a value at any time.
+
+ABI 51 adds `Context.execution_platform` for the default execution worker.
+
 ABI 50 permits shared fetches in Plan responses. Hosts merge identical
 declarations across projects and reject conflicting ones. The messages
 are unchanged. Plugins relying on this behavior require ABI 50.
@@ -28,7 +43,7 @@ its inputs are unchanged. An older host could reuse a stale audit result.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 50. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 53. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -48,6 +63,7 @@ lower case:
 |---|---|---|
 | `read` | `ReadRequest` | `ReadResponse` |
 | `glob` | `GlobRequest` | `GlobResponse` |
+| `compute` | `ComputeRequest` | `ComputeResponse` |
 
 Each has the signature `(ptr: i32, size: i32) -> i64`: a serialized request
 in, a serialized response out, written by the host into memory it took

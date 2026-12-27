@@ -10,9 +10,40 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
+
+func TestProgressSeparatesEvaluationFromExecution(t *testing.T) {
+	start := time.Unix(100, 0)
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+		want   bool
+	}{
+		{"complete", 3 * time.Second, true}, {"reversed", -time.Second, false}, {"late", 6 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			d := Display{stream: &b, printer: Printer{Out: &b}, mode: "plain", command: "build"}
+			stage := func(s buildv1.Build_Stage, at time.Time) {
+				t.Helper()
+				if err := d.Event(&buildv1.BuildEvent{Time: timestamppb.New(at), Event: &buildv1.BuildEvent_StageChanged_{StageChanged: &buildv1.BuildEvent_StageChanged{Stage: s}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stage(buildv1.Build_STAGE_EVALUATING, start)
+			stage(buildv1.Build_STAGE_EXECUTING, start.Add(tc.offset))
+			if err := d.Event(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_StartedOver_{StartedOver: &buildv1.BuildEvent_StartedOver{}}}); err != nil {
+				t.Fatal(err)
+			}
+			d.summary(&buildv1.Build{EndTime: timestamppb.New(start.Add(5 * time.Second))})
+			if strings.Contains(b.String(), "Evaluation") != tc.want || tc.want && !strings.Contains(b.String(), "Evaluation 3s   execution 2s") {
+				t.Fatal(b.String())
+			}
+		})
+	}
+}
 
 func TestUnfinishedActionIsNotAnError(t *testing.T) {
 	var b bytes.Buffer

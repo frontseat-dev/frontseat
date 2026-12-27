@@ -107,7 +107,11 @@ impl Plugin for MavenPlugin {
                 .iter()
                 .map(|m| m.directory.clone())
                 .collect();
-            actions.push(actions::evaluate(repo.root(), root, &covered));
+            actions.push(actions::evaluate(
+                &actions::top(repo, root)?,
+                root,
+                &covered,
+            ));
         }
         let name = reactor::artifact_id(repo, &manifest)?
             .or_else(|| {

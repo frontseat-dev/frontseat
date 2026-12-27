@@ -3,18 +3,17 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
 
 var (
-	testProfile profile
-	testOnly    []string
+	testOnly []string
 )
 
 // testCmd tests the workspace, or what it is pointed at.
 var testCmd = &cobra.Command{
 	Use:   "test [TARGET...]",
-	Short: "Test the workspace, or what you point at",
+	Short: "Run tests",
 	Long: `Test the workspace, or what you point at: what the tests need is
 built, and every test action runs. Nothing else is built or checked.
 
@@ -31,22 +30,16 @@ build. --watch tests again each time something a build reads changed,
 as build --watch builds again, until it is interrupted: a test whose
 inputs did not change is answered from the cache, and one that failed
 is run again when a change reaches it.`,
-	Example: `  frontseat test
-  frontseat test gateway
-  frontseat test //platform/gateway:go.test
-  frontseat test --watch gateway`,
+	Example: examples(`test
+test gateway
+test //platform/gateway:go.test
+test --watch gateway`),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return builds(cmd, false, func(w *frontseat.Workspace) (*frontseat.Build, error) {
-			return w.Test(cmd.Context(), frontseat.BuildRequest{Targets: args, Only: testOnly, Profile: testProfile.Profile})
-		})
+		return builds(cmd, (*buildclient.Client).Test, buildclient.BuildRequest{Targets: args, Only: testOnly})
 	},
 }
 
 func init() {
-	rootCmd.AddCommand(testCmd)
-	worksWhereItIsRun(testCmd)
 	onlyFlag(testCmd, &testOnly)
-	profileFlag(testCmd, &testProfile)
-	watchFlag(testCmd)
-	outputFlags(testCmd)
+	buildFlags(testCmd)
 }

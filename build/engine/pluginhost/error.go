@@ -142,7 +142,7 @@ func readError(plugin string, failure *statuspb.Status) (*Error, error) {
 	}
 	owner, rule, found := strings.Cut(out.Detail.GetRuleId(), "/")
 	switch {
-	case !found || !name.MatchString(owner) || !name.MatchString(rule):
+	case !found || !pattern.Name(owner) || !pattern.Name(rule):
 		return nil, errors.New("its failure's diagnostic has a rule that is not <plugin>/<reason>, each lower-case words of [a-z0-9] joined by single hyphens")
 	case strings.ToUpper(strings.ReplaceAll(rule, "-", "_")) != out.Reason:
 		return nil, errors.New("its failure's diagnostic has a rule that is not its ErrorInfo reason in lower case with hyphens")

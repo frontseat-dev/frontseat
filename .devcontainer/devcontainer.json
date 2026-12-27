@@ -1,0 +1,11 @@
+{
+  "name": "Frontseat Linux ARM64",
+  "dockerComposeFile": "compose.yaml",
+  "service": "dev",
+  "workspaceFolder": "/work",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": false,
+  "postCreateCommand": "sh .devcontainer/bootstrap.sh",
+  "waitFor": "postCreateCommand",
+  "shutdownAction": "stopCompose"
+}

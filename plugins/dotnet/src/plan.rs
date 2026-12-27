@@ -1,9 +1,7 @@
 //! What MSBuild said of a project, read where the project is planned:
 //! the restore graph its first evaluation wrote, which says every project
 //! it references and what restoring each brings, and what its second said
-//! of it once restored. MSBuild names every file by its path beneath the
-//! grid's root (Context.root); the plan says each relative to the
-//! repository.
+//! of it once restored. Normalize each report against its own worker root.
 use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
@@ -140,6 +138,7 @@ struct Item {
 /// A project of the restore graph: where its file is, by the
 /// repository's name for it, and its package id.
 struct Member<'a> {
+    top: &'a str,
     manifest: String,
     graph: &'a GraphProject,
 }
@@ -147,15 +146,39 @@ struct Member<'a> {
 /// The restore graph a project's first evaluation left, read: each
 /// project it holds, the project itself among them.
 struct Graph<'a> {
+    top: &'a str,
     complete: bool,
     members: Vec<Member<'a>>,
+}
+
+/// Each evaluation can run in a different directory. Match the project
+/// the tool names against the entire manifest path, at a component boundary.
+fn worker_root<'a>(
+    repo: &'a Repository,
+    manifest: &str,
+    project: &'a str,
+) -> Result<&'a str, Error> {
+    if !repo.root().is_empty() {
+        return Ok(repo.root());
+    }
+    project
+        .strip_suffix(manifest)
+        .and_then(|dir| dir.strip_suffix('/'))
+        .filter(|dir| {
+            dir.starts_with('/')
+                && dir
+                    .split('/')
+                    .skip(1)
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        })
+        .ok_or_else(|| outside(manifest, project))
 }
 
 /// A file MSBuild named by its path beneath the grid's root, as the
 /// repository names it; a file outside the repository is refused by
 /// name, since a project evaluates nothing of another repository.
-fn of_repository(repo: &Repository, manifest: &str, path: &str) -> Result<String, Error> {
-    let root = repo.root().trim_end_matches('/');
+fn of_repository(top: &str, manifest: &str, path: &str) -> Result<String, Error> {
+    let root = top.trim_end_matches('/');
     path.strip_prefix(root)
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| frontseat_plugin::repository::plain(rest))
@@ -181,17 +204,14 @@ fn from_project(root: &str, path: &str) -> Result<String, Error> {
     Ok(format!("{}{path}", up_from(root)?))
 }
 
-fn graph_of<'a>(
-    repo: &Repository,
-    manifest: &str,
-    graph: &'a RestoreGraph,
-) -> Result<Graph<'a>, Error> {
+fn graph_of<'a>(top: &'a str, manifest: &str, graph: &'a RestoreGraph) -> Result<Graph<'a>, Error> {
     let mut members = Vec::new();
     // Every project NuGet would restore: the project and each it
     // references, however deep.
     for project in graph.projects.values() {
         members.push(Member {
-            manifest: of_repository(repo, manifest, &project.restore.project_path)?,
+            top,
+            manifest: of_repository(top, manifest, &project.restore.project_path)?,
             graph: project,
         });
     }
@@ -202,7 +222,7 @@ fn graph_of<'a>(
             roots.keys().all(|key| graph.projects.contains_key(key))
                 && roots.keys().any(|key| {
                     graph.projects.get(key).is_some_and(|p| {
-                        of_repository(repo, manifest, &p.restore.project_path)
+                        of_repository(top, manifest, &p.restore.project_path)
                             .ok()
                             .as_deref()
                             == Some(manifest)
@@ -226,7 +246,11 @@ fn graph_of<'a>(
                     })
                 })
         });
-    Ok(Graph { members, complete })
+    Ok(Graph {
+        top,
+        members,
+        complete,
+    })
 }
 
 /// Where NuGet keeps a project's lock: where the project says, or
@@ -236,7 +260,7 @@ fn lock_of(repo: &Repository, member: &Member) -> Result<String, Error> {
     let directory = directory_of(&member.manifest);
     if let Some(said) = member.graph.restore.lock.path.as_deref() {
         if said.starts_with('/') {
-            return of_repository(repo, &member.manifest, said);
+            return of_repository(member.top, &member.manifest, said);
         }
         return frontseat_plugin::repository::resolve(directory, &said.replace('\\', "/"))
             .ok_or_else(|| outside(&member.manifest, said));
@@ -345,7 +369,7 @@ fn restored(
         share = share
             && at == 0
             && member.graph.restore.config_file_paths.iter().all(|config| {
-                of_repository(repo, manifest, config)
+                of_repository(graph.top, manifest, config)
                     .map_or(true, |at| at.starts_with(".frontseat/"))
             });
         match repo.json::<Lock>(&lock)? {
@@ -399,7 +423,7 @@ fn restored(
     let mut configs = BTreeSet::new();
     if let Some(own) = graph.members.iter().find(|m| m.manifest == manifest) {
         for config in &own.graph.restore.config_file_paths {
-            if let Ok(at) = of_repository(repo, manifest, config) {
+            if let Ok(at) = of_repository(graph.top, manifest, config) {
                 if !at.starts_with(".frontseat/") {
                     configs.insert(at);
                 }
@@ -428,7 +452,7 @@ fn restored(
                 continue;
             }
             // A folder of the repository: read where it is.
-            let folder = of_repository(repo, manifest, source.trim_end_matches('/'))
+            let folder = of_repository(graph.top, manifest, source.trim_end_matches('/'))
                 .map_err(|_| {
                     Error::not_served(
                         "local-source-outside-the-repository",
@@ -808,7 +832,18 @@ pub(crate) fn plan(
     };
     let graph: RestoreGraph = serde_json::from_slice(graph)
         .map_err(|error| unread(manifest, actions::EVALUATE_RESTORE, &error.to_string()))?;
-    let graph = graph_of(repo, manifest, &graph)?;
+    let project = graph
+        .restore
+        .as_ref()
+        .and_then(|roots| {
+            roots.keys().find(|path| {
+                path.strip_suffix(manifest)
+                    .is_some_and(|dir| dir.ends_with('/'))
+            })
+        })
+        .map_or("", String::as_str);
+    let top = worker_root(repo, manifest, project)?;
+    let graph = graph_of(top, manifest, &graph)?;
     let own = graph
         .members
         .iter()
@@ -956,7 +991,7 @@ pub(crate) fn plan(
             };
             versions.push((file.as_str(), version));
         }
-        actions.push(actions::pack(repo, root, manifest, &fetched, &versions));
+        actions.push(actions::pack(repo, root, manifest, &fetched, &versions)?);
     }
     if !every {
         return Ok(frontseat_plugin::Plan::replace(
@@ -968,6 +1003,15 @@ pub(crate) fn plan(
 
     let mut requires = Vec::new();
     for member in graph.members.iter().filter(|m| m.manifest != manifest) {
+        // Plain workers report no file accesses. Verify each resolved
+        // project in the consuming Plan, including transitive references.
+        if repo.root().is_empty() && repo.read(&member.manifest)?.is_none() {
+            return Err(unread(
+                manifest,
+                actions::EVALUATE_RESTORE,
+                &format!("missing referenced project {}", member.manifest),
+            ));
+        }
         // Where a project of the graph references it, the nearer first.
         let referrer = graph
             .members
@@ -978,7 +1022,7 @@ pub(crate) fn plan(
                         .iter()
                         .flat_map(|refs| refs.keys())
                         .any(|r| {
-                            of_repository(repo, manifest, r).ok().as_deref()
+                            of_repository(graph.top, manifest, r).ok().as_deref()
                                 == Some(member.manifest.as_str())
                         })
                 })
@@ -1054,17 +1098,18 @@ fn built<'a>(
             .map(String::as_str)
             .unwrap_or_default()
     };
+    let top = worker_root(repo, manifest, property("MSBuildProjectFullPath"))?;
     // What the project compiles and references is of its repository;
     // what else it names, its SDK's files and its packages', need not be.
     for kind in ["Compile", "ProjectReference"] {
         for item in evaluated.items.get(kind).into_iter().flatten() {
             if !item.full_path.is_empty() {
-                of_repository(repo, manifest, &item.full_path)?;
+                of_repository(top, manifest, &item.full_path)?;
             }
         }
     }
     let beneath_project = |name: &str, path: &str| -> Result<String, Error> {
-        let at = of_repository(repo, manifest, path.trim_end_matches('/'))?;
+        let at = of_repository(top, manifest, path.trim_end_matches('/'))?;
         beneath(root, &at)
             .map(|rest| format!("{rest}/"))
             .ok_or_else(|| {
@@ -1077,7 +1122,7 @@ fn built<'a>(
             })
     };
     let directory = directory_of(manifest);
-    let at_root = join(repo.root(), directory);
+    let at_root = join(top, directory);
     let absolute = |path: &str| {
         if path.starts_with('/') {
             path.to_string()
@@ -1105,8 +1150,21 @@ fn built<'a>(
     } else {
         None
     };
+    let rebase = |value: &str| {
+        let target = actions::top(repo);
+        if let Some(prefix) = value
+            .strip_suffix(top)
+            .filter(|p| p.is_empty() || p.ends_with('='))
+        {
+            return format!("{prefix}{target}");
+        }
+        value.replace(&format!("{top}/"), &format!("{target}/"))
+    };
     let run = match test {
-        Some(Runner::Platform) => Some(run_of(repo, manifest, evaluated, beneath_project)?),
+        Some(Runner::Platform) => {
+            let (args, dir) = run_of(repo, top, manifest, evaluated, beneath_project)?;
+            Some((args.iter().map(|arg| rebase(arg)).collect(), dir))
+        }
         _ => None,
     };
     Ok(Built {
@@ -1115,7 +1173,7 @@ fn built<'a>(
         piece,
         output,
         intermediates,
-        net_core_root: property("NetCoreRoot").to_owned(),
+        net_core_root: rebase(property("NetCoreRoot")),
         test,
         run,
     })
@@ -1139,6 +1197,7 @@ const TRX_REPORT: &str = "2006B3F7-93D2-4D9C-9C69-F41A1F21C9C7";
 /// never ended is known; and one that runs outside its directory.
 fn run_of(
     repo: &Repository,
+    top: &str,
     manifest: &str,
     evaluated: &Evaluated,
     beneath_project: impl Fn(&str, &str) -> Result<String, Error>,
@@ -1176,7 +1235,7 @@ fn run_of(
         .map_or(manifest, |(stem, _)| stem);
     let designer = property("AppDesignerFolder").replace('\\', "/");
     let designer = if designer.starts_with('/') {
-        of_repository(repo, manifest, &designer)?
+        of_repository(top, manifest, &designer)?
     } else {
         join(directory, &designer)
     };

@@ -147,7 +147,14 @@ pub(super) fn run_under(
             }
         }
     }
-    let printed = written.run(project, action, &[]);
+    // This fixture runs without the REAPI host that supplies the ID.
+    let mut resolved = action.clone();
+    for arg in &mut resolved.command.as_mut().unwrap().arguments {
+        if arg == frontseat_plugin::placeholders::ACTION_ID {
+            *arg = TEST_ACTION_ID.into();
+        }
+    }
+    let printed = written.run(project, &resolved, &[]);
     for output in &action.outputs {
         if output.path.starts_with("~/") {
             continue;
@@ -243,12 +250,14 @@ fn vetted_whole(written: &Written, project: &Project) -> (BTreeSet<String>, Vec<
         .current_dir(&module)
         .output()
         .unwrap();
-    let printed = Printed::new(
-        printed.status.code().unwrap_or(-1),
-        printed.stdout,
-        printed.stderr,
+    // Use the Go command's ordinary text output as an independent oracle.
+    let found = findings(
+        String::from_utf8_lossy(&printed.stderr)
+            .lines()
+            .filter_map(|line| crate::actions::vet("app", line))
+            .collect(),
     );
-    let found = findings(crate::actions::report("", "app", "lint", &printed));
+    assert_eq!(printed.status.success(), found.is_empty(), "{printed:?}");
     let mut configs = Vec::new();
     for (file, content) in left(&work) {
         if file.ends_with("/vet.cfg") {
@@ -321,14 +330,17 @@ fn vetted_apart(
             }
         }
         if crate::vet::checks(&action.name) {
-            let report = Printed::new(i32::from(!ok), Vec::new(), printed.into_bytes());
-            found.extend(findings(crate::actions::report(
+            assert!(ok, "{}: {printed}", action.name);
+            let report = Printed::new(0, printed.into_bytes(), Vec::new());
+            let diagnostics = crate::actions::report(
                 written.root.to_str().unwrap(),
                 "app",
                 &action.name,
                 &report,
-            )));
-            passed.insert(action.name.clone(), ok);
+            )
+            .unwrap();
+            passed.insert(action.name.clone(), diagnostics.is_empty());
+            found.extend(findings(diagnostics));
         } else {
             assert!(ok, "{}: {printed}", action.name);
         }
@@ -468,7 +480,14 @@ fn admitted(written: &Written, with: &[(&str, &str)], go: &str) -> Result<(), St
     let raw = repo.text("app/go.mod").unwrap().unwrap();
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
     let evaluations = [left_of(&graph.name, content)];
-    match crate::vet::apart(&repo, "app", &module, &evaluations).unwrap() {
+    match crate::vet::apart(
+        &repo,
+        "app",
+        &module,
+        &crate::graph::Graphs::new("app", &evaluations),
+    )
+    .unwrap()
+    {
         Ok(_) => Ok(()),
         Err(fallback) => Err(fallback.reason.to_string()),
     }
@@ -633,3 +652,6 @@ fn copy_dir(from: &Path, to: &Path) {
         std::fs::write(at, content).unwrap();
     }
 }
+
+pub(super) const TEST_ACTION_ID: &str =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

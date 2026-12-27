@@ -3,7 +3,8 @@
 use frontseat_plugin::javascript::Package;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, plain};
-use std::collections::BTreeSet;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 const CHECK: &str = "lint/assets";
 
@@ -50,8 +51,14 @@ pub(super) fn check(repo: &Repository, root: &str, package: &Package) -> Option<
     }
     // The Backstage plugin owns catalog validation. This advisory check
     // only looks for evidence that the script already stages assets.
-    if let Ok(Some(text)) = repo.text(&join(root, "catalog-info.yaml")) {
-        files.retain(|file| !staged(&text, file));
+    if let Ok(Some(documents)) = repo.yaml_stream::<Component>(&join(root, "catalog-info.yaml")) {
+        for component in documents.value {
+            if component.kind == "Component" {
+                for action in component.spec.frontseat.actions.values() {
+                    files.retain(|file| !action.stages(file));
+                }
+            }
+        }
     }
     if files.is_empty() {
         return None;
@@ -69,39 +76,51 @@ pub(super) fn check(repo: &Repository, root: &str, package: &Package) -> Option<
     )
 }
 
-// Recognize the documented block form only. A script and a destination
-// in different actions are not evidence of a declared copy.
-fn staged(text: &str, file: &str) -> bool {
-    let mut command = None;
-    let mut generates = None;
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim_end();
-        if line.is_empty() {
-            continue;
-        }
-        let field = line.trim_start();
-        let indent = line.len() - field.len();
-        if command.is_some_and(|level| indent < level) {
-            command = None;
-        }
-        if generates.is_some_and(|level| indent <= level) {
-            generates = None;
-        }
-        if let Some(args) = field.strip_prefix("command:") {
-            command = args
-                .split(|c: char| c.is_whitespace() || "[],\"'".contains(c))
-                .any(|arg| arg == file)
-                .then_some(indent);
-        } else if field == "generates:" && command == Some(indent) {
-            generates = Some(indent);
-        } else if generates.is_some() {
-            if let Some(path) = field.strip_prefix("into:") {
-                let path = path.trim().trim_matches(['\'', '"']);
-                if path == "src/assets" || path.starts_with("src/assets/") {
-                    return true;
-                }
-            }
-        }
+// Read only the catalog fields needed by this advisory. An output and
+// a script must belong to the same action regardless of YAML field order.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Component {
+    kind: String,
+    spec: Spec,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Spec {
+    frontseat: Settings,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Settings {
+    actions: BTreeMap<String, Stage>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Stage {
+    command: Vec<String>,
+    generates: Vec<Destination>,
+}
+
+#[derive(Deserialize)]
+struct Destination {
+    into: String,
+}
+
+impl Stage {
+    fn stages(&self, file: &str) -> bool {
+        self.generates
+            .iter()
+            .any(|output| output.into == "src/assets" || output.into.starts_with("src/assets/"))
+            && self
+                .command
+                .iter()
+                .flat_map(|arg| arg.split_whitespace())
+                .any(|word| {
+                    let path = word.trim_matches(['\'', '"']);
+                    path.strip_prefix("./").unwrap_or(path) == file
+                })
     }
-    false
 }

@@ -344,8 +344,7 @@ fn a_gib_that_pulls_pulls_the_base_in_cranes_place() {
 /// A path beside the image's directory that the checkout does not hold is
 /// what another project's action leaves there: the image requires it by
 /// its path, at the line it is written on, and is handed it where it is.
-/// One the checkout holds is read of the repository, which the build is
-/// given whole, and is required of no project; the control, an image
+/// One the checkout holds is selected by its repository path, and is required of no project; the control, an image
 /// that reads nothing beside, is given no more than its directory.
 #[test]
 fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
@@ -372,9 +371,13 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
             Input::dependency(file("program/greeter"), "{root}")
         ]
     );
-    let held = projects(
-        with_build_file(content).with("program/greeter", "#!/bin/sh\n"),
-        &["app"],
+    let checkout = with_build_file(content)
+        .with("program/greeter", "#!/bin/sh\n")
+        .with("program/unrelated", "ignored");
+    let held = projects(checkout.clone(), &["app"]);
+    assert_eq!(
+        checkout.selected(&held[0], &held[0].actions[0]),
+        ["app/jib.yaml", "program/greeter"]
     );
     assert_eq!(held[0].requires, [required("base/base.tar", 2)]);
     assert_eq!(
@@ -385,7 +388,7 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
             // The path beside the directory it reads of the repository
             // is said, so that a copy where an action leaves what it
             // makes is refused.
-            Input::whole_repository_reading(["program/greeter", "program/greeter/**"])
+            Input::repository_sources(["program/greeter", "program/greeter/**"])
         ]
     );
     let within = projects(

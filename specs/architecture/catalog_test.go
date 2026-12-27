@@ -655,6 +655,12 @@ type catalogEntity struct {
 		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
 	Spec struct {
+		Frontseat struct {
+			Test struct {
+				Inputs         []string            `yaml:"inputs"`
+				InputsByAction map[string][]string `yaml:"inputsByAction"`
+			} `yaml:"test"`
+		} `yaml:"frontseat"`
 		Type           string    `yaml:"type"`
 		System         string    `yaml:"system"`
 		Domain         string    `yaml:"domain"`
@@ -724,4 +730,107 @@ func cycleIn(on map[string][]string) []string {
 		}
 	}
 	return nil
+}
+
+// A change to a plugin must not invalidate tests that never run a plugin.
+// The daemon loads a subset. Only the engine runs every conformance fixture.
+func TestSharedLibrariesDoNotInheritPluginTestInputs(t *testing.T) {
+	root := repositoryRoot(t)
+	for _, dir := range []string{"core", "common/confine", "common/git", "common/record", "common/runner", "common/vcs", "internal/testing", "dice", "build/daemon", "build/engine", "build/execution", "build/grid"} {
+		content, err := os.ReadFile(filepath.Join(root, dir, "catalog-info.yaml"))
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		entries, err := entitiesIn(content)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%s: expected one component, got %d (%v)", dir, len(entries), err)
+		}
+		test := entries[0].Spec.Frontseat.Test
+		if len(test.Inputs) > 0 {
+			t.Errorf("%s shares %d inputs across every test package", dir, len(test.Inputs))
+		}
+		inputs := test.InputsByAction
+		for action, files := range inputs {
+			for _, input := range files {
+				pluginSource := strings.HasPrefix(input, "/plugins/")
+				pluginOutput := strings.HasPrefix(input, "//plugins/") || strings.HasPrefix(input, "//sdk/plugin:")
+				conformance := dir == "build/engine" && action == "go.test/pluginhost"
+				consumes := conformance || dir == "build/engine" && action == "go.test/evaluate" || dir == "build/daemon" && action == "go.test/service"
+				fixtureGlob := conformance && (input == "/plugins/*/Cargo.toml" || input == "/plugins/*/testdata/**")
+				if !pluginOutput && !fixtureGlob {
+					file, err := os.Stat(filepath.Join(root, strings.TrimPrefix(input, "/")))
+					if err != nil || !file.Mode().IsRegular() {
+						t.Errorf("%s %s must name an individual fixture file, got %s", dir, action, input)
+					}
+				}
+				if pluginSource && !conformance || pluginOutput && !consumes {
+					t.Errorf("%s %s has unrelated input %s", dir, action, input)
+				}
+			}
+		}
+		switch dir {
+		case "build/engine":
+			if !slices.Contains(inputs["go.test/pluginhost"], "/plugins/*/testdata/**") {
+				t.Error("engine missing plugin conformance fixtures")
+			}
+		case "build/daemon", "build/execution":
+			// Both use package-specific fixtures.
+		default:
+			if len(inputs) != 0 {
+				t.Errorf("%s tests incorrectly require %d extra input groups", dir, len(inputs))
+			}
+		}
+	}
+}
+
+func TestOnlyCheckoutAndArchitectureSpecsReceiveTheRepository(t *testing.T) {
+	root := repositoryRoot(t)
+	content, err := os.ReadFile(filepath.Join(root, "specs/catalog-info.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := entitiesIn(content)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected one specs component: %v", err)
+	}
+	spec := entries[0].Spec.Frontseat.Test
+	if len(spec.Inputs) != 0 {
+		t.Errorf("unexpected shared inputs %v", spec.Inputs)
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, "frontseat.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct{ Plugins map[string]any }
+	if err := yaml.Unmarshal(manifest, &config); err != nil {
+		t.Fatal(err)
+	}
+	checkout := []string{"/**"}
+	for name := range config.Plugins {
+		checkout = append(checkout, "//plugins/"+name+":cargo.package/wasm32-wasip1")
+	}
+	for action, want := range map[string][]string{"go.test/architecture": {"/**"}, "go.test/checkout": checkout} {
+		got := spec.InputsByAction[action]
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s inputs %v, want %v", action, got, want)
+		}
+	}
+	var fixtures []string
+	for _, input := range spec.InputsByAction["go.test/build"] {
+		if !strings.HasPrefix(input, "//") {
+			fixtures = append(fixtures, input)
+		}
+	}
+	want := []string{"/mise.lock", "/mise.toml", "/sdk/go/go.mod", "/sdk/go/go.sum"}
+	for _, plugin := range []string{"apko", "cargo", "crossplane", "gib"} {
+		want = append(want, "/plugins/"+plugin+"/testdata/valid/**")
+	}
+	slices.Sort(want)
+	slices.Sort(fixtures)
+	if !slices.Equal(fixtures, want) {
+		t.Errorf("build fixtures %v, want %v", fixtures, want)
+	}
 }

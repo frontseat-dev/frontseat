@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/build/daemon/life"
-	"github.com/frontseat-dev/frontseat/common/record/manifest"
+	"github.com/frontseat-dev/frontseat/build/daemon/lifecycle"
 )
 
 // started stands in for starting a build daemon: each is a daemon's life
@@ -38,7 +37,7 @@ type started struct {
 // closing is how long a stand-in daemon takes to end.
 const closing = 50 * time.Millisecond
 
-func (s *started) start(o life.Options) (*begun, error) {
+func (s *started) start(o lifecycle.Options) (*begun, error) {
 	s.mu.Lock()
 	s.n++
 	s.compiled = append(s.compiled, o.Compiled)
@@ -50,7 +49,11 @@ func (s *started) start(o life.Options) (*begun, error) {
 		}
 		return ""
 	}}
-	read, err := life.Read(o.Settings)
+	load := lifecycle.Read
+	if o.Settings == "" {
+		load = identified
+	}
+	read, err := load(o.Settings)
 	if err != nil {
 		failed.Store(&err)
 		close(over)
@@ -59,7 +62,7 @@ func (s *started) start(o life.Options) (*begun, error) {
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		defer close(over)
-		if err := life.Keep(ctx, life.Life{State: o.State, Said: life.Info{Version: o.Version, Settings: read.Made.Settings, Directory: o.Directory, Environment: life.Environment(read.Settings.Given)},
+		if err := lifecycle.Keep(ctx, lifecycle.Life{State: o.State, Said: lifecycle.Info{Version: o.Version, Settings: read.Made.Settings, Directory: o.Directory, Environment: lifecycle.Environment(read.Settings.Given)},
 			Handler: http.NotFoundHandler(), Busy: s.busy.Load, Idle: time.Hour, Ended: func() { time.Sleep(closing) }}); err != nil {
 			failed.Store(&err)
 		}
@@ -77,8 +80,8 @@ func (s *started) count() int {
 // program has every command from now on be of a program, by a name that
 // stands in for its content.
 func program(name string) {
-	identified = func(settings string) (life.Loaded, error) {
-		read, err := life.Read(settings)
+	identified = func(settings string) (lifecycle.Loaded, error) {
+		read, err := lifecycle.Read(settings)
 		read.Made.Program = name
 		return read, err
 	}
@@ -122,24 +125,24 @@ func settled(t *testing.T) (*started, string) {
 func TestTheBuildDaemonOfADirectoryIsStartedOnceAndFoundAgain(t *testing.T) {
 	s, _ := settled(t)
 	here, beside := t.TempDir(), t.TempDir()
-	first, err := BuildDaemon(t.Context(), here, false)
+	first, err := BuildDaemon(t.Context(), here)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.count() != 1 || first.Address == "" || first.Token == "" {
 		t.Fatalf("the control: the first ask started %d daemons and was told %+v", s.count(), first)
 	}
-	again, err := BuildDaemon(t.Context(), here, false)
+	again, err := BuildDaemon(t.Context(), here)
 	if err != nil || again != first || s.count() != 1 {
 		t.Errorf("asked again: %+v, %v, after %d daemons; want the one that serves, %+v", again, err, s.count(), first)
 	}
-	other, err := BuildDaemon(t.Context(), beside, false)
+	other, err := BuildDaemon(t.Context(), beside)
 	if err != nil || other.Address == first.Address || s.count() != 2 {
 		t.Errorf("a directory beside it: %+v, %v, after %d daemons; want a daemon of its own", other, err, s.count())
 	}
 	// Each says where all its daemon printed is kept: in that daemon's
 	// own state directory, for whoever is told it did not answer.
-	where, err := keeps(false)
+	where, err := keeps()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +159,11 @@ func TestTheBuildDaemonOfADirectoryIsStartedOnceAndFoundAgain(t *testing.T) {
 func TestEveryBuildDaemonIsToldTheOneDirectoryOfCompiledPlugins(t *testing.T) {
 	s, _ := settled(t)
 	for _, directory := range []string{t.TempDir(), t.TempDir()} {
-		if _, err := BuildDaemon(t.Context(), directory, false); err != nil {
+		if _, err := BuildDaemon(t.Context(), directory); err != nil {
 			t.Fatal(err)
 		}
 	}
-	where, err := keeps(false)
+	where, err := keeps()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,13 +186,13 @@ func TestEveryBuildDaemonIsToldTheOneDirectoryOfCompiledPlugins(t *testing.T) {
 func TestABuildDaemonOfAnotherVersionOrOtherSettingsIsReplaced(t *testing.T) {
 	s, file := settled(t)
 	here := t.TempDir()
-	first, err := BuildDaemon(t.Context(), here, false)
+	first, err := BuildDaemon(t.Context(), here)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	program("two")
-	second, err := BuildDaemon(t.Context(), here, false)
+	second, err := BuildDaemon(t.Context(), here)
 	if err != nil || second.Address == first.Address || s.count() != 2 {
 		t.Fatalf("a command of another version: %+v, %v, after %d daemons; want another daemon", second, err, s.count())
 	}
@@ -201,7 +204,7 @@ func TestABuildDaemonOfAnotherVersionOrOtherSettingsIsReplaced(t *testing.T) {
 	if err := os.WriteFile(file, append(told, "  instance: other\n"...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third, err := BuildDaemon(t.Context(), here, false)
+	third, err := BuildDaemon(t.Context(), here)
 	if err != nil || third.Address == second.Address || s.count() != 3 {
 		t.Fatalf("other settings: %+v, %v, after %d daemons; want another daemon", third, err, s.count())
 	}
@@ -214,7 +217,7 @@ func TestABuildDaemonOfAnotherVersionOrOtherSettingsIsReplaced(t *testing.T) {
 // holds the directory.
 func stale(t *testing.T, directory, address string) {
 	t.Helper()
-	where, err := keeps(false)
+	where, err := keeps()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +229,7 @@ func stale(t *testing.T, directory, address string) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	left, err := json.Marshal(life.Info{Address: address, Token: strings.Repeat("ab", 32), Version: read.Made.Program, Settings: read.Made.Settings, Directory: directory, Environment: life.Environment(read.Settings.Given), PID: 1})
+	left, err := json.Marshal(lifecycle.Info{Address: address, Token: strings.Repeat("ab", 32), Version: read.Made.Program, Settings: read.Made.Settings, Directory: directory, Environment: lifecycle.Environment(read.Settings.Given), PID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +258,7 @@ func TestWhatADeadDaemonLeftIsNotTakenForADaemon(t *testing.T) {
 			stale(t, here, other.Listener.Addr().String())
 			soon, done := context.WithTimeout(t.Context(), 10*time.Second)
 			defer done()
-			found, err := BuildDaemon(soon, here, false)
+			found, err := BuildDaemon(soon, here)
 			if err != nil {
 				t.Fatalf("beside what a dead daemon left: %v, after %d daemons, with what has its port asked %d times; want a daemon started", err, s.count(), asked.Load())
 			}
@@ -273,7 +276,7 @@ func TestWhatADeadDaemonLeftIsNotTakenForADaemon(t *testing.T) {
 	for _, address := range []string{"localhost:80", "192.0.2.1:80", "127.0.0.1:80/x", "user@127.0.0.1:80"} {
 		here := t.TempDir()
 		stale(t, here, address)
-		if found, err := BuildDaemon(t.Context(), here, false); err != nil || found.Address == address {
+		if found, err := BuildDaemon(t.Context(), here); err != nil || found.Address == address {
 			t.Errorf("beside a file that says %s: %+v, %v; want a daemon started", address, found, err)
 		}
 	}
@@ -295,17 +298,17 @@ func TestOnlyADaemonsOwnAnswerIsTakenForServing(t *testing.T) {
 		t.Cleanup(other.Close)
 		here := t.TempDir()
 		stale(t, here, other.Listener.Addr().String())
-		where, err := keeps(false)
+		where, err := keeps()
 		if err != nil {
 			t.Fatal(err)
 		}
-		held, err := life.Take(where.of(here))
+		held, err := lifecycle.Take(where.of(here))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(held.Release)
 		ctx, done := context.WithTimeout(t.Context(), 300*time.Millisecond)
-		got, err := BuildDaemon(ctx, here, false)
+		got, err := BuildDaemon(ctx, here)
 		done()
 		if err == nil || s.count() != 0 {
 			t.Errorf("where what holds the directory answers %d: %+v, %v, after %d daemons; want it not taken, and none started beside it", status, got, err, s.count())
@@ -321,14 +324,14 @@ func TestOnlyADaemonsOwnAnswerIsTakenForServing(t *testing.T) {
 func TestABusyBuildDaemonIsNotStoppedForACommandThatWouldStartAnother(t *testing.T) {
 	s, _ := settled(t)
 	here := t.TempDir()
-	first, err := BuildDaemon(t.Context(), here, false)
+	first, err := BuildDaemon(t.Context(), here)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.busy.Store(true)
 	program("two")
 	since := time.Now()
-	got, err := BuildDaemon(t.Context(), here, false)
+	got, err := BuildDaemon(t.Context(), here)
 	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "the program") || strings.Contains(err.Error(), "two") || s.count() != 1 {
 		t.Fatalf("a command of another program, beside a busy daemon: %+v, %v, after %d daemons; want %v, saying the program differs, and none started", got, err, s.count(), ErrBusy)
 	}
@@ -336,12 +339,12 @@ func TestABusyBuildDaemonIsNotStoppedForACommandThatWouldStartAnother(t *testing
 		t.Errorf("it said so after %s; want it said at once", took)
 	}
 	program("one")
-	if still, err := BuildDaemon(t.Context(), here, false); err != nil || still != first || s.count() != 1 {
+	if still, err := BuildDaemon(t.Context(), here); err != nil || still != first || s.count() != 1 {
 		t.Errorf("the busy daemon, asked by its own command afterwards: %+v, %v, after %d daemons; want it still serving, %+v", still, err, s.count(), first)
 	}
 	s.busy.Store(false)
 	program("two")
-	if replaced, err := BuildDaemon(t.Context(), here, false); err != nil || replaced.Address == first.Address || s.count() != 2 {
+	if replaced, err := BuildDaemon(t.Context(), here); err != nil || replaced.Address == first.Address || s.count() != 2 {
 		t.Errorf("the control: with nothing in hand: %+v, %v, after %d daemons; want it replaced", replaced, err, s.count())
 	}
 }
@@ -353,8 +356,8 @@ func TestABusyBuildDaemonIsNotStoppedForACommandThatWouldStartAnother(t *testing
 func TestTwoCommandsThatWouldStartDifferentDaemonsBothEndSoon(t *testing.T) {
 	settled(t)
 	var commands atomic.Int32
-	identified = func(settings string) (life.Loaded, error) {
-		read, err := life.Read(settings)
+	identified = func(settings string) (lifecycle.Loaded, error) {
+		read, err := lifecycle.Read(settings)
 		read.Made.Program = []string{"one", "two"}[commands.Add(1)%2]
 		return read, err
 	}
@@ -367,7 +370,7 @@ func TestTwoCommandsThatWouldStartDifferentDaemonsBothEndSoon(t *testing.T) {
 	for range 2 {
 		go func() {
 			since := time.Now()
-			_, err := BuildDaemon(t.Context(), here, false)
+			_, err := BuildDaemon(t.Context(), here)
 			each <- ended{err, time.Since(since)}
 		}()
 	}
@@ -383,9 +386,9 @@ func TestTwoCommandsThatWouldStartDifferentDaemonsBothEndSoon(t *testing.T) {
 // takes the directory first: the first is refused it, and is said to
 // have ended in failure when ended, given the directory's state, says.
 // Every later daemon is real's.
-func losesTo(real func(life.Options) (*begun, error), ended func(state string) <-chan struct{}) func(life.Options) (*begun, error) {
+func losesTo(real func(lifecycle.Options) (*begun, error), ended func(state string) <-chan struct{}) func(lifecycle.Options) (*begun, error) {
 	var once atomic.Bool
-	return func(o life.Options) (*begun, error) {
+	return func(o lifecycle.Options) (*begun, error) {
 		if !once.CompareAndSwap(false, true) {
 			return real(o)
 		}
@@ -394,7 +397,7 @@ func losesTo(real func(life.Options) (*begun, error), ended func(state string) <
 		if _, err := real(rival); err != nil {
 			return nil, err
 		}
-		for !life.Held(o.State) {
+		for !lifecycle.Held(o.State) {
 			time.Sleep(time.Millisecond)
 		}
 		return &begun{ended: ended(o.State), failed: func() bool { return true }, printed: func() string { return "another build daemon serves the directory" }}, nil
@@ -421,7 +424,7 @@ func TestADaemonThatLostTheDirectoryToAnotherIsNoFailure(t *testing.T) {
 		"once the other has let go of the directory": func(state string) <-chan struct{} {
 			lost := make(chan struct{})
 			go func() {
-				for life.Held(state) {
+				for lifecycle.Held(state) {
 					time.Sleep(time.Millisecond)
 				}
 				close(lost)
@@ -432,7 +435,7 @@ func TestADaemonThatLostTheDirectoryToAnotherIsNoFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, _ := settled(t)
 			spawn = losesTo(spawn, ended)
-			found, err := BuildDaemon(t.Context(), t.TempDir(), false)
+			found, err := BuildDaemon(t.Context(), t.TempDir())
 			if err != nil || found.Address == "" || s.count() != 2 {
 				t.Errorf("after its daemon lost the directory to another, said to have ended %s: %+v, %v, after %d daemons; want its own started, and no failure", name, found, err, s.count())
 			}
@@ -451,24 +454,24 @@ func TestADaemonThatEndsAsItIsStartedIsSaidAtOnceWithWhatItPrinted(t *testing.T)
 	real := spawn
 	dead := make(chan struct{})
 	close(dead)
-	spawn = func(life.Options) (*begun, error) {
+	spawn = func(lifecycle.Options) (*begun, error) {
 		return &begun{ended: dead, failed: func() bool { return true }, printed: func() string { return "the grid is not there" }}, nil
 	}
 	here := t.TempDir()
 	since := time.Now()
-	_, err := BuildDaemon(t.Context(), here, false)
+	_, err := BuildDaemon(t.Context(), here)
 	if err == nil || !strings.Contains(err.Error(), "the grid is not there") || time.Since(since) > time.Second {
 		t.Fatalf("a daemon that ended as it was started: %v, after %s; want what it printed, within a second", err, time.Since(since))
 	}
 	// One that ended with no failure was stopped by another command.
 	var once atomic.Bool
-	spawn = func(o life.Options) (*begun, error) {
+	spawn = func(o lifecycle.Options) (*begun, error) {
 		if once.CompareAndSwap(false, true) {
 			return &begun{ended: dead, failed: func() bool { return false }, printed: func() string { return "" }}, nil
 		}
 		return real(o)
 	}
-	if _, err := BuildDaemon(t.Context(), here, false); err != nil || s.count() != 1 {
+	if _, err := BuildDaemon(t.Context(), here); err != nil || s.count() != 1 {
 		t.Errorf("after a daemon that ended as it was asked: %v, after %d daemons; want another started", err, s.count())
 	}
 
@@ -514,14 +517,14 @@ func TestADaemonThatEndsAsItIsStartedIsSaidAtOnceWithWhatItPrinted(t *testing.T)
 // no interruption, which goes on.
 func TestWaitingForABuildDaemonEndsWhenTheCommandIsInterrupted(t *testing.T) {
 	settled(t)
-	spawn = func(life.Options) (*begun, error) {
+	spawn = func(lifecycle.Options) (*begun, error) {
 		return &begun{ended: make(chan struct{}), failed: func() bool { return false }, printed: func() string { return "" }}, nil
 	}
 	ctx, interrupt := context.WithCancel(t.Context())
 	over := make(chan error, 1)
 	here := t.TempDir()
 	go func() {
-		_, err := BuildDaemon(ctx, here, false)
+		_, err := BuildDaemon(ctx, here)
 		over <- err
 	}()
 	select {
@@ -548,11 +551,11 @@ func TestABuildDaemonWhosePluginsWereWrittenAgainIsReplaced(t *testing.T) {
 	s, file := settled(t)
 	plugin := filepath.Join(filepath.Dir(filepath.Dir(file)), "plugins", "go.wasm")
 	here := t.TempDir()
-	first, err := BuildDaemon(t.Context(), here, false)
+	first, err := BuildDaemon(t.Context(), here)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := BuildDaemon(t.Context(), here, false); err != nil || again != first || s.count() != 1 {
+	if again, err := BuildDaemon(t.Context(), here); err != nil || again != first || s.count() != 1 {
 		t.Fatalf("the control: with nothing changed: %+v, %v, after %d daemons", again, err, s.count())
 	}
 	was, err := os.Stat(plugin)
@@ -568,7 +571,7 @@ func TestABuildDaemonWhosePluginsWereWrittenAgainIsReplaced(t *testing.T) {
 	if now, err := os.Stat(plugin); err != nil || now.Size() != was.Size() || !now.ModTime().Equal(was.ModTime()) {
 		t.Fatalf("the plugin written again is %v (%v); want the size and the time it had", now, err)
 	}
-	second, err := BuildDaemon(t.Context(), here, false)
+	second, err := BuildDaemon(t.Context(), here)
 	if err != nil || second.Address == first.Address || s.count() != 2 {
 		t.Errorf("with a plugin written again in place: %+v, %v, after %d daemons; want another daemon", second, err, s.count())
 	}
@@ -588,10 +591,17 @@ func TestSettingsOthersCouldWriteStartNoBuildDaemon(t *testing.T) {
 	}
 	refused := func(what string) {
 		t.Helper()
-		if _, err := BuildDaemon(t.Context(), here, false); err == nil || !strings.Contains(err.Error(), "written by others") || s.count() != 0 {
+		if _, err := BuildDaemon(t.Context(), here); err == nil || !strings.Contains(err.Error(), "written by others") || s.count() != 0 {
 			t.Errorf("%s: %v, after %d daemons; want it refused and none started", what, err, s.count())
 		}
 	}
+	original := mine
+	t.Cleanup(func() { mine = original })
+	for _, name := range []string{filepath.Base(file), filepath.Base(filepath.Dir(file))} {
+		mine = func(info os.FileInfo) bool { return info.Name() != name }
+		refused("foreign owner of " + name)
+	}
+	mine = original
 	for _, mode := range []os.FileMode{0o620, 0o602} {
 		if err := os.Chmod(file, mode); err != nil {
 			t.Fatal(err)
@@ -622,6 +632,13 @@ func TestSettingsOthersCouldWriteStartNoBuildDaemon(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(filepath.Dir(file), 0777); err != nil {
+		t.Fatal(err)
+	}
+	refused("no settings in a directory others write")
+	if err := os.Chmod(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
 	startsWith(t, s, file, told, here)
 }
 
@@ -633,7 +650,7 @@ func startsWith(t *testing.T, s *started, file string, told []byte, here string)
 	if err := os.WriteFile(file, told, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BuildDaemon(t.Context(), here, false); err != nil || s.count() != 1 {
+	if _, err := BuildDaemon(t.Context(), here); err != nil || s.count() != 1 {
 		t.Errorf("the control: with its settings, its person's alone: %v, after %d daemons", err, s.count())
 	}
 }
@@ -651,7 +668,7 @@ func TestWhatADaemonIsAskedFollowsNoRedirect(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL, http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(redirecting.Close)
-	status := ask(t.Context(), http.MethodGet, life.Info{Address: redirecting.Listener.Addr().String(), Token: "token"}, life.HelloPath)
+	status := ask(t.Context(), http.MethodGet, lifecycle.Info{Address: redirecting.Listener.Addr().String(), Token: "token"}, lifecycle.HelloPath)
 	if first.Load() != 1 {
 		t.Fatalf("the control: the address asked was asked %d times", first.Load())
 	}
@@ -660,10 +677,7 @@ func TestWhatADaemonIsAskedFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// A machine that was told nothing of its grid has no build daemon: the
-// command line says the settings' file is not there, and starts nothing.
-// The control is the same machine with the file, which starts one.
-func TestWithNoSettingsNoBuildDaemonIsStarted(t *testing.T) {
+func TestMissingSettingsSelectsLocalUntilConfigured(t *testing.T) {
 	s, file := settled(t)
 	told, err := os.ReadFile(file)
 	if err != nil {
@@ -673,10 +687,30 @@ func TestWithNoSettingsNoBuildDaemonIsStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	here := t.TempDir()
-	if _, err := BuildDaemon(t.Context(), here, false); !errors.Is(err, ErrNoSettings) || s.count() != 0 {
-		t.Fatalf("with no settings: %v, after %d daemons; want %v and none started", err, s.count(), ErrNoSettings)
+	configured := identified
+	identified = func(path string) (lifecycle.Loaded, error) {
+		if path == "" {
+			return lifecycle.Loaded{Made: lifecycle.Made{Program: "one", Settings: "embedded"}}, nil
+		}
+		return configured(path)
 	}
-	startsWith(t, s, file, told, here)
+	local, err := BuildDaemon(t.Context(), here)
+	if err != nil || s.count() != 1 {
+		t.Fatalf("local startup: %v, starts %d", err, s.count())
+	}
+	if err := os.WriteFile(file, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildDaemon(t.Context(), here); err == nil || s.count() != 1 {
+		t.Fatalf("bad settings: %v, starts %d", err, s.count())
+	}
+	if err := os.WriteFile(file, told, 0600); err != nil {
+		t.Fatal(err)
+	}
+	remote, err := BuildDaemon(t.Context(), here)
+	if err != nil || s.count() != 2 || local.Address == remote.Address {
+		t.Fatalf("configured startup: %v, starts %d", err, s.count())
+	}
 }
 
 // A daemon has the variables a publish may be given as they were where
@@ -695,119 +729,25 @@ func TestABuildDaemonStartedWithOtherPublishVariablesIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	here := t.TempDir()
-	first, err := BuildDaemon(t.Context(), here, false)
+	first, err := BuildDaemon(t.Context(), here)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ANOTHER_VARIABLE_OF_THE_TEST", "said")
-	if again, err := BuildDaemon(t.Context(), here, false); err != nil || again != first || s.count() != 1 {
+	if again, err := BuildDaemon(t.Context(), here); err != nil || again != first || s.count() != 1 {
 		t.Fatalf("the control: with nothing a publish is given changed: %+v, %v, after %d daemons", again, err, s.count())
 	}
 	t.Setenv("FORGE_TOKEN_OF_THE_TEST", "one")
-	second, err := BuildDaemon(t.Context(), here, false)
+	second, err := BuildDaemon(t.Context(), here)
 	if err != nil || second.Address == first.Address || s.count() != 2 {
 		t.Fatalf("with the variable set: %+v, %v, after %d daemons; want another daemon", second, err, s.count())
 	}
 	t.Setenv("FORGE_TOKEN_OF_THE_TEST", "two")
-	third, err := BuildDaemon(t.Context(), here, false)
+	third, err := BuildDaemon(t.Context(), here)
 	if err != nil || third.Address == second.Address || s.count() != 3 {
 		t.Fatalf("with another value: %+v, %v, after %d daemons; want another daemon", third, err, s.count())
 	}
-	if again, err := BuildDaemon(t.Context(), here, false); err != nil || again != third || s.count() != 3 {
+	if again, err := BuildDaemon(t.Context(), here); err != nil || again != third || s.count() != 3 {
 		t.Errorf("asked again there: %+v, %v, after %d daemons; want the one just started", again, err, s.count())
-	}
-}
-
-// inASandbox has the test's command line be inside a workspace's
-// sandbox of its own, whose supervisor wrote no settings yet, until the
-// test ends.
-func inASandbox(t *testing.T) {
-	t.Helper()
-	sandbox := t.TempDir()
-	before := boxed
-	boxed = kept{settings: filepath.Join(sandbox, "build.yaml"), state: filepath.Join(sandbox, "build")}
-	t.Cleanup(func() { boxed = before })
-}
-
-// Inside a workspace's sandbox the build daemon of a directory is told
-// the settings the sandbox's supervisor wrote, and keeps its state
-// beneath the sandbox's own directory, named for the directory it
-// builds: nothing of it is read from, or kept beneath, the command
-// line's configuration, which a sandbox has none of. A sandbox whose
-// supervisor wrote no settings has no build daemon. The control is the
-// same directory asked for outside, on a machine told its grid, whose
-// daemon is another, kept beneath the command line's own root.
-func TestInsideASandboxABuildDaemonIsToldAndKeptWhereTheSandboxSays(t *testing.T) {
-	s, file := settled(t)
-	inASandbox(t)
-	here := t.TempDir()
-
-	if _, err := BuildDaemon(t.Context(), here, true); !errors.Is(err, ErrNoSettings) || s.count() != 0 {
-		t.Fatalf("inside a sandbox told no grid, beside a configuration that is: %v, after %d daemons; want %v and none started", err, s.count(), ErrNoSettings)
-	}
-	told, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(boxed.settings, append(told, "  instance: of-the-sandbox\n"...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	within, err := BuildDaemon(t.Context(), here, true)
-	if err != nil || s.count() != 1 {
-		t.Fatalf("inside: %v, after %d daemons; want one started", err, s.count())
-	}
-	said, err := life.Told(boxed.of(here))
-	if wanted, _ := life.Read(boxed.settings); err != nil || said.Address != within.Address || said.Settings != wanted.Made.Settings || filepath.Dir(boxed.of(here)) != boxed.state {
-		t.Errorf("the daemon inside said %+v (%v) in %s; want it there, at %s, told the sandbox's settings", said, err, boxed.of(here), within.Address)
-	}
-	if again, err := BuildDaemon(t.Context(), here, true); err != nil || again != within || s.count() != 1 {
-		t.Errorf("asked again inside: %+v, %v, after %d daemons; want the one that serves", again, err, s.count())
-	}
-	// The control: outside, the same directory has a daemon of its own.
-	outside, err := BuildDaemon(t.Context(), here, false)
-	if err != nil || outside.Address == within.Address || s.count() != 2 {
-		t.Errorf("the control: outside, %+v, %v, after %d daemons; want another, of the machine's own settings", outside, err, s.count())
-	}
-}
-
-// Inside a workspace's sandbox the directory a command builds is the
-// workspace's, the nearest above that holds its manifest, and nothing
-// else: a repository there is part of the workspace and is not built
-// alone, as a checkout is, and before the workspace was told what to
-// hold there is nothing to build, which is said of the workspace. The
-// control is the same directory outside a sandbox, where a repository
-// is built as it stands, being the nearest above.
-func TestInsideASandboxOnlyTheWorkspacesDirectoryIsBuilt(t *testing.T) {
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	repository := filepath.Join(workspace, "payments")
-	if err := os.MkdirAll(filepath.Join(repository, "deep"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repository, repositoryFile), []byte("plugins: {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(filepath.Join(repository, "deep"))
-
-	if got, err := Directory(false); err != nil || got != repository {
-		t.Fatalf("the control: outside, the directory built is %q (%v); want the repository, %s", got, err, repository)
-	}
-	if got, err := Directory(true); err == nil || !strings.Contains(err.Error(), "this workspace's") || strings.Contains(err.Error(), repositoryFile) {
-		t.Errorf("inside a workspace told nothing to hold yet: %q, %v; want nothing to build, said of the workspace", got, err)
-	}
-	marks(t, workspace, manifest.File)
-	if got, err := Directory(true); err != nil || got != workspace {
-		t.Errorf("with the workspace's manifest, inside, the directory built is %q (%v); want the workspace's, %s", got, err, workspace)
-	}
-	// Outside, the nearest is built: the repository, which is nearer
-	// than the workspace above it, and the workspace from beside it.
-	if got, err := Directory(false); err != nil || got != repository {
-		t.Errorf("with the workspace's manifest, outside, the directory built is %q (%v); want the nearest, the repository %s", got, err, repository)
-	}
-	t.Chdir(workspace)
-	if got, err := Directory(false); err != nil || got != workspace {
-		t.Errorf("outside, in the workspace's directory, the directory built is %q (%v); want the workspace's, %s", got, err, workspace)
 	}
 }

@@ -74,16 +74,38 @@ fn production_ships_only_the_static_site() {
 }
 
 #[test]
-fn a_workspace_member_is_only_built_at_its_own_installation() {
+fn a_locked_site_uses_the_nearest_installation() {
     let member = || {
         site()
             .with("web/.storybook/main.ts", "")
             .with("package.json", r#"{"name":"parent"}"#)
             .with("pnpm-lock.yaml", "importers:\n  .: {}\n  web: {}\n")
     };
-    assert!(projects(member(), Profile::Development).is_empty());
+    let sites = projects(member(), Profile::Production);
+    assert_eq!(sites.len(), 1);
+    let project = &sites[0];
+    assert_eq!(project.name, "catalog");
+    assert_eq!(
+        project.requires[0].coordinate.as_ref().unwrap().name,
+        "parent"
+    );
+    assert_eq!(project.actions.len(), 2);
+    let command = project.actions[0].command.as_ref().unwrap();
+    assert!(command
+        .arguments
+        .iter()
+        .any(|arg| arg == "../node_modules/.bin/storybook"));
+    let unlisted = member().with("pnpm-lock.yaml", "importers:\n  .: {}\n");
+    assert!(projects(unlisted, Profile::Development).is_empty());
     let nested = member().with("web/pnpm-lock.yaml", "importers:\n  .: {}\n");
-    assert_eq!(projects(nested, Profile::Development).len(), 1);
+    assert_eq!(
+        projects(nested, Profile::Development)[0].requires[0]
+            .coordinate
+            .as_ref()
+            .unwrap()
+            .name,
+        "catalog"
+    );
 }
 
 #[test]

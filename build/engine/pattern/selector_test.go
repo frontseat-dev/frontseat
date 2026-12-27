@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // A Selector selects exactly what Select selects, whatever the patterns:

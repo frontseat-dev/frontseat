@@ -6,11 +6,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/frontseat-dev/frontseat/build/daemon/life"
+	"github.com/frontseat-dev/frontseat/build/daemon/lifecycle"
 )
 
 var (
-	daemonOptions life.Options
+	daemonOptions lifecycle.Options
 	daemonIdle    time.Duration
 )
 
@@ -31,7 +31,7 @@ var daemonCmd = &cobra.Command{
 			return err
 		}
 		daemonOptions.Idle = daemonIdle
-		return life.Serve(cmd.Context(), daemonOptions)
+		return lifecycle.Serve(cmd.Context(), daemonOptions)
 	},
 }
 
@@ -43,4 +43,21 @@ func init() {
 	daemonCmd.Flags().StringVar(&daemonOptions.Version, "version", "", "the program it is, as the command that starts it says")
 	daemonCmd.Flags().DurationVar(&daemonIdle, "idle", 0, "how long it has nothing to do before it ends itself (default: three hours)")
 	rootCmd.AddCommand(daemonCmd)
+}
+
+// The same binary owns the local cache for all connected checkouts.
+func init() {
+	var state string
+	var idle time.Duration
+	storage := &cobra.Command{
+		Use:    "storage",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return lifecycle.ServeStorage(cmd.Context(), state, idle)
+		},
+	}
+	storage.Flags().StringVar(&state, "state", "", "private directory of the local cache")
+	storage.Flags().DurationVar(&idle, "idle", 0, "how long to wait after the last checkout disconnects")
+	daemonCmd.AddCommand(storage)
 }

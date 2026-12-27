@@ -9,8 +9,7 @@
 //! again what it is in; nothing else runs.
 //!
 //! What is built for the worker, which a run is given, is linked for
-//! the platform the worker's evaluation of the module's graph says
-//! (`crate::graph::of_the_worker`), as the go command installs it for
+//! the platform Go reports during module discovery, as the go command installs it for
 //! the worker it runs on, as the profile has it (`link/<name>`); what
 //! the module ships, for each platform its entity ships for, as a
 //! package's flags have it (`package/<name>-<os>-<arch>`). Each is the
@@ -41,14 +40,6 @@ pub(super) const LINK: &str = "link";
 
 /// Where a program for the worker is left, beneath the module.
 pub(super) const PROGRAMS: &str = "_go/bin/";
-
-/// The build ID a package is compiled with, and a program linked with:
-/// one for all, since what the go command derives its own from is what
-/// it alone knows, of the same length as the go command's, so that a
-/// program is laid out as its own is.
-const COMPILED_ID: &str = "frontseat-go-compile/frontseat-go-compile";
-const LINKED_ID: &str =
-    "frontseat-go-link-id/frontseat-go-link-id/frontseat-go-link-id/frontseat-go-link-id";
 
 /// The go command's linker, run as the go command runs it: told no
 /// GOROOT, which it would write into a program that keeps it (as one
@@ -104,7 +95,7 @@ impl Compiling<'_> {
             &format!("-lang=go{}", self.lang),
             "-complete",
             "-buildid",
-            COMPILED_ID,
+            frontseat_plugin::placeholders::ACTION_ID,
             "-goversion",
             self.version,
             AT_ONCE,
@@ -320,6 +311,8 @@ pub(super) struct Asked<'a> {
     pub(super) module: &'a Module,
     pub(super) locked: &'a Locked,
     pub(super) evaluations: &'a [Evaluation],
+    pub(super) graphs: &'a crate::graph::Graphs,
+    pub(super) worker: Option<&'a str>,
     pub(super) vetted: Option<&'a crate::vet::Planned>,
     /// The programs offered for the worker, by name and directory.
     pub(super) programs: &'a [(String, String)],
@@ -348,6 +341,10 @@ pub(super) fn plan(
     if crate::work::of(repo, root)?.is_none() {
         return Ok(Err(Fallback::of("unworked", manifest)));
     }
+    let Some((os, arch)) = asked.worker.and_then(|worker| worker.split_once('/')) else {
+        return Ok(Err(Fallback::of("platform", manifest)));
+    };
+    let worker_graph = crate::graph::evaluation(os, arch);
     let unoptimized = repo.profile()? != Profile::Production;
     let mut builds = Vec::new();
     let mut lang = String::new();
@@ -355,12 +352,7 @@ pub(super) fn plan(
     // Each graph a module's programs are linked from: its name, the
     // programs, whether unoptimized, and whether for the worker.
     type Wanted<'a> = (String, &'a [(String, String)], bool, bool);
-    let mut wanted: Vec<Wanted> = vec![(
-        crate::graph::of_the_worker(),
-        asked.programs,
-        unoptimized,
-        true,
-    )];
+    let mut wanted: Vec<Wanted> = vec![(worker_graph.clone(), asked.programs, unoptimized, true)];
     for shipped in asked.shipped.iter().filter(|s| !s.programs.is_empty()) {
         wanted.push((
             crate::graph::evaluation(&shipped.os, &shipped.arch),
@@ -370,18 +362,18 @@ pub(super) fn plan(
         ));
     }
     for (name, programs, unoptimized, worker) in wanted {
-        let admitted =
-            match crate::graph::admit_of(repo, root, asked.module, asked.evaluations, &name)? {
-                Ok(admitted) => admitted,
-                Err(fallback) => return Ok(Err(fallback)),
-            };
+        let admitted = match crate::graph::admit_of(repo, root, asked.module, asked.graphs, &name)?
+        {
+            Ok(admitted) => admitted,
+            Err(fallback) => return Ok(Err(fallback)),
+        };
         let Some((os, arch)) = admitted.graph.platform.split_once('/') else {
             return Ok(Err(Fallback::of("no-package", name)));
         };
         // The worker's platform is one whose standard library is
         // compiled for it, as the profile has it: a worker's, or one the
         // module ships for.
-        let declared = crate::listed::WORKERS.contains(&(os, arch))
+        let declared = crate::listed::workers(repo).any(|p| p == (os, arch))
             || asked.shipped.iter().any(|s| s.os == os && s.arch == arch);
         if built_as(os, arch).is_none() || !declared {
             return Ok(Err(Fallback::of(
@@ -404,8 +396,8 @@ pub(super) fn plan(
     let tested = if asked.tested.is_empty() {
         false
     } else {
-        let name = crate::graph::of_the_worker();
-        match crate::graph::admit_of(repo, root, asked.module, asked.evaluations, &name)? {
+        let name = worker_graph;
+        match crate::graph::admit_of(repo, root, asked.module, asked.graphs, &name)? {
             Ok(admitted) => {
                 let (os, arch) = admitted.graph.platform.split_once('/').unwrap_or_default();
                 let found = builds
@@ -512,7 +504,7 @@ fn building(
 /// Each package from outside the module a program or a test may be
 /// linked with: every one the listing names but the module's own and
 /// `unsafe`, by its import path.
-fn outside(admitted: &Admitted) -> impl Iterator<Item = String> + '_ {
+fn outside<'a>(admitted: &'a Admitted<'a>) -> impl Iterator<Item = String> + 'a {
     admitted
         .graph
         .nodes
@@ -543,7 +535,7 @@ fn units(
     test: Option<(&str, &str)>,
 ) -> Result<Result<(), Fallback>, Error> {
     let manifest = join(root, "go.mod");
-    let reuse = !build.unoptimized && build.platform() == crate::graph::APART;
+    let reuse = !build.unoptimized && build.platform() == crate::graph::vet_platform(repo);
     while let Some(id) = pending.pop() {
         if build.units.contains_key(&id) {
             continue;
@@ -1042,7 +1034,10 @@ impl Linked {
             arguments.push(format!("-X=runtime.godebugDefault={}", program.godebug));
         }
         arguments.push(format!("-buildmode={mode}"));
-        arguments.push(format!("-buildid={LINKED_ID}"));
+        arguments.extend([
+            "-buildid".into(),
+            frontseat_plugin::placeholders::ACTION_ID.into(),
+        ]);
         // What the go command sets of a test program (`testing.testBinary`),
         // and the variables a program's version is linked into.
         let sets: Vec<String> = match tested {

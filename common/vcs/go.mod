@@ -1,6 +1,6 @@
 module github.com/frontseat-dev/frontseat/common/vcs
 
-go 1.27.3
+go 1.27.4
 
 require github.com/frontseat-dev/frontseat/common/git v0.0.0
 

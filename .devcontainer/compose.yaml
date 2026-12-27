@@ -1,0 +1,34 @@
+name: frontseat-dev
+services:
+  dev:
+    platform: linux/arm64
+    build:
+      context: .
+      args:
+        DEV_UID: ${DEV_UID:-1000}
+        DEV_GID: ${DEV_GID:-1000}
+    init: true
+    volumes:
+      - ..:/work
+      - dist:/work/dist
+      - target:/work/target
+      - tools:/home/dev/.local/share/mise
+      - cache:/home/dev/.cache
+      - modules:/home/dev/go
+      - crates:/home/dev/.cargo/registry
+      - storage:/home/dev/.config/frontseat/storage
+    networks: [grid]
+
+networks:
+  grid:
+    external: true
+    name: frontseat-buildbarn_default
+
+volumes:
+  dist:
+  target:
+  tools:
+  cache:
+  modules:
+  crates:
+  storage:

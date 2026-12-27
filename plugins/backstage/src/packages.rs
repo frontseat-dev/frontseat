@@ -300,12 +300,11 @@ fn loadable_swc(repo: &Repository, root: &str) -> Result<(), Error> {
         return Ok(());
     };
     let text = String::from_utf8_lossy(&bytes);
-    for (index, line) in text.lines().enumerate() {
-        let Some(version) = line
-            .trim()
-            .strip_prefix("resolution: \"@swc/core@npm:")
-            .and_then(|rest| rest.strip_suffix('"'))
-        else {
+    for row in frontseat_plugin::javascript::lock_lines(&text) {
+        let Some(("resolution", resolution)) = row.yarn_field() else {
+            continue;
+        };
+        let Some(version) = resolution.strip_prefix("@swc/core@npm:") else {
             continue;
         };
         let Some(release) = frontseat_plugin::tool_version::Release::exact(version) else {
@@ -318,7 +317,7 @@ fn loadable_swc(repo: &Repository, root: &str) -> Result<(), Error> {
                 format!("@swc/core {version} cannot load its native addon on a worker: it caches the addon only beneath directories each of which is root's or the user's own, and a worker's are not"),
                 "Upgrade @swc/core to 1.16.17 or later (`yarn up -R @swc/core`).",
             )
-            .at_line(&lock, i32::try_from(index + 1).unwrap_or(i32::MAX)));
+            .at_line(&lock, row.number));
         }
     }
     Ok(())
@@ -466,7 +465,7 @@ fn repository_project(repository: &Repo) -> Project {
             // package's own source, by the repository's types and by each
             // package, as the checkout's would be.
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         },
         InputSet {
             name: "configuration".into(),
@@ -512,7 +511,7 @@ fn repository_project(repository: &Repo) -> Project {
             .map(Input::source)
             .to_vec(),
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         });
         provides.push(Provision {
             coordinate: Some(sources(name)),
@@ -741,7 +740,7 @@ fn package_project(
                 .map(Input::source)
                 .to_vec(),
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         }],
         requires,
         provides,
@@ -881,6 +880,7 @@ fn production_installs(
             ])
             .output(Output::required(format!("{app}/node_modules/")))
             .on(platform.as_str());
+        action = frontseat_plugin::javascript::native_install(repo, action);
         // A workspace keeps what Yarn could not hoist in a node_modules of
         // its own.
         for workspace in &workspaces {
@@ -1497,6 +1497,11 @@ mod tests {
                 format!("{fixture}\n\"@swc/core@npm:^1.15.6\":\n  version: {version}\n  resolution: \"@swc/core@npm:{version}\"\n  languageName: node\n  linkType: hard\n"),
             )
         };
+        let nested = repository().with(
+            "yarn.lock",
+            "pkg:\n  dependencies:\n    resolution: \"@swc/core@npm:1.16.13\"\n",
+        );
+        assert_eq!(projects(nested, &["plugins/hello"]).len(), 1);
         for version in ["1.16.12", "1.16.13", "1.16.16"] {
             let refused = plugin
                 .analyze(&TestHost::new(lock(version)), &context, &["plugins/hello"])

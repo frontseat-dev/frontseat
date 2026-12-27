@@ -12,7 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/frontseat-dev/frontseat/core/telemetry"
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 )
 
 // A run nobody traces pays nothing for the spans along its way: they

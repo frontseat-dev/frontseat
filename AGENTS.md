@@ -1,17 +1,10 @@
 # Working in this repository
 
-Frontseat is a remote-first, agent-first build tool, and this repository
-builds it. These are the rules every change keeps, each with what holds
-it. A rule marked *target* is where the code is going, not where it is;
-the change that brings the code there also turns on what holds it.
-
-`build/` (which covers every part a server program is made of: `core/`,
-`common/`, `sandbox/`, `grid/`, `workspace/` and `cmd/` too), `stack/`,
-`specs/` and `plugins/` (which covers the plugin SDK and its testkit
-too) each have an `AGENTS.md` of the mistakes made
-there and the check that stops each. Read the one of the part you change
-before you change it; a new mistake is added there, with its check, in
-the change that fixes it.
+Read the applicable build, specs or plugins AGENTS.md before editing.
+The optional local grid lives in `grid/buildbarn`. Keep the CLI independent
+of Docker, managed workspace selection and platform credentials.
+`TestBuildCLIHasNoPlatformCommands` and `TestClientProductionDependencyClosure`
+check this boundary.
 
 ## Before you build
 
@@ -44,25 +37,25 @@ the change that fixes it.
 
 ## Building
 
-- **mise bootstraps, Frontseat builds itself.** mise installs the pinned
-  tools and builds Frontseat into `dist/` (`mise run build`); `mise start`
-  brings the local stack up from the checkout (`frontseat-stack up`): one
-  container of `stack/image`, as it is for anyone who runs Frontseat
-  locally.
-  From there a contributor builds in a workspace with `frontseat build`.
-  Held by: the self-build spec (`specs/build/self_test.go`). Frontseat
-  runs this repository's own tests too, on the grid, as `frontseat test`
-  does (`TestRunsThisRepositorysOwnTestsOnTheGrid`); a test that needs the
-  local stack itself says so first and is skipped there, its Component's
-  catalog file telling it there is none (`spec.frontseat.test.environment`),
-  and `mise run test` runs it. *Target*: Frontseat builds its images and
-  docs too, and runs the stack's specs beside a stack of the commit; until
-  then they run through mise, and `CONTRIBUTING.md` says which.
+Use `mise run build` for the CLI and plugins, `mise run check` for static
+checks and tests, and `mise run test` for the test suites. Use `mise start`
+and `mise stop` for the optional Compose grid. See CONTRIBUTING.md for the
+REAPI integration checks. Report any checks that could not run.
+
+- **Infer inputs from native tooling by default** (*target*). Ask the
+  pinned tool for its resolved configuration, dependencies, inputs and
+  outputs. Use the same discovery logic locally and on the grid. Only
+  parse project files when a tool cannot supply a necessary fact or
+  needs that fact to start. Document the gap and test the smallest
+  possible reader against the tool. Report tool failures directly.
+  Reserve manual declarations for inputs that cannot be inferred, such
+  as a fixture selected at runtime. See the
+  [plugin author guidance](sdk/plugin/README.md#infer-inputs-with-the-native-tool).
 - **A test is given its package's own directory, and what its project
   depends on**: its program, every file of its package's directory and
   its `testdata`, as the go command runs a test there, and what the
   build hands it (other modules, its module's fetched dependencies). What
-  it reads beyond that, its Component's catalog file names
+  it reads beyond that and the plugin cannot yet infer, its Component's catalog file names
   (`spec.frontseat.test.inputs`, a path from the repository's root
   written `/…`, or what another action left, `//path:what`, its path
   from the repository's root too, as it is in an action's `inputs` and
@@ -89,7 +82,6 @@ the change that fixes it.
   environment as an action of their repository does on the grid. So a
   job's checkout of a commit a workspace built is answered from what the
   grid kept. Held by:
-  `TestACheckoutOfACommitAWorkspaceBuiltIsBuiltByTheCommandLineWithNothingExecuted`,
   `TestAnActionOfARepositoryIsOneActionWhereverTheRepositoryIs`,
   `TestWhatAnActionIsHandedOfAnotherRepositoryIsOneActionWhereverEitherIs`,
   `TestTwoPlacesOfTheWorkspaceAtOnePlaceOfTheRootAreRefused`,
@@ -97,84 +89,6 @@ the change that fixes it.
   `TestACheckAndItsFixAskMiseForTheirEnvironmentOnce`,
   `TestAFixOfARepositoryInAWorkspaceIsGivenWhatItsCheckIs` and
   `TestAPublishOfARepositoryInAWorkspaceIsGivenWhatItsActionsAre`.
-- **A spec is chosen by what it is given.** `mise run test` runs a build
-  spec (`specs/build`) only where its key has no recorded pass (`gate
-  chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
-  program, which the gate builds once and runs itself, as built, reading
-  what it says as `go tool test2json` does; every wasm module the tests
-  are given, in the directory a link given as theirs leads to; the
-  stack, by its container, when that was made and last started, and its
-  image, so that a stack made anew or started again runs every spec, and
-  whose runner and confiner the gate holds to this checkout's by their
-  content (`box.Runs`); what go test is told; every
-  value of the environment the specs are given, which is only what the
-  gate allows of its own (`allowed`: what finds and runs their tools,
-  whose they are, where they keep things, the container runtime and its
-  TLS, whose certificates are keyed by what they hold, a proxy, git's and
-  the gate's own variables); each program the specs run by its name
-  (`ranByName`: git, go, docker, mise, bash, perl), by what it holds
-  where that PATH finds it; what
-  every spec reads of the repository beside its program (`mise.toml`,
-  `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
-  and the package's own files but its Go source); and, for a spec that
-  reaches `ownCheckout`, every file a clone of the repository holds, as
-  it copies them. A link among what the specs read beside the whole
-  tree (beneath the modules' directory, in the fixtures, among the
-  runtime's certificates, or partway along the path to any of them but
-  the modules' directory itself) chooses no spec: every one runs and none is
-  recorded, and the gate says so, since a root reads a link one way and
-  a plain read another; neither the modules the gate prepares nor the
-  repository hold one. A pass alone is recorded, never a failure, and only
-  where the spec passed every time it was run (`-count`, `-cpu`; a gate
-  told to run each no times is refused) and the
-  program ended as its specs said: its summary the last it said and
-  agreeing with its own exit, so one spec that fails as a spec fails
-  leaves the others recorded, and a panic, a timeout, a cleanup that
-  fails after them or a signal leaves none; nothing is where the stack,
-  or anything else the key holds, changed while the specs ran, and where the records are
-  not the user's alone every spec runs and none is recorded. No spec is
-  skipped: one not chosen is not run, and the gate says how many it ran
-  of how many, and how many passed before with the same key. `mise run
-  test:all` runs every one. Of specs/build only `ownCheckout` and
-  `fixtureWorkspace` read the repository's root, and of the test support
-  its program links only `testpins.Go`, `testpins.Own` and testforge's
-  `generatedModule`. Held by:
-  `TestASpecThatPassedIsNotRunAgainWithTheSameKeyAndIsWhereItsKeyChanged`,
-  `TestASpecThatFailedIsNeverRecorded`,
-  `TestNothingIsRecordedWhereTheStackChangedWhileTheSpecsRan`,
-  `TestRecordsOthersMayReadAreNeitherReadNorWritten`,
-  `TestASpecIsRecordedOnlyWhereEveryRepetitionPassed`,
-  `TestNothingIsRecordedWhereTheProgramFailedThoughNoSpecDid`,
-  `TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment`,
-  `TestNothingIsRecordedWhereTheProgramEndedOtherwiseThanItsSpecsSaid`,
-  `TestTheStackIsKnownByItsContainerAndWhenItWasMadeAndStarted`,
-  `TestAToolTheSpecsRunIsKeyedByWhatItHolds`,
-  `TestTheContainerRuntimesTLSIsGivenAndKeyed`,
-  `TestAProgramEndedByASignalIsSaidToHaveBeen`,
-  `TestWhatTheSpecsReadThroughALinkRunsEverySpecAndRecordsNone`,
-  `TestModulesGivenThroughALinkAreKeyedByWhatTheyHold`,
-  `TestALinkPartwayAlongWhatTheSpecsReadRunsEverySpecAndRecordsNone`,
-  `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
-  `TestASpecRunNoTimesIsNeverRecorded`,
-  `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
-  `TestWhatATestReachesIsReadThroughWhatItCalls`,
-  `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
-  `TestAReaderOfTheRootTheGateDoesNotKeyIsFound`. Not held: what a spec
-  fetches from outside (a registry, a forge) and what the grid's cache
-  holds are in no key; a file read by a path that is not the root's
-  (relative to the package, or upward from it) is seen only beneath the
-  package's directory; the test program holds the path of the checkout
-  it was built in, so two checkouts share no pass; a spec's subtests are
-  chosen with it, never apart; a program a tool runs in its turn (git's
-  helpers, what mise installs beyond PATH) and the stack's workers'
-  configuration are keyed only as far as the stack's container is; and
-  no record is ever removed.
-- **The box is built one way** (`stack/box`): by `mise run build`, by the
-  stack and by the gate, and tagged by what it holds. The stack and the
-  tests each run the box built from their checkout, by that tag, never
-  `frontseat-box-image:local`, which any checkout moves (the tests are told
-  the gate's box, `FRONTSEAT_TEST_BOX`). Held for the stack by
-  `TestAStackRunsTheImageAndBoxOfItsCheckout`.
 - **What to build is pointed at**: an entity, a path, or an action as it is
   printed, by `frontseat build`, `frontseat test` and `frontseat
   generate` alike; `generate` keeps what generates source, and a path
@@ -368,8 +282,6 @@ the change that fixes it.
   `TestAnIgnoreFileMadeWhereThereWasNoneIsWaitedOn`,
   `TestAnIgnoreFileReadAsTheRunBeganBeforeItSettledIsReadAgain`,
   `TestARepositoryThatCannotBeOpenedIsAnsweredByWhatTheRunAskedForByName`
-  and the specs `TestAWatchedTestRunsAgainWhatAWriteReachesAndNothingElse`
-  and `TestAWatchedTestRunsAgainWhenOnlyCargosConfigurationChanges`.
   Not held: a file system that does not date a file's changes itself;
   that the daemon's program runs the code of the file it read to say
   what program it is: the system loaded it when the daemon started,
@@ -395,466 +307,18 @@ the change that fixes it.
   `FRONTSEAT_*` variable to decide what it does, and no test switch is
   read by production code: a test passes flags or uses test support. A
   variable is kept only where a process boundary forces it:
-  `FRONTSEAT_CRED_*`, a credential's stand-in inside a sandbox;
   `FRONTSEAT_ENDPOINTS`, the services a test is given;
   `FRONTSEAT_TEST_SRCDIR`, where a test's repository is, from where it
   runs (the gate gives its root whole), so that no test looks up for it
   (`TestATestIsToldWhereItsRepositoryIs`, `TestNoTestLooksUpForWhatItReads`,
-  `TestWhatATestIsToldOfItsRepositoryIsSaidByOneName`). The control plane tells a box's supervisor by the
-  arguments it starts it with (`SandboxSpec.arguments`). A build daemon
+  `TestWhatATestIsToldOfItsRepositoryIsSaidByOneName`). A build daemon
   is told by a file of settings, which the flag that starts it names
   (`frontseat daemon --settings`, `docs/build-settings.md`): the one
   thing a program is told that is no flag, since whoever starts the
   daemon and the daemon read it alike, and a daemon told other settings
   is another.
-- **The command line asks one server, chosen one way.** Every command
-  that asks a server (`version` and `completion` ask none) asks the
-  control plane `$XDG_CONFIG_HOME/frontseat/local/server` names,
-  else the local stack's; the token beside it is presented to that
-  origin alone, never to an address a server answers with, and no
-  redirect is followed with it. A control plane on another machine is
-  asked over https alone, and the SDK sends a token in clear to none
-  (`bearer.Private`). No command takes a server by a flag.
-  Inside a workspace's sandbox, which the command line knows by the
-  sandbox's lock its supervisor holds (`Lock` in `core/ports`: one that
-  names a workspace and is held now, not a file an earlier program left
-  there), a command
-  asks no control plane, and every `workspace` command is refused by
-  name. A command that builds there asks the build daemon of the
-  workspace's directory, which it starts of itself as it does outside
-  (below): told by the settings the sandbox's supervisor wrote of the
-  grid the control plane named (`Settings`), and keeping its state
-  beneath a directory of the sandbox's own (`Builds`). Only the
-  workspace's directory is built there, the nearest above that holds its
-  manifest: a repository in it is no checkout to build alone, and a
-  workspace told nothing to hold yet, or a sandbox told no grid, says
-  so of itself. The sandbox reaches the grid by that one program
-  (`controlplane.Builder`): the build daemon and what it starts, and
-  neither the supervisor nor a shell it serves.
-  A command that builds, tests, runs, queries or releases works on what
-  is where it is run, and takes no workspace by a flag: a workspace is
-  built from inside it, in a shell there (`frontseat workspace ssh`).
-  Outside a sandbox, where a workspace is selected, the one last opened
-  of the control plane asked, such a command is refused by name and
-  runs nothing: it names the workspace and says to run the command in
-  it, by the command's own name and nothing it was given, and what
-  forgets the selection, and no control plane, daemon or SSH client is
-  asked. The selection is this machine's (`context.json`), read in its
-  format alone and believed no further than a workspace's name and a
-  server's address: one last opened of another control plane, which is
-  another origin (`machine.SamePlane`: the scheme and host in any case,
-  a scheme's own port written or not, and nothing resolved), is none
-  selected here to a command that builds, and a `workspace` command told
-  no name is told whose it is. `workspace close` forgets it and asks no
-  one, removing a file it cannot read; `workspace delete` forgets it
-  where the workspace it ended, or was told there is none of, is the
-  one selected of the control plane asked. Whether one is selected is
-  read without the token, and with none selected nothing of a control
-  plane's files is read.
-  `workspace forward [NAME] PORT` reaches a port of a workspace's
-  sandbox from this machine: it listens on this machine's loopback and
-  nowhere else, at the same port unless `--listen` says another, and
-  carries each connection there through that control plane
-  (`Workspace.Forward`), until it is interrupted, when it has ended
-  everything it started.
-  With no workspace selected, it works on the directory it is run in,
-  and asks no control plane either: it asks the build daemon of that
-  directory, the nearest above it that is a
-  workspace or a repository, which the command line starts of itself
-  (`frontseat daemon`, this program again) where this machine was told
-  its grid (`build.yaml`, `docs/build-settings.md`). The directory is
-  the user's own, by its owner as git holds a repository to its user: a
-  marker in another's is passed over. The settings are theirs alone to
-  write, as where the control plane is: a file or a directory others
-  may write is refused. That daemon serves
-  on the loopback, to the token it says in its state directory, which
-  is its user's alone. It is known for a daemon by three things, and by
-  nothing it left behind: its state directory's lock is held, which a
-  daemon lets go of last, after everything of it has ended, and by
-  ending however it ends; what it says there is an address of the
-  loopback and a token a daemon mints (`life.Told`); and it gives its
-  own answer to its own call (`life.HelloPath`). What a daemon that died
-  left is removed, and whatever has its port is asked nothing. It is
-  taken where it is the daemon the command
-  would start: made of this program, the settings as they are, every
-  plugin they load and the authorities they name, each by its content,
-  read whole by every command and by the daemon when it starts
-  (`life.Read`), for this directory, with what a publish may be given as
-  it is here. Any other is asked to stop and
-  another started, unless it has something in hand: that one stays, and
-  the command ends saying so (`machine.ErrBusy`). One with nothing to do
-  ends itself. A `workspace`
-  command starts none. So the command line links the build daemon and
-  what it is built on, and nothing of a box, a control plane, a sandbox
-  or the runner (`clientBuilds`, `TestClientProductionDependencyClosure`).
-  Only a command made one that works where it is run
-  (`worksWhereItIsRun`) is given that daemon. A server that did not
-  answer, or refused who asked, is said as the one the command asked:
-  the control plane, by its files as they are named on this machine, or
-  the build daemon, with where what it printed is kept.
-  `frontseat --help` says so. Held by:
-  `TestEveryCommandAsksTheOneControlPlaneTheRuleNames`,
-  `TestAWorkspaceThatIsOpenIsBuiltFromInsideIt`,
-  `TestNoCommandThatBuildsTakesAWorkspace`,
-  `TestWithNoWorkspaceSelectedABuildAsksTheDaemonOfItsDirectory`,
-  `TestAWorkspaceIsSelectedWhereItsControlPlaneIsTheOriginAsked`,
-  `TestABuildOfThisMachinesDirectoryReadsNothingOfTheControlPlanes`,
-  `TestOnlyACommandThatWorksWhereItIsRunIsGivenTheDirectorysDaemon`,
-  `TestClosingAWorkspaceForgetsItHereAndAsksNoOne`,
-  `TestAContextThatCannotBeReadIsRemovedByClosing`,
-  `TestDeletingASelectedWorkspaceThatIsGoneForgetsItHere`,
-  `TestDeletingAWorkspaceForgetsOnlyTheOneSelectedOfItsControlPlane`,
-  `TestAServerThatFailedIsSaidAsTheOneThatWasAsked`,
-  `TestTheBuildDaemonOfADirectoryIsStartedOnceAndFoundAgain`,
-  `TestABuildDaemonOfAnotherVersionOrOtherSettingsIsReplaced`,
-  `TestABuildDaemonWhosePluginsWereWrittenAgainIsReplaced`,
-  `TestWhatADaemonIsMadeOfIsSaidByContent`,
-  `TestWhatADeadDaemonLeftIsNotTakenForADaemon`,
-  `TestOnlyADaemonsOwnAnswerIsTakenForServing`,
-  `TestADaemonHoldsItsDirectoryUntilEverythingOfItHasEnded`,
-  `TestABusyBuildDaemonIsNotStoppedForACommandThatWouldStartAnother`,
-  `TestAMarkerInAnotherUsersDirectoryIsPassedOver`,
-  `TestSettingsOthersCouldWriteStartNoBuildDaemon`,
-  `TestABuildDaemonSaysWhereItServesAndIsAskedWithItsToken`, the spec
-  `TestWithNoWorkspaceTheCommandLineBuildsItsDirectoryThroughADaemonItStarts`,
-  `TestInsideAWorkspaceItsSourceIsFixed`,
-  `TestInsideAWorkspaceABuildAsksTheBuildDaemonOfItsDirectory`,
-  `TestInsideASandboxABuildDaemonIsToldAndKeptWhereTheSandboxSays`,
-  `TestInsideASandboxOnlyTheWorkspacesDirectoryIsBuilt`, the sandbox
-  specs `TestASandboxHoldsOneSupervisorWhichStandsInItsWorkspaceAndKnowsItsName`
-  and `TestWhatBuildsReachesTheGridAndAnotherProgramAShellStartsDoesNot`,
-  `TestTheTokenIsPresentedToTheControlPlaneAlone`,
-  `TestAPortOfThisMachineIsCarriedToAPortOfAWorkspacesSandbox`,
-  `TestAPortIsCarriedFromTheLoopbackAlone`,
-  `TestOnlyAnAddressOfTheLoopbackIsListenedOn`,
-  `TestNoCommandAsksAControlPlaneOnAnotherMachineInClear`,
-  `TestOnlyALockThatNamesAWorkspaceAndIsHeldIsInside` and the SDK's
-  `TestATokenIsPresentedToItsOriginAlone` and
-  `TestATokenIsNotPresentedInClearToAnotherMachine`. Not held: the way
-  to the grid is for a program, and that program is the command line
-  whole. It runs a program of the workspace's (`frontseat run`) and is
-  the build daemon of whatever settings it is given (`frontseat daemon
-  --settings`), so whatever runs in a box reaches the grid by one
-  command of it. The rule keeps a shell's other programs from the grid
-  by accident, and is no boundary against what runs in the box: a box
-  is one trust domain, and no credential of the grid or of a forge is
-  in it. The lock says a supervisor runs to whoever cannot write its
-  directory: whoever can may hold a lock there, and be taken for one.
-  And what `workspace forward` listens on is this machine's loopback,
-  which every program of this machine reaches, whoever runs it: a port
-  carried there is as open as that.
-- **A workspace has one writer.** The control plane alone serves
-  `frontseat.workspace.v1alpha1` and keeps what a workspace is asked for;
-  it tells the workspace's box's supervisor (`frontseat-box`, the
-  sandbox's one program that works for it, which holds the sandbox's
-  lock, and of which a sandbox holds one) what to hold through the
-  supervisor's source API (`frontseat.source.v1alpha1`), at a generation
-  it keeps, and reads back what the supervisor holds, acting on a
-  refusal's reason, never its words. The supervisor keeps no spec: one
-  started again, or told otherwise from inside its sandbox, is told the
-  control plane's again.
-  Inside a sandbox the source is fixed; it is filled from outside. The
-  source port is no boundary inside the box: what holds the workspace is
-  that nothing is read back as what was asked for.
-  A workspace is built from inside it. The control plane neither serves
-  nor forwards the build API: a call of it, beneath a workspace's name or
-  anywhere, is no path the control plane has, a workspace's status says
-  no address to build at, and the Go SDK refuses whatever builds, runs,
-  releases or reads the graph of a workspace a control plane keeps,
-  before anything is asked (`ErrBuiltInside`); the build API is asked of
-  a build daemon, by a client made for it (`Client.Here`). A test that
-  reads a build from outside reaches the box's build daemon as an owner
-  can, over a port carried there (`sandbox/testsupport/testbuild`),
-  which takes it only where it is the box's one daemon, of the
-  workspace's directory, and answers to its token, and lets go of what
-  carried the test there when the test ends.
-  From outside, the control plane carries a workspace's owner, and no
-  one else, to its shell (`/workspaces/{name}/shell`) and to a port of
-  its sandbox (`/workspaces/{name}/ports/{port}`), as bytes of which it
-  reads nothing, by one handler; the port of the source API it carries
-  no one to, the owner neither, and refuses by name with whatever is
-  written for a port and is none, written one way (`plain.Port`):
-  `UNIMPLEMENTED`, `PORT_NOT_SERVED`, with nothing of the sandbox asked.
-  A workspace in no sandbox yet is refused `FAILED_PRECONDITION`,
-  `WORKSPACE_NOT_READY`, and a port that is not reached
-  `FAILED_PRECONDITION`, `PORT_UNREACHED`: most often nothing listens
-  there, which asking again does not mend. What the sandbox service
-  said of it is logged and told to no caller. A workspace is carried 64
-  connections at once, each a stream of whatever provides its sandbox,
-  and one more is refused `RESOURCE_EXHAUSTED`, `TUNNELS_EXHAUSTED`,
-  until one has ended. A connection that is carried has ended both
-  ways, and nothing of it runs, when its handler returns
-  (`sandbox.Carry`): when either end does, or the control plane is
-  closed, which waits for each.
-  Held by: `TestASupervisorStartedAgainOrToldFromInsideIsToldWhatTheControlPlaneKeeps`,
-  `TestASandboxHoldsOneSupervisor`,
-  `TestNoCallOfTheBuildAPIIsServedOrForwardedByTheControlPlane`, the
-  SDK's `TestAWorkspaceAControlPlaneKeepsIsBuiltFromInsideIt`,
-  `TestASupervisorThatIsBringingIsKnownByItsReasonAndNotByItsWords`,
-  `TestWhatASupervisorRefusesToHoldIsRefusedByAReason`,
-  `TestAPortOfAWorkspacesSandboxIsCarriedToItsOwnerAlone`,
-  `TestAPortThatIsNotReachedIsRefusedByNameAndNothingOfWhatWasSaidOfItIsToldTheCaller`,
-  `TestAWorkspaceInNoSandboxYetIsRefusedItsPortsByName`,
-  `TestAWorkspaceIsCarriedSoManyConnectionsAtOnceAndNoMore`,
-  `TestAControlPlaneThatIsClosedHasEndedWhatItCarried`, the sandbox
-  service's `TestATunnelHasEndedBothWaysWhenItsHandlerReturns` and
-  `TestAPortThatIsNotReachedIsRefusedByNameAndNothingOfTheDriversWordsIsSaid`,
-  the test support's `TestTheBuildDaemonOfABoxIsAskedWithItsTokenBeforeATestIsGivenIt`,
-  `TestABoxThatDoesNotHoldItsOneBuildDaemonIsSaidWithWhatWasFound`,
-  `TestLettingGoOfABuildDaemonEndsWhatWasCarriedToIt` and
-  `TestWhatATestReadsOfABuildDaemonIsWhatOneSaysOfItself`, the SDK's
-  `TestAPortOfAWorkspaceIsAskedOfItsControlPlaneByItsNumber` and
-  `TestATunnelRefusedByNameIsReadByItsReason`, and the sandbox
-  specs `TestInsideAWorkspaceItsSourceIsFixedAndItIsFilledFromOutside`,
-  `TestTheSupervisorsSourceAPIIsTheControlPlanesAlone`,
-  `TestAWorkspacesBuildIsReadFromOutsideByItsOwnerThroughAPortCarriedThere` and
-  `TestAPortOfAWorkspacesSandboxIsReachedAsBytesByItsOwner`. Not held:
-  the supervisor serves its source API and its shell on every address
-  of the box (`stack/box.Dockerfile`), and the source API asks no one
-  who they are. Whatever reaches the sandbox's address, its further
-  containers among them, which share its network, can tell the
-  supervisor what to hold, until the control plane tells it again.
-  Bound to the loopback, as the supervisor binds them where it is told
-  nothing, they would be reached through OpenShell if it reaches a port
-  there, as the spec of the port route says it does, and not through a
-  plain container's published port, as the test driver reaches one
-  (`sandbox/testsupport/testcontainer`), under which no box is run
-  here; that was not tried. The port route carries the owner to any port of
-  the box's loopback but the source API's, one the sandbox never said
-  it opens too: `TestNothingListensOnABoxsLoopbackThatTheSpecsDoNotExpect`
-  says which are there, and whether the route must refuse one is not
-  decided. A connection whose caller does not answer its closing is
-  waited for as long as the WebSocket's closing is given, five seconds.
-- **One state root per program.** What a program keeps is beneath one
-  directory: `frontseat-server --state`, `frontseat-runner --state`, and
-  the command line's `$XDG_CONFIG_HOME/frontseat` (else `~/.config/frontseat`) on
-  every system, where a build daemon it started keeps its own beneath
-  `build/`, in a directory named for the directory it builds, and every
-  daemon of its user keeps the plugins it compiled in a directory
-  `compiled` beside `build/`, that only its user may write
-  (`pluginhost.Compiled`): a plugin is compiled once on a machine, and
-  what cannot be read or written there is compiled in memory again,
-  never a failure, after which that daemon compiles in memory for the
-  rest of its life. Not held: that a file another user owns is removed
-  (no test is another user), that two daemons starting at once keep
-  what each other keeps, and that a directory refused is said in the
-  daemon's log. The gate keeps the passes of the build specs it records
-  (`gate chosen`) beneath the user's cache, `frontseat/specs` in
-  `os.UserCacheDir()` (`$XDG_CACHE_HOME`, else `~/.cache`, on Linux;
-  `~/Library/Caches` on macOS), the user's alone, one file for each key
-  of a pass, shared by every checkout. A
-  workspace's sandbox has no such root: what is kept there is beneath
-  `/var/lib/frontseat`, each at one path whatever any program is told
-  (`core/ports`): the sandbox's one lock (`Lock`), which its supervisor
-  holds, the build settings the supervisor writes (`Settings`), and,
-  beneath `Builds`, the state of each build daemon the command line
-  starts there, named for the directory it builds as it is outside, and,
-  beside `Builds`, the plugins they compiled (`compiled`).
-  Not held: all of it is the sandbox's user's to write. The settings
-  the supervisor writes when it starts hold against an accident, and
-  not against a process in the box, which may write others or start a
-  daemon told otherwise: a box is one trust domain, and credentials
-  stay outside it (Security).
-- **A port is said once**, in `core/ports`: a box's supervisor's
-  defaults, the control plane and the test support read it there; a
-  build daemon serves on a port of the loopback it chooses, and says
-  which in its state directory;
-  the stack's image's files (`stack/image`) and `stack/box.Dockerfile`,
-  which cannot, are held to it by `stack/local/ports_test.go`.
-- **The local stack is one container** of `stack/image`, for anyone who
-  runs Frontseat locally and for contributors alike: the grid, the
-  OpenShell gateway and the control plane, each a process s6-overlay
-  supervises, and every sandbox in rootless Podman inside it, and the
-  portal (`portal/`), which its image builds from the checkout as
-  Backstage builds a backend's image and serves as a user of its own,
-  where `core/ports` says (`Portal`), its state on the stack's volume. It is
-  started with what nesting needs and nothing of this machine mounted
-  (`stack/container.go`); `frontseat-stack init` delegates its
-  cgroups, lays out its one volume, and tells the gateway where a
-  sandbox's names of this machine (`host.openshell.internal`,
-  `host.docker.internal`) lead: to this machine, as the container runtime
-  names it, where the person's own services are and the grid's ports are
-  published. A sandbox resolves a name by OpenShell's DNS alone: Podman
-  writes nothing of its own into a sandbox's hosts file. Held by:
-  `TestTheStackBootsAsOneContainer`,
-  `TestTheContainerIsGivenWhatNestingNeedsAndNothingOfThisMachine`,
-  `TestInitSaysWhereASandboxsNamesOfThisMachineLead`,
-  `TestTheStackMakesAWorkspaceWithNothingStartedByHand`,
-  `TestTheStackServesThePortal` and
-  `TestTheStacksImageIsGivenThePortalAsItsRepositoryHoldsIt`. Not held: on a
-  Linux machine's own Docker, the grid is published on the loopback, which
-  the address the runtime gives that machine does not reach.
-  The portal asks no one who they are: it signs in whoever reaches it
-  as a guest (`dangerouslyAllowOutsideDevelopment`), for a token one
-  request mints. So what a guest may do is read: the portal's permission
-  policy allows a permission that says it reads and refuses every other
-  (`portal/packages/backend/src/readOnlyPolicy.ts`), which refuses
-  creating, refreshing and deleting entities and locations, analysing a
-  location (which fetches what it names) and a plugin's proxy; the
-  catalog is read-only besides (`catalog.readonly`), TechDocs builds
-  nothing for whoever asks (`builder: external`), and the backend serves
-  no scaffolder, proxy or MCP actions (`TestTheStackServesThePortal`).
-  What a plugin does without asking the permission framework is not
-  refused by it: a guest still writes their own settings, and whatever
-  a plugin added later serves without a permission. Whatever reaches
-  7007 is such a guest: any program of this machine, since it is
-  published on the loopback, and whatever runs in the container's own
-  network, since it listens on every address of the container. Whether a
-  sandbox's processes reach it through OpenShell's proxy, and whether a
-  web page reaches it by naming the loopback anew (DNS rebinding), were
-  not tried. Its build reaches the network for Yarn's packages, as the
-  image's other downloads do, held by Yarn's lock and not by a checksum
-  the image names.
-- **OpenShell is the only sandbox**, here and in enterprise Kubernetes:
-  every workspace, every runner sandbox of the grid and every CI runner is
-  an OpenShell sandbox, so that the runtime beneath any of them is changed
-  by changing the gateway's driver. OpenShell refuses a sandbox made
-  inside one: what confines an action within it makes no namespace.
-  *Target*: the workspaces, the runner pool and the services a test is
-  given are OpenShell sandboxes now; the CI runners are not yet. Nor,
-  for now, are the workers this repository's own CI runs its actions on
-  (`.github/workflows/frontseat.yml`, on tenant zero): there a plain
-  action is confined by the grid's own runner, in namespaces of its
-  own, and by Landlock within, and not by an OpenShell sandbox:
-  `build-runner` starts the confiner around every command on
-  frontseat's listener, as the stack's runner does. Its tests with
-  services run in OpenShell sandboxes, through its Kubernetes driver
-  (`frontseat-runner --compute kubernetes`). The owner's exception,
-  until the grid there gives each action a sandbox.
-- **An action is confined twice**: by the runner sandbox it runs in, one
-  of a pool `frontseat-runner pool` keeps, one OpenShell sandbox for each
-  slot of the worker, running one action at a time, holding that slot's
-  build directory and nothing of another's, made anew whenever the worker
-  mounts its slot anew or its runner ends; and, within it, by Landlock,
-  which `frontseat-confine` asks for before it runs the command, so that
-  an action writes its own root, the output files beside it, the
-  devices that keep nothing and a temporary directory of its own (its
-  `TMPDIR`, in the slot's `/tmp`, a directory of the stack's disk the pool
-  binds there, since the worker's mount keeps no file's mode; the runner
-  clears every action's before and after each run; an action that
-  runs at the grid's root, every one that reaches no network, has
-  instead the worker's one, `/tmp/frontseat-confine-root`
-  (`confine.RootTemporary`), emptied before and after each action and
-  refused where it cannot be, so that a value naming it is the same on
-  every slot), or, where its runner was started told that `/tmp` is its
-  alone (`frontseat-runner serve --private-temporaries`, as the pool
-  starts a slot's and a test with services its own), all of `/tmp`,
-  which the runner tells the confiner before the request's environment
-  (`confine.PrivateTmp`), never a request, and empties whole before and
-  after each run, a link removed and never followed; and nothing else of
-  the slot, and is not run where the kernel has no Landlock. It reads the rest of the system,
-  the slot too. What runs in each runner sandbox is Frontseat's runner
-  (`frontseat-runner serve`), in bb_runner's place, over Buildbarn's
-  runner protocol: it starts the confiner it was built with, held open
-  from its start (`--confiner`, else `/bb/frontseat-confine`, a file no
-  one but its owner, who is not the runner's user, may write, nor any
-  directory above it), around every command a client of the grid sends,
-  which names none: no command is run otherwise. The confiner is
-  started with no environment of its own, told the action's own input
-  root, reached through no link, where the command runs, and what the
-  request gives, as data; what the daemon tells it is in the action's
-  root (`confine.ActionFile`), read strictly, the daemon's alone to
-  write, and an action whose root says nothing, another client's, is
-  confined all the same; and,
-  a subreaper, it kills everything an action started, after it and
-  before the next, until nothing of it is alive, whatever became of the
-  action's confiner, and ends itself, its sandbox with it, where that
-  takes more than thirty seconds. The
-  runner's socket is root's, and linked where the worker dials it in a
-  directory of root's no sandbox holds (the pool, root, hands it over),
-  so nothing in a sandbox reaches the runner nor replaces it; on Linux
-  7.1 and later Landlock refuses it too. A test with services runs
-  beside its own runner, in a sandbox of its own whose user holds the
-  runner's socket: there Landlock alone refuses it, on 7.1 and later. The pool continues a runner an
-  action stopped. An action that fetches is sent to the slots whose
-  policy lets them reach the hosts named (`network=egress`); every other
-  reaches nothing. `frontseat-confine`, built of `common/confine`
-  alone, so that what it does is what the measured record says
-  (`common/runner/given`), sets the action up, confines it and runs it.
-  What a runner gives an action is in its key by one platform property,
-  `given`, the digest of that record with the version of Landlock the
-  runner's kernel confines by, which the runner advertises (`frontseat-runner
-  given`) and a daemon says of every action: the settings' `platform`
-  says it of a grid, else the record the daemon was built with, and a
-  grid with no worker of it is refused by the property's name. Held by:
-  `TestTheConfinerIsConfineAlone`,
-  `TestAnActionWritesItsOwnRootAndNothingAboveIt`,
-  `TestAnActionWritesAllOfItsTemporariesWhereTheyAreItsSlotsAlone`,
-  `TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole`,
-  `TestNothingAnActionStartedOutlivesIt`,
-  `TestAnActionReachesNoSocketAboveItsRoot`,
-  `TestAnActionIsNotRunUnconfined`,
-  `TestTheRunnersOwnConfinerIsStartedAroundEveryCommand`,
-  `TestACommandThatNamesAConfinerIsConfinedAsAnyOther`,
-  `TestTheConfinerIsStartedWithNothingOfTheRequestsEnvironment`,
-  `TestAConfinerItsRunnerDidNotHoldIsNotRun`,
-  `TestAnActionFileThatCannotBeReadAsOneIsNotRun`,
-  `TestAPluginsInputAtTheActionFileIsRefused`,
-  `TestNoActionsKeyNamesItsConfiner`, `TestAnActionsKeyHoldsWhatItIsGiven`,
-  `TestAGridWithNoWorkerOfWhatTheActionIsGivenIsRefusedByName`,
-  `TestWhatAnActionIsGivenIsWhatTheRecordSays`,
-  `TestAGateMakesNothingForAStackWhoseRunnerIsNotThisCheckouts`,
-  `TestNothingAnActionStartedOutlivesItsRun`,
-  `TestAProcessFoundAliveKeepsTheRunnerEndingThoughItDiesAsItIsKilled`,
-  `TestWhereAnActionRunsIsWhatTheRunnerChecked`,
-  `TestARunnersSocketIsHandedOverOnceOutsideTheSlot`,
-  `TestARunnersSocketIsHandedOverAsWhatWasChecked`,
-  `TestAnActionThatReachesTheNetworkIsSentWhereItMay`,
-  `TestTheInstallOfAToolIsSentWhereTheNetworkIsReached`, the spec
-  `TestAnActionCannotReachItsRunnerNorWriteItsSlot` and the pool's tests
-  (`grid/runner/pool_test.go`). Not held: Landlock's scoping of
-  signals and abstract sockets holds in a plain container and was
-  measured not to inside an OpenShell sandbox, so an action can signal
-  its slot's runner (one stopped is continued, one killed is made anew,
-  each within a round of the pool, though one that stops it again and
-  again stalls its slot), and actions that run one after another in a
-  slot share its loopback. A grid's runner adds the confiner, so an
-  operator who advertises `given` where no runner adds it runs actions
-  unconfined: frontseat cannot see a worker's runner. A change to the
-  confiner that the record's probe does not see changes no key, and is
-  answered from what the grid kept. The record's sections of a fetch
-  and of a slot are measured only against a stack of the checkout, and
-  until they are the record is not whole
-  (`TestTheRecordOfWhatAnActionIsGivenIsWhole` fails there). A daemon
-  told no `given` says the record as it was measured, of one version
-  of Landlock: a grid whose kernel confines by another is refused by
-  name until its settings say the grid's. What another grid's worker adds to an
-  action's environment after its digest (a mirror, as tenant zero's
-  does) is measured of the local stack's alone, and a grid that changes
-  it keeps its `given` unless its operator changes that too. The confiner stays dumpable, since OpenShell reads
-  a connection's ancestors through /proc and refuses what it cannot
-  read: what an action could do to its confiner's other threads through
-  /proc is held by the kernel's ptrace rules alone.
-- **An action runs at one root on every slot.** Every action that
-  reaches no network runs at `/slot/build/action/root` (`exec.HeldRoot`)
-  on every slot of every worker, recorded: it is sent on the grid's
-  platform with `observe=v1`, which only the runners that run there and
-  record serve, so its key says it, and the confiner refuses to run it
-  anywhere else (`confine.Action.Root`). So a tool that writes where it
-  ran into what it makes writes the same bytes wherever it ran. Every
-  plugin is told the root from Analyze on (`Context.root`). A fetch and
-  a program reach the network and run where no root is fixed,
-  unrecorded; a test given services runs in a build directory of its
-  own, held to no root, and is refused by name where it names it. The
-  worker is Buildbarn's, built with Frontseat's patches
-  (`stack/image/buildbarn`), which give a slot's build directory one
-  action directory of a fixed name and one runner of one action at a
-  time: each slot is one worker to the scheduler. Held by:
-  `TestAnActionRunsOnlyAtTheRootItsKeySays`,
-  `TestEveryActionThatReachesNoNetworkRunsAtTheRootRecorded`,
-  `TestATestGivenServicesIsHeldToNoRoot`,
-  `TestTheInstallOfAToolIsSentWhereTheNetworkIsReached`,
-  `TestEveryPluginIsToldTheRootFromAnalyzeOn`,
-  `TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt`,
-  `TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory`,
-  `TestTheStacksWorkerRunsWhatReachesNoNetworkAtTheRootRecorded` and the
-  stack spec of compiles on several slots leaving the same bytes. Not
-  held: a root another grid runs at serves nothing kept at this one, and
-  main's and the branches' workers must share it; a program, a fix and
-  what publishes that name the root are not refused; a slot that
-  records has READDIRPLUS off, which cost a cargo build about a fifth of
-  its time (1.87 to 2.22 s), while recording itself was within noise
-  for go, cargo and npm.
+- The CLI keeps daemon settings and state under `$XDG_CONFIG_HOME/frontseat`
+  or `~/.config/frontseat`. Never trust settings writable by others.
 - **An observed action is kept by what it touched.** Every action that
   reaches no network runs where what it touches of its input root is
   recorded (`observe=v1`): every file it read by content and mode, every
@@ -893,9 +357,8 @@ the change that fixes it.
   `TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches`,
   `TestAnObservedActionsAnswerSaysWhatItTouched`,
   `TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository`,
-  `TestOnlyAWorkerWritesTheActionCache`,
   `TestAMissAsksTheGridForNoResultWhoseListedRecordDoesNotHold`,
-  `TestTheRecordsAnIndexNamesAreReadInBatches` and the stack spec
+  `TestTheRecordsAnIndexNamesAreReadInBatches` and the integration spec
   `TestAnObservedCompileIsKeptByWhatItTouched`. Not held: what an action
   reads outside its root is kept by its command and platform alone; the
   trust that only a worker writes the Action Cache is the grid's
@@ -913,9 +376,11 @@ the change that fixes it.
   what it ran or found is let go of with its memory of records.
 - **A project only its tool can say is planned from what its tool
   said.** An evaluation (the action kind `Evaluate`) is no step of a
-  build: it runs on the grid, observed, for every project with an
-  evaluation whenever a graph is needed (a build, a run, a release plan,
-  a query), and its project is planned from what it said, a file it
+  build. Targeted builds may limit grid evaluations to selected projects
+  and their providers. A plan that discovers unresolved dependencies
+  expands the scope before execution. A partial plan is only reused for
+  the same targets. Whole-workspace requests and graph queries evaluate
+  every project. Each project is planned from what its tool said, a file it
   writes or what it prints (`Evaluate.result`), by `Plan`, which adds
   actions and keeps what Analyze said the project provides and needs or
   says the whole of it in its place (`PlannedInterface`), and finds no
@@ -937,113 +402,30 @@ the change that fixes it.
   refused with why: `TestGenerateIsRefusedOnlyWhereAProducerReachesAProjectThatCouldNotBePlanned`);
   what else it selects is built as usual, and a query lists
   the project with why (`Project.failure`). A Plan's requirement of a
-  project of the same repository is held to what the worker saw the
-  evaluation read. `--only evaluate` is refused as a name no action has.
-  Held by: the specs of `build/engine/engine/evaluate/evaluations_test.go`
+  project of the same repository requires a recorded read of the provider
+  manifest. Observation-capable workers must report the evaluation read.
+  On plain workers the plugin host must record a successful read of that
+  exact file by the consuming Plan. A glob or a missing file never counts.
+  Held by `TestPlainWorkersRequireThePlanToReadTheExactProviderManifest`. `--only evaluate` is refused as a name no action has.
+  Held by: the specs of `build/engine/evaluate/evaluations_test.go`
   and `build/engine/pluginhost/evaluation_test.go`,
   `TestAnEvaluationIsGivenTheRepositoryAsEveryActionSeesIt`,
   `TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName`,
   `TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought`,
   `TestAPlanMayDeclareFurtherEvaluationsForFourRounds`,
   `TestABuildEvaluatesEveryProjectWithAnEvaluation`,
+  `TestTargetedEvaluationIsScopedToTheRequestedProjects`,
   `TestAnEvaluationThatFailsFailsOnlyABuildThatReachesIt`,
   `TestAnEvaluationThatFailedFailsOnlyWhatReachesItsProject`,
   `TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName`,
   `TestABuildThatReachesNoProjectThatCouldNotBePlannedPassesAndOneThatRequiresItFailsNamingWhy`,
   `TestAProgramThatReachesNoProjectThatCouldNotBePlannedRunsAndOneThatRequiresItIsRefused`,
   `TestABuildOfOnlyAnEvaluationIsRefusedAsNoActions`,
-  `TestARunAndAReleaseWorkOnWhatAPlanDeclares` and the stack specs
+  `TestARunAndAReleaseWorkOnWhatAPlanDeclares` and the integration specs
   `TestAnEvaluationRunsOnAWorkerAtTheGridsRoot` and
   `TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead`. Not
   held: that an evaluation walks everything that decides its project's
   closure is the plugin's word.
-- **Main reuses what branches built, and runs fresh only the actions
-  that carry the version or package it, of a unit the release moves.**
-  A build looks an action up in the grid's instance it is told
-  (`grid.instance`), then in each other instance it reads, in order
-  (`grid.reads`, `docs/build-settings.md`), and runs it only where none
-  kept it, and then under its own instance alone: on tenant zero main
-  is `frontseat/main` and reads `frontseat/b`, the instance of branches
-  and workspaces, neither a prefix of the other. What another instance
-  kept is a result a worker wrote, as every result is, and is trusted
-  as one of its own instance's: the owner's accepted trust. It is used
-  only where the grid holds, under the build's own instance, every file
-  it names; what a read instance answers other than a result is taken
-  for nothing kept, since running is always right. When it dials, the
-  daemon is refused by name an instance read that the grid answers
-  InvalidArgument (`reapi.Unread`), which Buildbarn answers only for a
-  name it rejects or an instance it serves no one; PermissionDenied,
-  which Buildbarn answers too while its authorizer cannot be reached or
-  a token has run out, and every other answer, is no refusal, and each
-  action meets it as nothing kept. A mistyped instance is not caught
-  where the grid neither demultiplexes nor authorizes by instance, as
-  the local stack's, of one cache that anyone reads: it answers that it
-  kept nothing, and the build runs what it would have read, for ever;
-  nothing tells an instance empty from one mistyped. How an instance is
-  named is one check, of the settings' file
-  (`buildfile.Grid.CheckInstances`), which a box's supervisor is held to
-  when it starts as its daemon is when it reads them, instances said of
-  no grid among it; the supervisor writes both as it is told them
-  (`--instance`, `--reads`); the local stack tells it neither, being one
-  instance. A refusal of one says which entry it is, never its name. A release's build runs fresh the actions
-  of a unit it moves that carry its version (`Action.versioned`) or
-  package what it ships (the kind `Package`), and no other: the daemon
-  looks neither in its memory of earlier answers nor in any instance's
-  cache for them (`exec.Action.Fresh`). That the daemon does not look
-  is what makes them fresh: it sends `skip_cache_lookup` too, which
-  Buildbarn does not read, its scheduler looking in no cache, and it
-  refuses a grid that answers one from its cache all the same
-  (`cached_result`); Buildbarn may join one to a run of the same digest
-  under the same instance that is under way, which is a run of it all
-  the same. Fresh is no guarantee of where what ships was made: what a
-  fresh action reads is answered as any action's is, from any instance
-  read, so a package a release makes fresh may wrap a compile result a
-  branch's or a workspace's build left under `frontseat/b`. Publishing
-  never runs on the grid. Held by:
-  `TestAResultKeptUnderAnInstanceADaemonReadsIsUsedAndNothingIsRun`,
-  `TestADaemonReadsTheInstancesItsSettingsName`,
-  `TestAnInstanceReadThatFailsIsAMissAndTheDaemonsOwnIsNot`,
-  `TestAnInstanceTheDaemonCannotReadIsRefusedWhenItDials`,
-  `TestADaemonToldToReadAnInstanceItsGridDoesNotServeIsRefusedAtOnce`,
-  `TestAResultReadWhoseFilesAreNotAllHeldIsRunAgain`,
-  `TestAResultReadThatNamesAFileByNoDigestIsRunAgain`,
-  `TestAResultReadWhoseTreeIsLetGoOfWhileItIsReadIsRunAgain`,
-  `TestAFreshActionIsRunWhateverTheGridKept`,
-  `TestFreshIsNoPartOfAnActionsDigestOrKey`,
-  `TestAFreshActionTheGridAnswersFromItsCacheIsRefused`,
-  `TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept`,
-  `TestTheGridsInstancesAreNamedAsAnInstanceIs`,
-  `TestASupervisorIsRefusedTheInstancesItsDaemonWouldRefuse`,
-  `TestASupervisorToldItsInstanceAndWhatItReadsWritesThem` and the spec
-  `TestABuildThatReadsAnotherInstanceRunsNothingThatInstanceBuilt`.
-  Not held: a release made from a workspace runs its fresh actions in
-  that workspace's instance (`frontseat/b`), on the workers that run
-  branch code; only the release CI makes from main runs them on main's
-  workers. That main's misses run on main's workers alone is the grid's
-  configuration (frontseat-enterprise's, on tenant zero), and nothing
-  here proves it. There main's pool of workers is registered at
-  `frontseat/main` alone and its grid socket held to it, the branches'
-  at `frontseat/b`, and an instance's lookup reads what was kept under
-  it alone, never under a parent. The CI job tells a protected ref's
-  build `frontseat/main` reading `frontseat/b`, and any other's
-  `frontseat/b` reading `frontseat/main`
-  (`.github/workflows/frontseat-job.yml`). Not held there: what keeps
-  an action of a branch off `frontseat/main` is that the grid asks who
-  executes, and where it does not ask anyone in the grid's network may
-  execute there and write main's action cache; a protected ref is one
-  of any repository of the organisation, whose actions run on main's
-  workers too; both pools' workers present one certificate of the
-  grid's own, so an action that escaped its runner sandbox could
-  execute under `frontseat/main`, take main's actions as a worker and
-  write main's action cache; waiting on or cancelling an operation is
-  held to no instance, so one that knows an operation's name reads its
-  answer; and main's own results were written by main's workers alone
-  only from the cutover, and only as far as nothing executed under
-  `frontseat/main` before it: the shared pool of before held to no
-  instance could have, and the action cache was not emptied, but the
-  grid's traces of before were looked through for it. The local stack is one instance, its slots shared by every
-  instance.
-
 ## Entities
 
 - The catalog uses Domain, System, Component, API, Resource and Location
@@ -1051,7 +433,7 @@ the change that fixes it.
   and its release unit, saying `grouping: synced`: every component of
   its Systems releases at one version and one tag,
   `frontseat@<version>` (`tag: "{unit}@{version}"`). Its Systems are its functions (`build`,
-  `plugins`, `workspaces`, `grid`, `portal`, `clients`), written in the
+  `plugins`, `grid`, `clients`), written in the
   root `catalog-info.yaml`. A System and the Domain are entities, never
   directories: what is part of one says so (`spec.system`, `spec.domain`),
   in this repository or another. `specs` is part of no System; `api`,
@@ -1060,8 +442,8 @@ the change that fixes it.
   (`metadata.namespace`), and a reference in a catalog file is written
   bare, read in that namespace. An entity is one by its ref, the triple of
   its kind, namespace and name, which is unique in the repository: a
-  Component and a System may share a name (`component:portal`,
-  `system:portal`). A plugin is named `<x>-plugin`, an API `<x>-api`, an
+  Component and a System may share a name (`component:build`,
+  `system:build`). A plugin is named `<x>-plugin`, an API `<x>-api`, an
   SDK `go-sdk` or `plugin-sdk`; its directory is the last element of its
   natural name (`plugins/go` is `go-plugin`, `sdk/go` `go-sdk`,
   `api/build-proto` `build-api`). Held by:
@@ -1069,13 +451,7 @@ the change that fixes it.
 - A Component owns the projects beneath its directory; nothing else owns
   projects. One directory per Component; a Component inside another's
   directory is only where it says `subcomponentOf`. A directory at the
-  top is one Component (`api`, `cli`, `core`, `grid`, `sandbox`,
-  `specs`, `stack`, `testsupport`) or a directory of Components:
-  `plugins/`, `sdk/`, `common/`, `build/`, `workspace/`, `cmd/`,
-  where every program is, each a Component of its own named as the
-  program, and `portal/`, a Yarn workspace that is the Component `portal`, each
-  of its packages a Component of its own (`portal-<package>`) that is
-  its subcomponent; `docs/` holds the TechDocs site and is no Component.
+  `docs/` holds the TechDocs site and is no Component.
 - `dependsOn` is inferred and never written by hand, except the Resources a
   component's tests need. Each API has its own catalog file beside its
   proto module (`api/<name>-proto/catalog-info.yaml`), as each plugin has
@@ -1087,7 +463,7 @@ the change that fixes it.
   (`spec.frontseat.service`), each Component that consumes it is given
   that provider as a service for its tests; an API with more than one
   provider that has one is refused
-  (`build/engine/engine/evaluate/services.go`).
+  (`build/engine/evaluate/services.go`).
 - Every catalog file is listed by the root `Location`, which Frontseat never
   follows: it finds catalog files by name. Every entity a catalog file names
   exists. Held by: `TestThisRepositorysRootLocationListsEveryCatalogFile`
@@ -1095,11 +471,7 @@ the change that fixes it.
 - A program built from source is a dependency no go.mod says: a file
   that has go build, run or install one says what of whose
   (`fromSource`, `specs/architecture/builds_test.go`), and test support
-  never does it. The box image is built by the gate before the tests
-  that need the stack, and the stack's image on that box
-  (`FRONTSEAT_TEST_BOX`, `FRONTSEAT_TEST_LOCAL_IMAGE`); the stack's
-  runner and confiner are held to this checkout's by content first
-  (`box.Runs`).
+  never does it.
 - Components depend on each other without a cycle, tests included; nothing
   depends on `specs`. Held by: the self-build's catalog check, and
   `TestThisRepositorysComponentsDependOnEachOtherWithoutACycle`.
@@ -1190,7 +562,7 @@ the change that fixes it.
   the remote git was given and sends and runs nothing the repository's
   own settings add (`common/git`). A release that could not send a tag
   keeps its tags and ends unpushed, saying which and why, and
-  `frontseat ship` exits 1; made again at the same commit it sends what
+  `frontseat release` exits 1; made again at the same commit it sends what
   was not. Held by:
   `TestAReleasePushesItsTagsAndSaysWhichItCouldNot`,
   `TestATagIsPushedAloneAndNeverOverAnother` and
@@ -1207,8 +579,8 @@ the change that fixes it.
   a forge's command line or a registry's client. Nothing of Frontseat's
   speaks to a forge or a registry. No build runs it. A release runs it
   once every tag is pushed, where the build daemon is
-  (`build/engine/exec/publish`, beside a fix in
-  `build/engine/exec/here`) and never on the grid, with the tools the
+  (`build/execution/publish`, beside a fix in
+  `build/execution/here`) and never on the grid, with the tools the
   repository pins, for each unit it tagged then: the unit that owns the
   action, or, where no entity owns it, each unit of its repository. It
   is given the unit's artifacts, brought from the grid, each at
@@ -1271,10 +643,10 @@ the change that fixes it.
   spec publishes against the local stack.
 - A job releases from its own checkout. A build daemon the command
   line starts in a directory with no workspace's manifest takes it for a
-  checkout it was given (`life.Alone`,
+  checkout it was given (`lifecycle.Alone`,
   `TestADirectoryWithNoManifestIsACheckoutAndOneWithItAWorkspace`), as
   this repository's own job does, which runs `frontseat build`, `test`
-  and `ship` and starts no daemon by hand
+  and `release` and starts no daemon by hand
   (`.github/workflows/frontseat-job.yml`). A checkout is
   one repository, of no name, in the daemon's directory, which it builds
   and releases from as it is and brings nothing into. It plans from the checkout's history, tags there, and
@@ -1333,7 +705,7 @@ the change that fixes it.
   production build builds, so a package that costs what a development
   build should not pay is declared for production alone; the packages
   a plugin names `package` or `package/…` are tried together by
-  `frontseat build --profile production --only package`. Two artifacts
+  `frontseat build --config production --only package`. Two artifacts
   of one name of one Component, and a directory that holds a link or no
   file, fail a release before it tags; two Components' of one name are
   kept apart. Held by:
@@ -1413,7 +785,7 @@ the change that fixes it.
   remote or a cancellation failing fails the plan. A release made again
   is planned as if the tags a release at these commits wrote were not
   there (P0), and is that plan where each is the tag it writes, so its
-  etag holds; any other tag of a unit it moves there is another plan.
+  internal key stays the same. Any other tag of a moving unit changes the key.
   Held by: `TestAUnitThatMovesReleasesWhatItNeedsThatWasNeverReleased`,
   `TestWhatAUnitThatMovesNeedsHoldsAsItWasReleasedAndMovesWhereItIsNot`,
   `TestAUnitWhoseTagRecordsNoWorkspaceMovesOnceWhereWhatMovesNeedsIt`,
@@ -1431,7 +803,7 @@ the change that fixes it.
   `TestANeededUnitThatCannotMoveRefusesThePlanByName`,
   `TestTwoHeldUnitsOfOneRepositoryAreEachToldTheirOwnRelease`,
   `TestAReleaseMadeAgainIsThePlanItWasWhateverOfItIsTagged`,
-  `TestANeededUnitStandingAtItsReleaseHoldsAndAReleaseMadeAgainKeepsItsEtag`,
+  `TestANeededUnitStandingAtItsReleaseHoldsAndAReleaseMadeAgainKeepsItsKey`,
   `TestAJudgeThatFailsFailsThePlanAndReleasesNothing`,
   `TestANeededUnitWhoseCommitsChangedNothingItIsBuiltFromHolds`,
   `TestARequirementIsNamedByItsUnit`,
@@ -1616,39 +988,9 @@ the change that fixes it.
 
 ## Modules and visibility
 
-- The repository is many Go modules, built from the bottom up, so that
-  a change rebuilds what is above it and nothing beside it (a Go module
-  is what Frontseat's Go plugin builds as one): `sdk/go` (the Go SDK);
-  `testsupport` (what a test of any part is helped by); `core` (what
-  every server program is built on); `common/<name>`, what some parts
-  use and others do not, each a module of its own (`confine`, `git`,
-  `vcs`, `record`, `told`, `runner`); `stack` (the local stack and the
-  box); `sandbox`; `build/engine`; `build/daemon` (the build daemon the
-  command line starts for a directory, which knows nothing of a box);
-  `grid` (the runner); `workspace/box`
-  (what fills a workspace, and a box's supervisor, `frontseat-box`: the
-  one program of a sandbox that works for the control plane, holding
-  its lock, filling its workspace and serving its shell, and knowing no
-  build: it is the box's program (`stack/box.Dockerfile`), and a build
-  in a box is the command line's, through the build daemon it starts;
-  no program is both); `workspace/server` (the
-  control plane); a module for each program, `cmd/<binary>`, a thin
-  `main` over the part it runs; `cli` (the command line) and `specs`.
-  Each requires only modules beneath it in that order, which is written
-  once (`moduleOrder`, in `specs/architecture/rules_test.go`); go.work
-  uses and replaces each, and no go.mod replaces anything. Go holds none
-  of the order: under go.work a package imports any module of the
-  workspace, required or not. So every import of a package of another
-  module, a test's too, is held to it by the architecture test: the
-  module is beneath the importing one in `moduleOrder`, and the
-  importing module's go.mod requires it itself
-  (`TestAPackageImportsOnlyWhatItsModuleRequiresBeneathIt`); the rules
-  of each package are beside that, and finer (`policies`). A module
-  added goes where what it requires is beneath it. Held by:
-  `TestAModuleRequiresOnlyWhatIsBeneathIt`,
-  `TestEveryGoModuleIsInTheWorkspaceAndValidation`,
-  `TestLocalModuleRequirementsAreAcyclic`, and the catalog's check for a
-  cycle.
+The SDK is public. Keep all other implementation packages internal to
+the repository. Keep go.work, moduleOrder and the catalog in sync.
+
 - Every module requires each module it requires at the version the
   workspace selects (`go mod graph`), even where its own graph alone
   would select a lower one, so that what it selects built alone is what
@@ -1672,82 +1014,9 @@ the change that fixes it.
   and templates, the API entities' catalog files, and prose. No code, no
   generated code, no Go module, no Cargo package. Held by:
   `TestTheContractsDirectoryHoldsNoCode`.
-- Public, for developers, is in an SDK: the Go SDK (`sdk/go`, package
-  `frontseat`: one `Client` from which workspaces, builds, tests, runs,
-  releases, the graph and credentials are reached; beneath it the API's
-  generated Go, `sdk/go/api`, entity references, `sdk/go/entity`, and a
-  value of the API's enums said by its name or in words, `sdk/go/enum`) and
-  the Rust plugin SDK (`sdk/plugin`) and its testkit
-  (`sdk/plugin-test`). The sandbox API has no client in
-  the SDK: it is served to no one outside, and its Go is generated for
-  the server alone (`sandbox/api`). An SDK depends on nothing of
-  this repository but itself; what a program adds to how a client
-  reaches a server (its telemetry) it passes as an option. Held by:
-  `TestTheGoSDKRequiresNothingOfThisRepository`, and for the plugin SDK
-  `TestRustCratesUseTheSDKAndNeverAnotherPlugin`. The plugin SDK and its
-  testkit (`sdk/plugin-test`, the crate `frontseat-plugin-test`) are
-  publishable, released at the SDK's version, the testkit depending on
-  the SDK by path and that version; every other crate says `publish =
-  false`, and every `Cargo.toml` is a member of the workspace or a
-  fixture beneath `testdata`
-  (`TestOnlyThePluginSDKAndItsTestkitArePublishable`). The testkit is a
-  dependency of tests alone
-  (`TestRustCratesUseTheSDKAndNeverAnotherPlugin`, its controls in
-  `TestTheTestkitIsADependencyOfTestsAlone`).
-- Everything else is this repository's own. Its packages have paths
-  that can be imported, since Go's `internal` directories reach across
-  no module and the repository is many: what holds who imports one,
-  within the repository, is the architecture test (the order of the
-  modules, what the importing module's go.mod requires and the rules of
-  each package), and nothing outside the repository is to rely on it.
-  What
-  frontseat-enterprise may import is on one list with why (`public`, in
-  `specs/architecture/visibility_test.go`): the sandbox service, its
-  generated API, its driver port and the OpenShell driver (`sandbox`,
-  `sandbox/api/...`, `sandbox/driver`, `sandbox/driver/openshell`),
-  which it embeds and composes around and never copies; and what those
-  show in what they export is of an SDK or on that list too
-  (`TestPublicFeatureSignaturesHideImplementationTypes`). A binary's
-  `main` is `cmd/<binary>`; test support is `testsupport/<name>` at
-  the top, or beside the module it starts (`stack/testsupport`,
-  `sandbox/testsupport`, `workspace/server/controlplanetest`,
-  `workspace/server/toldtest`, `specs/buildtest`), which the import
-  rules hold to tests, each place said once (`forTests`, in
-  `specs/architecture/rules_test.go`). A
-  directory is one package, and a fixture beneath `testdata` is a
-  program or internal. Held by:
-  `TestEveryPublicPackageIsInAnSDKOrOnTheList`.
-- Generated code is in the Component that ships it, never beside the
-  contract, and committed: the Go SDK's (`sdk/go/api`), the server's of
-  the plugin contract (`build/engine/pluginapi`), of what a runner is
-  told (`common/runner/runnerapi`), of a box's supervisor's source API
-  (`common/told/sourceapi`) and of the sandbox API, public for
-  frontseat-enterprise (`sandbox/api`), each from a Buf template of its own
-  (`api/buf.gen.*.yaml`), and the plugin SDK's Rust
-  (`sdk/plugin/src/gen`, from `sdk/plugin/generate`). `mise run protos`
-  writes it; `mise run check` fails where it is not what its generator
-  writes now (`gate generated`, `frontseat-plugin-generate --check`).
-  The self-build generates the Go through the Buf plugin and holds the
-  committed copies to it; a Component written into says so in its
-  catalog file (`spec.frontseat.generated`).
-- A port is an interface package, and what implements it is named by
-  one package alone (`common/vcs` and its `common/vcs/git`, which
-  `common/vcs/chosen` alone names, for the program that composes one;
-  the sandbox `driver` and the OpenShell driver; the command line's
-  `cli/internal/vcs` and its `cli/internal/vcs/git`). Go's `internal`
-  holds only the command line's: `common/vcs/git` can be imported by
-  path, and what refuses it to any other package is the import rules
-  (`policies`, which allow it to `common/vcs/chosen` and to the tests of
-  what fills a workspace) and
-  `TestOnlyOnePackageNamesAVersionControlSystem`. The OpenShell driver
-  is public, for frontseat-enterprise; the driver held in memory is test support, in
-  `drivertest`, and so is the driver of the container runtime
-  (`testcontainer`), which a server's tests use where they need a
-  runtime and no program makes a sandbox with. Only one package on each
-  side names a version control system
-  (`TestOnlyOnePackageNamesAVersionControlSystem`), and no program makes
-  sandboxes with the container runtime
-  (`TestNoProgramMakesSandboxesWithTheContainerRuntime`).
+- Only public SDK packages may be imported by other repositories.
+- Generate the SDK, build, plugin and runner bindings with `mise run protos`.
+  Commit generated bindings with their contracts.
 - A plugin uses the SDK and nothing else of the repository, except a crate
   nested in its own directory. What two plugins need goes into the SDK.
 - Held by: the architecture test (`specs/architecture`):
@@ -1765,33 +1034,19 @@ the change that fixes it.
   occasion it was written on (a review, a proof of concept, a proof),
   and so is a test: `TestATestFileIsNamedForItsSubject`,
   `TestATestIsNamedForItsSubject` (a Go test's name, word by word).
-- Test support for one package is `<package>test` beside it
-  (`sourcetest`, `reapitest`, `plantest`, `toolstest`), as Go's
-  `httptest`; test support shared across packages, and what starts a
-  daemon, a control plane or a sandbox driver for a test, is
-  `testsupport/<name>` at the top or beside the module it serves
-  (`stack/testsupport/testgrid`, `sandbox/testsupport/drivertest`), or
-  a package beside what it starts (`specs/buildtest`,
-  `workspace/server/controlplanetest`, `workspace/server/toldtest`),
-  named what its callers call it (`testgrid`, `testbox`, `testpins`).
-  Test support is never imported by production code.
+- Test support for one package lives beside it, as in `reapitest`.
+  Shared helpers live under `internal/testing/`. The daemon fixture is
+  `specs/buildtest`. Production code imports no test helpers.
 - A package is imported by its own name. An alias is written only where
   Go forces one, the name taken by another import of this repository or
   of the standard library, or by a declaration of the file's package
-  (`execport` beside `os/exec`, `runexec` where the package declares
+  (`runexec` where the package declares
   `run`); where a file's own package has the name, which Go allows but
   reads as itself (`rungit` in a package `git`); and then only under the
   one name the architecture test gives that package. The API's generated
   packages are imported as their service and major version (`buildv1`,
   `pluginv1`). Held by: `TestARepositoryPackageIsImportedByItsOwnName`,
   which leaves out only the generated `*.pb.go` and `*.connect.go`.
-- A binary is `cmd/<binary>` of its module (`cmd/frontseat-box`,
-  `specs/cmd/gate`); a `main` anywhere else is refused by
-  `TestEveryPublicPackageIsInAnSDKOrOnTheList`. *Target*: each is a thin
-  `main` over a package of its module's, as `cli/cmd/frontseat` is over
-  `cli/internal/cmd` and `cmd/frontseat-box` over
-  `workspace/box/supervisor`; `specs/cmd/gate`, `specs/cmd/prepare-modules`
-  and `cmd/frontseat-server` are not yet, and nothing checks it.
 - Every path of this repository a file names is there
   (`TestEveryPathAFileNamesIsThere`); nothing is reserved, as a package
   that declares nothing or a directory of a README alone
@@ -1821,8 +1076,12 @@ the change that fixes it.
   silence, and is not refused by name.
 - Calls are named `Describe` (never `Get`), `List`, `Create`, `Update`,
   `Delete`, `Wait`, `Stream…`, `Cancel`, and a few named verbs (`Plan`,
-  `Exec`, `Pause`, `Resume`, `Set`). Every call has its own request and
-  response; a response wraps its resource in a field named for it.
+  `Exec`, `Pause`, `Resume`, `Set`). Only
+  `frontseat.workspace.v1alpha1.WorkspaceService.AddWorkspaceSources`
+  uses `Add`. Its resource is the workspace, as checked by
+  `TestOnlyWorkspaceServiceCanAddWorkspaceSources`. Every call has its
+  own request and response. A response wraps its resource in a field
+  named for it.
 - An id the server mints is `<resource>_id`; a name the caller chooses is
   `name`. Identifying fields are `REQUIRED`; fields the server sets are
   `OUTPUT_ONLY`.
@@ -1833,7 +1092,7 @@ the change that fixes it.
   that asks for a page at a time (`Collect` gathers one). A
   `Create` that a retry would make twice takes a `request_id`, and the
   same id sent again returns what the first call made; one keyed by a
-  name the caller chooses, or by a plan's `etag`, is that already.
+  name the caller chooses is already idempotent.
 - Long-running work: Create returns at once, with every id a caller follows
   it by (a run's and a release's `build_id`), Describe reads, one unary
   Wait returns when it has ended, and `Stream<X>Events` and
@@ -1854,7 +1113,7 @@ the change that fixes it.
   call gives it; their controls `TestAReasonNoContractNamesIsFound` and
   `TestAReasonItsCallsContractDoesNotNameIsFound`. A call's contract
   is its comment, its service's, its file's header, and the Errors of
-  a call it says it refuses as ("as for PlanRelease"). Not held: a
+  a call it says it refuses as ("as for ListEntities"). Not held: a
   reason given through a value or a method several types have, or by
   what a handler calls in another package (`build/engine/wire`,
   `engine/evaluate`, `backstage`), each held to its domain and to no
@@ -1872,11 +1131,7 @@ the change that fixes it.
   `frontseat.type.v1alpha1`'s (an entity's reference, a version's bump).
   What is served by nothing, as what a runner is told
   (`frontseat.runner.v1alpha1`), is no API and is generated for the
-  server alone; so is what one part of the server serves another alone,
-  a box's supervisor's source API (`frontseat.source.v1alpha1`), on a port of
-  its own (`Source` in `core/ports`) that no route of the control plane's
-  leads to, the one that carries a caller to a port of a sandbox
-  neither.
+  build engine alone.
 - A change to the plugin contract raises `ABI` in the SDK and the host's
   range in the same change; the conformance fixtures name the number.
 - Held by: the API's rules over the contracts as Buf builds them
@@ -1908,16 +1163,11 @@ the change that fixes it.
   a file, a process or a runtime; what reaches a command line is read by
   its own parser first and passed after `--`.
 - A refusal never repeats what it refused: a value may hold a token.
-- Credentials stay outside sandboxes, except a test's disposable
-  credentials for its own services. Not held: a credential kept for a
-  host over https goes with a request a sandbox sends to that host and
-  port in the clear too, since OpenShell's gateway has no rule that asks
-  for TLS (`TestTheGatewayStillSendsACredentialInTheClearWhereASandboxAsks`).
 - **A grid that asks who a build daemon is, is told by a token the daemon
   reads from a file** (owner, 2026-11-16): its settings name the file
   (`grid.token`), with a PEM file of the grid's authorities
   (`grid.authorities`), for the grid and its asset service alike
-  (`build/engine/exec/access`, `docs/build-settings.md`). A token is told
+  (`build/execution/access`, `docs/build-settings.md`). A token is told
   only to a grid known by authorities the daemon was named: the system's
   (`grid.tls`) are chosen by the environment, and a variable would
   choose who is told
@@ -1954,8 +1204,8 @@ the change that fixes it.
   `TestAnAssetServiceThatCannotBeAskedOverTLSIsSaidSo`,
   `TestAnEnvironmentsProxyIsNotTakenToTheGrid`, and actions run through
   stock Buildbarn asking as such a grid does
-  (`TestAnActionRunsOnAGridThatAsksWhoTheDaemonIs`,
-  `TestAnActionAskedForWithATokenThatRanOutIsNotAdmittedAndRunsOnceItIsRenewed`).
+  (,
+  ).
   Not held: what a dial learns of its TLS is one record for all its
   connections, so one answered hides another's refusal; a refusal is not
   waited for though it may be a server's for a while (a front showing a
@@ -1964,7 +1214,7 @@ the change that fixes it.
   refused at its start; a server that asks for a certificate of the
   daemon's and closes without an alert is waited on as not up; and Go's
   GODEBUG settings shape the dial's TLS, though not its authorities
-  (`build/engine/exec/access`).
+  (`build/execution/access`).
   Not served: a token told to a workspace's sandbox, which is still told
   of an unauthenticated grid alone; a certificate of the daemon's own; a
   server name other than the address's; a token the daemon renews itself;
@@ -1977,47 +1227,21 @@ the change that fixes it.
 
 ## Done means
 
-- `mise run check` passes, and `mise run test` with the local stack up,
-  which runs every build spec whose key has no recorded pass and says
-  how many it did not run; `mise run test:all` runs every one of them.
-  Say so where one could not be run, and why.
 - The use case has a spec, seen failing before the code, with its control.
 - What a change costs is measured; code on a path every build takes has a
   budget of time and allocations, held by `mise run check`: its
   allocations wherever its test runs, its time only by the gate's
   budget command, which runs nothing beside it
-  (`testsupport/testbudget`).
+  (`internal/testing/testbudget`).
 - This file, the `AGENTS.md` of the part changed, `README.md` and
   `CONTRIBUTING.md` say what is now true.
 - Someone who did not write it has reviewed it, and nothing they found is
   open. The answer says what was not done.
 
-## Commands
-
-```
-mise install              # the pinned tools
-mise run build            # Frontseat into dist/, and the box image, tagged frontseat-box-image:local too
-mise run build:programs   # Frontseat's programs and plugins into dist/, and no image: what a job builds
-mise run ready            # whether the local stack can be started from this checkout
-mise start                # build, then bring the local stack up from this checkout, on its own box (never `mise up`)
-mise stop                 # bring the local stack down, whichever checkout started it
-mise run check            # what must always pass; needs no stack
-mise run test             # every package whose tests can ask for the local stack, against it, but the build specs that passed with the same key; check runs the rest
-mise run test:all         # the same, every build spec among them
-mise run go:test -- ARGS  # go test with ARGS, over the wasm modules of this checkout, against the local stack
-mise run protos           # lint the contracts and regenerate their Go and Rust
-mise run bench            # measure what is budgeted
-mise run perf             # hold Frontseat to Bazel on the local grid
-mise run compare          # time one workspace with Frontseat and the other build tools
-mise run docs             # build the TechDocs site into site/
-mise run docs:serve       # serve the TechDocs site on http://localhost:8000
-```
-
 ## Shared libraries
 
 | Where | What it holds |
 |---|---|
-| `sdk/go` | The Go SDK's one client (`frontseat.New`), of a control plane or of a build daemon (`Here`), the one reading of a refusal (`Error`, its `Reason…` constants held to what the servers give by `TestEveryReasonAClientIsGivenIsOneTheGoSDKNames`), every list and log as an iterator (`Collect` gathers one), the one reader of a refusal's reason (`Reason`) and of a workspace's name (`IsWorkspaceName`) |
 | `sdk/go/api` | The API's generated Go and Connect clients and handlers |
 | `sdk/go/entity` | Entity references: the one parser and formatter, for a file (`Ref.String`), as a pattern (`Pattern.String`), on a line (`Short`) and among a workspace's entities as briefly as each is found again (`Among`) |
 | `sdk/go/enum` | A value of the API's enums by its own name (`Name`: `BUILD_FAILURE`) or in words (`Word`: `own change`): the SDK's, the command line's and the server's |
@@ -2031,11 +1255,9 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 | `core/image` | An image's reference, read by Docker's own parser, and what the container runtime says an image is started with (`Started`) |
 | `common/runner/testservice` | What a service for tests is held to, for the build daemon and the runner |
 | `common/confine` | How a worker starts and confines an action (`frontseat-confine`) |
-| `build/engine/exec/here` | A command made ready to run where the build daemon is, with the grid's tools: a fix, and what publishes |
+| `build/execution/here` | A command made ready to run where the build daemon is, with the grid's tools: a fix, and what publishes |
 | `core/plain` | Text and names that every reader reads alike: the one reader of a name from outside, a host (`Hostname`), its origin (`OriginOf`, `Ruled`), a path, a program, a parameter, a secret |
 | `common/record/records` | A directory of records, each written whole and read strictly: the control plane's workspaces and credentials, the sandbox service's sandboxes, a workspace's manifest (`Write`) |
-| `core/secretfile` | A secret read from a file and a directory that are the server's alone |
-| `workspace/server/backstage` | The Backstage catalog the control plane resolves entities through |
 | `core/refusal` | A refusal by name: its code, `ErrorInfo` reason and the domain of each service |
 | `core/poll` | Asking again at an interval until what is asked is done (`Until`), or so many times (`Tries`): the server's, the stack's and their test support's one loop of it |
 | `core/keyed` | A lock for each key, kept while anyone holds it or waits for it and let go of after (`Locks`): the control plane's making of a workspace by its name, and the build daemon's bringing of a tool's tree |
@@ -2043,19 +1265,10 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 | `core/page` | A List cut into pages, by `page_size` and `page_token`, and every page of another's List gathered (`All`) |
 | `common/vcs`, `.../vcs/chosen` | What a workspace asks of a version control system, and the one that is used |
 | `common/record`, `common/record/manifest` | A workspace's repositories and entities as they are recorded, and the manifest in its directory (`.frontseat/workspace.yaml`) that what fills it writes and a build reads |
+| `build/grid` | Local storage provider for the daemon’s REAPI and ByteStream services |
 | `build/daemon/directory` | A directory as a build reads it: what its manifest records, and its repositories' history |
-| `common/told` | What a box's supervisor is told of what a workspace is asked for |
-| `stack/local` | What the local stack is, read from its files: the workers' image and platform, what a sandbox is told; the checkout a program is started at (`Checkout`); the directory the command line keeps what it keeps in, and the owner's token and server files beneath it (`Config`, `TokenFile`, `ServerFile`); the container runtime's architecture (`Architecture`, `GOARCH`) and the stack's Podman (`Podman`), each asked one way |
-| `core/ports` | Every port a box and the local stack are reached on, and where a box's sandbox keeps its lock, its build settings and its build daemons' state |
-| `testsupport/*` | Test facilities: pins, Wasm modules, fixtures (`testfiles`, `testforge`, `commits`), budgets |
-| `stack/testsupport/*` | The local stack's test facilities: the box, the gateway, the grid and the owner's token a test is given |
-| `specs/buildtest`, `workspace/server/controlplanetest` | A build started for a test with what fills its directory beside it, and a control plane as `frontseat-server` starts one |
-| `sandbox/testsupport/drivertest` | What any sandbox driver is tested with: the conformance, a running sandbox of the test's own, the driver that holds sandboxes in memory, and a connection to a port that keeps how it was used (`Watched`) |
-| `sandbox/testsupport/testcontainer` | A sandbox driver over the container runtime, for a server's tests that need a runtime; no program makes a sandbox with it |
-| `sandbox/testsupport/testsandbox` | The sandbox API's client and a tunnel to a sandbox's port, for tests: the SDK has none |
-| `sandbox/testsupport/testbuild` | The build daemon of a workspace's sandbox, reached by a test from outside as the workspace's owner can: started by a command in the box, found by what it says of itself there, asked over a port carried into the sandbox; taken only where it is the box's one daemon, of the workspace's directory, and answers to its token, and let go of when the test ends |
-| `testsupport/testwire` | A test's one way to a generated client over the wire, for what the SDK does not serve |
-| `specs/cmd/gate`, `specs/cmd/prepare-modules` | The gate programs, and what builds the plugins for the tests and for `dist/` |
+| `internal/testing/*` | Test facilities: pins, Wasm modules, fixtures (`testfiles`, `testforge`, `commits`), budgets |
+| `internal/testing/testwire` | A test's one way to a generated client over the wire, for what the SDK does not serve |
 | `specs/architecture` | The architecture test: the repository's rules, its catalog, its imports and what is public |
 
 A helper that is in two places is a defect: move it here and delete the

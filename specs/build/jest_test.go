@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 
 	. "github.com/onsi/gomega"
 )
@@ -240,9 +240,11 @@ func TestNpmRefusesARegistryArchiveWhoseBytesDifferFromTheCommittedLock(t *testi
 	spec.Expect(err).NotTo(HaveOccurred())
 	workspace.write("web/package-lock.json", string(changed))
 	refused := workspace.build(of("//web:jest.test"), testsOnly())
-	spec.Expect(refused.cameFrom(label)).To(Equal("executed"))
-	spec.Expect(refused.outcomeOf(label)).NotTo(Equal("passed"))
-	spec.Expect(refused.printed(label)).To(ContainSubstring("EINTEGRITY"))
+	failed := refused.failed()
+	spec.Expect(failed).To(HaveLen(1))
+	spec.Expect(failed[0]).To(ContainSubstring("npm.fetch/jest/-/jest-"))
+	spec.Expect(refused.printed(failed[0])).To(ContainSubstring("EINTEGRITY"))
+	spec.Expect(refused.outcomeOf(label)).To(Equal("skipped"))
 	spec.Expect(refused.outcomeOf("//web:jest.test")).To(Equal("skipped"))
 }
 

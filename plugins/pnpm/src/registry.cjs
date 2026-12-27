@@ -23,6 +23,33 @@ if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.p
 }
 // mise pins the CLI. Only the online install checks for a newer pnpm.
 if (!offline && args[0] === "install") args.push("--config.update-notifier=false");
+// pnpm delegates to its local tarball reader with the original SRI and
+// registry identity. Only the fetch gets staged archives. The plugin
+// excludes projects with workspace hooks from this path.
+function lockedArchive() {
+    const { join } = require("node:path");
+    const dir = join(process.env.HOME, ".npm-archives");
+    function archive(resolution) {
+        return join(dir, Buffer.from(resolution.integrity.slice(7), "base64").toString("hex") + ".tgz");
+    }
+    module.exports.fetchers = [{
+        canFetch(_, resolution) {
+            return resolution.integrity?.startsWith("sha512-") && fs.existsSync(archive(resolution));
+        },
+        fetch(_, resolution) {
+            return { delegate: { ...resolution, tarball: "file:" + archive(resolution) } };
+        },
+    }];
+}
+if (!offline && process.env.HOME && fs.existsSync(require("node:path").join(process.env.HOME, ".npm-archives"))) {
+    const hook = require("node:path").join(process.env.HOME, "locked-archives.cjs");
+    fs.writeFileSync(hook, 'const fs = require("node:fs"); (' + lockedArchive.toString() + ')();', { flag: "wx" });
+    const index = args.indexOf("--ignore-pnpmfile");
+    if (index < 0) throw Error("Archive fetch requires an isolated pnpmfile");
+    // Name the same trusted module explicitly so pnpm never discovers
+    // a default project pnpmfile. The global registration owns the module.
+    args.splice(index, 1, "--config.global-pnpmfile=" + hook, "--config.pnpmfile=" + hook);
+}
 const ran = spawnSync("pnpm", [...args, "--config.registry=" + url.href], { stdio: "inherit" });
 if (ran.error) throw ran.error;
 if (ran.signal) process.kill(process.pid, ran.signal);

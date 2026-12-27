@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
+	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
@@ -61,5 +62,19 @@ func TestEachCommandFlushesItsOwnTrace(t *testing.T) {
 	}
 	if logs != 2 {
 		t.Errorf("got %d logs, want one diagnostic per command", logs)
+	}
+}
+
+func TestHelpAndCompletionDoNotInitializeTelemetry(t *testing.T) {
+	t.Setenv("OTEL_TRACES_EXPORTER", "unsupported")
+	for _, args := range [][]string{{}, {"--help"}, {"help", "build"}, {"execution", "events", "-h"}, {"completion", "bash"}} {
+		if code, err := observedCommand(t.Context(), args); code != 0 || err != nil {
+			t.Errorf("%v: %d, %v", args, code, err)
+		}
+	}
+	for _, args := range [][]string{{"build"}, {"run", "gateway", "--", "--help"}} {
+		if _, err := observedCommand(t.Context(), args); err == nil || !strings.Contains(err.Error(), "OTEL_TRACES_EXPORTER") {
+			t.Errorf("%v should initialize telemetry, got %v", args, err)
+		}
 	}
 }

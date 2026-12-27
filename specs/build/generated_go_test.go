@@ -8,9 +8,9 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/sdk/go"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/sdk/go/buildclient"
 )
 
 // The specs of Go a generator writes use a producer of the workspace's
@@ -115,7 +115,7 @@ func (w *Workspace) runOf(target string) *Build {
 	w.scenario.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run, err := w.daemon().Run(ctx, frontseat.RunRequest{Target: target})
+	run, err := w.daemon().Run(ctx, buildclient.RunRequest{Target: target})
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	defer func() { _, _ = run.Cancel(context.Background()) }()
 	id, err := run.BuildID(ctx)

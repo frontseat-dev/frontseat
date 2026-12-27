@@ -1,0 +1,110 @@
+name: frontseat-buildbarn
+
+x-runner: &runner
+  init: true
+  user: "65532:65532"
+  restart: unless-stopped
+
+services:
+  init:
+    image: ubuntu:24.04
+    network_mode: none
+    volumes:
+      - data:/var/lib/frontseat
+      - arm64-offline:/queues/arm64-offline
+      - arm64-egress:/queues/arm64-egress
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        cd /var/lib/frontseat
+        for dir in chunks mappings actions fsac assets; do
+          mkdir -p "$$dir/persistent_state"
+        done
+        chown -R 65532:65532 /var/lib/frontseat
+        for queue in /queues/*; do
+          mkdir -p "$$queue/build" "$$queue/cache"
+          chown 65532:65532 "$$queue" "$$queue/build" "$$queue/cache"
+        done
+  storage:
+    image: ghcr.io/buildbarn/bb-storage:20261223T153852Z-0a23ec3@sha256:c87d160eccc2f2cbae1c2b50b6bd6bd2c84ad425628fb2c19b3a565b5394a970
+    user: "65532:65532"
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+      - data:/var/lib/frontseat
+    command: ["/config/storage.jsonnet"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  scheduler:
+    image: ghcr.io/buildbarn/bb-scheduler:20261223T194455Z-1ff8201@sha256:c645ace6a9ec6a501cdf735ba91400ba0ddfb95bb79f67a8eefa10101a69383f
+    user: "65532:65532"
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+    command: ["/config/scheduler.jsonnet"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  frontend:
+    image: ghcr.io/buildbarn/bb-storage:20261223T153852Z-0a23ec3@sha256:c87d160eccc2f2cbae1c2b50b6bd6bd2c84ad425628fb2c19b3a565b5394a970
+    user: "65532:65532"
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+    command: ["/config/frontend.jsonnet"]
+    ports: ["127.0.0.1:${GRID_PORT:-8980}:8980"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  assets:
+    image: ghcr.io/buildbarn/bb-remote-asset:20261223T203619Z-bc07d59@sha256:8fb1f09d6a2036de1dd419996f0c85668f12766de4d0d13a3cb1b4f408036e70
+    user: "65532:65532"
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+      - data:/var/lib/frontseat
+    command: ["/config/assets.jsonnet"]
+    ports: ["127.0.0.1:${ASSETS_PORT:-8983}:8983"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  worker:
+    image: ghcr.io/buildbarn/bb-worker:20261223T194455Z-1ff8201@sha256:68716ce372f62888ed4cb5f82ec9a230f641b4e44792357bbe476875c09d6cfc
+    user: "65532:65532"
+    restart: unless-stopped
+    volumes:
+      - ./config:/config:ro
+      - arm64-offline:/queues/arm64-offline
+      - arm64-egress:/queues/arm64-egress
+    command: ["/config/worker.jsonnet"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  runner-arm64-offline:
+    <<: *runner
+    platform: linux/arm64
+    image: frontseat-buildbarn-runner-arm64:local
+    build:
+      context: ../..
+      dockerfile: grid/buildbarn/Dockerfile
+    network_mode: none
+    volumes:
+      - arm64-offline:/worker
+    depends_on:
+      init: {condition: service_completed_successfully}
+  runner-arm64-egress:
+    <<: *runner
+    platform: linux/arm64
+    image: frontseat-buildbarn-runner-arm64:local
+    networks: [egress]
+    pull_policy: never
+    volumes:
+      - arm64-egress:/worker
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+networks:
+  egress:
+
+volumes:
+  data:
+  arm64-offline:
+  arm64-egress:

@@ -14,10 +14,12 @@ use crate::manifest::Module;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, Evaluation};
 
-/// The platform what is built of each package apart is built for, by
-/// the go command's names: what vet type-checks and the facts it learns
-/// are of one platform, whichever worker runs it.
-pub(super) const APART: (&str, &str) = ("linux", "amd64");
+/// Vet and the dependencies compiled for it must agree on the platform.
+pub(super) fn vet_platform<'a>(repo: &'a Repository) -> (&'a str, &'a str) {
+    crate::listed::workers(repo)
+        .next()
+        .expect("at least one worker")
+}
 
 /// Where the evaluation keeps the go command's build cache, beneath the
 /// module, which the go command fills with the test main of each package
@@ -36,7 +38,7 @@ pub(super) const EVALUATED: &str = "_evaluated";
 /// V, m where it is a main module, G the go version its go.mod says and
 /// R what replaces it; I each package it imports, of a package not of
 /// the standard library. Of a package of a main module, beside: D its
-/// directory; g its Go files, as the go command builds them for the
+/// directory; U its module directory; g its Go files, as the go command builds them for the
 /// platform; i the files it passes by; a each file it would build that
 /// is not Go (assembly, cgo, an object, C); X each import it maps to
 /// another package, the import and the package; e each pattern it
@@ -53,7 +55,7 @@ pub(super) const ASKED: &str = concat!(
     r#"{{if .Main}}m{{"\x00"}}{{end}}{{if .GoVersion}}G{{.GoVersion}}{{"\x00"}}{{end}}"#,
     r#"{{with .Replace}}R{{.Path}}{{"\x00"}}{{end}}{{end}}"#,
     r#"{{if not .Standard}}{{range .Imports}}I{{.}}{{"\x00"}}{{end}}{{end}}"#,
-    r#"{{if and .Module .Module.Main}}D{{.Dir}}{{"\x00"}}O{{context.GOOS}}/{{context.GOARCH}}{{"\x00"}}"#,
+    r#"{{if and .Module .Module.Main}}D{{.Dir}}{{"\x00"}}U{{.Root}}{{"\x00"}}O{{context.GOOS}}/{{context.GOARCH}}{{"\x00"}}"#,
     r#"{{range .GoFiles}}g{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .IgnoredGoFiles}}i{{.}}{{"\x00"}}{{end}}{{range .IgnoredOtherFiles}}i{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .SFiles}}a{{.}}{{"\x00"}}{{end}}{{range .CgoFiles}}a{{.}}{{"\x00"}}{{end}}"#,
@@ -77,11 +79,11 @@ pub(super) const ASKED: &str = concat!(
 /// image holds; no line is a pipe.
 const LISTED: &str = concat!(
     "set -e\n",
-    "GOCACHE=$1; export GOCACHE; shift\n",
+    "GOCACHE=$PWD/$1; export GOCACHE; shift\n",
     searched!(),
     "go env GOFLAGS GOAMD64 GOARM64 GOEXPERIMENT GOFIPS140 GOVERSION > \"$HOME/told\"\n",
     "while IFS= read -r told; do printf 'F%s\\0' \"$told\"; done < \"$HOME/told\"\n",
-    "find . -name '*.go' -type f -exec grep -lF '//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
+    "find . -path ./.frontseat -prune -o -name '*.go' -type f -exec grep -lF '//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
     "while IFS= read -r file; do printf 'Y%s\\0' \"$file\"; done < \"$HOME/debugged\"\n",
     "rm -f \"$HOME/told\" \"$HOME/debugged\"\n",
     "exec \"$@\"\n",
@@ -113,14 +115,6 @@ pub(super) fn listable(repo: &Repository) -> bool {
 /// platform.
 pub(super) fn evaluation(os: &str, arch: &str) -> String {
     format!("{}/graph/{os}-{arch}", frontseat_plugin::kinds::EVALUATE)
-}
-
-/// The name of the evaluation of what a module is built of on the
-/// platform of the worker that runs it, which it is told none of: what
-/// a module's programs are linked for, as the go command installs them
-/// for the worker it runs on (`crate::link`).
-pub(super) fn of_the_worker() -> String {
-    format!("{}/graph/worker", frontseat_plugin::kinds::EVALUATE)
 }
 
 /// The workspace the go command finds for a module where its repository
@@ -159,42 +153,25 @@ pub(super) fn evaluate(
     repo: &Repository,
     root: &str,
     workspace: Option<&str>,
-    platform: Option<(&str, &str)>,
+    platform: (&str, &str),
     tags: &[String],
     fetched: &[String],
     replaces: bool,
 ) -> Result<Action, Error> {
     let at = repo.root().trim_end_matches('/');
-    let module = if root.is_empty() {
-        at.to_string()
-    } else {
-        join(at, root)
-    };
-    let work = match workspace {
-        Some(work) => join(at, work),
-        None => "off".to_string(),
-    };
+    let work = crate::work::go_work(at, workspace);
     // The build cache, beneath the module, is said to the shell and not
     // in the environment, which is then every module's alike: what the
     // tools' environment is asked by (`exec/tools`) is the same for each.
-    let cache = join(&module, EVALUATED);
     let arguments = crate::listed::of_every_package(
         &[
-            "sh", "-c", LISTED, "graph", &cache, "go", "list", "-e", "-deps", "-test", ASKED,
+            "sh", "-c", LISTED, "graph", EVALUATED, "go", "list", "-e", "-deps", "-test", ASKED,
         ],
         tags,
     );
-    let (os, arch) = platform.unwrap_or(APART);
-    let mut command = crate::listed::listing(arguments, os, arch);
-    let name = match platform {
-        Some(_) => evaluation(os, arch),
-        None => {
-            // The worker's own platform, which the listing says (`O`).
-            command.environment.remove("GOOS");
-            command.environment.remove("GOARCH");
-            of_the_worker()
-        }
-    };
+    let (os, arch) = platform;
+    let command = crate::listed::listing(arguments, os, arch);
+    let name = evaluation(os, arch);
     let command = command.env("GOWORK", work).env("GODEBUG", "goindex=0");
     // Plan is handed, of the build cache, only the test mains the go
     // command made (`*-d`): the rest says when it was written, and would
@@ -208,10 +185,7 @@ pub(super) fn evaluate(
         // replaces one by a directory, whose go.mod it reads to load the
         // graph of modules (all of it, for a go before graphs were
         // pruned).
-        .inputs(
-            (workspace.is_some() || replaces)
-                .then(|| Input::whole_repository_excerpted(excerpted(root))),
-        )
+        .inputs((workspace.is_some() || replaces).then(|| discovery(root)))
         .inputs([Input::set(crate::inputs::LISTED)])
         .inputs(fetched.iter().map(Input::output)))
 }
@@ -230,6 +204,10 @@ pub(super) fn excerpted(root: &str) -> Vec<String> {
         )
     };
     vec!["**/*.go".to_string(), tests]
+}
+
+pub(super) fn discovery(root: &str) -> Input {
+    Input::repository_discovery(excerpted(root), crate::inputs::placeholders())
 }
 
 /// A module as the go command says a package is of it.
@@ -265,6 +243,7 @@ pub(super) struct Node {
     /// Of a package of a main module: its directory, as the go command
     /// names it.
     pub(super) dir: String,
+    pub(super) module_dir: String,
     pub(super) go_files: Vec<String>,
     pub(super) ignored: Vec<String>,
     /// Whether it would build a file that is not Go.
@@ -294,6 +273,9 @@ impl Node {
 #[derive(Default, Debug)]
 pub(super) struct Graph {
     pub(super) nodes: Vec<Node>,
+    // Full go list IDs distinguish packages rebuilt for different tests.
+    by_id: std::collections::BTreeMap<String, usize>,
+    first_duplicate: Option<usize>,
     /// What the go command was told (`TOLD`, and its version last).
     pub(super) told: Vec<String>,
     /// Each Go file beneath the module that sets a `//go:debug`.
@@ -304,6 +286,10 @@ pub(super) struct Graph {
 }
 
 impl Graph {
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.by_id.get(id).map(|&i| &self.nodes[i])
+    }
+
     /// Whether a package of the listing is the test main of another's
     /// tests: a program the go command names for the package it tests,
     /// of which it lists a package built for those tests.
@@ -322,7 +308,7 @@ impl Graph {
 }
 
 /// Reads what the evaluation printed (`ASKED`).
-pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
+fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
     let mut graph = Graph::default();
     // Each file that holds a directive line, which it says first
     // (`crate::generate::said`), is passed by, whatever bytes it names.
@@ -330,7 +316,10 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
     for (what, value) in crate::listed::letters(manifest, name, content)? {
         let value = value.to_string();
         if what == 'O' {
-            graph.platform = value;
+            if value != graph.platform {
+                crate::listed::check_platform(manifest, name, &value)?;
+                graph.platform = value;
+            }
             continue;
         }
         if what == 'F' && graph.nodes.is_empty() {
@@ -342,6 +331,12 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
             continue;
         }
         if what == 'P' {
+            // Keep the first match even for forward references. Admission
+            // reports a duplicate only after checking the preceding nodes.
+            let i = graph.nodes.len();
+            if *graph.by_id.entry(value.clone()).or_insert(i) != i {
+                graph.first_duplicate.get_or_insert(i);
+            }
             graph.nodes.push(Node {
                 id: value,
                 ..Node::default()
@@ -371,6 +366,7 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
             'R' => node.module.as_mut().ok_or_else(module)?.replace = Some(value),
             'I' => node.imports.push(value),
             'D' => node.dir = value,
+            'U' => node.module_dir = value,
             'g' => node.go_files.push(value),
             'i' => node.ignored.push(value),
             'a' => node.not_go = true,
@@ -460,8 +456,8 @@ fn workspace_says(raw: &str) -> (Option<String>, bool) {
 
 /// A module admitted, with its graph: every package of it among the
 /// rest, read.
-pub(super) struct Admitted {
-    pub(super) graph: Graph,
+pub(super) struct Admitted<'a> {
+    pub(super) graph: &'a Graph,
     /// The module's path.
     pub(super) module: String,
     /// The go version its go.mod says, as the go command reads it.
@@ -470,7 +466,7 @@ pub(super) struct Admitted {
     pub(super) version: String,
 }
 
-impl Admitted {
+impl Admitted<'_> {
     /// The language version the compiler is told, of the module's go
     /// version, as the go command makes it (`gover.Lang`): its major and
     /// minor numbers, `1.16` where its go.mod says none.
@@ -504,61 +500,63 @@ impl Admitted {
     /// The package of the listing by its import path as the listing
     /// writes it.
     pub(super) fn node(&self, id: &str) -> Option<&Node> {
-        self.graph.nodes.iter().find(|node| node.id == id)
+        self.graph.node(id)
     }
 }
 
-/// Each path a package of any graph evaluated of the module is or
-/// imports, of what it and its tests are built with, every platform's:
-/// none where no graph was evaluated, or one cannot be read.
-pub(super) fn paths_listed(
-    root: &str,
-    manifest: &str,
-    evaluations: &[Evaluation],
-) -> Option<std::collections::BTreeSet<String>> {
-    let graphs = format!("{}/graph/", frontseat_plugin::kinds::EVALUATE);
-    let mut found = std::collections::BTreeSet::new();
-    let mut any = false;
-    for evaluation in evaluations.iter().filter(|evaluation| {
-        evaluation.root == root
-            && evaluation.path.is_empty()
-            && evaluation.action.starts_with(&graphs)
-    }) {
-        let graph = read(manifest, &evaluation.action, &evaluation.content).ok()?;
-        any = true;
-        for node in &graph.nodes {
-            found.insert(node.path().to_string());
-            found.extend(node.imports.iter().cloned());
-        }
-    }
-    any.then_some(found)
+/// One Plan owns the decoded listings for one module. The action name
+/// identifies the platform. Files written alongside a listing are not graphs.
+pub(super) struct Graphs {
+    // A module normally has just the worker and a few cross-build targets.
+    by_action: Vec<(String, Result<Graph, Error>)>,
+    pub(super) imported: std::collections::BTreeSet<String>,
+    pub(super) paths: Option<std::collections::BTreeSet<String>>,
 }
 
-/// The main modules of the workspace, but the module, a package of which
-/// any graph evaluated of the module lists among what it is built with:
-/// none where none was evaluated, or one cannot be read.
-pub(super) fn main_modules_imported(
-    root: &str,
-    manifest: &str,
-    evaluations: &[Evaluation],
-) -> std::collections::BTreeSet<String> {
-    let graphs = format!("{}/graph/", frontseat_plugin::kinds::EVALUATE);
-    let mut found = std::collections::BTreeSet::new();
-    for evaluation in evaluations.iter().filter(|evaluation| {
-        evaluation.root == root
-            && evaluation.path.is_empty()
-            && evaluation.action.starts_with(&graphs)
-    }) {
-        let Ok(graph) = read(manifest, &evaluation.action, &evaluation.content) else {
-            continue;
-        };
-        for node in &graph.nodes {
-            if let Some(of) = node.module.as_ref().filter(|of| of.main) {
-                found.insert(of.path.clone());
+impl Graphs {
+    pub(super) fn new(root: &str, evaluations: &[Evaluation]) -> Self {
+        let manifest = join(root, "go.mod");
+        let prefix = format!("{}/graph/", frontseat_plugin::kinds::EVALUATE);
+        let mut by_action = Vec::new();
+        let mut imported = std::collections::BTreeSet::new();
+        let mut paths = Some(std::collections::BTreeSet::new());
+        for e in evaluations
+            .iter()
+            .filter(|e| e.root == root && e.path.is_empty() && e.action.starts_with(&prefix))
+        {
+            let result = read(&manifest, &e.action, &e.content);
+            if let Ok(graph) = &result {
+                for node in &graph.nodes {
+                    if let Some(of) = node.module.as_ref().filter(|of| of.main) {
+                        imported.insert(of.path.clone());
+                    }
+                    if let Some(paths) = &mut paths {
+                        paths.insert(node.path().to_string());
+                        paths.extend(node.imports.iter().cloned());
+                    }
+                }
+            } else {
+                // An incomplete set of platforms cannot narrow the fetches.
+                paths = None;
             }
+            by_action.push((e.action.clone(), result));
+        }
+        if by_action.is_empty() {
+            paths = None;
+        }
+        Self {
+            by_action,
+            imported,
+            paths,
         }
     }
-    found
+
+    pub(super) fn get(&self, name: &str) -> Option<Result<&Graph, &Error>> {
+        self.by_action
+            .iter()
+            .find(|(action, _)| action == name)
+            .map(|(_, result)| result.as_ref())
+    }
 }
 
 /// Whether a module is admitted to what is built of each package apart,
@@ -567,40 +565,31 @@ pub(super) fn main_modules_imported(
 /// actions. Each reason is one the go command would build the module
 /// otherwise for under the workspace arranged for its actions (a main
 /// module and replacements), or that nothing here builds yet.
-pub(super) fn admit(
+pub(super) fn admit<'a>(
     repo: &Repository,
     root: &str,
     module: &Module,
-    evaluations: &[Evaluation],
-) -> Result<Result<Admitted, Fallback>, Error> {
-    admit_of(
-        repo,
-        root,
-        module,
-        evaluations,
-        &evaluation(APART.0, APART.1),
-    )
+    graphs: &'a Graphs,
+) -> Result<Result<Admitted<'a>, Fallback>, Error> {
+    let (os, arch) = vet_platform(repo);
+    admit_of(repo, root, module, graphs, &evaluation(os, arch))
 }
 
 /// Whether a module is admitted, from what an evaluation of its graph by
 /// name said (`admit`).
-pub(super) fn admit_of(
+pub(super) fn admit_of<'a>(
     repo: &Repository,
     root: &str,
     module: &Module,
-    evaluations: &[Evaluation],
+    graphs: &'a Graphs,
     name: &str,
-) -> Result<Result<Admitted, Fallback>, Error> {
-    let manifest = join(root, "go.mod");
-    let Some(evaluated) = left(evaluations, root, name) else {
-        return Ok(Err(Fallback::of("unlisted", name)));
-    };
-    // What cannot be read says nothing the module could be admitted by,
-    // and it keeps today's actions, which list it themselves.
-    let Ok(graph) = read(&manifest, &evaluated.action, &evaluated.content) else {
-        return Ok(Err(Fallback::of("unread", name)));
-    };
-    Ok(admitting(repo, root, module, graph))
+) -> Result<Result<Admitted<'a>, Fallback>, Error> {
+    match graphs.get(name) {
+        None => Ok(Err(Fallback::of("unlisted", name))),
+        Some(Err(e)) if e.reason == "unread-evaluation" => Ok(Err(Fallback::of("unread", name))),
+        Some(Err(e)) => Err(e.clone()),
+        Some(Ok(graph)) => Ok(admitting(repo, root, module, graph)),
+    }
 }
 
 /// What of the repository keeps a module from being admitted, whatever
@@ -652,12 +641,12 @@ fn repository_admits(repo: &Repository, root: &str, manifest: &str) -> Result<()
     Ok(())
 }
 
-fn admitting(
+fn admitting<'a>(
     repo: &Repository,
     root: &str,
     module: &Module,
-    graph: Graph,
-) -> Result<Admitted, Fallback> {
+    graph: &'a Graph,
+) -> Result<Admitted<'a>, Fallback> {
     let manifest = join(root, "go.mod");
     // What the go command is told otherwise than the actions built apart
     // would be, which it lists as nothing.
@@ -696,9 +685,8 @@ fn admitting(
     // Two packages listed by one import path, as a program named for the
     // test main of another package's tests, are told apart by nothing a
     // package is found by here.
-    let mut ids = std::collections::BTreeSet::new();
-    for node in &admitted.graph.nodes {
-        if !ids.insert(node.id.as_str()) {
+    for (i, node) in graph.nodes.iter().enumerate() {
+        if graph.first_duplicate == Some(i) {
             return Err(Fallback::of("listed-twice", node.id.clone()));
         }
         if node.incomplete || node.error.is_some() {
@@ -853,9 +841,81 @@ mod tests {
     /// the go command reads whole for the tests they hold.
     #[test]
     fn a_listing_is_given_the_repository_as_far_as_its_imports_but_its_tests() {
-        assert_eq!(excerpted(""), ["**/*.go", "!**/*_test.go"]);
-        assert_eq!(excerpted("cli"), ["**/*.go", "!cli/**/*_test.go"]);
-        assert_eq!(excerpted("a[b]"), ["**/*.go", "!a\\[b\\]/**/*_test.go"]);
+        assert_eq!(&excerpted("")[..2], ["**/*.go", "!**/*_test.go"]);
+        assert_eq!(&excerpted("cli")[..2], ["**/*.go", "!cli/**/*_test.go"]);
+        assert_eq!(
+            &excerpted("a[b]")[..2],
+            ["**/*.go", "!a\\[b\\]/**/*_test.go"]
+        );
+    }
+
+    #[test]
+    fn package_index_preserves_listing_order_and_full_test_ids() {
+        let graph = read(
+            "go.mod",
+            "evaluate/graph/linux-arm64",
+            b"Pz\0Iapp\0Papp [app.test]\0Papp\0Nfirst\0Papp\0Nsecond\0Pz\0",
+        )
+        .unwrap();
+        assert_eq!(graph.nodes[0].id, "z");
+        assert_eq!(
+            graph.node(&graph.nodes[0].imports[0]).unwrap().name,
+            "first"
+        );
+        assert!(std::ptr::eq(
+            graph.node("app [app.test]").unwrap(),
+            &graph.nodes[1]
+        ));
+        assert!(graph.node("missing").is_none());
+        assert_eq!(graph.first_duplicate, Some(3));
+    }
+
+    #[test]
+    fn a_plan_shares_each_platform_graph_within_one_module() {
+        use crate::vet_tests::left_of;
+        let arm = "evaluate/graph/linux-arm64";
+        let amd = "evaluate/graph/linux-amd64";
+        let mut other = left_of(arm, b"Pother\0".to_vec());
+        other.root = "other".into();
+        let mut output = left_of(arm, b"Poutput\0".to_vec());
+        output.path = "generated".into();
+        let results = [
+            other,
+            output,
+            left_of(arm, b"Parm\0Mapp\0m\0Idep\0Olinux/arm64\0".to_vec()),
+            left_of(amd, b"Pamd\0Olinux/amd64\0".to_vec()),
+        ];
+        let graphs = super::Graphs::new("app", &results);
+        let first = graphs.get(arm).unwrap().unwrap();
+        assert!(std::ptr::eq(first, graphs.get(arm).unwrap().unwrap()));
+        assert_eq!(first.nodes[0].path(), "arm");
+        assert_eq!(graphs.get(amd).unwrap().unwrap().nodes[0].path(), "amd");
+        assert!(graphs.imported.contains("app"));
+        let paths = graphs.paths.as_ref().unwrap();
+        assert_eq!(paths.len(), 3);
+        assert!(paths.contains("dep"));
+    }
+
+    #[test]
+    fn unreadable_platform_keeps_imports_but_prevents_narrowing_fetches() {
+        use crate::vet_tests::left_of;
+        let graphs = super::Graphs::new(
+            "app",
+            &[
+                left_of("evaluate/graph/linux-amd64", b"Nm\0".to_vec()),
+                left_of("evaluate/graph/linux-arm64", b"Ppkg\0Mlocal\0m\0".to_vec()),
+            ],
+        );
+        assert!(graphs.paths.is_none());
+        assert!(graphs.imported.contains("local"));
+        assert!(graphs.get("evaluate/graph/linux-amd64").unwrap().is_err());
+    }
+
+    #[test]
+    fn a_graph_must_match_the_requested_platform() {
+        let result = b"Papp\0Olinux/arm64\0";
+        assert!(read("go.mod", "evaluate/graph/linux-arm64", result).is_ok());
+        assert!(read("go.mod", "evaluate/graph/linux-amd64", result).is_err());
     }
 
     #[test]

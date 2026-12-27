@@ -4,7 +4,7 @@
 # the record a worker kept of what an observed action touched, and the
 # index of a weak key. It is served by nothing, so it has messages and no
 # Connect. It is generated into the daemon's grid client
-# (build/engine/exec/reapi/recordapi); the Remote Execution API's types it
+# (build/execution/reapi/recordapi); the Remote Execution API's types it
 # names are the Go its owners publish. Generated, never edited, and held
 # to what this writes now by `mise run check`. Frontseat builds it as
 # //api:buf.generate/observe, into the server, which says so in its
@@ -18,7 +18,7 @@ managed:
   override:
     - path: buildbarn
       file_option: go_package_prefix
-      value: github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi
+      value: github.com/frontseat-dev/frontseat/build/execution/reapi/recordapi
   disable:
     # The copied-in protos keep the Go packages their owners publish.
     - path: google
@@ -27,7 +27,7 @@ managed:
       file_option: go_package_prefix
 plugins:
   - local: protoc-gen-go
-    out: ../build/engine/exec/reapi/recordapi
+    out: ../build/execution/reapi/recordapi
     opt: paths=source_relative
 inputs:
   - directory: .

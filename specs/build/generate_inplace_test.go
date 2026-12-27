@@ -7,8 +7,8 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
-	"github.com/frontseat-dev/frontseat/testsupport/testpins"
+	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 )
 
 // A generator that writes in place, among files people write, where

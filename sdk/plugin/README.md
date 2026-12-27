@@ -129,6 +129,41 @@ cargo build --release --target wasm32-wasip1
 
 The module is `target/wasm32-wasip1/release/<crate>.wasm`.
 
+## Infer inputs with the native tool
+
+See the [plugin discovery audit](../../docs/plugin-discovery.md) for the
+tools each plugin asks and the files it still reads directly.
+
+The goal for plugin authors is that users can change an import and run
+the same command. For example, the Playwright plugin asks Playwright to
+list a nested suite and uses Node's file access events to find
+shared modules and configuration files.
+
+Let the pinned tool resolve the project's configuration, dependencies,
+inputs and outputs. Prefer its structured output or supported API.
+Cargo's `cargo metadata`, Go's `go list` and TypeScript's
+`tsc --showConfig` answer different parts of that question.
+
+1. During `Analyze`, identify the project and the minimum inputs needed
+   to ask the tool. Reuse the SDK's discovery and installation helpers.
+2. When discovery requires running the tool, declare a cacheable
+   `Evaluate` action. In `Plan`, validate the answer and give each action
+   the files and dependencies it needs. Use the same plan locally and
+   remotely. Surface a tool failure with its diagnostic.
+3. Parse a project file only for a fact the tool cannot expose or needs
+   before it can run. Document the missing capability and the fields
+   read. Reuse a shared reader and test its behavior against the tool.
+   Decoding the tool's own answer is part of normal discovery.
+4. Reserve explicit inputs for exceptional cases, such as a fixture
+   selected by a runtime value that discovery cannot know. For tests,
+   the existing escape hatch is `spec.frontseat.test.inputs`.
+
+Test discovery with a shared file imported through another module.
+The suite should run without a catalog entry for either import. A change
+to the shared file should rerun the suite. An unrelated edit should reuse
+the passing result. Check both execution modes, including a worker
+without file-read tracking.
+
 ## Share a dependency across projects
 
 Use `Action::shared_fetch` in `Analyze` for dependencies already known,
@@ -148,9 +183,23 @@ project files, keep a project fetch. Keep installs that link a workspace
 or run scripts local to that project and offline. Use `fresh_fetch`
 for live checks such as advisory lookups.
 
+## Share a computation across projects
+
+Implement `Plugin::shared` and request its bytes with `repo.compute(key)?`
+from `analyze` or `plan`. Include all parameters in the key. The host
+supplies the repository view, records reads and listings, and isolates
+plugins. A computation cannot request another computation. Native tests
+run the same handler directly. The Go plugin shares merged workspace
+checksums and applies module replacements in each consumer.
+
+Use `DependencyInput.excerpted` for provider-relative source patterns when
+a build or evaluation can use the consuming plugin's `Excerpt` result.
+The patterns apply through transitive dependencies. A whole-file request
+takes precedence. Generated files and artifacts always keep their contents.
+
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABIs 49 and 50. A plugin
+The host in this checkout loads Wasm plugins built for ABI 53. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.

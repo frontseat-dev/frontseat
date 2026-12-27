@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 /// `patchedDependencies` name and the pnpmfiles pnpm loads as it
 /// installs, each relative to the root.
 pub(super) struct Install {
+    pub(super) archives: frontseat_plugin::javascript::Archives,
     pub(super) package: Package,
     pub(super) verify_workspace: bool,
     pub(super) importers: Vec<String>,
@@ -334,6 +335,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         )
     })?;
     let crate::lock::Lock {
+        archives,
         importers,
         copied,
         tarballs,
@@ -350,7 +352,21 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
             }
         }
     }
+    // The native fetcher delegation was verified with pnpm 11.21.
+    // Never enable hooks in a project with a user pnpmfile.
+    let delegate = pnpm
+        .strip_prefix("11.")
+        .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|minor| minor >= 21)
+        && pnpmfiles.is_empty()
+        && copied.is_empty()
+        && tarballs.is_empty();
     Ok(Some(Install {
+        archives: if delegate {
+            archives
+        } else {
+            Default::default()
+        },
         verify_workspace: pnpm.starts_with("11.")
             && !importers.is_empty()
             && pnpmfiles.is_empty()

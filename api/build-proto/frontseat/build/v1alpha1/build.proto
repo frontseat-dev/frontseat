@@ -233,10 +233,12 @@ message Build {
   Counts counts = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Cost is what the build used.
   Cost cost = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Profile is the profile the source was built with: never unspecified.
-  frontseat.type.v1alpha1.Profile profile = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Config is the configuration the source was built with: never unspecified.
+  frontseat.type.v1alpha1.Profile config = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `last_sequence` is the sequence of the build's latest event.
   int64 last_sequence = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Requested operation, including checks and their focused forms.
+  BuildOperation operation = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // State is where a build is.
   enum State {
@@ -356,6 +358,10 @@ message ActionResult {
   // worker took the action. Unset for cache hits and when the grid
   // supplied no valid, ordered pair of timestamps. Zero is a measurement.
   google.protobuf.Duration queue_time = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Effective rule for this check.
+  Rule rule = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // An evaluated requirement was unmet, independently of blocking status.
+  bool violation = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // KeptResult is where the grid's cache keeps an action's result.
@@ -413,22 +419,16 @@ message CreateBuildRequest {
   // is, before the check, and what it changes written to the daemon's
   // checkout; without it a check only reports, and fails the build.
   bool fix = 2;
-  // Profile is the profile the source is built with. Unspecified, it is
+  // Config is the configuration the source is built with. Unspecified, it is
   // PROFILE_DEVELOPMENT. A build may ask for PROFILE_PRODUCTION, to see
   // that what will be released builds: a release builds with it.
-  frontseat.type.v1alpha1.Profile profile = 3;
+  frontseat.type.v1alpha1.Profile config = 3;
   // Only keeps the actions that have one of these names, such as
   // "lint", of whatever the targets point at. Empty keeps every action.
   // A name no action has fails the build, which says so in its failure.
   repeated string only = 4;
-  // Tests keeps the actions that run tests, as the plugin that declared
-  // each says (its test flag), of whatever the targets point at, and
-  // what they need. Where they hold none, the build runs nothing and
-  // ends EXIT_CODE_NO_TESTS_FOUND, saying so in its failure, as Bazel
-  // ends `bazel test` with no test targets. Without it, the build runs
-  // none of them, and builds what each needs, as `bazel build` does,
-  // but a test whose result an action the build keeps reads.
-  bool tests = 5;
+  // Operation selects one execution mode. Unspecified means build.
+  BuildOperation operation = 5;
   // `request_id` makes a retry return the build the first call made: a
   // client that lost the answer sends the same request again with it.
   // It is at most 128 bytes; a UUID serves. The daemon remembers the
@@ -438,16 +438,8 @@ message CreateBuildRequest {
   // not compared with the first request. Empty, every call starts a
   // build.
   string request_id = 6;
-  // Generates keeps the actions that generate source (a producer a
-  // plugin's GeneratedSource names, or an entity's own action that says
-  // what it generates), of whatever the targets point at, whatever
-  // they are named, and what they need: what `frontseat generate` asks
-  // for. Each is held to the checkout's copy of what it generates, as
-  // any build holds it, and fix writes what is out of step. Where they
-  // hold none, the build runs nothing and ends
-  // EXIT_CODE_NO_GENERATORS_FOUND, saying that nothing there generates
-  // source. It does not go with tests.
-  bool generates = 7;
+  // Optional filters for the check operation.
+  RuleFilter rules = 7;
 }
 
 // CreateBuildResponse is the build that was made.
@@ -721,4 +713,22 @@ enum ExitCode {
   // EXIT_CODE_NO_GENERATORS_FOUND: a build that generates (generates)
   // selected nothing that generates source.
   EXIT_CODE_NO_GENERATORS_FOUND = 7;
+}
+
+// BuildOperation selects the actions to run, including their prerequisites.
+enum BuildOperation {
+  // Use the default build operation.
+  BUILD_OPERATION_UNSPECIFIED = 0;
+  // Build projects and test prerequisites.
+  BUILD_OPERATION_BUILD = 1;
+  // Run tests.
+  BUILD_OPERATION_TEST = 2;
+  // Verify generated source or update it when fix is set.
+  BUILD_OPERATION_GENERATE = 3;
+  // Evaluate all selected checks.
+  BUILD_OPERATION_CHECK = 4;
+  // Evaluate lint checks.
+  BUILD_OPERATION_LINT = 5;
+  // Evaluate formatting checks.
+  BUILD_OPERATION_FORMAT = 6;
 }

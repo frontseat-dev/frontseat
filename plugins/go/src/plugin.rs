@@ -1,7 +1,7 @@
 use crate::{
     actions::{Found, Options, Shipped, Tested},
     inputs::input_sets,
-    listed::{Listed, WORKERS},
+    listed::{workers, Listed},
     manifest::{locked, Module},
     programs::{offered, programs},
 };
@@ -19,14 +19,15 @@ pub(super) const TAGS: &str = "tags";
 pub(super) const VERSION: &str = "version";
 
 impl Plugin for GoPlugin {
+    fn shared(&self, repo: &Repository, key: &str) -> Result<Vec<u8>, Error> {
+        crate::work::workspace_sums(repo, key)
+    }
+
     fn describe(&self) -> Description {
         Description {
             name: "go".into(),
-            // What the go command looks at. A directory named testdata
-            // is a fixture's, whatever it holds: the SDK leaves it out.
-            interests: ["**/go.mod", "**/go.sum", "**/*.go"]
-                .map(str::to_string)
-                .to_vec(),
+            // Only a module manifest starts analysis. The SDK excludes testdata.
+            interests: vec!["**/go.mod".into()],
             options: vec![
                 // How long each action that runs tests may take, a
                 // package's tests or one shard of them, as the go
@@ -113,7 +114,7 @@ impl Plugin for GoPlugin {
     }
 
     // What the go command reads of a Go file where it lists packages: as
-    // far as its imports (`crate::excerpt`). Only Go files are excerpted.
+    // far as its imports (`crate::excerpt`).
     fn excerpt(&self, path: &str, content: &[u8]) -> Result<Vec<u8>, Error> {
         if !path.ends_with(".go") {
             return Ok(content.to_vec());
@@ -128,7 +129,7 @@ impl Plugin for GoPlugin {
         action: &str,
         printed: &Printed,
     ) -> Result<Vec<Diagnostic>, Error> {
-        Ok(crate::actions::report(repo.root(), root, action, printed))
+        crate::actions::report(repo.root(), root, action, printed)
     }
 
     // What a module is made of is the go command's to say: its
@@ -155,12 +156,12 @@ impl Plugin for GoPlugin {
         if let Some(modules) = &modules {
             crate::work::plain_flags(&manifest, &modules.goflags)?;
         }
-        let imported = crate::graph::main_modules_imported(root, &manifest, evaluations);
+        let graphs = crate::graph::Graphs::new(root, evaluations);
         let handing = Handing::of(
             &module,
             &locked,
             modules.as_ref(),
-            &imported,
+            &graphs.imported,
             vendor.is_some(),
         );
         // What its actions read of the fetches, and of the workspace
@@ -172,8 +173,7 @@ impl Plugin for GoPlugin {
         // nothing, through one action that gathers them, built in a
         // workspace or alone: it may run the go command over its module
         // or the workspace (`Found::fetched_whole`).
-        let paths = crate::graph::paths_listed(root, &manifest, evaluations);
-        let narrowed = crate::work::narrowed(&locked, modules.as_ref(), paths.as_ref());
+        let narrowed = crate::work::narrowed(&locked, modules.as_ref(), graphs.paths.as_ref());
         let gathered = (workspace.is_some() && !narrowed.metadata.is_empty())
             .then(|| crate::work::gathered(&narrowed));
         let fetched: Vec<Input> = match &gathered {
@@ -197,6 +197,7 @@ impl Plugin for GoPlugin {
             root,
             &module.path,
             evaluations,
+            &graphs,
             options.tags,
             module.unpruned_replacing(root),
         )?;
@@ -206,7 +207,7 @@ impl Plugin for GoPlugin {
         let planned = Planned::of(repo, root, &listed, options.shards)?;
         // Whether its packages are vetted one at a time, or as today's
         // lint vets them: decided here, by name (`crate::graph`).
-        let apart = crate::vet::apart(repo, root, &module, evaluations)?.ok();
+        let apart = crate::vet::apart(repo, root, &module, &graphs)?.ok();
         // And whether its programs are built one package at a time
         // (`crate::link`), or as today's compile and packages build them.
         let tested: Vec<String> = planned
@@ -221,6 +222,8 @@ impl Plugin for GoPlugin {
                 module: &module,
                 locked: &locked,
                 evaluations,
+                graphs: &graphs,
+                worker: modules.as_ref().and_then(|m| m.worker.as_deref()),
                 vetted: apart.as_ref(),
                 programs: &planned.programs,
                 shipped: &planned.shipped,
@@ -229,6 +232,8 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
+        // Release all platform graphs before constructing the action list.
+        drop(graphs);
         // Where its listing named a file with a directive that `go
         // generate ./...` reaches, the one action that runs them all, which
         // only a build that generates keeps.
@@ -315,18 +320,11 @@ impl Plugin for GoPlugin {
                 });
             }
         }
-        // What Analyze said of the module stands, and a module that
-        // requires it is handed what its packages embed by name as well,
-        // as the go command resolved it: beneath a directory whose name
-        // begins with a dot, or in a fixture's, too.
-        //
-        // Where the go command builds it with a module of the repository
-        // its go.mod does not require (one a module it requires requires,
-        // as a go.mod a go.work builds need not say), what Analyze said is
-        // replaced by the same and those beside, and what its go.mod
-        // requires that the go command builds from outside is said to be
-        // from outside.
-        if handing.extras.is_empty() {
+        // Keep the analyzed interface unless Go found extra local modules
+        // or resolved external requirements. A coordinate-only handoff
+        // has no manifest read to justify replacing that interface.
+        let resolved = handing.alone.is_empty() && !handing.external.is_empty();
+        if handing.extras.is_empty() && !resolved {
             let handed = if planned.embeds.is_empty() {
                 Vec::new()
             } else {
@@ -350,10 +348,26 @@ impl Plugin for GoPlugin {
             .at_line(&manifest, *line)
             .help(format!("Require {extra} in the go.mod (`go mod tidy` under the go.work), or replace {alone} by its directory.")));
         }
+        // A replacement outside the workspace's main modules is absent
+        // from work::files. Track its manifest where Go resolved it so
+        // the host can verify the replacement interface on plain REAPI.
+        if let Some(listed) = &modules {
+            for of in listed.modules.iter().filter(|of| !of.main && of.local()) {
+                let file = join(of.dir.as_deref().expect("local module directory"), "go.mod");
+                if repo.read(&file)?.is_none() {
+                    return Err(Error::not_served(
+                        "requirement",
+                        format!("Go resolved {} to a missing {file}", of.path),
+                    )
+                    .at(&manifest));
+                }
+            }
+        }
         let (mut provided, mut requires) = interface(module, &manifest);
         for requirement in &mut requires {
             let path = &requirement.coordinate.as_ref().expect("a coordinate").name;
-            requirement.outside = !handing.local.contains(path) && !handing.alone.contains(path);
+            requirement.outside = !handing.local.contains(path)
+                && (handing.external.contains(path) || !handing.extras.is_empty());
         }
         requires.extend(handing.extras.iter().map(|(path, line)| Requirement {
             outside: false,
@@ -399,8 +413,8 @@ impl Plugin for GoPlugin {
         // a layer of a module admitted to it reads (`crate::vet`): where
         // the go it pins lists what admits it.
         let listable = crate::graph::listable(repo);
-        if listable && !shipped.contains(&crate::graph::APART) {
-            shipped.push(crate::graph::APART);
+        if listable && !shipped.contains(&crate::graph::vet_platform(repo)) {
+            shipped.push(crate::graph::vet_platform(repo));
         }
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
@@ -408,7 +422,7 @@ impl Plugin for GoPlugin {
             &shipped,
         ));
         // Evaluate each worker platform and each declared target platform once.
-        let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
+        let mut platforms: Vec<(&str, &str)> = workers(repo).collect();
         for platform in repo.platforms() {
             if let Some(each) = platform.split_once('/') {
                 if !platforms.contains(&each) {
@@ -418,7 +432,7 @@ impl Plugin for GoPlugin {
         }
         // What it is built of, whole, for the platform what is built of
         // each of its packages apart is built for (`crate::graph`).
-        // What its evaluations are given of the fetches: every go.mod and
+        // What package listings are given of the fetches: every go.mod and
         // archive locked, in a workspace by its go.work.sum and each go.sum
         // of it, any of which the go command takes a module by. The
         // packages they list are what its actions are narrowed by
@@ -438,28 +452,17 @@ impl Plugin for GoPlugin {
             true => built_in.as_ref().map(|workspace| workspace.work.clone()),
             false => None,
         };
-        let mut graphs: Vec<Option<(&str, &str)>> = Vec::new();
-        if listable {
-            graphs.push(Some(crate::graph::APART));
-        }
-        if workspace.is_some() && listable {
-            graphs.push(None);
-            for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
-                graphs.push(Some(*platform));
-            }
-            // And each worker's, which what an action of the module is
-            // given of the module cache is narrowed by: what a package
-            // imports on one platform alone is fetched for it there too.
-            for worker in WORKERS {
-                if !graphs.contains(&Some(worker)) {
-                    graphs.push(Some(worker));
-                }
-            }
-        }
+        let graphs = if workspace.is_some() {
+            platforms.clone()
+        } else if listable {
+            vec![crate::graph::vet_platform(repo)]
+        } else {
+            Vec::new()
+        };
         // Each platform's own evaluation, where no graph is evaluated
         // for it: a graph says all of it (`crate::listed::read`).
         for (os, arch) in platforms {
-            if !graphs.contains(&Some((os, arch))) {
+            if !graphs.contains(&(os, arch)) {
                 actions.push(crate::listed::evaluate(
                     os,
                     arch,
@@ -473,16 +476,13 @@ impl Plugin for GoPlugin {
         // the repository pins (`crate::work`), where it may be built with
         // a module of the repository: in a workspace, or where its go.mod
         // replaces one by a directory and it is not built from a vendor
-        // directory. Asked of the whole repository, it is asked again
-        // whenever any file of it changes: a module built alone of what
-        // it fetches is asked nothing.
+        // directory. Only module metadata enters this listing.
         if built_in.is_some() || (!module.replacements.is_empty() && vendor.is_none()) {
             actions.push(crate::work::evaluate(
                 repo,
-                root,
                 built_in.as_ref(),
                 vendor.is_some(),
-                &fetched,
+                &locked,
             ));
         }
         for platform in graphs {
@@ -566,8 +566,7 @@ struct Planned {
 
 impl Planned {
     fn of(repo: &Repository, root: &str, listed: &Listed, shards: usize) -> Result<Self, Error> {
-        let workers: Vec<_> = WORKERS
-            .iter()
+        let workers: Vec<_> = workers(repo)
             .filter_map(|(os, arch)| listed.of(os, arch))
             .collect();
         let mut packages = std::collections::BTreeSet::new();
@@ -602,7 +601,7 @@ impl Planned {
             tested.push(Tested {
                 directory: directory.to_string(),
                 names,
-                everywhere: built == WORKERS.len(),
+                everywhere: built == workers.len(),
             });
         }
         let programs_of = |listing: &crate::listed::Listing| {
@@ -678,6 +677,7 @@ struct Handing {
     /// does not replace, no go.work uses and nothing vendors: the workspace's, beneath
     /// the module, where the go.work its Arrange writes replaces it.
     alone: Vec<String>,
+    external: std::collections::BTreeSet<String>,
     /// Of `local`, what its go.mod does not require, with the line that
     /// says it: its replace line, or its module line.
     extras: Vec<(String, i32)>,
@@ -719,6 +719,29 @@ impl Handing {
                 .map(|required| required.path.clone())
                 .collect(),
         };
+        // A version in go.mod alone cannot distinguish a sibling from
+        // an external dependency. Use the selected module from go list
+        // and its lock, including a go.work replacement at another path.
+        let required: std::collections::BTreeSet<_> =
+            module.requires.iter().map(|r| r.path.as_str()).collect();
+        let locks: std::collections::BTreeSet<_> = locked
+            .entries
+            .iter()
+            .map(|entry| entry.module.as_str())
+            .collect();
+        let mut external = std::collections::BTreeSet::new();
+        for of in listed.iter().flat_map(|listed| &listed.modules) {
+            if of.main || !required.contains(of.path.as_str()) {
+                continue;
+            }
+            let (path, version) = of
+                .replace
+                .as_ref()
+                .map_or((&of.path, &of.version), |(p, v)| (p, v));
+            if !version.is_empty() && locks.contains(format!("{path}@{version}").as_str()) {
+                external.insert(of.path.clone());
+            }
+        }
         let alone: Vec<String> = module
             .requires
             .iter()
@@ -727,6 +750,7 @@ impl Handing {
             .filter(|_| !vendored)
             .filter(|path| {
                 !local.contains(path)
+                    && !external.contains(path)
                     && !module.replaces(path)
                     && !locked.entries.iter().any(|entry| entry.path == *path)
             })
@@ -761,6 +785,7 @@ impl Handing {
         Self {
             local,
             alone,
+            external,
             extras,
             inputs,
         }

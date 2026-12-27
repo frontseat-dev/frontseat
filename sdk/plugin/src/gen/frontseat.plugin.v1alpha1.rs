@@ -84,6 +84,20 @@ pub struct GlobResponse {
     #[prost(string, repeated, tag = "1")]
     pub paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// ComputeRequest identifies a plugin-defined computation.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ComputeRequest {
+    /// Key includes all parameters other than the tracked source reads.
+    #[prost(string, tag = "1")]
+    pub key: ::prost::alloc::string::String,
+}
+/// ComputeResponse carries an immutable plugin-private value.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ComputeResponse {
+    /// Value is interpreted only by this plugin.
+    #[prost(bytes = "vec", tag = "1")]
+    pub value: ::prost::alloc::vec::Vec<u8>,
+}
 /// ReleaseRoles is what a plugin serves of releasing, said in Describe.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReleaseRoles {
@@ -318,6 +332,11 @@ pub struct Context {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// Default worker OS and architecture, for example "linux/arm64".
+    /// Empty when the execution platform is unknown. Shipping targets
+    /// remain independent of the worker running discovery.
+    #[prost(string, tag = "7")]
+    pub execution_platform: ::prost::alloc::string::String,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set
@@ -1336,7 +1355,7 @@ pub struct SharedFetch {
     /// the asset service fetches it unchecked, and the action cuts each
     /// part out and checks it, leaving nothing where one is not what the
     /// lock says. Either way the action has no network. A shared fetch with
-    /// downloads has no command.
+    /// downloads has no command. A verified file needs no worker.
     #[prost(message, repeated, tag = "2")]
     pub downloads: ::prost::alloc::vec::Vec<Download>,
 }
@@ -1742,10 +1761,17 @@ pub struct WholeRepository {
     /// evaluation is held so too, its own source among it, at each place an
     /// action Analyze declared leaves and in each generated region not
     /// bound into it: it is given the checkout at a place only a Plan's
-    /// action leaves, as it was before that Plan. They select nothing
-    /// more: the action is given the whole repository all the same.
+    /// action leaves, as it was before that Plan.
     #[prost(string, repeated, tag = "2")]
     pub reads: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Only reads restricts this input to the repository-relative patterns
+    /// in reads. At least one positive pattern is required. Output and
+    /// generated-source exclusions still apply. Other inputs are independent.
+    #[prost(bool, tag = "3")]
+    pub only_reads: bool,
+    /// Repository-relative patterns for empty files, as in InputSet.placeholders.
+    #[prost(string, repeated, tag = "4")]
+    pub placeholders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// DependencyInput selects project requirements and places their workspace
 /// handoffs. Transitive requirements are included. Requirements without a
@@ -1760,6 +1786,11 @@ pub struct DependencyInput {
     /// root. Artifact paths retain their provider-relative layout beneath Into.
     #[prost(string, tag = "3")]
     pub into: ::prost::alloc::string::String,
+    /// Provider-relative source patterns for the consuming plugin's Excerpt.
+    /// Applies to direct and transitive providers during builds and evaluations.
+    /// Whole selections win. Generated files and artifacts stay whole.
+    #[prost(string, repeated, tag = "4")]
+    pub excerpted: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Selection names all requirements or exactly one declared requirement.
     #[prost(oneof = "dependency_input::Selection", tags = "1, 2")]
     pub selection: ::core::option::Option<dependency_input::Selection>,
@@ -1784,7 +1815,7 @@ pub mod dependency_input {
 pub struct AllRequirements {}
 /// Download is one thing a shared fetch brings from outside: see
 /// Action.downloads. It is unpacked whole (sha256 and into) or cut into
-/// parts (parts), never both.
+/// parts (parts), or kept as one verified file (sha512 and file).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Download {
     /// Url is the public address of what is downloaded, https. The grid's
@@ -1806,6 +1837,15 @@ pub struct Download {
     /// Nothing else of the download is kept.
     #[prost(message, repeated, tag = "4")]
     pub parts: ::prost::alloc::vec::Vec<Part>,
+    /// SHA-512 of a registry archive, 128 lowercase hex digits. Used with
+    /// file alone. CAS identities remain SHA-256.
+    #[prost(string, tag = "5")]
+    pub sha512: ::prost::alloc::string::String,
+    /// Keep the verified archive as the sole output under ~/.
+    /// An optional public npm archive is omitted for a custom registry.
+    /// No tool, command, extra file or other download is allowed.
+    #[prost(string, tag = "6")]
+    pub file: ::prost::alloc::string::String,
 }
 /// Part is a run of bytes of a download, kept as a file once it is seen
 /// to be what the lock says: see Download.parts.
@@ -2152,10 +2192,16 @@ pub struct InputSet {
     /// takes it excerpts it; one that another selection takes whole is
     /// given whole. Only an evaluation and a build are given excerpts; an
     /// action of another kind that takes a set that excerpts is refused by
-    /// name. A generated source, a file handed and a file an action left are
+    /// name. A generated source and a file an action left are
     /// never excerpted: each is given as it is.
     #[prost(string, repeated, tag = "4")]
     pub excerpted: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Project-relative patterns for files needed only by name during
+    /// discovery. A matching file becomes an empty, non-executable file.
+    /// Full content takes precedence across selections, then excerpts,
+    /// then placeholders. The same action restrictions as excerpted apply.
+    #[prost(string, repeated, tag = "5")]
+    pub placeholders: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// File is a file with its content.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2244,4 +2290,18 @@ pub struct Edit {
     /// the key out.
     #[prost(string, repeated, tag = "4")]
     pub values: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// SharedRequest identifies a plugin-defined computation.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SharedRequest {
+    /// Key includes all parameters other than the tracked source reads.
+    #[prost(string, tag = "1")]
+    pub key: ::prost::alloc::string::String,
+}
+/// SharedResponse carries an immutable plugin-private value.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SharedResponse {
+    /// Value is interpreted only by this plugin.
+    #[prost(bytes = "vec", tag = "1")]
+    pub value: ::prost::alloc::vec::Vec<u8>,
 }

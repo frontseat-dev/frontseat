@@ -11,9 +11,9 @@ import (
 // author's own (TestLookingOnlyWhereItSaysFindsTheSame), over more
 // patterns and paths.
 func TestLookingOnlyWhereItSaysFindsTheSame(t *testing.T) {
-	paths := []string{"a", "a/b", "a/b/c", "ab", "a.go", "b/a", "a/b.go", "[a]/b.go", "a b/c", "a/b/", "é/x", "a//b"}
+	paths := []string{"\xff/a.go", "a", "a/b", "a/b/c", "ab", "a.go", "b/a", "a/b.go", "[a]/b.go", "a b/c", "a/b/", "é/x", "a//b"}
 	for _, patterns := range [][]string{
-		{"a/**"}, {"a/b/**"}, {"a/**/b"}, {"a/{b,c}"}, {"{a,b}/a"}, {"a/"}, {"a/b"}, {"a"}, {"a/b/c/../**"}, {"./a/**"}, {"a//**"}, {"[a]/*.go"}, {"a/**", "!a"}, {"é/*"},
+		{"\ufffd/**"}, {"a/**"}, {"a/b/**"}, {"a/**/b"}, {"a/{b,c}"}, {"{a,b}/a"}, {"a/"}, {"a/b"}, {"a"}, {"a/b/c/../**"}, {"./a/**"}, {"a//**"}, {"[a]/*.go"}, {"a/**", "!a"}, {"é/*"},
 	} {
 		directories, anywhere := pattern.Under(patterns)
 		for _, path := range paths {

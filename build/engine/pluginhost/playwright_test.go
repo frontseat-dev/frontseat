@@ -1,21 +1,21 @@
 package pluginhost_test
 
 import (
-	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
-	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"testing"
+
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
-func playwrightFixture() conformance.Fixture {
-	const report = ".frontseat-playwright.xml"
+func playwrightFixture(t *testing.T) conformance.Fixture {
+	t.Helper()
+	const output = ".frontseat-playwright-imports.json"
 	const manifest = `{"name":"web","devDependencies":{"@playwright/test":"1.58.2"}}`
-	test := asTest(&pluginv1.Action{
-		Name:    "test",
-		Command: &pluginv1.Command{Arguments: fromInstallation("playwright", "test", "--workers=1", "--forbid-only", "--pass-with-no-tests", "--reporter=list,junit")},
-		Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_InputSet{InputSet: "javascript-source"}}, pluginhost.DependencyInput(installed, "{root}")},
-		Tools:   []string{"node"},
-	}, report)
-	test.Command.Environment["PLAYWRIGHT_JUNIT_OUTPUT_FILE"] = report
+	script, err := testmodule.Read("plugins/playwright/src/discover.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	test := readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", string(script), output, "../", "node_modules/.bin/playwright", "test", "--list", "--pass-with-no-tests", "--reporter=list"), output))
 	return installedFixture("playwright", "playwright-suite",
 		files{"app/package.json": manifest, "app/playwright.config.ts": "export default {}"},
 		files{"app/package.json": manifest},

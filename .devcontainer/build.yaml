@@ -1,0 +1,8 @@
+version: 1
+plugins: /work/dist/plugins
+grid:
+  address: frontend:8980
+  assets: assets:8983
+platform: {OSFamily: linux, ISA: aarch64}
+platforms:
+  linux/arm64: {OSFamily: linux, ISA: aarch64}

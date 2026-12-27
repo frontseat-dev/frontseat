@@ -6,12 +6,8 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
-	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 )
-
-// viteResolve is the program the Vite plugin's evaluation runs: Vite's
-// own resolveConfig, as vite build resolves its configuration.
-const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const {existsSync} = await import("node:fs"); let custom = false; const seen = {name: "frontseat-builder", enforce: "post", config(user) { custom = typeof user.builder?.buildApp === "function"; }}; const config = await resolveConfig({plugins: [seen]}, "build", "production", "production"); const builds = (name) => { const build = config.environments[name].build; const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; return Boolean(build.lib) || typeof build.ssr === "string" || input != null || (name === "client" && existsSync(resolve(config.root, "index.html"))); }; const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? "ssr" : "client"]; const chosen = Boolean(config.builder) && (custom || config.getSortedPlugins("buildApp").length > 0); const outputs = {outDirs: [], optionalOutDirs: []}; for (const name of names.filter(builds)) { const {outDir, write} = config.environments[name].build; const dirs = chosen || write === false ? outputs.optionalOutDirs : outputs.outDirs; dirs.push(resolve(config.root, outDir)); }; await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify(outputs));`
 
 // viteSource is a package that Vite builds and Vitest tests.
 func viteSource() files {
@@ -21,7 +17,7 @@ func viteSource() files {
 	}
 }
 
-func viteFixture() conformance.Fixture {
+func viteFixture(t *testing.T) conformance.Fixture {
 	return installedFixture("vite", "vite-project", viteSource(),
 		files{"app/package.json": `{"name":"web","devDependencies":{"vite":"8.4.0"}}`},
 		files{"app/package.json": `{"name":" ","devDependencies":{"vite":"8.4.0"}}`},
@@ -29,7 +25,7 @@ func viteFixture() conformance.Fixture {
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "glob", Argument: "vite.config.js\x00vite.config.mjs\x00vite.config.ts\x00vite.config.cjs\x00vite.config.mts\x00vite.config.cts\x00index.html", Directory: "app", Found: true},
 		},
-		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", viteResolve, ".frontseat-vite.json"), ".frontseat-vite.json"),
+		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", evaluationProgram(t, "sdk/plugin/src/javascript/paths.mjs", "plugins/vite/src/evaluate.mjs"), ".frontseat-vite.json", "../", installedRoot), ".frontseat-vite.json"),
 		asTest(observedAction("test", vitest()...), ".frontseat-vitest.xml"))
 }
 

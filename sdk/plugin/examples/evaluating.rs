@@ -49,7 +49,7 @@
 //!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
-//! file its evaluation read, and of each line `requires-unread
+//! file its evaluation and Plan read, and of each line `requires-unread
 //! <directory>`, whose file it did not.
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -144,6 +144,14 @@ impl Plugin for Evaluating {
         let mut lines = text.lines();
         let first = lines.next().unwrap_or_default();
         let manifest = join(root, "evaluating.txt");
+        // A plain REAPI worker reports no file reads. Confirm only the
+        // manifests named by requires, leaving requires-unread as a control.
+        for directory in text
+            .lines()
+            .filter_map(|line| line.strip_prefix("requires "))
+        {
+            let _ = repo.read(&join(directory.trim(), "evaluating.txt"))?;
+        }
         let requires: Vec<Requirement> = text
             .lines()
             .filter_map(|line| {

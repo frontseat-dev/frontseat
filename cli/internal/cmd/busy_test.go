@@ -19,9 +19,9 @@ func TestACommandWaitingForItsDaemonEndsWhenInterruptedAndIsRefusedABusyOne(t *t
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	found, stood := builder, directory
 	t.Cleanup(func() { builder, directory = found, stood })
-	directory = func(bool) (string, error) { return t.TempDir(), nil }
+	directory = func() (string, error) { return t.TempDir(), nil }
 
-	builder = func(ctx context.Context, _ string, _ bool) (machine.Builder, error) {
+	builder = func(ctx context.Context, _ string) (machine.Builder, error) {
 		select {
 		case <-ctx.Done():
 			return machine.Builder{}, ctx.Err()
@@ -32,20 +32,20 @@ func TestACommandWaitingForItsDaemonEndsWhenInterruptedAndIsRefusedABusyOne(t *t
 	ctx, interrupt := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, interrupt)
 	began := time.Now()
-	if _, code, err := runAt(t, ctx, "", "build", "list"); code != ExitInterrupted || time.Since(began) > 5*time.Second {
+	if _, code, err := runAt(t, ctx, "", "execution", "list"); code != ExitInterrupted || time.Since(began) > 5*time.Second {
 		t.Errorf("interrupted while it waited for its daemon, a build ended %d (%v) after %s; want %d, at once", code, err, time.Since(began).Round(time.Millisecond), ExitInterrupted)
 	}
 
-	builder = func(context.Context, string, bool) (machine.Builder, error) {
+	builder = func(context.Context, string) (machine.Builder, error) {
 		return machine.Builder{}, fmt.Errorf("%w: it differs in the program", machine.ErrBusy)
 	}
-	if _, code, err := runAt(t, context.Background(), "", "build", "list"); code != ExitRefused || !errors.Is(err, machine.ErrBusy) {
+	if _, code, err := runAt(t, context.Background(), "", "execution", "list"); code != ExitRefused || !errors.Is(err, machine.ErrBusy) {
 		t.Errorf("a daemon with a build in hand: ended %d (%v); want %d, and the refusal", code, err, ExitRefused)
 	}
-	builder = func(context.Context, string, bool) (machine.Builder, error) {
+	builder = func(context.Context, string) (machine.Builder, error) {
 		return machine.Builder{}, errors.New("the daemon could not be started")
 	}
-	if _, code, _ := runAt(t, context.Background(), "", "build", "list"); code == ExitRefused {
+	if _, code, _ := runAt(t, context.Background(), "", "execution", "list"); code == ExitRefused {
 		t.Errorf("the control: a daemon that failed otherwise ended %d, as a refusal", code)
 	}
 }

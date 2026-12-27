@@ -65,31 +65,40 @@ type Known interface {
 // then is what it would answer now.
 func Same(ctx context.Context, repository Known, reads []Read) (bool, error) {
 	for _, read := range reads {
-		now := Read{Import: read.Import, Argument: read.Argument}
-		switch read.Import {
-		case "read":
-			digest, found, err := repository.Digest(ctx, read.Argument)
-			if err != nil {
-				return false, err
-			}
-			now.Found, now.Digest = found, digest
-			if !found {
-				now.Digest = ""
-			}
-		case "glob":
-			paths, err := repository.Glob(ctx, read.Directory, strings.Split(read.Argument, between))
-			if err != nil {
-				return false, err
-			}
-			now = globbed(read.Directory, read.Argument, paths)
-		default:
-			return false, fmt.Errorf("pluginhost: a call read through %q, which is no import", read.Import)
+		now, err := Observe(ctx, repository, read)
+		if err != nil {
+			return false, err
 		}
 		if now != read {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// Observe evaluates one recorded input using the same rules as Same.
+func Observe(ctx context.Context, repository Known, read Read) (Read, error) {
+	now := Read{Import: read.Import, Argument: read.Argument}
+	switch read.Import {
+	case "read":
+		digest, found, err := repository.Digest(ctx, read.Argument)
+		if err != nil {
+			return Read{}, err
+		}
+		now.Found, now.Digest = found, digest
+		if !found {
+			now.Digest = ""
+		}
+	case "glob":
+		paths, err := repository.Glob(ctx, read.Directory, strings.Split(read.Argument, between))
+		if err != nil {
+			return Read{}, err
+		}
+		now = globbed(read.Directory, read.Argument, paths)
+	default:
+		return Read{}, fmt.Errorf("pluginhost: a call read through %q, which is no import", read.Import)
+	}
+	return now, nil
 }
 
 // Recorder is a repository read through, with everything read of it
@@ -186,13 +195,15 @@ type callKey struct{}
 // is given an exchange and a frontseat_alloc of its own, so that nothing
 // the outer one is answering is written over (inImport counts them).
 type callState struct {
-	source   Source
-	reads    []Read
-	err      error
-	alloc    api.Function
-	stack    [2]uint64
-	inImport int
-	own      exchange
+	inherited map[Read]bool
+	plugin    *Plugin
+	source    Source
+	reads     []Read
+	err       error
+	alloc     api.Function
+	stack     [2]uint64
+	inImport  int
+	own       exchange
 }
 
 // exchange is what one import asks the host and is answered, the bytes
@@ -285,6 +296,10 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 		}), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}).Export(name)
 	}
 
+	serve("compute", func(*exchange) proto.Message { return &pluginv1.ComputeRequest{} },
+		func(ctx context.Context, s *callState, _ *exchange, m proto.Message) (proto.Message, error) {
+			return s.compute(ctx, m.(*pluginv1.ComputeRequest).Key)
+		})
 	serve("read", func(x *exchange) proto.Message { return &x.readRequest },
 		func(ctx context.Context, s *callState, x *exchange, m proto.Message) (proto.Message, error) {
 			req := m.(*pluginv1.ReadRequest)

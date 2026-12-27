@@ -613,7 +613,7 @@ func TestAnActionReachesNoSocketAboveItsRoot(t *testing.T) {
 	if abi, _, e := syscall.Syscall(landlockCreateRuleset, 0, 0, landlockVersion); e != 0 || abi < 9 {
 		t.Skip("the kernel's Landlock cannot refuse a connection to a socket by its path (ABI 9)")
 	}
-	slot := t.TempDir()
+	slot := socketDir(t)
 	root := filepath.Join(slot, "build", "action")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -1156,11 +1156,7 @@ func TestATemporaryDirectoryAKilledActionLeftIsSweptAndARunningOnesIsNot(t *test
 // sandbox could leave where its socket belongs, is refused, and so is a
 // file that is no socket. The control is the socket, connected to.
 func TestOnlyASocketItselfIsConnectedToAndNoLinkToOne(t *testing.T) {
-	dir, err := os.MkdirTemp("", "sock")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := socketDir(t)
 	socket := filepath.Join(dir, "s")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -1515,4 +1511,19 @@ func TestSharedMemoryNeedsTheRunnerOption(t *testing.T) {
 			t.Fatalf("options %v: %v %s", options, err, out)
 		}
 	}
+}
+
+// Keep the socket within the Unix path limit even under a worker's TMPDIR.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
 }

@@ -1,6 +1,6 @@
 module github.com/frontseat-dev/frontseat/common/git
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/chainguard-dev/git-urls v1.0.2

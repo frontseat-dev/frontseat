@@ -149,3 +149,33 @@ func TestProjectVersionsAreFilledTogetherWithoutRewritingTheirValues(t *testing.
 		t.Fatal(got)
 	}
 }
+
+func TestActionIDIsASeparateBuildArgument(t *testing.T) {
+	const id = "{frontseat.action_id}"
+	packaged := versionedAction(false, []string{"link", id}, nil)
+	packaged.Kind = &pluginv1.Action_Package{Package: &pluginv1.Package{}}
+	if err := CheckVersion("package", packaged); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckVersion("compile", versionedAction(false, []string{"tool", "--id=" + id}, nil)); err == nil || !strings.Contains(err.Error(), id) {
+		t.Fatalf("missing ID diagnostic: %v", err)
+	}
+	for _, a := range []*pluginv1.Action{
+		versionedAction(false, []string{"compile", "-buildid", id}, nil),
+		versionedAction(true, []string{"link", id, "{frontseat.version}"}, nil),
+	} {
+		if err := CheckVersion("compile", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []*pluginv1.Action{
+		versionedAction(false, []string{id}, nil),
+		versionedAction(false, []string{"tool", "prefix" + id}, nil),
+		versionedAction(false, []string{"tool"}, map[string]string{"ID": id}),
+		versionedAction(true, []string{"tool", id}, nil),
+	} {
+		if CheckVersion("compile", a) == nil {
+			t.Fatalf("accepted %v", a)
+		}
+	}
+}

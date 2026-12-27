@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: build-execution
+  namespace: frontseat
+  description: Shared action execution, caching and remote execution protocol
+spec:
+  type: library
+  lifecycle: experimental
+  owner: jbadeau
+  system: build
+  consumesApis: [api:plugin-api]
+  dependsOn: ['component:dice', 'component:api', 'component:build-engine', 'component:confine', 'component:core', 'component:go-sdk', 'component:record', 'component:runner-contract', 'component:internal-testing']
+  frontseat:
+    generated:
+      - directory: reapi/recordapi
+        by: component:api
+    test:
+      inputsByAction:
+        go.test/run:
+          - /mise.lock
+        go.test/stage:
+          - /mise.lock
+        go.test/tools:
+          - /mise.toml
+          - /mise.lock

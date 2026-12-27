@@ -11,9 +11,7 @@ import (
 // from what MSBuild says of it on the grid: the restore graph of the
 // projects it references, then the project restored offline from the
 // packages its locks pin. Its compile and test run on the grid,
-// observed, given the whole repository, so that whatever MSBuild reads,
-// an import a condition guards and a wildcard that leads above the
-// project among it, is what keeps them.
+// with the repository available for imports and wildcards above the project.
 
 const (
 	dotnetTest    = "//tests/Lib.Tests:dotnet.test"
@@ -37,19 +35,16 @@ func TestATestProjectOfMSTestSdkTestsTheLibraryItReferencesOnTheGrid(t *testing.
 		providedBy: "src/Lib",
 	}))
 
-	// What a compile leaves is the same bytes each time it runs, beneath
-	// the one root, with no path mapped: the test's compile run again, as
-	// a file of a name no build saw, which only its directory listing
-	// shows, was added beside it, leaves what it left before, and the test
-	// that reads it is not run again.
+	// The new file changes both declared input roots. The exact repeat
+	// must reuse both results.
 	workspace.write("tests/Lib.Tests/notes-"+nonce(spec)+".txt", "a note beside the test project")
-	again := workspace.build(testsOnly()).succeeded()
+	again := tested.afterUnreadChange(testsOnly())
 	spec.Expect(again.cameFrom(dotnetCompile)).To(Equal("executed"), again.diagnostics())
-	spec.Expect(again.cameFrom(dotnetTest)).NotTo(Equal("executed"), again.diagnostics())
+	spec.Expect(again.cameFrom(dotnetTest)).To(Equal("executed"), again.diagnostics())
 }
 
-// .NET projects / What MSBuild reads, and nothing else, keeps an action: an unrelated file changed runs nothing again, and the library changed runs its tests again.
-func TestWhatMSBuildReadsKeepsADotnetActionAndNothingElseDoes(t *testing.T) {
+// .NET projects / A changed library reruns its tests after an exact cache hit.
+func TestAChangedLibraryRerunsItsDotnetTestsAfterACacheHit(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.dotnetWorkspace()
@@ -57,8 +52,7 @@ func TestWhatMSBuildReadsKeepsADotnetActionAndNothingElseDoes(t *testing.T) {
 	spec.Expect(first.outcomeOf(dotnetTest)).To(Equal("passed"), first.diagnostics())
 
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and still read by nothing of the build.\n")
-	unrelated := workspace.build(testsOnly()).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
+	first.afterUnreadChange(testsOnly())
 
 	// The control: the library changed, by a word no build saw, its test
 	// runs again, and passes.
@@ -237,6 +231,26 @@ func TestAVSTestProjectRunsItsTestsAndOneOfNoTestFails(t *testing.T) {
 	tested := workspace.build(testsOnly()).succeeded()
 	spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), tested.diagnostics())
 	spec.Expect(tested.printed(label)).To(ContainSubstring("Passed!"))
+
+	// VSTest must honor the project filter. The same failing method
+	// is discovered and fails as soon as the filter is removed.
+	const project = "tests/V.Tests/V.Tests.csproj"
+	original := workspace.file(project)
+	workspace.appends("tests/V.Tests/SumTests.cs", `
+[TestClass]
+public sealed class IntegrationTests
+{
+    [TestMethod]
+    public void Excluded() => Assert.Fail("integration ran");
+}
+`)
+	workspace.write(project, strings.Replace(original, "</Project>", "<PropertyGroup><VSTestTestCaseFilter>FullyQualifiedName!~IntegrationTests</VSTestTestCaseFilter></PropertyGroup></Project>", 1))
+	filtered := workspace.build(testsOnly()).succeeded()
+	spec.Expect(filtered.printed(label)).To(ContainSubstring("Passed!"))
+	workspace.write(project, original)
+	unfiltered := workspace.build(testsOnly())
+	spec.Expect(unfiltered.outcomeOf(label)).To(Equal("failed"), unfiltered.diagnostics())
+	spec.Expect(unfiltered.printed(label)).To(ContainSubstring("integration ran"))
 
 	workspace.write("tests/V.Tests/SumTests.cs", "namespace V.Tests;\n\npublic sealed class SumTests\n{\n}")
 	none := workspace.build(testsOnly())

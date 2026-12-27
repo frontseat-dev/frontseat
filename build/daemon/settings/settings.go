@@ -23,9 +23,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/frontseat-dev/frontseat/build/daemon/build"
+	"github.com/frontseat-dev/frontseat/build/daemon/service"
 	"github.com/frontseat-dev/frontseat/common/record/buildfile"
-	"github.com/frontseat-dev/frontseat/common/runner/given"
 )
 
 // Settings are what a build daemon is told.
@@ -35,7 +34,7 @@ type Settings struct {
 	Plugins         []string
 	PluginDirectory string
 	// Grid is the grid its actions run on, and how it is asked.
-	Grid build.Grid
+	Grid service.Grid
 	// Platform is what the grid's workers are: the properties every
 	// action asks for.
 	Platform map[string]string
@@ -115,9 +114,9 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 	if err != nil {
 		return Settings{}, err
 	}
-	var rewrites []build.Rewrite
+	var rewrites []service.Rewrite
 	for _, each := range f.Grid.Rewrites {
-		rewrites = append(rewrites, build.Rewrite{From: each.From, To: each.To})
+		rewrites = append(rewrites, service.Rewrite{From: each.From, To: each.To})
 	}
 	if err := Rewrites(rewrites); err != nil {
 		return Settings{}, err
@@ -133,7 +132,7 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 	if err := f.CheckPlatforms(); err != nil {
 		return Settings{}, err
 	}
-	grid := build.Grid{Address: f.Grid.Address, Instance: f.Grid.Instance, Reads: f.Grid.Reads, Assets: f.Grid.Assets, Rewrites: rewrites,
+	grid := service.Grid{Address: f.Grid.Address, Instance: f.Grid.Instance, Reads: f.Grid.Reads, Assets: f.Grid.Assets, Rewrites: rewrites,
 		TLS: f.Grid.TLS || f.Grid.Authorities != "", Authorities: from(f.Grid.Authorities), Token: from(f.Grid.Token)}
 	if known != nil && grid.Authorities != "" {
 		if grid.Known, err = known(grid.Authorities); err != nil {
@@ -203,7 +202,7 @@ func Modules(directory string) ([]string, error) {
 // names to what a daemon can take: each a regular expression and the
 // proxy's address for what it matches, no expression given twice. It is
 // found when the daemon starts, and not at the first download.
-func Rewrites(rewrites []build.Rewrite) error {
+func Rewrites(rewrites []service.Rewrite) error {
 	for i, each := range rewrites {
 		if each.From == "" || each.To == "" {
 			return errors.New("a rewrite is a regular expression and the proxy's address for what it matches, and one of them is not said")
@@ -211,28 +210,19 @@ func Rewrites(rewrites []build.Rewrite) error {
 		if _, err := regexp.Compile(each.From); err != nil {
 			return fmt.Errorf("a rewrite: %w", err)
 		}
-		if slices.ContainsFunc(rewrites[:i], func(earlier build.Rewrite) bool { return earlier.From == each.From }) {
+		if slices.ContainsFunc(rewrites[:i], func(earlier service.Rewrite) bool { return earlier.From == each.From }) {
 			return fmt.Errorf("a rewrite is given twice: %s", each.From)
 		}
 	}
 	return nil
 }
 
-// Platform is the platform of the grid's workers as a daemon was told
-// it, or, told none, Linux on this machine's architecture; with what
-// their runner gives an action (given.Property), as the settings say it
-// of the grid's, or, where they say nothing of it, as the record this
-// daemon was built with says (given.Value). A grid none of whose
-// workers advertise it is answered by none, and the daemon says so by
-// that property's name.
+// Platform uses the configured REAPI properties verbatim.
 func Platform(told map[string]string) map[string]string {
 	platform := maps.Clone(told)
 	if len(platform) == 0 {
 		isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
 		platform = map[string]string{"OSFamily": "linux", "ISA": isa}
-	}
-	if platform[given.Property] == "" {
-		platform[given.Property] = given.Value()
 	}
 	return platform
 }

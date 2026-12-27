@@ -8,7 +8,7 @@ import (
 
 	. "github.com/onsi/gomega"
 
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 )
 
 // A project whose own tool says what it is made of is planned from what
@@ -61,11 +61,8 @@ func TestAnEvaluationsStandardOutputIsWhatItsPlanReads(t *testing.T) {
 	spec.Expect(printed.printed("//app:evaluating.compile")).To(Equal(digest), printed.diagnostics())
 }
 
-// An action that reaches no network is kept by what it is seen to read,
-// whatever its plugin says: a compile given two files that reads one is
-// not run again when the other changes, and is when the one it reads
-// does, the control.
-func TestAnActionGivenAFileItNeverReadsIsNotRunAgainWhenItChanges(t *testing.T) {
+// Standard REAPI includes every declared file in the action digest.
+func TestChangingAnUnreadDeclaredFileChangesTheKeyButNotTheOutput(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := evaluatingWorkspace(spec)
@@ -77,12 +74,14 @@ func TestAnActionGivenAFileItNeverReadsIsNotRunAgainWhenItChanges(t *testing.T) 
 	spec.Expect(first.cameFrom(compile)).To(Equal("executed"), first.diagnostics())
 
 	workspace.write("app/b.txt", "b, changed "+nonce(spec)+"\n")
-	unread := workspace.build(of("app/")).succeeded()
-	spec.Expect(unread.cameFrom(compile)).To(Equal("grid_cache"), unread.diagnostics())
+	unread := first.afterUnreadChange(of("app/"))
+	spec.Expect(unread.action(compile)).NotTo(Equal(first.action(compile)))
+	spec.Expect(unread.printed(compile)).To(Equal(first.printed(compile)))
 
 	workspace.write("app/a.txt", "a, changed "+nonce(spec)+"\n")
 	read := workspace.build(of("app/")).succeeded()
 	spec.Expect(read.cameFrom(compile)).To(Equal("executed"), read.diagnostics())
+	spec.Expect(read.printed(compile)).NotTo(Equal(first.printed(compile)))
 }
 
 // evaluatingWorkspace is a checkout the SDK's evaluating example plans,
@@ -102,26 +101,18 @@ func nonce(spec *scenario) string {
 	return fmt.Sprintf("%s-%d", strings.ReplaceAll(spec.Name(), "/", "-"), time.Now().UnixNano())
 }
 
-// A project's evaluation runs on a worker of the grid, at the one root
-// every action held to it runs at: what it left, which says where it
-// ran, plans the compile that prints it again. The evaluation is of a
-// file no build before was given, so nothing kept answers it; the
-// compile, the same wherever the evaluation ran, may be.
+// The worker chooses the physical root. The project runs in app beneath it.
 func TestAnEvaluationRunsOnAWorkerAtTheGridsRoot(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := evaluatingWorkspace(spec)
 	workspace.write("app/evaluating.txt", "where\n# "+nonce(spec)+"\n")
 	build := workspace.build(of("app/")).succeeded()
-	spec.Expect(build.printed("//app:evaluating.compile")).To(Equal("/slot/build/action/root/app"), build.diagnostics())
+	spec.Expect(build.printed("//app:evaluating.compile")).To(HaveSuffix("/app"), build.diagnostics())
 }
 
-// An observed compile is kept by what the worker saw it touch: built
-// again after a file it did not read changed, it is answered by what was
-// kept; after a file it read changed, after a name it found absent was
-// made, and after a directory it listed came to list another name, it
-// runs again. The control is the first change made once more, to
-// another file it does not read: answered again.
+// The files a compile observes determine its output. A standard REAPI
+// key also includes the files the command never opens.
 func TestAnObservedCompileIsKeptByWhatItTouched(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -133,27 +124,33 @@ func TestAnObservedCompileIsKeptByWhatItTouched(t *testing.T) {
 	const compile = "//app:evaluating.compile"
 	first := workspace.build(of("app/")).succeeded()
 	spec.Expect(first.cameFrom(compile)).To(Equal("executed"), first.diagnostics())
+	previous := first
 	for _, step := range []struct {
-		what, path, content, from string
+		path, content string
+		changesOutput bool
 	}{
-		{"a file it did not read changed", "app/b.txt", "b, changed\n", "grid_cache"},
-		{"a file it read changed", "app/a.txt", "a, changed\n", "executed"},
-		{"a name it found absent was made", "app/maybe.txt", "maybe\n", "executed"},
-		{"a directory it listed lists another name", "app/d/two", "2\n", "executed"},
-		{"the control: another file it did not read changed", "app/c.txt", "c\n", "grid_cache"},
+		{"app/b.txt", "b, changed\n", false},
+		{"app/a.txt", "a, changed\n", true},
+		{"app/maybe.txt", "maybe\n", true},
+		{"app/d/two", "2\n", true},
+		{"app/c.txt", "c\n", false},
 	} {
 		workspace.write(step.path, step.content)
-		again := workspace.build(of("app/")).succeeded()
-		spec.Expect(again.cameFrom(compile)).To(Equal(step.from), "%s: %s", step.what, again.diagnostics())
+		var next *Build
+		if step.changesOutput {
+			next = workspace.build(of("app/")).succeeded()
+			spec.Expect(next.cameFrom(compile)).To(Equal("executed"), next.diagnostics())
+			spec.Expect(next.printed(compile)).NotTo(Equal(previous.printed(compile)), step.path)
+		} else {
+			next = previous.afterUnreadChange(of("app/"))
+			spec.Expect(next.printed(compile)).To(Equal(previous.printed(compile)), step.path)
+		}
+		previous = next
 	}
 }
 
-// An observed action a daemon built is found again by it after a file it
-// did not read changed, however many builds of the same command
-// elsewhere the grid kept since: the grid's index of its weak key lists
-// the dozen most recent, which more than a dozen other builds push it
-// out of. The control is another daemon, given the same files, which
-// knows only what the index lists, and runs it.
+// Other builds of this command must not displace an exact cache hit.
+// A fresh daemon with the same inputs can also retrieve that result.
 func TestWhatADaemonBuiltIsFoundAgainByItWhateverOtherBuildsWereKeptSince(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -169,26 +166,19 @@ func TestWhatADaemonBuiltIsFoundAgainByItWhateverOtherBuildsWereKeptSince(t *tes
 	workspace := made("a\n", "b\n")
 	first := workspace.build(of("app/")).succeeded()
 	spec.Expect(first.cameFrom(compile)).To(Equal("executed"), first.diagnostics())
-	// Thirteen builds elsewhere of the same command, each of a file it
-	// reads otherwise.
 	elsewhere := made("", "b\n")
 	for i := range 13 {
 		elsewhere.write("app/a.txt", fmt.Sprintf("other %d\n", i))
 		spec.Expect(elsewhere.build(of("app/")).succeeded().cameFrom(compile)).To(Equal("executed"))
 	}
-	workspace.write("app/b.txt", "b, changed\n")
-	again := workspace.build(of("app/")).succeeded()
-	spec.Expect(again.ranOnAWorker()).To(BeZero(), again.ranSince(first))
-	another := made("a\n", "b, changed\n").build(of("app/")).succeeded()
-	spec.Expect(another.cameFrom(compile)).To(Equal("executed"), another.diagnostics())
+	workspace.build(of("app/")).ranNothingSince(first)
+	another := made("a\n", "b\n").build(of("app/")).succeeded()
+	spec.Expect(another.cameFrom(compile)).To(Equal("grid_cache"), another.diagnostics())
+	spec.Expect(another.printed(compile)).To(Equal(first.printed(compile)))
 }
 
-// What an action held to the grid's root makes is the same wherever it
-// runs: compiles that print where they run and what a file holds, each
-// another action by a word they do not print, leave the same bytes. Each
-// runs for seconds, so that they run at once: a slot runs one action at
-// a time, so two whose runs overlap, as their workers say, ran on two
-// slots.
+// Concurrent slots can use different working directories. Reading the same
+// repository-relative file must still produce identical output.
 func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -197,7 +187,7 @@ func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 	workspace.write("shared.txt", "shared\n")
 	const projects = 6
 	for i := range projects {
-		workspace.write(fmt.Sprintf("p%d/evaluating.txt", i), fmt.Sprintf("run sleep 4 && cd .. && pwd && cat shared.txt # %s %d\n", word, i))
+		workspace.write(fmt.Sprintf("p%d/evaluating.txt", i), fmt.Sprintf("run sleep 4 && cd .. && cat shared.txt # %s %d\n", word, i))
 	}
 	build := workspace.build().succeeded()
 	type ran struct{ from, to time.Time }
@@ -213,7 +203,7 @@ func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 		from := result.GetStartTime().AsTime()
 		runs = append(runs, ran{from, from.Add(result.GetWorkerTime().AsDuration())})
 	}
-	spec.Expect(strings.TrimSpace(printed[0])).To(Equal("/slot/build/action/root\nshared"))
+	spec.Expect(strings.TrimSpace(printed[0])).To(Equal("shared"))
 	spec.Expect(digests).To(HaveLen(1), "the compiles printed %q", printed)
 	apart := 0
 	for i := range runs {
@@ -226,11 +216,8 @@ func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 	spec.Expect(apart).To(BeNumerically(">", 0), "no two compiles ran at once, so none is known to have run on another slot: %v", runs)
 }
 
-// A project's Plan that says it requires a project of the same
-// repository is held to what the worker saw its evaluation read, on the
-// grid: where its evaluation read that project's file, the build goes
-// on. The control is a Plan that requires it where its evaluation did
-// not read it: the build fails, naming the file no evaluation read.
+// A plain worker returns no access record. The Plan must read the exact
+// provider manifest. A requirement without that read is refused.
 func TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

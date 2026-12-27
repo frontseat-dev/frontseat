@@ -75,7 +75,7 @@ spec:
   frontseat:
     actions:
       hook-check:
-        command: [node, -e, "const fs = require('node:fs'); const installed = fs.realpathSync('packages/app/node_modules/hook-dependency'); if (fs.readFileSync(installed + '/hook-ran', 'utf8') !== installed) process.exit(1)"]
+        command: [node, -e, "const fs = require('node:fs'); const installed = fs.realpathSync('packages/app/node_modules/hook-dependency'); const relative = require('node:path').relative(process.cwd(), installed); if (!fs.readFileSync(installed + '/hook-ran', 'utf8').endsWith('/' + relative)) process.exit(1)"]
         tools: [node]
         inputs: [":pnpm.install"]
 `)

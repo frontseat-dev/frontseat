@@ -63,7 +63,7 @@ impl Plugin for OpenApiPlugin {
                     name: SPEC.into(),
                     inputs,
                     accepts_generated: false,
-                    excerpted: Vec::new(),
+                    ..Default::default()
                 }],
                 ..Default::default()
             }],
@@ -121,7 +121,7 @@ mod tests {
                     Input::source("schemas/pet.yaml")
                 ],
                 accepts_generated: false,
-                excerpted: Vec::new(),
+                ..Default::default()
             }]
         );
         assert_eq!(

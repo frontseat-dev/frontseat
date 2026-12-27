@@ -20,6 +20,23 @@ const SOURCES: &[&str] = &[
     NOT_FIXTURES,
 ];
 
+/// go/build.matchFile reads Go imports and build constraints in native
+/// source headers. Other files can participate in embed glob matching by
+/// name. Compilation takes the selected embed files whole.
+pub(super) fn placeholders() -> Vec<String> {
+    let mut patterns = vec![
+        "**".into(),
+        "!**/*.{go,c,cc,cpp,cxx,m,h,hh,hpp,hxx,f,F,for,f90,s,S,sx,swig,swigcxx}".into(),
+    ];
+    patterns.extend(
+        crate::work::MODULE_FILES
+            .into_iter()
+            .chain(["**/mise.toml", "**/mise.lock"])
+            .map(|name| format!("!{name}")),
+    );
+    patterns
+}
+
 /// The names of a module's input sets, as its actions read them: what
 /// it is checked and tested from, what it is built from, which is that
 /// but its tests, and what gofmt reads.
@@ -40,7 +57,7 @@ pub(super) const IMPORTED: &str = "imported";
 pub(super) const EXCERPTED: &[&str] = &["**/*.go", "!**/*_test.go"];
 
 /// `EXCERPTED`, as a set says it.
-fn excerpted() -> Vec<String> {
+pub(super) fn excerpted() -> Vec<String> {
     EXCERPTED
         .iter()
         .map(|pattern| pattern.to_string())
@@ -74,26 +91,28 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
             name: LISTED.into(),
             inputs: listed.collect(),
             accepts_generated: true,
-            excerpted: excerpted(),
+            excerpted: crate::graph::excerpted(""),
+            placeholders: placeholders(),
         },
         InputSet {
             name: IMPORTED.into(),
             inputs: sources().map(Input::source).collect(),
             accepts_generated: true,
             excerpted: excerpted(),
+            ..Default::default()
         },
         // What a module is linted, compiled and tested from.
         InputSet {
             name: TESTED.into(),
             inputs: sources().map(Input::source).collect(),
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         },
         InputSet {
             name: BUILT.into(),
             inputs: module.map(Input::source).collect(),
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         },
         // What gofmt reads: the module's Go files, a fixture's left out
         // as from every set, and nothing they are built with.
@@ -106,7 +125,7 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
                 .map(Input::source)
                 .collect(),
             accepts_generated: true,
-            excerpted: Vec::new(),
+            ..Default::default()
         },
     ]
 }

@@ -50,6 +50,9 @@ import "google/rpc/status.proto";
 // PluginService is what the host asks of a plugin. It is carried by the
 // call ABI (abi.proto), not by a network: one call in, one answer out.
 service PluginService {
+  // Shared computes a value within this plugin and repository view.
+  rpc Shared(SharedRequest) returns (SharedResponse);
+
   // Describe says what the plugin is. It is called once when the module
   // is loaded, takes nothing of the repository, and must not read through
   // the host.
@@ -251,6 +254,10 @@ message Context {
   // version alone is here; one it does not lock, or locks at several,
   // is not.
   map<string, string> locked = 6;
+  // Default worker OS and architecture, for example "linux/arm64".
+  // Empty when the execution platform is unknown. Shipping targets
+  // remain independent of the worker running discovery.
+  string execution_platform = 7;
 }
 
 // OptionDeclaration is an option a plugin takes: something a repository, or an
@@ -1144,7 +1151,7 @@ message SharedFetch {
   // the asset service fetches it unchecked, and the action cuts each
   // part out and checks it, leaving nothing where one is not what the
   // lock says. Either way the action has no network. A shared fetch with
-  // downloads has no command.
+  // downloads has no command. A verified file needs no worker.
   repeated Download downloads = 2;
 }
 
@@ -1518,9 +1525,14 @@ message WholeRepository {
   // evaluation is held so too, its own source among it, at each place an
   // action Analyze declared leaves and in each generated region not
   // bound into it: it is given the checkout at a place only a Plan's
-  // action leaves, as it was before that Plan. They select nothing
-  // more: the action is given the whole repository all the same.
+  // action leaves, as it was before that Plan.
   repeated string reads = 2;
+  // Only reads restricts this input to the repository-relative patterns
+  // in reads. At least one positive pattern is required. Output and
+  // generated-source exclusions still apply. Other inputs are independent.
+  bool only_reads = 3;
+  // Repository-relative patterns for empty files, as in InputSet.placeholders.
+  repeated string placeholders = 4;
 }
 
 // DependencyInput selects project requirements and places their workspace
@@ -1542,6 +1554,10 @@ message DependencyInput {
   // handoffs at the same root may use "."; sources may not cover their own
   // root. Artifact paths retain their provider-relative layout beneath Into.
   string into = 3;
+  // Provider-relative source patterns for the consuming plugin's Excerpt.
+  // Applies to direct and transitive providers during builds and evaluations.
+  // Whole selections win. Generated files and artifacts stay whole.
+  repeated string excerpted = 4;
 }
 
 // AllRequirements selects every requirement of a project: see
@@ -1550,7 +1566,7 @@ message AllRequirements {}
 
 // Download is one thing a shared fetch brings from outside: see
 // Action.downloads. It is unpacked whole (sha256 and into) or cut into
-// parts (parts), never both.
+// parts (parts), or kept as one verified file (sha512 and file).
 message Download {
   // Url is the public address of what is downloaded, https. The grid's
   // deployment says which proxy stands in for each public site; a URL no
@@ -1567,6 +1583,13 @@ message Download {
   // file, where the lock holds a checksum of each and none of the whole.
   // Nothing else of the download is kept.
   repeated Part parts = 4;
+  // SHA-512 of a registry archive, 128 lowercase hex digits. Used with
+  // file alone. CAS identities remain SHA-256.
+  string sha512 = 5;
+  // Keep the verified archive as the sole output under ~/.
+  // An optional public npm archive is omitted for a custom registry.
+  // No tool, command, extra file or other download is allowed.
+  string file = 6;
 }
 
 // Part is a run of bytes of a download, kept as a file once it is seen
@@ -1843,9 +1866,14 @@ message InputSet {
   // takes it excerpts it; one that another selection takes whole is
   // given whole. Only an evaluation and a build are given excerpts; an
   // action of another kind that takes a set that excerpts is refused by
-  // name. A generated source, a file handed and a file an action left are
+  // name. A generated source and a file an action left are
   // never excerpted: each is given as it is.
   repeated string excerpted = 4;
+  // Project-relative patterns for files needed only by name during
+  // discovery. A matching file becomes an empty, non-executable file.
+  // Full content takes precedence across selections, then excerpts,
+  // then placeholders. The same action restrictions as excerpted apply.
+  repeated string placeholders = 5;
 }
 
 // File is a file with its content.
@@ -1917,4 +1945,16 @@ message Edit {
   // Values are the strings the sequence holds afterwards; none takes
   // the key out.
   repeated string values = 4;
+}
+
+// SharedRequest identifies a plugin-defined computation.
+message SharedRequest {
+  // Key includes all parameters other than the tracked source reads.
+  string key = 1;
+}
+
+// SharedResponse carries an immutable plugin-private value.
+message SharedResponse {
+  // Value is interpreted only by this plugin.
+  bytes value = 1;
 }

@@ -122,13 +122,47 @@ func TestTheAPIKeepsItsConventions(t *testing.T) {
 	c := contract{files: built(t, filepath.Join(repositoryRoot(t), "api")), served: served, shared: []protoreflect.FullName{shared}, reaches: []protoreflect.FullName{plugin}}
 	services := 0
 	c.each(func(protoreflect.ServiceDescriptor) { services++ })
-	if services < 5 {
+	if services != 4 {
 		t.Fatalf("found %d services of the API; the contracts were not read", services)
 	}
 	for name, rule := range apiRules {
 		for _, broken := range rule(c) {
 			t.Errorf("%s: %s", name, broken)
 		}
+	}
+}
+
+// TestTheAPIKeepsItsConventions checks the real call. This fixture omits
+// its required name and workspace result, and tries two other Add calls.
+func TestOnlyWorkspaceServiceCanAddWorkspaceSources(t *testing.T) {
+	t.Parallel()
+	c := protoFixture(t, map[string]string{
+		"frontseat/workspace/v1alpha1/workspace.proto": `syntax = "proto3";
+package frontseat.workspace.v1alpha1;
+message Workspace { string name = 1; }
+message Request { string name = 1; }
+message Response {}
+service WorkspaceService {
+  rpc AddWorkspaceSources(Request) returns (Response);
+  rpc AddWorkspace(Request) returns (Response);
+}
+service OtherService {
+  rpc AddWorkspaceSources(Request) returns (Response);
+}
+`,
+	})
+	c.served = []protoreflect.FullName{"frontseat.workspace.v1alpha1"}
+	found := allowedVerbs(c)
+	refusals := strings.Join(found, "\n")
+	if len(found) != 2 || !strings.Contains(refusals, "WorkspaceService.AddWorkspace begins") ||
+		!strings.Contains(refusals, "OtherService.AddWorkspaceSources begins") {
+		t.Errorf("unexpected Add refusals: %v", found)
+	}
+	if found := identified(c); len(found) != 1 {
+		t.Errorf("want a refusal for the optional workspace name, got %v", found)
+	}
+	if found := wrapsItsResource(c); len(found) != 1 {
+		t.Errorf("want a refusal for the missing workspace result, got %v", found)
 	}
 }
 
@@ -155,9 +189,12 @@ func (c contract) methods() []protoreflect.MethodDescriptor {
 	return out
 }
 
-// verbOf is the verb a call's name begins with, and what follows it;
-// empty where it begins with none of them.
+// verbOf returns the permitted verb and the resource it acts on.
+// Adding sources changes the workspace itself. Only this RPC uses Add.
 func verbOf(m protoreflect.MethodDescriptor) (string, string) {
+	if m.FullName() == "frontseat.workspace.v1alpha1.WorkspaceService.AddWorkspaceSources" {
+		return "Add", "Workspace"
+	}
 	name := string(m.Name())
 	for _, verb := range verbs {
 		if rest, ok := strings.CutPrefix(name, verb); ok && rest != "" && unicode.IsUpper(rune(rest[0])) {
@@ -284,7 +321,7 @@ func wrapsItsResource(c contract) []string {
 	for _, m := range c.methods() {
 		verb, _ := verbOf(m)
 		switch verb {
-		case "Create", "Describe", "Update", "Cancel", "Wait", "Set", "Pause", "Resume":
+		case "Create", "Describe", "Update", "Add", "Cancel", "Wait", "Set", "Pause", "Resume":
 			resource := resourceOf(m)
 			if resource == nil {
 				out = append(out, fmt.Sprintf("%s is of no resource of its package", m.FullName()))
@@ -370,7 +407,7 @@ func identified(c contract) []string {
 		verb, _ := verbOf(m)
 		resource := within(m)
 		switch verb {
-		case "Describe", "Update", "Delete", "Wait", "Cancel", "Pause", "Resume", "Exec", "Stream":
+		case "Describe", "Update", "Add", "Delete", "Wait", "Cancel", "Pause", "Resume", "Exec", "Stream":
 			resource = resourceOf(m)
 		}
 		if resource == nil {
@@ -597,8 +634,7 @@ func times(c contract) []string {
 }
 
 // retried holds that a Create a retry would make twice takes a
-// request_id: one keyed by a name the caller chooses, or by a plan's etag,
-// is made once already.
+// request_id unless the caller already chooses a unique name.
 func retried(c contract) []string {
 	var out []string
 	for _, m := range c.methods() {
@@ -606,7 +642,7 @@ func retried(c contract) []string {
 			continue
 		}
 		fields := m.Input().Fields()
-		if fields.ByName("name") != nil || fields.ByName("etag") != nil {
+		if fields.ByName("name") != nil {
 			continue
 		}
 		if id := fields.ByName("request_id"); id == nil || id.Kind() != protoreflect.StringKind {
