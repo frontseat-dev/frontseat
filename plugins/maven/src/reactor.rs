@@ -381,6 +381,25 @@ pub(crate) fn project_element(
         .map(|value| value.trim().to_string()))
 }
 
+/// The version of Maven's model a POM is of: the one it writes, or, where
+/// it writes none, the one its namespace ends in, as Maven 4 reads it.
+pub(crate) fn model_version(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
+    if let Some(version) = project_element(repo, pom, &["modelVersion"])? {
+        return Ok(Some(version));
+    }
+    let Some(text) = repo.text(pom)? else {
+        return Ok(None);
+    };
+    Ok(roxmltree::Document::parse(&text).ok().and_then(|document| {
+        document
+            .root_element()
+            .tag_name()
+            .namespace()?
+            .strip_prefix("http://maven.apache.org/POM/")
+            .map(|version| version.trim_end_matches('/').to_string())
+    }))
+}
+
 /// The artifactId a POM names its project by, where it writes one plainly.
 pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
     Ok(project_element(repo, pom, &["artifactId"])?

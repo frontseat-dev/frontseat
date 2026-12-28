@@ -5,12 +5,13 @@
 //! reactor as Maven's effective model says it, reading no plugin of the
 //! reactor (`-b mojoio-describe`), resolves what the build reads, and runs one
 //! project's executions against what its upstream projects' actions left
-//! (`mojoio.only`), from a phase (`mojoio.from`), leaving goals out
-//! (`mojoio.omit`). Every action but the fetch runs
-//! at the grid's one root, observed and given the whole repository, and
-//! offline (`-o`): the repository the fetch left is Maven's local
-//! repository, which an offline build reads and does not write, and
-//! where Tycho finds the p2 repositories it cached (`.cache/tycho`).
+//! (`mojoio.only`), from a phase (`mojoio.from`), running goals bound
+//! before it again (`mojoio.rerun`) and leaving goals out
+//! (`mojoio.omit`). Every action but the fetch runs at the grid's one
+//! root, observed and given the whole repository, and offline (`-o`): the
+//! repository the fetch left is Maven's local repository, which an offline
+//! build reads and does not write, and where Tycho finds the p2
+//! repositories it cached (`.cache/tycho`).
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::{kinds, placeholders, repository::join};
 
@@ -275,6 +276,9 @@ pub(crate) struct Task<'a> {
     pub(crate) reactor: &'a str,
     /// The project as Maven names it: `groupId:artifactId`.
     pub(crate) id: &'a str,
+    /// The project's directory, and its build directory beneath it.
+    pub(crate) root: &'a str,
+    pub(crate) build: &'a str,
     /// Projects whose goals run, including any units Tycho assembles.
     pub(crate) only: &'a str,
     /// Every project of the reactor it needs, however far (mojo-io's
@@ -282,11 +286,6 @@ pub(crate) struct Task<'a> {
     /// configuration names among them, which Maven's `-am` does not know.
     pub(crate) upstream: Vec<String>,
     pub(crate) dependencies: Vec<Coordinate>,
-    /// Artifacts of the reactor Maven is handed by path, where its reactor
-    /// has none (`mojoio.artifacts`): a plugin the reactor builds and uses,
-    /// and what that plugin needs at run time, each
-    /// `groupId:artifactId:version:extension=path`.
-    pub(crate) handed: Vec<String>,
     /// Whether the reactor's root is this project, which reads what the
     /// fetch left as its own output.
     pub(crate) own_fetch: bool,
@@ -294,17 +293,35 @@ pub(crate) struct Task<'a> {
 
 /// What one Maven of a task runs of the project: what its lifecycle binds
 /// up to `phase`, from `from` on where it says (what is bound before is
-/// replayed from what an earlier action left), the goals `omit` names
-/// (`groupId:artifactId:goal`) left out, and where the action expects the
-/// project's main artifact, which mojo-io says by name where Maven made
-/// it elsewhere (`mojoio.artifact.expect`).
+/// replayed from what an earlier action left, but for the goals `rerun`
+/// names, `groupId:artifactId:goal`, which run again), and the goals
+/// `omit` names left out.
 #[derive(Clone, Default)]
 pub(crate) struct Run {
     pub(crate) phase: &'static str,
     pub(crate) from: Option<&'static str>,
+    pub(crate) rerun: Vec<String>,
     pub(crate) omit: Vec<String>,
-    pub(crate) expect: Option<String>,
 }
+
+/// Where flatten writes the POM a project is published with, beside its
+/// pom.xml.
+pub(crate) const FLATTENED: &str = ".flattened-pom.xml";
+
+/// Runs a command once the build directory an earlier action left ($1) is
+/// a copy of the action's own, and the flattened POM ($2) is gone, which
+/// flatten writes again: what an action is handed is read-only, and a goal
+/// that runs again writes over what it wrote.
+const OWN_BUILD: &str = r#"build=$1
+rm -f "$2"
+shift 2
+if [ -d "$build" ]; then
+    cp -R "$build" "$build.own"
+    chmod -R u+w "$build.own"
+    rm -rf "$build"
+    mv "$build.own" "$build"
+fi
+exec "$@""#;
 
 impl Task<'_> {
     /// Its action, with Maven told `properties` besides.
@@ -325,19 +342,25 @@ impl Task<'_> {
         ]);
         if let Some(from) = run.from {
             arguments.push(format!("-Dmojoio.from={from}"));
+            if !run.rerun.is_empty() {
+                arguments.push(format!("-Dmojoio.rerun={}", run.rerun.join(",")));
+            }
         }
         if !run.omit.is_empty() {
             arguments.push(format!("-Dmojoio.omit={}", run.omit.join(",")));
         }
-        if !self.handed.is_empty() {
-            arguments.push(format!("-Dmojoio.artifacts={}", self.handed.join(",")));
-        }
-        if let Some(expect) = &run.expect {
-            arguments.push(format!("-Dmojoio.artifact.expect={expect}"));
-        }
         arguments.extend(properties.iter().map(|p| (*p).to_string()));
         arguments.push(run.phase.into());
-        let mut action = Action::new(name, offline_maven(arguments, self.top))
+        let mut maven = offline_maven(arguments, self.top);
+        if run.from.is_some() && !run.rerun.is_empty() {
+            let own = |path: &str| join(self.top, &join(self.root, path));
+            let (build, flattened) = (own(self.build), own(FLATTENED));
+            maven.arguments.splice(
+                0..0,
+                ["sh", "-ec", OWN_BUILD, "maven-rerun", &build, &flattened].map(String::from),
+            );
+        }
+        let mut action = Action::new(name, maven)
             .tool(JAVA)
             .tool(MAVEN)
             .inputs([
@@ -428,52 +451,46 @@ pub(crate) const RELEASED: &str = ".frontseat-maven/release";
 
 /// What a project's release is: its main artifact's file name, where
 /// mojo-io says its main artifact, and its POM's, as its package leaves
-/// them (`RELEASED`), and the projects of the reactor that are not
-/// released with it, which a release refuses.
+/// them (`RELEASED`), and what holds its release to its version.
 pub(crate) struct Release {
     pub(crate) artifact: Option<String>,
     pub(crate) pom: String,
-    pub(crate) unserved: Vec<String>,
-    /// The Maven property prefix for a standalone versionless release.
-    pub(crate) mapping: Option<&'static str>,
+    pub(crate) versions: Versions,
+}
+
+/// What an action Maven packages a project in does with a release's
+/// version. Every build but a release's is given "0.0.0-dev", for which
+/// nothing is set and nothing refused.
+#[derive(Clone, Default)]
+pub(crate) struct Versions {
+    /// The Maven property that sets the versions of the projects whose
+    /// POMs say none, where there are any.
+    pub(crate) property: Option<String>,
+    /// The project and the version its POM says, where it says one: a
+    /// release at another is refused.
+    pub(crate) said: Option<(String, String)>,
+    /// Why a release of the project is refused, where it is not served.
+    pub(crate) refusal: Option<String>,
 }
 
 /// A project's package: what a release ships of the project, its main
 /// artifact and its POM, as its package task leaves them over what its
 /// compile left, with the goals that run tests left out, copied and
 /// written by mojo-io to names of their own (`mojoio.release.artifact`,
-/// `mojoio.release.pom`). It is versioned: mojo-io refuses by name a
-/// project whose version is not the release's, and a release of a
-/// project that is not served (`mojoio.release.unserved`), before
-/// anything runs. A project mojo-io says no main artifact of ships its
-/// POM alone, and is not served: a release of it is refused. Every build
-/// but a release's is given "0.0.0-dev", for which mojo-io refuses
-/// nothing.
+/// `mojoio.release.pom`). It is versioned (`held`): a project whose
+/// version is not the release's, and one that is not served, are refused
+/// by name before Maven runs. A project mojo-io says no main artifact of
+/// ships its POM alone, and is not served.
 pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) -> Action {
     let at = |file: &str| join(task.top, &join(root, &join(RELEASED, file)));
-    let mut properties = vec![format!(
-        "-Dmojoio.release.version={}",
-        placeholders::VERSION
-    )];
+    let mut properties = Vec::new();
     if let Some(artifact) = &release.artifact {
         properties.push(format!("-Dmojoio.release.artifact={}", at(artifact)));
     }
     properties.push(format!("-Dmojoio.release.pom={}", at(&release.pom)));
-    if !release.unserved.is_empty() {
-        properties.push(format!(
-            "-Dmojoio.release.unserved={}",
-            release.unserved.join(",")
-        ));
-    }
     let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
     let mut action = task.told(kinds::PACKAGE, run, &properties);
-    if let Some(prefix) = release.mapping {
-        map_versions(
-            &mut action,
-            &format!("{prefix}{}", placeholders::VERSION),
-            "",
-        );
-    }
+    held(&mut action, &release.versions);
     action = action.inputs(run.from.map(|_| Input::output(kinds::COMPILE)));
     if let Some(artifact) = &release.artifact {
         action = action.output(Output::required(join(RELEASED, artifact)));
@@ -484,26 +501,39 @@ pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) ->
         .versioned()
 }
 
-/// Only a release supplies a mapping. The values are arguments, never
-/// shell source. A versionless dependency without a planned version must
-/// not silently become a development dependency of a released POM.
-pub(crate) fn map_versions(action: &mut Action, property: &str, refusal: &str) {
+/// Holds an action to the version a release gives it (`Versions`). The
+/// values are arguments, never shell source. A versionless dependency
+/// without a planned version must not silently become a development
+/// dependency of a released POM.
+pub(crate) fn held(action: &mut Action, versions: &Versions) {
+    let version = placeholders::VERSION;
+    let (said, other) = match &versions.said {
+        Some((id, said)) => (
+            said.as_str(),
+            format!("REFUSED release-version: the project {id} is at version {said} in its POM, and is released at {version}. Set its version to {version}, or to 0.0.0, which a release sets."),
+        ),
+        None => ("", String::new()),
+    };
     let command = action.command.as_mut().expect("a Maven task runs Maven");
     command.arguments.splice(0..0, [
         "sh".into(), "-ec".into(),
         r#"version=$1
 property=$2
 refusal=$3
-shift 3
+said=$4
+other=$5
+shift 5
 if [ "$version" != 0.0.0-dev ]; then
     if [ -n "$refusal" ]; then echo "$refusal" >&2; exit 1; fi
+    if [ -n "$said" ] && [ "$said" != "$version" ]; then echo "$other" >&2; exit 1; fi
     case "$property," in
         *=0.0.0-dev,*) echo "Maven release needs a planned version for every versionless dependency: $property" >&2; exit 1 ;;
     esac
-    set -- "$@" "$property"
+    if [ -n "$property" ]; then set -- "$@" "$property"; fi
 fi
 exec "$@""#.into(),
-        "maven-release".into(), placeholders::VERSION.into(), property.into(), refusal.into(),
+        "maven-release".into(), version.into(), versions.property.clone().unwrap_or_default(),
+        versions.refusal.clone().unwrap_or_default(), said.into(), other,
     ]);
     action.versioned = true;
 }

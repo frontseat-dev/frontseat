@@ -66,12 +66,10 @@ struct ModelProject {
 }
 
 /// The file the project's packaging leaves as its main artifact, as
-/// mojo-io predicts it from the model, and its extension.
+/// mojo-io predicts it from the model.
 #[derive(Debug, Deserialize)]
 struct Artifact {
     path: String,
-    #[serde(default)]
-    extension: String,
 }
 
 /// A project of the reactor a project needs, however far: why (`as`:
@@ -359,6 +357,16 @@ const AFTER_COMPILE: &str = "generate-test-sources";
 const PACKAGED: &str = "package";
 /// The first phase after its package.
 const AFTER_PACKAGE: &str = "pre-integration-test";
+/// The goal that makes the POM a project is published with.
+const FLATTEN: &str = "org.codehaus.mojo:flatten-maven-plugin:flatten";
+/// The goals bound before a project's package that write its version.
+const VERSION_GOALS: [&str; 5] = [
+    "org.apache.maven.plugins:maven-resources-plugin:resources",
+    "org.apache.maven.plugins:maven-plugin-plugin:descriptor",
+    "org.springframework.boot:spring-boot-maven-plugin:build-info",
+    "io.github.git-commit-id:git-commit-id-maven-plugin:revision",
+    "pl.project13.maven:git-commit-id-plugin:revision",
+];
 /// The phase `mvn verify` runs its lifecycle up to.
 const VERIFIED: &str = "verify";
 
@@ -575,6 +583,99 @@ fn within<'a>(project: &str, path: &'a str) -> Option<&'a str> {
     inside.filter(|p| !p.is_empty() && frontseat_plugin::repository::plain(p))
 }
 
+/// The Maven property that sets, in a release, the version of the project
+/// and of every project it needs whose POM says none (`0.0.0`): each its
+/// own release's. None where every POM says its version, and in a build
+/// that ships nothing. What the release packages of the reactor is packaged
+/// at one mapping, and projects the project does not need are kept out of
+/// it, and so out of what the action is found by.
+fn release_mapping(
+    repo: &Repository,
+    own: &ModelProject,
+    upstream: &[String],
+    model: &Model,
+    manifest: &str,
+    alone: bool,
+) -> Result<Option<String>, Error> {
+    if repo.profile()? != Profile::Production {
+        return Ok(None);
+    }
+    if alone && model.projects.len() == 1 {
+        if own.version != "0.0.0" {
+            return Ok(None);
+        }
+        let revision = reactor::project_element(repo, manifest, &["version"])?.as_deref()
+            == Some("${revision}");
+        let property = if revision {
+            "-Drevision="
+        } else {
+            "-Dmojoio.versions=.="
+        };
+        return Ok(Some(format!(
+            "{property}{}",
+            frontseat_plugin::placeholders::VERSION
+        )));
+    }
+    let moving: Vec<_> = model
+        .projects
+        .iter()
+        .filter(|p| p.version == "0.0.0" && (p.id == own.id || upstream.contains(&p.id)))
+        .collect();
+    let mut versions = Vec::new();
+    for member in &model.projects {
+        // mojo-io uses the deepest directory mapping. An ancestor
+        // must not silently move a fixed child or an unrelated sibling.
+        let mapped = moving.iter().any(|p| p.id == member.id);
+        if !mapped
+            && !moving.iter().any(|p| {
+                p.path.is_empty()
+                    || member
+                        .path
+                        .strip_prefix(&p.path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        {
+            continue;
+        }
+        let directory = if member.path.is_empty() {
+            "."
+        } else {
+            &member.path
+        };
+        if directory != "."
+            && (!plain_output(directory)
+                || directory.contains([',', '=', '{', '}'])
+                || directory.trim() != directory)
+        {
+            return Err(unread(
+                manifest,
+                "a versionless directory cannot be named in Maven's release version mapping",
+            ));
+        }
+        let version = if !mapped {
+            if !word(&member.version) {
+                return Err(unread(
+                    manifest,
+                    "a nested project needs a plain Maven version",
+                ));
+            }
+            member.version.clone()
+        } else if member.id == own.id {
+            frontseat_plugin::placeholders::VERSION.to_owned()
+        } else {
+            let dependency = p2_unit(member).unwrap_or_else(|| coordinate(&member.id));
+            frontseat_plugin::placeholders::project_version(&dependency).ok_or_else(|| {
+                unread(
+                    manifest,
+                    "a dependency coordinate cannot be named in a release version",
+                )
+            })?
+        };
+        versions.push(format!("{directory}={version}"));
+    }
+    Ok((!versions.is_empty()).then(|| format!("-Dmojoio.versions={}", versions.join(","))))
+}
+
 /// Plans a project of a reactor from the model its reactor's evaluation
 /// left: its compile, what runs after it, its tests, what it provides (its
 /// coordinate, with what its compile left; and, for the reactor's root,
@@ -700,41 +801,6 @@ pub(crate) fn plan(
                         .any(|after| Stage::wanted(u, after).offered(own) == Some(Stage::Package))
             })
     });
-    // The plugins the reactor builds that the project's Maven loads, and
-    // what each needs at run time, handed by the path of its main artifact:
-    // Maven resolves a plugin before the project that is it is packaged.
-    let mut handed = Vec::new();
-    for upstream in own.upstream.iter().filter(|u| u.why == "plugin") {
-        let project = projects[upstream.id.as_str()];
-        let Some(artifact) = &project.artifact else {
-            continue;
-        };
-        let extension = if artifact.extension.is_empty() {
-            "jar"
-        } else {
-            artifact.extension.as_str()
-        };
-        if !word(&project.version)
-            || !word(extension)
-            || !frontseat_plugin::repository::plain(&artifact.path)
-            || artifact.path.contains(',')
-        {
-            return Err(unread(
-                &manifest,
-                &format!(
-                    "it says {}'s main artifact by what is no plain version, extension and path",
-                    project.id
-                ),
-            ));
-        }
-        handed.push(format!(
-            "{}:{}:{extension}={}",
-            project.id,
-            project.version,
-            join(repo.root(), &join(reactor, &artifact.path))
-        ));
-    }
-
     // The file Maven's packaging leaves as the main artifact, as mojo-io
     // predicts it from the model, which another plugin's project reads by
     // its path (an image of the jar). Where the checkout holds a copy of
@@ -765,12 +831,6 @@ pub(crate) fn plan(
         Some(actions::VERIFIED)
     } else {
         None
-    };
-    let expect = |name: &str| {
-        main_artifact
-            .as_ref()
-            .filter(|_| packager == Some(name))
-            .map(|file| join(repo.root(), &join(root, file)))
     };
 
     let mut selected = BTreeSet::new();
@@ -826,20 +886,53 @@ pub(crate) fn plan(
             top: repo.root(),
             reactor,
             id: &own.id,
+            root,
+            build,
             only: if assemble { &only } else { &own.id },
             upstream: upstream.clone(),
-            handed: handed.clone(),
             own_fetch: root == reactor,
         }
     };
-    // Replaying target/ loses the consumer POM selected by flatten and
-    // the expanded version Tycho stores on the MavenProject at validate.
-    let needs_session = shape.qualifier
-        || shape.aggregates
-        || own
-            .executions
+    // Replaying target/ loses the expanded version Tycho stores on the
+    // MavenProject at validate.
+    let needs_session = shape.qualifier || shape.aggregates;
+    let mapping = release_mapping(repo, own, &upstream, &model, &manifest, root == reactor)?;
+    // What a release packages of a project another one's archive holds is
+    // at its release's version too, and so is a compile Maven loads such a
+    // package in (a plugin of the reactor). Every other compile is the
+    // build's, which a release repeats nothing of.
+    let moves = |project: &ModelProject| {
+        project.version == "0.0.0"
+            || project
+                .upstream
+                .iter()
+                .any(|u| projects[u.id.as_str()].version == "0.0.0")
+    };
+    let loads_moving = compile_inputs
+        .iter()
+        .any(|(id, stage)| *stage > Stage::Compile && moves(projects[id]));
+    let versioned = |name: &str| {
+        mapping.is_some()
+            && model.projects.len() > 1
+            && match name {
+                actions::PACKAGED | actions::VERIFIED => true,
+                frontseat_plugin::kinds::COMPILE => loads_moving,
+                _ => false,
+            }
+    };
+    // The POM flatten chose can lie beside pom.xml by a name of its own,
+    // which no action hands on, so flatten runs again in each. What a
+    // compile wrote of the version is written again where a release gives
+    // another.
+    let rerun = |versioned: bool| -> Vec<String> {
+        own.executions
             .iter()
-            .any(|e| e.plugin == "org.codehaus.mojo:flatten-maven-plugin" && e.goal == "flatten");
+            .map(|e| format!("{}:{}", e.plugin, e.goal))
+            .filter(|goal| goal == FLATTEN || (versioned && VERSION_GOALS.contains(&goal.as_str())))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
     let after_compile = || (shape.compiles && !needs_session).then_some(AFTER_COMPILE);
     let target = format!("{}/", build.trim_end_matches('/'));
     let left = || {
@@ -868,8 +961,8 @@ pub(crate) fn plan(
         let run = Run {
             phase: PACKAGED,
             from: after_compile(),
+            rerun: rerun(versioned(actions::PACKAGED)),
             omit: omit.clone(),
-            expect: expect(actions::PACKAGED),
         };
         actions.push(actions::package(&task(actions::PACKAGED), &run, build));
         outputs.insert(Stage::Package, actions::PACKAGED);
@@ -881,7 +974,6 @@ pub(crate) fn plan(
         // here.
         let run = Run {
             phase: VERIFIED,
-            expect: expect(frontseat_plugin::kinds::TEST),
             ..Run::default()
         };
         let action = actions::test(&task(frontseat_plugin::kinds::TEST), &run, root).output(left());
@@ -902,8 +994,8 @@ pub(crate) fn plan(
             } else {
                 after_compile()
             },
+            rerun: rerun(versioned(actions::VERIFIED)),
             omit: omit.clone(),
-            expect: expect(actions::VERIFIED),
         };
         let over = if packaged {
             actions::PACKAGED
@@ -925,6 +1017,7 @@ pub(crate) fn plan(
             let run = Run {
                 phase: VERIFIED,
                 from: after_compile(),
+                rerun: rerun(false),
                 ..Run::default()
             };
             actions.push(actions::test(
@@ -934,10 +1027,23 @@ pub(crate) fn plan(
             ));
         }
     }
+    // What needs the project reads the POM flatten chose, which its state
+    // names and which is not in the build directory.
+    let flattens = own
+        .executions
+        .iter()
+        .any(|e| format!("{}:{}", e.plugin, e.goal) == FLATTEN);
+    if flattens {
+        for action in &mut actions {
+            if outputs.values().any(|name| *name == action.name) {
+                action.outputs.push(Output::optional(actions::FLATTENED));
+            }
+        }
+    }
     if let (Some(file), Some(packager)) = (&main_artifact, packager) {
         if let Some(action) = actions.iter_mut().find(|a| a.name == packager) {
-            // A prediction: where Maven makes it elsewhere, mojo-io says so,
-            // and only what reads it by this path fails, for want of it.
+            // A prediction: where Maven makes it elsewhere, only what reads
+            // it by this path fails, for want of it.
             action.outputs.push(Output::optional(file));
         }
     }
@@ -945,14 +1051,37 @@ pub(crate) fn plan(
     // What a release ships of the project, in the production profile,
     // where its packaging leaves a file: its main artifact and its POM,
     // and its publish, where its model says where a deploy publishes. A
-    // release of what is not served here is refused by mojo-io before
-    // anything runs (`Release.unserved`): a POM project of the reactor the
-    // project inherits from, which nothing publishes beside it, and a
-    // repository a publish does not reach.
+    // release of what is not served here is refused before Maven runs
+    // (`Versions.refusal`): a POM project of the reactor the project
+    // inherits from, which nothing publishes beside it, a repository a
+    // publish does not reach, and a POM Maven 4 makes another one of.
     // A POM project its POM says is deployed is not served (above): it is
-    // packaged by its POM alone, by its validate phase, and listed
-    // unserved, so that a release of it is refused by name and does not
-    // tag what publishes nothing.
+    // packaged by its POM alone, by its validate phase, and a release of
+    // it is refused by name, so that it does not tag what publishes
+    // nothing.
+    let versions = actions::Versions {
+        property: mapping.clone(),
+        said: (own.version != "0.0.0").then(|| (own.id.clone(), own.version.clone())),
+        refusal: reactor::model_version(repo, &manifest)?
+            .filter(|version| version != "4.0.0")
+            .map(|version| {
+                format!(
+                    "REFUSED release-pom-model: the project {} is of the model {version}, whose consumer POM is not made here: release it with a POM of the model 4.0.0.",
+                    own.id
+                )
+            }),
+    };
+    let unserved = |ids: &[&str]| {
+        let refusal = format!(
+            "REFUSED release-not-served: the project {} would be released at {} with what this build releases, and releasing it is not served by what builds it.",
+            ids.join(" and "),
+            frontseat_plugin::placeholders::VERSION
+        );
+        actions::Versions {
+            refusal: Some(refusal),
+            ..versions.clone()
+        }
+    };
     if repo.profile()? == Profile::Production
         && own.packaging == "pom"
         && deployment(own) != Ok(None)
@@ -961,8 +1090,7 @@ pub(crate) fn plan(
         let release = actions::Release {
             artifact: None,
             pom: format!("{artifact}.pom"),
-            unserved: vec![own.id.clone()],
-            mapping: None,
+            versions: unserved(&[&own.id]),
         };
         let run = Run {
             phase: "validate",
@@ -978,8 +1106,8 @@ pub(crate) fn plan(
     let released = Run {
         phase: PACKAGED,
         from: after_compile(),
+        rerun: rerun(mapping.is_some()),
         omit: shape.runners.clone(),
-        expect: None,
     };
     if repo.profile()? == Profile::Production
         && own.packaging != "pom"
@@ -996,8 +1124,7 @@ pub(crate) fn plan(
             let release = actions::Release {
                 artifact: None,
                 pom: format!("{artifact}.pom"),
-                unserved: vec![own.id.clone()],
-                mapping: None,
+                versions: unserved(&[&own.id]),
             };
             actions.push(actions::released(
                 &task(frontseat_plugin::kinds::PACKAGE),
@@ -1009,14 +1136,9 @@ pub(crate) fn plan(
         if let Some(file) = &main_artifact {
             let extension = file.rsplit_once('.').map_or("jar", |(_, e)| e);
             let file = format!("{artifact}.{extension}");
-            let mut release = actions::Release {
-                artifact: Some(file.clone()),
-                pom: format!("{artifact}.pom"),
-                unserved: Vec::new(),
-                mapping: None,
-            };
+            let mut left_out = Vec::new();
             if deploy.is_err() {
-                release.unserved.push(own.id.clone());
+                left_out.push(own.id.as_str());
             }
             if let Ok(Some(_)) = deploy {
                 for pom in own.poms.iter().skip(1) {
@@ -1025,23 +1147,19 @@ pub(crate) fn plan(
                         .iter()
                         .find(|p| join(&p.path, POM) == *pom && p.packaging == "pom")
                     {
-                        release.unserved.push(parent.id.clone());
+                        left_out.push(parent.id.as_str());
                     }
                 }
             }
-            let mut released = released;
-            if root == reactor && model.projects.len() == 1 && own.version == "0.0.0" {
-                if reactor::project_element(repo, &manifest, &["version"])?.as_deref()
-                    == Some("${revision}")
-                {
-                    release.mapping = Some("-Drevision=");
+            let release = actions::Release {
+                artifact: Some(file.clone()),
+                pom: format!("{artifact}.pom"),
+                versions: if left_out.is_empty() {
+                    versions.clone()
                 } else {
-                    release.mapping = Some("-Dmojoio.versions=.=");
-                }
-            }
-            if release.mapping.is_some() {
-                released.from = None;
-            }
+                    unserved(&left_out)
+                },
+            };
             let package = actions::released(
                 &task(frontseat_plugin::kinds::PACKAGE),
                 &released,
@@ -1097,85 +1215,15 @@ pub(crate) fn plan(
         }
     }
 
-    // Every step replayed across the reactor boundary must have run at
-    // the same versions as the consumer. Keep unrelated projects out of
-    // this invocation and its cache key.
-    if repo.profile()? == Profile::Production && model.projects.len() > 1 {
-        let moving: Vec<_> = model
-            .projects
-            .iter()
-            .filter(|p| p.version == "0.0.0" && (p.id == own.id || upstream.contains(&p.id)))
-            .collect();
-        let mut versions = Vec::new();
-        for member in &model.projects {
-            // mojo-io uses the deepest directory mapping. An ancestor
-            // must not silently move a fixed child or an unrelated sibling.
-            let mapped = moving.iter().any(|p| p.id == member.id);
-            if !mapped
-                && !moving.iter().any(|p| {
-                    p.path.is_empty()
-                        || member
-                            .path
-                            .strip_prefix(&p.path)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                })
-            {
-                continue;
-            }
-            let directory = if member.path.is_empty() {
-                "."
-            } else {
-                &member.path
-            };
-            if directory != "."
-                && (!plain_output(directory)
-                    || directory.contains([',', '=', '{', '}'])
-                    || directory.trim() != directory)
-            {
-                return Err(unread(
-                    &manifest,
-                    "a versionless directory cannot be named in Maven's release version mapping",
-                ));
-            }
-            let version = if !mapped {
-                if !word(&member.version) {
-                    return Err(unread(
-                        &manifest,
-                        "a nested project needs a plain Maven version",
-                    ));
-                }
-                member.version.clone()
-            } else if member.id == own.id {
-                frontseat_plugin::placeholders::VERSION.to_owned()
-            } else {
-                let dependency = p2_unit(member).unwrap_or_else(|| coordinate(&member.id));
-                frontseat_plugin::placeholders::project_version(&dependency).ok_or_else(|| {
-                    unread(
-                        &manifest,
-                        "a dependency coordinate cannot be named in a release version",
-                    )
-                })?
-            };
-            versions.push(format!("{directory}={version}"));
-        }
-        if !versions.is_empty() {
-            // A reactor-built plugin is handed by the checkout's coordinate
-            // and predicted filename. Neither is stable across a version change.
-            let refusal = if own
-                .upstream
-                .iter()
-                .any(|u| u.why == "plugin" && moving.iter().any(|p| p.id == u.id))
-            {
-                "Maven cannot release with a versionless build plugin supplied by this reactor"
-            } else {
-                ""
-            };
-            let property = format!("-Dmojoio.versions={}", versions.join(","));
-            for action in &mut actions {
-                if action.as_publish().is_none() && action.as_test().is_none() {
-                    actions::map_versions(action, &property, refusal);
-                }
-            }
+    for action in &mut actions {
+        if versioned(&action.name) {
+            actions::held(
+                action,
+                &actions::Versions {
+                    property: mapping.clone(),
+                    ..actions::Versions::default()
+                },
+            );
         }
     }
 
@@ -1290,9 +1338,13 @@ pub(crate) fn plan(
         coordinate: Some(coordinate),
         artifacts: action
             .into_iter()
-            .map(|name| OutputRef {
-                action: (*name).into(),
-                output: format!("{build}/"),
+            .flat_map(|name| {
+                std::iter::once(format!("{build}/"))
+                    .chain(flattens.then(|| actions::FLATTENED.into()))
+                    .map(|output| OutputRef {
+                        action: (*name).into(),
+                        output,
+                    })
             })
             .collect(),
         ..Default::default()

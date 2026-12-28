@@ -59,6 +59,15 @@ fn arguments(action: &Action) -> Vec<&str> {
     command.arguments.iter().map(String::as_str).collect()
 }
 
+/// What an action holds a release to: its version, the property that sets
+/// versions, why it is refused and the version the project's POM says.
+fn held(action: &Action) -> [&str; 4] {
+    let words = arguments(action);
+    assert_eq!((words[0], words[3]), ("sh", "maven-release"), "{words:?}");
+    assert_eq!(words[4], "{frontseat.version}");
+    [words[4], words[5], words[6], words[7]]
+}
+
 /// The action of a name, which the plugin declared.
 fn named<'a>(actions: &'a [Action], name: &str) -> &'a Action {
     let found = actions.iter().find(|action| action.name == name);
@@ -640,12 +649,11 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_project() {
     assert!(verify.as_test().is_none());
     let words = arguments(verify);
     assert_eq!(
-        words[words.len() - 5..],
+        words[words.len() - 4..],
         [
             "-Dmojoio.only=com.example.frontseat:app",
             "-Dmojoio.from=generate-test-sources",
             SUREFIRE,
-            "-Dmojoio.artifact.expect=/slot/build/action/root/services/app/target/app-1.0.0.jar",
             "verify",
         ]
     );
@@ -912,13 +920,8 @@ fn a_project_another_needs_packaged_hands_its_package() {
     let package = named(&lib.actions, "compile/package");
     let words = arguments(package);
     assert_eq!(
-        words[words.len() - 4..],
-        [
-            "-Dmojoio.from=generate-test-sources",
-            SUREFIRE,
-            "-Dmojoio.artifact.expect=/slot/build/action/root/services/lib/target/lib-1.0.0.jar",
-            "package",
-        ]
+        words[words.len() - 3..],
+        ["-Dmojoio.from=generate-test-sources", SUREFIRE, "package",]
     );
     assert!(package.inputs.contains(&Input::output("compile")));
     assert_eq!(
@@ -1293,43 +1296,46 @@ fn an_extension_the_reactor_builds_is_refused_by_name() {
     assert_eq!(refused.path, "services/app/pom.xml");
 }
 
-/// A plugin the reactor builds and one of its projects uses as an
-/// ordinary plugin is handed to that project's Maven by the path its
-/// package leaves it at (`mojoio.artifacts`), since Maven resolves a
-/// plugin before the project that is it is packaged; every action of the
-/// project waits on that package. The control: a project that uses no
-/// plugin of the reactor is handed nothing.
+/// A plugin the reactor builds and one of its projects uses is loaded from
+/// what its package left, which mojo-io replays before Maven plans the
+/// project: every action of the project waits on that package and names
+/// the plugin among the projects it selects. The control: a project that
+/// uses no plugin of the reactor waits on no package of one.
 #[test]
 fn a_plugin_the_reactor_builds_is_handed_to_the_project_that_uses_it() {
-    let codegen = "com.example.frontseat:codegen-maven-plugin";
-    let uses = model(|model| {
-        let mut plugin = project(model, "lib").clone();
-        plugin["id"] = codegen.into();
-        plugin["path"] = "codegen".into();
-        plugin["packaging"] = "maven-plugin".into();
-        plugin["buildDirectory"] = "codegen/target".into();
-        plugin["artifact"] = serde_json::json!({"path": "codegen/target/codegen-maven-plugin-1.0.0.jar", "extension": "jar"});
-        model["projects"].as_array_mut().unwrap().push(plugin);
-        needs(model, "app", codegen, "plugin", Some("package"));
-    });
-    let planned = planned("services/app", uses).answered();
-    let handed = "-Dmojoio.artifacts=com.example.frontseat:codegen-maven-plugin:1.0.0:jar=/slot/build/action/root/services/codegen/target/codegen-maven-plugin-1.0.0.jar";
+    let package = Input::dependency(stage(CODEGEN, "package"), "{root}");
+    let planned = planned("services/app", uses_codegen("1.0.0")).answered();
     for action in &planned.actions {
-        assert!(arguments(action).contains(&handed), "{}", action.name);
+        assert!(action.inputs.contains(&package), "{}", action.name);
         assert!(
-            action
-                .inputs
-                .contains(&Input::dependency(stage(codegen, "package"), "{root}")),
+            arguments(action)
+                .windows(2)
+                .any(|w| w[0] == "-pl" && w[1].split(',').any(|id| id == CODEGEN)),
             "{}",
             action.name
         );
     }
     let plain = planned_in(repository(), "services/app", model(|_| {})).answered();
     for action in &plain.actions {
-        assert!(!arguments(action)
-            .iter()
-            .any(|w| w.starts_with("-Dmojoio.artifacts")));
+        assert!(!action.inputs.contains(&package), "{}", action.name);
     }
+}
+
+const CODEGEN: &str = "com.example.frontseat:codegen-maven-plugin";
+
+/// The reactor with a plugin of its own, at a version, that app uses.
+fn uses_codegen(version: &str) -> Vec<u8> {
+    model(|model| {
+        let mut plugin = project(model, "lib").clone();
+        plugin["id"] = CODEGEN.into();
+        plugin["version"] = version.into();
+        plugin["path"] = "codegen".into();
+        plugin["packaging"] = "maven-plugin".into();
+        plugin["buildDirectory"] = "codegen/target".into();
+        plugin["artifact"] = serde_json::json!({"path": format!("codegen/target/codegen-maven-plugin-{version}.jar"), "extension": "jar"});
+        model["projects"].as_array_mut().unwrap().push(plugin);
+        needs(model, "app", CODEGEN, "plugin", Some("package"));
+    })
 }
 
 /// A project of the reactor that no module names as it is written, as one
@@ -1624,8 +1630,7 @@ fn an_action_replays_what_its_reactor_parent_produced() {
 /// The file a project's packaging leaves as its main artifact, as mojo-io
 /// predicts it from the model, is provided by its path, an output the
 /// action that first packages the project may leave (a prediction: where
-/// Maven makes it elsewhere, mojo-io says so, told where it was expected,
-/// and only a reader of the path fails): what the build verifies, or its
+/// Maven makes it elsewhere, only a reader of the path fails): what the build verifies, or its
 /// package where another needs it packaged. The controls: a project of
 /// no main artifact, and one whose artifact is outside it or is no path
 /// the host takes as an output, provide no file, and are planned all the
@@ -1656,14 +1661,8 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
     assert!(verify
         .outputs
         .contains(&Output::optional("target/app-1.0.0.jar")));
-    assert!(arguments(verify).contains(
-        &"-Dmojoio.artifact.expect=/slot/build/action/root/services/app/target/app-1.0.0.jar"
-    ));
     let test = named(&app.actions, "test");
     assert!(!test.outputs.iter().any(|o| o.path.ends_with(".jar")));
-    assert!(!arguments(test)
-        .iter()
-        .any(|w| w.starts_with("-Dmojoio.artifact.expect")));
 
     // Where its package writes it elsewhere, from the package another needs.
     let needed = model(|model| {
@@ -1705,10 +1704,12 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
         assert_eq!(provided_files(&plan), 0, "{main}");
         let verify = named(&plan.actions, "compile/verify");
         assert!(verify.outputs.iter().all(|o| !o.path.contains("app")));
-        assert!(!arguments(verify)
-            .iter()
-            .any(|w| w.starts_with("-Dmojoio.artifact.expect")));
     }
+}
+
+/// Why a release of a project that is not served is refused.
+fn not_served(id: &str) -> String {
+    format!("REFUSED release-not-served: the project {id} would be released at {{frontseat.version}} with what this build releases, and releasing it is not served by what builds it.")
 }
 
 /// How many files a plan's project provides.
@@ -1835,10 +1836,11 @@ fn given(publish: &Action) -> Vec<String> {
 /// In the production profile, a project whose packaging leaves a file
 /// packages what a release ships of it: its main artifact and its POM,
 /// by names of their own, which mojo-io leaves over what its compile
-/// left, its tests compiled and none run, told the release's version,
-/// which it refuses a POM of another version at. The control: a
-/// development build packages nothing, and a project that names no
-/// repository publishes nothing.
+/// left, its tests compiled and none run, held to the release's version,
+/// at which a POM of another version is refused. The controls: a POM of
+/// Maven 4's model is refused in a release, by the version it writes or
+/// its namespace; a development build packages nothing; and a project
+/// that names no repository publishes nothing.
 #[test]
 fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version() {
     let planned = produced(repository(), "services/app", model(|_| {}), |c| c).answered();
@@ -1857,7 +1859,6 @@ fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_versio
         "-Dmojoio.only=com.example.frontseat:app",
         "-Dmojoio.from=generate-test-sources",
         SUREFIRE,
-        "-Dmojoio.release.version={frontseat.version}",
         "-Dmojoio.release.artifact=/slot/build/action/root/services/app/.frontseat-maven/release/app.jar",
         "-Dmojoio.release.pom=/slot/build/action/root/services/app/.frontseat-maven/release/app.pom",
     ] {
@@ -1868,7 +1869,34 @@ fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_versio
         !words.iter().any(|w| w.starts_with("-Drevision")),
         "{words:?}"
     );
-    assert!(!words.iter().any(|w| w.contains("unserved")), "{words:?}");
+    assert_eq!(held(package), ["{frontseat.version}", "", "", "1.0.0"]);
+    for (pom, refused) in [
+        (
+            "<project><modelVersion>4.0.0</modelVersion></project>",
+            false,
+        ),
+        (
+            "<project><modelVersion>4.1.0</modelVersion></project>",
+            true,
+        ),
+        (
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"/>",
+            false,
+        ),
+        (
+            "<project xmlns=\"http://maven.apache.org/POM/4.1.0\"/>",
+            true,
+        ),
+    ] {
+        let files = repository().with("services/app/pom.xml", pom);
+        let planned = produced(files, "services/app", model(|_| {}), |c| c).answered();
+        let [_, _, refusal, _] = held(named(&planned.actions, "package"));
+        assert_eq!(
+            refusal.starts_with("REFUSED release-pom-model: "),
+            refused,
+            "{pom}: {refusal}"
+        );
+    }
     assert!(package.inputs.contains(&Input::output("compile")));
     assert!(!planned
         .actions
@@ -1886,8 +1914,7 @@ fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_versio
 /// release shipped, at its version, to that repository, with settings
 /// that read the user and password from the variables the options name,
 /// and a prerelease skipped. Where it inherits from a POM project of its
-/// reactor, which nothing publishes, a release is refused by mojo-io
-/// (`mojoio.release.unserved`). The controls: a project that inherits
+/// reactor, which nothing publishes, a release is refused. The controls: a project that inherits
 /// from none is refused nothing, and the options name other variables.
 #[test]
 fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
@@ -1935,9 +1962,7 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
         settings.contains("<password>${env.MAVEN_PASSWORD}</password>"),
         "{settings}"
     );
-    assert!(!arguments(named(&planned.actions, "package"))
-        .iter()
-        .any(|w| w.contains("unserved")));
+    assert_eq!(held(named(&planned.actions, "package"))[2], "");
 
     let inheriting = produced(
         repository(),
@@ -1946,8 +1971,10 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
         |c| c,
     )
     .answered();
-    assert!(arguments(named(&inheriting.actions, "package"))
-        .contains(&"-Dmojoio.release.unserved=com.example.frontseat:parent"));
+    assert_eq!(
+        held(named(&inheriting.actions, "package"))[2],
+        not_served("com.example.frontseat:parent")
+    );
 
     let named_otherwise = produced(
         repository(),
@@ -2080,9 +2107,9 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
                 .any(|a| a.name.starts_with("publish")),
             "{url}"
         );
-        let package = named(&planned.actions, "package");
-        assert!(
-            arguments(package).contains(&"-Dmojoio.release.unserved=com.example.frontseat:app"),
+        assert_eq!(
+            held(named(&planned.actions, "package"))[2],
+            not_served("com.example.frontseat:app"),
             "{url}"
         );
         assert!(
@@ -2129,8 +2156,7 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
 
 /// A POM versioned by Maven's CI-friendly `${revision}` is told nothing
 /// of it: it is built at the version it says, by every build, and a
-/// release of another version is refused by mojo-io's own check
-/// (`mojoio.release.version`), as one written plainly is
+/// release of another version is refused, as one written plainly is
 /// (a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version).
 #[test]
 fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
@@ -2153,12 +2179,12 @@ fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
     }
     let package = named(&planned.actions, "package");
     assert!(package.versioned);
-    assert!(arguments(package).contains(&"-Dmojoio.release.version={frontseat.version}"));
+    assert_eq!(held(package), ["{frontseat.version}", "", "", "1.0.0"]);
 }
 
 /// A POM project its model says is deployed is packaged by its POM alone,
-/// by its validate phase, and is not served: a release of it is refused
-/// by mojo-io. The control: one deployed nowhere has no package.
+/// by its validate phase, and is not served: a release of it is refused.
+/// The control: one deployed nowhere has no package.
 #[test]
 fn a_deployed_pom_project_is_refused_in_a_release() {
     let parent = |deployed: bool| {
@@ -2172,7 +2198,7 @@ fn a_deployed_pom_project_is_refused_in_a_release() {
     let package = named(&planned.actions, "package");
     assert!(package.versioned && package.is_package());
     let said = arguments(package);
-    assert!(said.contains(&"-Dmojoio.release.unserved=com.example.frontseat:parent"));
+    assert_eq!(held(package)[2], not_served("com.example.frontseat:parent"));
     assert_eq!(said.last(), Some(&"validate"));
     let left: Vec<&str> = package.outputs.iter().map(|o| o.path.as_str()).collect();
     assert_eq!(left, [".frontseat-maven/release/parent.pom"]);
@@ -2187,8 +2213,7 @@ fn a_deployed_pom_project_is_refused_in_a_release() {
 
 /// A project its model says is deployed, of no main artifact mojo-io can
 /// say (one of a classifier), is packaged by its POM alone and is not
-/// served: a release of it is refused by mojo-io, and nothing publishes
-/// it. The control: one deployed nowhere has no package.
+/// served: a release of it is refused, and nothing publishes it. The control: one deployed nowhere has no package.
 #[test]
 fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
     let classified = |deployed: bool| {
@@ -2204,7 +2229,7 @@ fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
     let planned = produced(repository(), "services/app", classified(true), |c| c).answered();
     let package = named(&planned.actions, "package");
     assert!(package.versioned && package.is_package());
-    assert!(arguments(package).contains(&"-Dmojoio.release.unserved=com.example.frontseat:app"));
+    assert_eq!(held(package)[2], not_served("com.example.frontseat:app"));
     assert!(!arguments(package)
         .iter()
         .any(|a| a.starts_with("-Dmojoio.release.artifact=")));
@@ -2219,13 +2244,14 @@ fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
     assert!(!control.actions.iter().any(|a| a.name == "package"));
 }
 
-/// A standalone versionless must filter resources again. The mapping
-/// applies to the release package. A reactor member also maps its compile.
+/// A project that says no version is packaged at the release's over the
+/// compile every build keeps: what the compile wrote of the version is
+/// written again (`mojoio.rerun`), and the compile is given no version.
 #[test]
-fn a_standalone_versionless_packages_from_source_at_the_planned_version() {
+fn a_versionless_project_is_packaged_at_the_planned_version_over_the_kept_compile() {
     for (version, property) in [
-        ("${revision}", "-Drevision="),
-        ("0.0.0", "-Dmojoio.versions=.="),
+        ("${revision}", "-Drevision={frontseat.version}"),
+        ("0.0.0", "-Dmojoio.versions=.={frontseat.version}"),
     ] {
         let files = repository().with("services/pom.xml", format!("<project><groupId>com.example.frontseat</groupId><artifactId>lib</artifactId><version>{version}</version></project>"));
         let single = model(|m| {
@@ -2240,18 +2266,28 @@ fn a_standalone_versionless_packages_from_source_at_the_planned_version() {
             m["projects"] = serde_json::json!([only]);
         });
         let plan = produced(files, "services", single, |c| c).answered();
-        let package = named(&plan.actions, "package");
-        assert!(arguments(package).contains(&format!("{property}{{frontseat.version}}").as_str()));
-        assert!(!package.inputs.contains(&Input::output("compile")));
-        assert!(!arguments(package)
-            .iter()
-            .any(|a| a.starts_with("-Dmojoio.from=")));
+        packaged_over_the_kept_compile(&plan.actions, property);
     }
     let reactor = model(|m| project(m, "lib")["version"] = "0.0.0".into());
     let plan = produced(repository(), "services/lib", reactor, |c| c).answered();
-    let package = named(&plan.actions, "package");
+    packaged_over_the_kept_compile(&plan.actions, "-Dmojoio.versions=lib={frontseat.version}");
+}
+
+/// Holds that a release packages at a mapping over a compile it is not
+/// part of.
+fn packaged_over_the_kept_compile(actions: &[Action], property: &str) {
+    let compile = named(actions, "compile");
+    assert!(!compile.versioned);
+    assert_eq!(arguments(compile)[0], "mvn");
+    let package = named(actions, "package");
+    assert_eq!(held(package), ["{frontseat.version}", property, "", ""]);
     assert!(package.inputs.contains(&Input::output("compile")));
-    assert!(arguments(package).contains(&"-Dmojoio.versions=lib={frontseat.version}"));
+    let words = arguments(package);
+    assert!(words.contains(&"-Dmojoio.from=generate-test-sources"));
+    assert!(
+        words.contains(&"-Dmojoio.rerun=org.apache.maven.plugins:maven-resources-plugin:resources"),
+        "{words:?}"
+    );
 }
 
 #[test]
@@ -2262,12 +2298,14 @@ fn a_mapped_consumer_asks_for_its_librarys_own_version() {
         }
     });
     let plan = produced(repository(), "services/app", reactor, |c| c).answered();
-    for name in ["compile", "compile/verify", "package"] {
+    assert!(!named(&plan.actions, "compile").versioned);
+    for name in ["compile/verify", "package"] {
         let action = named(&plan.actions, name);
         assert!(action.versioned);
-        assert!(arguments(action).contains(
-            &"-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib},app={frontseat.version}"
-        ));
+        assert_eq!(
+            held(action)[1],
+            "-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib},app={frontseat.version}"
+        );
     }
 }
 
@@ -2374,39 +2412,81 @@ fn tycho_expands_the_version_in_each_packaging_session() {
     }
 }
 
+/// The POM flatten chose lies beside pom.xml: each action that builds the
+/// project hands it on beside the build directory, for what needs the
+/// project, and flatten runs again in each, over what the compile left.
+/// The control: where nothing flattens, nothing of an unversioned build
+/// runs again, and there is no such POM to hand on.
 #[test]
-fn flatten_keeps_the_selected_pom_in_each_maven_session() {
-    let reactor = model(|m| {
-        bind(
-            project(m, "app"),
-            "org.codehaus.mojo:flatten-maven-plugin",
-            "flatten",
-            Some("process-resources"),
-        );
-    });
-    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
+fn flatten_runs_again_in_each_maven_session() {
+    const FLATTEN: &str = "-Dmojoio.rerun=org.codehaus.mojo:flatten-maven-plugin:flatten";
+    let plan = |flattens: bool| {
+        let reactor = model(|m| {
+            if flattens {
+                bind(
+                    project(m, "app"),
+                    "org.codehaus.mojo:flatten-maven-plugin",
+                    "flatten",
+                    Some("process-resources"),
+                );
+            }
+        });
+        produced(repository(), "services/app", reactor, |c| c).answered()
+    };
+    let (flattened, control) = (plan(true), plan(false));
     for name in ["compile/verify", "test", "package"] {
-        let action = named(&plan.actions, name);
-        assert!(!action.inputs.contains(&Input::output("compile")), "{name}");
-        assert!(!arguments(action)
-            .iter()
-            .any(|a| a.starts_with("-Dmojoio.from=")));
+        let action = named(&flattened.actions, name);
+        assert!(action.inputs.contains(&Input::output("compile")), "{name}");
+        assert!(arguments(action).contains(&FLATTEN), "{name}");
+        // It writes over what the compile left, which is read-only.
+        let words = arguments(action);
+        let own = words.iter().position(|w| *w == "maven-rerun").unwrap();
+        assert_eq!(words[own - 3..own - 1], ["sh", "-ec"], "{name}");
+        assert_eq!(
+            words[own + 1..own + 4],
+            [
+                "/slot/build/action/root/services/app/target",
+                "/slot/build/action/root/services/app/.flattened-pom.xml",
+                "mvn"
+            ],
+            "{name}"
+        );
+        assert!(
+            !arguments(named(&control.actions, name))
+                .iter()
+                .any(|a| a.starts_with("-Dmojoio.rerun=") || *a == "maven-rerun"),
+            "{name}"
+        );
     }
+    let pom = Output::optional(".flattened-pom.xml");
+    for name in ["compile", "compile/verify"] {
+        assert!(named(&flattened.actions, name).outputs.contains(&pom));
+        assert!(!named(&control.actions, name).outputs.contains(&pom));
+    }
+    let handed = |plan: &frontseat_plugin::PlanResponse| -> Vec<String> {
+        let provides = &plan.replaced().unwrap().provides;
+        provides[0]
+            .artifacts
+            .iter()
+            .map(|a| a.output.clone())
+            .collect()
+    };
+    assert_eq!(handed(&flattened), ["target/", ".flattened-pom.xml"]);
+    assert_eq!(handed(&control), ["target/"]);
 }
 
 #[test]
 fn shipping_a_fixed_consumer_maps_its_versionless_library() {
     let reactor = model(|m| project(m, "lib")["version"] = "0.0.0".into());
     let plan = produced(repository(), "services/app", reactor, |c| c).answered();
-    for name in ["compile", "compile/verify", "package"] {
-        let args = arguments(named(&plan.actions, name));
-        assert!(args.contains(
-            &"-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib}"
-        ));
-        assert!(!args
-            .iter()
-            .any(|arg| arg.contains("fixed project with versionless dependencies")));
+    assert!(!named(&plan.actions, "compile").versioned);
+    for name in ["compile/verify", "package"] {
+        assert_eq!(
+            held(named(&plan.actions, name))[1],
+            "-Dmojoio.versions=lib={frontseat.version:maven:com.example.frontseat:lib}"
+        );
     }
+    assert_eq!(held(named(&plan.actions, "package"))[3], "1.0.0");
 }
 
 #[test]
@@ -2417,14 +2497,26 @@ fn shipping_a_versionless_parent_preserves_nested_fixed_versions() {
         .contains(&"-Dmojoio.versions=.={frontseat.version:maven:com.example.frontseat:parent},lib=1.0.0,app=1.0.0"));
 }
 
+/// A plugin of the reactor that says no version is packaged at its
+/// release's, so what loads it is at the same versions, its compile too.
+/// The control: a plugin whose POM says its version moves nothing.
 #[test]
-fn shipping_a_mapped_reactor_plugin_refuses_a_stale_artifact_path() {
-    let reactor = model(|m| {
-        project(m, "lib")["version"] = "0.0.0".into();
-        needs(m, "app", LIB_ID, "plugin", Some("package"));
-    });
-    let plan = produced(repository(), "services/app", reactor, |c| c).answered();
-    assert!(arguments(named(&plan.actions, "package"))
-        .iter()
-        .any(|arg| arg.contains("versionless build plugin")));
+fn a_compile_that_loads_a_versionless_plugin_of_the_reactor_is_at_its_releases_version() {
+    let plan = |version: &str| {
+        produced(repository(), "services/app", uses_codegen(version), |c| c).answered()
+    };
+    let (moving, control) = (plan("0.0.0"), plan("1.0.0"));
+    for name in ["compile", "compile/verify", "package"] {
+        let [_, property, refusal, _] = held(named(&moving.actions, name));
+        assert_eq!(
+            property,
+            "-Dmojoio.versions=codegen={frontseat.version:maven:com.example.frontseat:codegen-maven-plugin}",
+            "{name}"
+        );
+        assert_eq!(refusal, "", "{name}");
+    }
+    for name in ["compile", "compile/verify"] {
+        assert!(!named(&control.actions, name).versioned, "{name}");
+    }
+    assert_eq!(held(named(&control.actions, "package"))[1], "");
 }
