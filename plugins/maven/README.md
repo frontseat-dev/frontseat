@@ -98,10 +98,9 @@ Maven coordinate (`maven:groupId:artifactId`) supplies compiled output
 when available, and `maven-task:groupId:artifactId:package` or
 `maven-task:groupId:artifactId:verify` what its package or verification
 left. A reactor parent that generates files supplies them to its
-children. A plugin the reactor builds and uses is handed by the path of
-its package to every action whose Maven loads it
-(`-Dmojoio.artifacts=<groupId:artifactId:version:extension>=<path>`):
-Maven resolves a plugin before the project that is it is packaged.
+children. A plugin the reactor builds and uses supplies its package to
+every action whose Maven loads it, which mojo-io replays before Maven
+plans the project that uses it.
 
 A project whose packaging leaves a file supplies that main artifact by its
 path, `file:<project>/<path>`, where mojo-io's model predicts it
@@ -109,9 +108,8 @@ path, `file:<project>/<path>`, where mojo-io's model predicts it
 `finalName` and `classifier` its package execution is configured with,
 else the build's), an optional output of the first action whose Maven
 packages: `compile/package`, else `compile/verify` or, for a Tycho
-project, `test`. That action is told where the file is expected
-(`-Dmojoio.artifact.expect`), and mojo-io says by name where Maven made it
-elsewhere: then only what reads it by that path fails, for want of it.
+project, `test`. Where Maven makes it elsewhere, only what reads it by
+that path fails, for want of it.
 Another plugin's project that reads it (an image of the jar) is given
 that file alone, and building an image of it runs none of the module's
 tests. Where the checkout holds a copy of the file, nothing provides it,
@@ -127,15 +125,15 @@ packaging leaves a file (its main artifact, above) also declares:
 
 - `package`, a package, versioned: normally what Maven binds after the compile up
   to `package`, the goals that run tests left out, over what its compile
-  left, as `compile/package` runs it, told the release's version
-  (`-Dmojoio.release.version={frontseat.version}`). mojo-io refuses by
-  name, before anything runs, a project whose POM says another version
-  (`release-version`). It leaves what the release ships of the project, by names that are
+  left, as `compile/package` runs it, at the release's version. A project
+  whose POM says another version is refused by name before Maven runs
+  (`REFUSED release-version`), and so is one whose POM is not of Maven's
+  model 4.0.0 (`REFUSED release-pom-model`). It leaves what the release ships of the project, by names that are
   the same at every version, in `.frontseat-maven/release/`: its main
   artifact, `<artifactId>.<extension>`, and its POM, `<artifactId>.pom`,
   as its file says it but with a CI-friendly version said as Maven built
   it (`mojoio.release.artifact`, `mojoio.release.pom`). Every build but a
-  release's is told `0.0.0-dev`, for which mojo-io refuses nothing.
+  release's is given `0.0.0-dev`, for which nothing is refused.
 - `publish/maven`, where its model says where a deploy publishes (its
   distributionManagement's repository)
   of its releases: Maven's deploy plugin
@@ -160,17 +158,26 @@ packaging leaves a file (its main artifact, above) also declares:
   deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
 
 When the effective model binds `org.codehaus.mojo:flatten-maven-plugin:flatten`,
-package, verify and test each start at the beginning of the lifecycle.
-The selected POM can live beside pom.xml, outside the saved target directory.
-Each invocation runs flatten so Maven has that POM when it needs it.
+package, verify and test each run it again (`-Dmojoio.rerun`) over what
+the compile left. The POM it writes beside pom.xml, `.flattened-pom.xml`,
+is handed on with the build directory to what needs the project; one of
+another name (`flattenedPomFilename`) outside the build directory is not,
+and what needs that project fails naming it. A step that runs a goal again
+works on a copy of the build directory, since what an earlier step left is
+read-only.
 With `updatePomFile=true`, the shipped POM comes from the flattened model.
 With `false`, Maven keeps the original project POM. The extension serializes
 the selected model, so XML formatting can change.
 
-A standalone project whose effective version is `0.0.0` packages
-from source in one Maven invocation. The release can then supply its version
-before resource filtering and compilation. An ordinary production build
-keeps the checkout version. Both use the existing offline dependency fetch.
+A project whose effective version is `0.0.0` is compiled at that version
+by every build, a release's too, which finds the compile where a build
+left it. The release's `package` supplies the version and runs again the
+goals bound before it that write one: the resources plugin's `resources`,
+the plugin plugin's `descriptor`, Spring Boot's `build-info` and the git
+commit id plugin's `revision`. What another goal writes of the version
+before `package` says `0.0.0`: bind that goal to `prepare-package` or
+later, or give the project a fixed version. An ordinary production build
+keeps the checkout version.
 
 With `<version>${revision}</version>` and a neutral revision, the release
 supplies `-Drevision`. Explicit revisions stay fixed.
@@ -180,16 +187,17 @@ requests `-Dmojoio.versions=.=<version>`. The extension maps the project version
 
 In a reactor, a versionless module requests its own version and the versions
 of upstream versionless modules through their graph coordinates, for example
-`{frontseat.version:maven:org.example:lib}`. Each build step that feeds the release package
-receives the mapping before Maven reads the reactor. A held library takes
+`{frontseat.version:maven:org.example:lib}`. Each step that packages what
+the release package holds receives the mapping before Maven reads the
+reactor, and so does the compile of a module that uses a versionless
+plugin of its reactor, which is loaded at its own release's version. A
+held library takes
 its previous version. An upstream versionless project outside the plan fails the
 release. Ordinary production builds keep the checkout versions.
 
-Fixed versions remain subject to Maven's version check.
-
-A release of what is not served here is refused by mojo-io as the
-`package` runs, before anything is tagged
-(`[mojo-io] REFUSED release-not-served`): a project that inherits from a
+A release of what is not served here is refused as the `package` runs,
+before Maven does and before anything is tagged
+(`REFUSED release-not-served`): a project that inherits from a
 POM project of its reactor, whose POM nothing publishes beside it; and a
 project whose repository a publish does not reach: one not over https,
 or with a user or a password in its address, or that is no URI; a project of no main artifact
@@ -354,7 +362,7 @@ nothing.
 - What a mojo resolves when it runs, beyond the test providers and the
   annotation processors: it fails offline, naming it.
 - Publishing a POM project, a reactor's parent among them, and a
-  release of a project that inherits from one, which mojo-io refuses
+  release of a project that inherits from one, which is refused
   (above). The way forward: a POM project's own versioned package,
   which leaves its POM as mojo-io writes it (`mojoio.release.pom`), and a
   publish of it as of a main artifact.
@@ -369,8 +377,8 @@ nothing.
   One whose path the model cannot predict (a name made only from a
   parameter's default property, or what differs each time the build runs,
   `${maven.build.timestamp}`), and one skipped where there is nothing to
-  package (`skipIfEmpty`), is absent where it is expected, which mojo-io
-  says by name; what reads it by that path fails.
+  package (`skipIfEmpty`), is absent where it is expected; what reads it
+  by that path fails.
 - A plugin the reactor builds and uses as a build extension or a core
   extension (above, refused by name).
 - What only a forked execution names, which the model does not: it is

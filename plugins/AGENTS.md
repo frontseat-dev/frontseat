@@ -137,8 +137,7 @@ A Maven action receives every project of the reactor it needs, however far,
 at the stage mojo-io's model says it needs each (`upstream[].needs`),
 whichever of the project's actions it is: the model is Maven's effective
 model, and says no mojo's resolution. A plugin the reactor builds and uses
-is handed to the actions that load it by the path of its package
-(`mojoio.artifacts`); one used as a build or core extension is refused by
+is loaded from what its package left, which mojo-io replays; one used as a build or core extension is refused by
 name. Held by `TestAMavenModuleCompilesSourceGeneratedByItsReactorParent`,
 `TestAReactorThatBuildsAPluginItUsesIsBuiltOnTheGrid` and
 `TestAPluginTheReactorBuildsUsedAsABuildExtensionIsRefusedByName`.
@@ -171,16 +170,23 @@ opens the resulting archives from the grid. `production_packages_every_backstage
 checks that each Backstage role has one package action, including CLI packages.
 
 A release that replays classes filtered at a development version can ship stale
-resources. A standalone versionless packages from source with the version
-set before Maven reads the project. Held by
-`a_standalone_versionless_packages_from_source_at_the_planned_version` and
-`TestAMavenReleaseFiltersAtThePlannedVersionAfterAWarmBuild`.
+resources. Mapping the compile too made every release compile again what a
+build had compiled. The compile is given no version, and the package runs
+again the goals before it that write one. The first of them failed on the
+grid, where what an earlier action left is read-only and the unit tests see
+no file: a step that runs goals again first makes the build directory a
+copy of its own. Held by
+`a_versionless_project_is_packaged_at_the_planned_version_over_the_kept_compile`,
+`TestAMavenReleaseFiltersAtThePlannedVersionAfterAWarmBuild` and
+`TestAMavenReleaseCompilesNothingABuildCompiled`.
 
 Replaying target/ lost the POM selected by the flatten goal during
 process-resources. With flatten bound, package, verify and test each run
-from source in one Maven session. Held by
-`flatten_keeps_the_selected_pom_in_each_maven_session` and
-`TestAMavenReleaseShipsThePomSelectedByFlatten`.
+it again. What needed a flattened module failed to compile, since the POM
+its state names lies outside target/: each step hands that POM on too. Held
+by `flatten_runs_again_in_each_maven_session`,
+`TestAMavenReleaseShipsThePomSelectedByFlatten` and
+`TestAMavenReleaseCompilesNothingABuildCompiled`.
 
 A native Cargo package once read a compile renamed for WASI examples.
 Choose its name first. Held by
@@ -192,10 +198,12 @@ Scope versions by manifest, preserving unplanned dependencies. Held by
 `TestANugetPackageNamesTheHeldLibraryAtItsLastRelease`.
 
 Maven maps versionless dependencies even for fixed consumers and protects
-nested fixed projects from ancestor mappings. A versionless build plugin's
-original path cannot be reused after moving it. Held by
+nested fixed projects from ancestor mappings. A compile that loads a
+versionless plugin of its reactor is mapped with it, since the plugin's
+package is. Held by
 `shipping_a_fixed_consumer_maps_its_versionless_library`,
-`shipping_a_versionless_parent_preserves_nested_fixed_versions` and
-`shipping_a_mapped_reactor_plugin_refuses_a_stale_artifact_path`.
+`shipping_a_versionless_parent_preserves_nested_fixed_versions`,
+`a_compile_that_loads_a_versionless_plugin_of_the_reactor_is_at_its_releases_version` and
+`TestAMavenReleaseRunsAPluginOfItsReactorAtTheReleasesVersion`.
 The SDK rejects braces in dependency coordinates, held by
 `shipping_requires_a_coordinate_that_fits_one_placeholder`.

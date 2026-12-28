@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -542,21 +543,21 @@ func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeIt
 const mavenDeployed = "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
 
 // expectReleaseVersionRefused holds that a release of keycloak at 1.0.0,
-// from a workspace of source on a release branch, is refused by mojo-io
-// as the release's build packages it, its POM saying another version,
+// from a workspace of source on a release branch, is refused as the
+// release's build packages it, its POM saying another version,
 // and that nothing is tagged.
 func (spec *scenario) expectReleaseVersionRefused(source *Source) {
 	spec.Helper()
 	other := source.releaseWorkspace().onBranch("services", "release/1.0")
 	refused := other.release(spec.releaseOf("keycloak"))
 	spec.Expect(refused.state()).To(Equal("failed"))
-	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-version"))
+	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("REFUSED release-version"))
 	spec.Expect(other.tagsAtHead("services")).To(BeEmpty())
 }
 
 // expectReleaseNotServed holds that a checkout of keycloak builds for
 // production, its versioned actions told 0.0.0-dev, which is the
-// control, and that its release is refused by mojo-io as not served,
+// control, and that its release is refused as not served,
 // naming the project, before anything is tagged.
 func (spec *scenario) expectReleaseNotServed(checkout *Workspace, project string) {
 	spec.Helper()
@@ -564,7 +565,7 @@ func (spec *scenario) expectReleaseNotServed(checkout *Workspace, project string
 	refused := checkout.release(spec.releaseOf("keycloak"))
 	spec.Expect(refused.state()).To(Equal("failed"))
 	diagnostics := refused.built().diagnostics()
-	spec.Expect(diagnostics).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
+	spec.Expect(diagnostics).To(ContainSubstring("REFUSED release-not-served"))
 	spec.Expect(diagnostics).To(ContainSubstring(project))
 	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
 }
@@ -606,10 +607,8 @@ func TestAMavenReleaseFiltersAtThePlannedVersionAfterAWarmBuild(t *testing.T) {
 	check(w.build(of(label), production()), "0.0.0")
 }
 
-// Maven's flatten goal replaces the project POM before compilation.
-// The consumer POM has no build section. Its version must match the JAR.
-func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
-	const flatten = `<build><plugins><plugin>
+// mavenFlattens has a project's POM flattened as it is built.
+const mavenFlattens = `<plugins><plugin>
   <groupId>org.codehaus.mojo</groupId>
   <artifactId>flatten-maven-plugin</artifactId>
   <version>1.6.0</version>
@@ -618,7 +617,11 @@ func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
     <id>flatten</id><phase>process-resources</phase>
     <goals><goal>flatten</goal></goals>
   </execution></executions>
- </plugin></plugins></build>`
+ </plugin></plugins>`
+
+// Maven's flatten goal replaces the project POM before compilation.
+// The consumer POM has no build section. Its version must match the JAR.
+func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, properties string
 		update                    bool
@@ -629,7 +632,7 @@ func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := newScenario(t)
-			configuration := flatten
+			configuration := "<build>" + mavenFlattens + "</build>"
 			if !tc.update {
 				configuration = strings.Replace(configuration, "<updatePomFile>true", "<updatePomFile>false", 1)
 			}
@@ -646,6 +649,116 @@ func TestAMavenReleaseShipsThePomSelectedByFlatten(t *testing.T) {
 			spec.Expect(w.file(path)).To(Equal(original))
 		})
 	}
+}
+
+// Maven projects / A release packages the modules of a reactor at its version over what a build compiled, and compiles none of them again.
+func TestAMavenReleaseCompilesNothingABuildCompiled(t *testing.T) {
+	spec := newScenario(t)
+	const flattened = "<build><resources><resource><directory>src/main/resources</directory><filtering>true</filtering></resource></resources>" + mavenFlattens + "</build>"
+	source := spec.releasable().
+		holdsMavenProject("library", "0.0.0", "", flattened).
+		holdsMavenModule("consumer", "library", "<dependencies><dependency><groupId>com.example.services</groupId><artifactId>library</artifactId><version>0.0.0</version></dependency></dependencies>"+flattened)
+	for _, module := range []string{"library", "consumer"} {
+		source.says("services", module+"/src/main/resources/"+module+".properties", "version=${project.version}\n")
+	}
+	source.says("services", "pom.xml", mavenReactor("library", "consumer"))
+	w := source.releaseWorkspace().onBranch("services", "release/1.0")
+	w.build(production()).succeeded()
+
+	shipped := w.release(spec.releaseOf("library", "consumer"))
+	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.built().diagnostics())
+	for _, module := range []string{"library", "consumer"} {
+		label := "//services/" + module + ":maven."
+		spec.Expect(shipped.built().cameFrom(label+"compile")).NotTo(Equal("executed"), module)
+		spec.Expect(shipped.built().cameFrom(label+"package")).To(Equal("executed"), module)
+		spec.Expect(string(spec.inJar(shipped.built().left(label+"package", module+".jar"), module+".properties"))).To(Equal("version=1.0.0\n"))
+		pom := string(shipped.built().left(label+"package", module+".pom"))
+		spec.Expect(pom).To(ContainSubstring("<version>1.0.0</version>"))
+		spec.Expect(pom).NotTo(ContainSubstring("0.0.0"))
+		spec.Expect(pom).NotTo(ContainSubstring("<build>"))
+	}
+}
+
+// Maven projects / A module that uses a plugin of its reactor whose POM says no version is released, the plugin run at its release's version.
+func TestAMavenReleaseRunsAPluginOfItsReactorAtTheReleasesVersion(t *testing.T) {
+	spec := newScenario(t)
+	const greeter = "greeter-maven-plugin"
+	const provided = "<version>%s</version><scope>provided</scope></dependency>"
+	source := spec.releasable().
+		holdsMavenProject(greeter, "0.0.0", "", "<packaging>maven-plugin</packaging><dependencies>"+
+			"<dependency><groupId>org.apache.maven</groupId><artifactId>maven-plugin-api</artifactId>"+fmt.Sprintf(provided, "3.9.11")+
+			"<dependency><groupId>org.apache.maven.plugin-tools</groupId><artifactId>maven-plugin-annotations</artifactId>"+fmt.Sprintf(provided, "3.15.1")+
+			"</dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-plugin-plugin</artifactId><version>3.15.1</version></plugin></plugins></build>").
+		holdsMavenModule("greeted", greeter, "<build><plugins><plugin><groupId>com.example.services</groupId><artifactId>"+greeter+"</artifactId><version>0.0.0</version><executions><execution><goals><goal>greet</goal></goals></execution></executions></plugin></plugins></build>")
+	source.says("services", greeter+"/src/main/java/com/example/greeter/GreetMojo.java", `package com.example.greeter;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+
+@Mojo(name = "greet", defaultPhase = LifecyclePhase.GENERATE_RESOURCES, threadSafe = true)
+public class GreetMojo extends AbstractMojo {
+    @Parameter(defaultValue = "${project.build.outputDirectory}", readonly = true)
+    private File classes;
+
+    @Parameter(defaultValue = "${plugin.version}", readonly = true)
+    private String version;
+
+    @Override
+    public void execute() throws MojoExecutionException {
+        try {
+            Files.createDirectories(classes.toPath());
+            Files.writeString(classes.toPath().resolve("greeting.txt"), "greeted by " + version);
+        } catch (IOException e) {
+            throw new MojoExecutionException(e.getMessage(), e);
+        }
+    }
+}
+`)
+	source.says("services", "pom.xml", mavenReactor(greeter, "greeted"))
+	w := source.releaseWorkspace().onBranch("services", "release/1.0")
+	greeting := func(b *Build) string {
+		return string(spec.inJar(b.left("//services/greeted:maven.package", "greeted.jar"), "greeting.txt"))
+	}
+	spec.Expect(greeting(w.build(production()).succeeded())).To(Equal("greeted by 0.0.0"))
+
+	shipped := w.release(spec.releaseOf(greeter, "greeted"))
+	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.built().diagnostics())
+	spec.Expect(greeting(shipped.built())).To(Equal("greeted by 1.0.0"))
+}
+
+// holdsMavenModule has services hold, beside a project of
+// holdsMavenProject, another of no version that needs it: a jar of one
+// class, with what its POM says besides.
+func (s *Source) holdsMavenModule(name, needs, extra string) *Source {
+	s.says("services", name+"/pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>com.example.services</groupId><artifactId>"+name+"</artifactId><version>0.0.0</version><properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>"+extra+"</project>\n")
+	s.says("services", name+"/src/main/java/com/example/"+name+"/Module.java", "package com.example."+name+";\n\npublic final class Module {}\n")
+	s.says("services", name+"/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: "+name+"\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  dependsOn: [component:default/"+needs+"]\n")
+	return s
+}
+
+// mavenReactor is the POM of a reactor of modules, which inherit nothing
+// of it.
+func mavenReactor(modules ...string) string {
+	return "<project><modelVersion>4.0.0</modelVersion><groupId>com.example.services</groupId><artifactId>reactor</artifactId><version>1.0.0</version><packaging>pom</packaging><modules><module>" + strings.Join(modules, "</module><module>") + "</module></modules></project>"
+}
+
+// inJar is an entry of a jar.
+func (spec *scenario) inJar(jar []byte, entry string) []byte {
+	spec.Helper()
+	read, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
+	spec.Expect(err).NotTo(HaveOccurred())
+	file, err := read.Open(entry)
+	spec.Expect(err).NotTo(HaveOccurred())
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	spec.Expect(err).NotTo(HaveOccurred())
+	return content
 }
 
 // A held library and a moving application in one reactor have separate versions.

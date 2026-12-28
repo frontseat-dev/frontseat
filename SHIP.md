@@ -134,12 +134,11 @@ source handoff before Maven resolves external dependencies.
 ## Maven version mapping
 
 The plugin pins mojo-io v0.8.0, which maps versions before Maven builds
-the project model. Its VersionMappingIT
-split-build case exercises the boundary between process-classes and package.
-Mapping only at package time leaves a snapshot value in a filtered resource.
-Passing the same mapping to both invocations preserves the literal protocol
-version while Maven filters the project version. This demonstrates replay
-within one mapping. It does not establish reuse across different mappings.
+the project model. A release maps versions as it packages and not as it
+compiles, so it reuses the compile of the build before it. Mapping only at
+package time would leave the checkout's version in a filtered resource, so
+the package runs again the goals bound before it that write a version
+(`mojoio.rerun`). A literal protocol version stays as it is.
 
 The standalone revision grid case warms the production build, releases,
 and builds again. It checks the filtered resource, a literal protocol
