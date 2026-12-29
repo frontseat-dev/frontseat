@@ -8,26 +8,34 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
 )
 
 // A file larger than a plugin takes is answered too large, and none of
 // it is copied into the module: the plugin says so by the SDK's reason,
-// naming the file. The control is the same module of a go.mod at the
-// bound exactly, which is read.
+// naming the file. A raw read must deliver the whole file at the limit.
 func TestAFileLargerThanAPluginTakesIsSaidToBeAndNotCopied(t *testing.T) {
-	// This exercises the full provider deadline under -race. Run it before
-	// the parallel tests, one of which launches this whole suite again.
-	plugin := load(t)
+	plugin := conformance.Plugin(t, "npm")
 	padded := func(size int) string {
-		return goMod + "//" + strings.Repeat("x", size-len(goMod)-3) + "\n"
+		return strings.Repeat(" ", size-len(npmPackage)) + npmPackage
 	}
-	got := &pluginv1.AnalyzeResponse{}
-	if _, err := plugin.Call(context.Background(), files{"go.mod": padded(pluginhost.ReadAtMost)}, "Analyze", &pluginv1.AnalyzeRequest{Context: goContext()}, got); err != nil {
-		t.Fatalf("a go.mod of %d bytes, the most a plugin takes, was not read: %v", pluginhost.ReadAtMost, err)
+	checkReadLimit(t, plugin, "app/package.json", files{"app/package-lock.json": npmLock}, padded,
+		&pluginv1.AnalyzeRequest{Context: npmContext(), Roots: []string{"app"}})
+}
+
+func checkReadLimit(t *testing.T, plugin *pluginhost.Plugin, path string, source files, padded func(int) string, req *pluginv1.AnalyzeRequest) {
+	t.Helper()
+	read := func(size int) error {
+		source[path] = padded(size)
+		_, err := plugin.Call(context.Background(), source, "Analyze", req, &pluginv1.AnalyzeResponse{})
+		return err
 	}
-	_, err := plugin.Call(context.Background(), files{"go.mod": padded(pluginhost.ReadAtMost + 1)}, "Analyze", &pluginv1.AnalyzeRequest{Context: goContext()}, got)
+	if err := read(pluginhost.ReadAtMost); err != nil {
+		t.Fatalf("%s at the limit: %v", path, err)
+	}
+	err := read(pluginhost.ReadAtMost + 1)
 	var refused *pluginhost.Error
-	if !errors.As(err, &refused) || refused.Reason != "FILE_TOO_LARGE" || !strings.Contains(err.Error(), "go.mod") {
-		t.Fatalf("a go.mod a byte past the most a plugin takes: %v, want FILE_TOO_LARGE of go.mod", err)
+	if !errors.As(err, &refused) || refused.Reason != "FILE_TOO_LARGE" || !strings.Contains(err.Error(), path) {
+		t.Fatalf("%s one byte over: %v, want FILE_TOO_LARGE naming the file", path, err)
 	}
 }
