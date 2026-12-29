@@ -8,7 +8,13 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [go, rust]
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      - run: mise run check
+      - if: matrix.suite == 'go'
+        run: mise run check:static
+      - run: mise run check:${{ matrix.suite }}
