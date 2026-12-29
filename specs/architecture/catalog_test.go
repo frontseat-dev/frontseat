@@ -422,7 +422,7 @@ func catalogDocuments(t *testing.T, root string) [][]byte {
 
 // anyDepth are the directories the walk for catalog files skips wherever
 // they are: fixtures and what a package manager installs.
-var anyDepth = map[string]bool{"testdata": true, "node_modules": true}
+var anyDepth = map[string]bool{"testdata": true, "node_modules": true, "_package": true}
 
 // hidden reads an ignore file into the directories at the root it hides,
 // each written as /name/. Any other pattern must hide a directory the

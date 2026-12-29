@@ -25,11 +25,22 @@ func goWorkspaceInputs(t *testing.T) (*pluginhost.Plugin, *pluginv1.Context, plu
 	}
 }
 
+type recordedWorkspace struct {
+	*pluginhost.Recorder
+	pluginhost.MetadataSource
+}
+
 func TestWorkspaceComputationSharesReadsAcrossModules(t *testing.T) {
 	p, config, source := goWorkspaceInputs(t)
+	config.Tools = map[string]string{"go": "1.26"}
+	source["go.work"] += "use ./c\n"
+	source["c/go.mod"] = "module example.com/c\ngo 1.26\n"
 	source["go.work.sum"] = "example.com/x v1.0.0 h1:A=\n"
 	recorder := &pluginhost.Recorder{Source: source}
-	view := sharedSource{Source: recorder, scope: &sharedScope{ctx: t.Context()}}
+	fixture := recordedWorkspace{recorder, repositoryView{metadata: metadataIndex{
+		{"", "go", "go.work"}: {content: []byte(`{"Go":"1.26","Use":[{"DiskPath":"./a"},{"DiskPath":"./b"},{"DiskPath":"./c"}]}`)},
+	}}}
+	view := sharedSource{Source: fixture, scope: &sharedScope{ctx: t.Context()}}
 	var wg sync.WaitGroup
 	for _, root := range []string{"a", "b"} {
 		wg.Go(func() {
@@ -38,27 +49,29 @@ func TestWorkspaceComputationSharesReadsAcrossModules(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if countSum(reads) != 1 {
+			if countFileReads(reads, "go.work.sum") != 1 || countFileReads(reads, "c/go.mod") != 1 {
 				t.Errorf("%s missing shared evidence: %v", root, reads)
 			}
 		})
 	}
 	wg.Wait()
-	if got := countSum(recorder.Reads()); got != 1 {
-		t.Errorf("read workspace lock %d times", got)
+	for _, file := range []string{"go.work.sum", "c/go.mod"} {
+		if got := countFileReads(recorder.Reads(), file); got != 1 {
+			t.Errorf("read %s %d times", file, got)
+		}
 	}
 	source["go.work.sum"] = "bad line\n"
-	_, err := p.Call(t.Context(), sharedSource{Source: source, scope: &sharedScope{ctx: t.Context()}}, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"a"}, Context: config}, &pluginv1.AnalyzeResponse{})
+	_, err := p.Call(t.Context(), sharedSource{Source: fixture, scope: &sharedScope{ctx: t.Context()}}, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"a"}, Context: config}, &pluginv1.AnalyzeResponse{})
 	var failure *pluginhost.Error
 	if !errors.As(err, &failure) || failure.Reason != "INVALID_MANIFEST" {
 		t.Fatalf("changed workspace lock: %v", err)
 	}
 }
 
-func countSum(reads []pluginhost.Read) int {
+func countFileReads(reads []pluginhost.Read, file string) int {
 	n := 0
 	for _, r := range reads {
-		if r.Import == "read" && r.Argument == "go.work.sum" {
+		if r.Import == "read" && r.Argument == file {
 			n++
 		}
 	}
@@ -77,7 +90,9 @@ func TestWorkspaceComputationTracksNewAndRemovedLocks(t *testing.T) {
 		scopes := replayScopes{}
 		for _, root := range []string{"a", "b"} {
 			req := &pluginv1.AnalyzeRequest{Roots: []string{root}, Context: config}
-			hit, err := answers.ask(ctx, plugin, scopes.view(ctx, src, "", 0), "Analyze", req, &pluginv1.AnalyzeResponse{})
+			view := scopes.view(ctx, src, "", 0)
+			view.metadata = metadataIndex{{"", "go", "go.work"}: {content: []byte(`{"Go":"1.26","Use":[{"DiskPath":"./a"},{"DiskPath":"./b"}]}`)}}
+			hit, err := answers.ask(ctx, plugin, view, "Analyze", req, &pluginv1.AnalyzeResponse{})
 			var failure *pluginhost.Error
 			if hit != wantHit || invalid && (!errors.As(err, &failure) || failure.Reason != "INVALID_MANIFEST") || !invalid && err != nil {
 				t.Fatalf("%s: hit %v, error %v", root, hit, err)

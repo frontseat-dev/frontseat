@@ -9,7 +9,7 @@
 //! say: an evaluation asks it for the module graph (`go list -m all`),
 //! and the module's Plan reads that (`Listed`).
 
-use crate::manifest::{directives, unquoted, Entry, Locked, Module, Sums};
+use crate::manifest::{Entry, Locked, Module, Sums};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal, resolve, Evaluation, NOT_FIXTURES};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,11 +18,60 @@ use std::collections::{BTreeMap, BTreeSet};
 /// repository's root, and what it replaces.
 pub(super) struct Workspace {
     pub(super) work: String,
-    /// The modules its replace lines name.
-    pub(super) replaced: Vec<String>,
+    pub(super) go: Option<String>,
+    settings: Option<String>,
+    uses: Vec<String>,
+    replacements: Vec<Replacement>,
+}
+
+struct Replacement {
+    name: String,
+    old_version: Option<String>,
+    target: String,
+    version: Option<String>,
 }
 
 impl Workspace {
+    pub(super) fn custom_settings(&self) -> bool {
+        self.settings.as_ref().is_none_or(|s| !s.is_empty())
+    }
+
+    pub(super) fn replaces(&self, name: &str) -> bool {
+        self.replacements
+            .iter()
+            .any(|replacement| replacement.name == name)
+    }
+
+    /// Predict which siblings need only their file names for the first
+    /// listing. go list may still discover imports absent from go.mod.
+    pub(super) fn unrequired(
+        &self,
+        repo: &Repository,
+        root: &str,
+        module: &Module,
+    ) -> Result<Vec<String>, Error> {
+        let value = repo.compute(&self.work)?;
+        let required: BTreeSet<_> = module.requires.iter().map(|r| r.path.as_str()).collect();
+        let mut dirs = Vec::new();
+        let invalid = || {
+            Error::new(
+                frontseat_plugin::Code::Internal,
+                "workspace-members",
+                "invalid shared workspace members",
+            )
+        };
+        for entry in std::str::from_utf8(&value)
+            .map_err(|_| invalid())?
+            .split_terminator('\0')
+        {
+            let (dir, path) = entry.split_once('\n').ok_or_else(invalid)?;
+            if dir != root && !required.contains(path) {
+                dirs.push(dir.to_string());
+            }
+        }
+        Ok(dirs)
+    }
+
     /// The go.work.sum beside it, where the go command keeps its sums.
     pub(super) fn sum(&self) -> String {
         format!("{}.sum", self.work)
@@ -42,23 +91,126 @@ pub(super) fn of(repo: &Repository, root: &str) -> Result<Option<Workspace>, Err
     let Some(work) = crate::graph::workspace_of(repo, root)? else {
         return Ok(None);
     };
-    let raw = repo.text(&work)?.unwrap_or_default();
-    let directory = work.rsplit_once('/').map_or("", |(up, _)| up);
-    let uses = directives(&raw)
-        .into_iter()
-        .filter(|each| each.directive == "use")
-        .filter_map(|each| each.fields.first().map(|path| unquoted(path)))
-        .filter_map(|path| resolve(directory, &path))
-        .any(|used| used.trim_end_matches('/') == root);
-    if !uses {
-        return Ok(None);
+    let workspace = Workspace::read(repo, &work)?;
+    let used = workspace
+        .uses
+        .iter()
+        .any(|path| resolve(workspace.directory(), path).as_deref() == Some(root));
+    Ok(used.then_some(workspace))
+}
+
+impl Workspace {
+    fn read(repo: &Repository, work: &str) -> Result<Self, Error> {
+        let invalid = || {
+            Error::invalid(
+                "unread-evaluation",
+                work,
+                "missing or invalid go work edit -json result",
+                "Check the Go workspace metadata.",
+            )
+        };
+        let data = repo.metadata(work)?.ok_or_else(invalid)?;
+        let json: serde_json::Value = serde_json::from_slice(&data).map_err(|_| invalid())?;
+        if !json.is_object() {
+            return Err(invalid());
+        }
+        let entries = |key: &str| -> Result<&[serde_json::Value], Error> {
+            match json.get(key) {
+                None | Some(serde_json::Value::Null) => Ok(&[]),
+                Some(serde_json::Value::Array(entries)) => Ok(entries),
+                _ => Err(invalid()),
+            }
+        };
+        let uses = entries("Use")?
+            .iter()
+            .map(|used| {
+                used["DiskPath"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(invalid)
+            })
+            .collect::<Result<_, _>>()?;
+        let mut replacements = Vec::new();
+        for item in entries("Replace")? {
+            let old = &item["Old"];
+            let new = &item["New"];
+            replacements.push(Replacement {
+                name: old["Path"].as_str().ok_or_else(invalid)?.to_owned(),
+                old_version: old["Version"].as_str().map(str::to_owned),
+                target: new["Path"].as_str().ok_or_else(invalid)?.to_owned(),
+                version: new["Version"].as_str().map(str::to_owned),
+            });
+        }
+        let mut settings = String::new();
+        if let Some(toolchain) = json["Toolchain"].as_str().filter(|s| !s.is_empty()) {
+            settings.push_str(&format!("toolchain {toolchain}\n"));
+        }
+        for item in entries("Godebug")? {
+            let key = item["Key"].as_str().ok_or_else(invalid)?;
+            let value = item["Value"].as_str().ok_or_else(invalid)?;
+            settings.push_str(&format!("godebug {key}={value}\n"));
+        }
+        // Before Go 1.27, work edit -json omitted both directives.
+        // Detect their presence only. Do not interpret their values or
+        // manufacture a workspace from incomplete metadata.
+        let incomplete = repo
+            .exact_version("go")
+            .is_none_or(|v| crate::graph::numbers(v).as_slice() < &[1, 27][..])
+            && repo.text(work)?.is_some_and(|raw| {
+                raw.lines().any(|line| {
+                    match line.trim_start().split([' ', '\t', '(', '\r']).next() {
+                        Some("toolchain") => json["Toolchain"].is_null(),
+                        Some("godebug") => json["Godebug"].is_null(),
+                        _ => false,
+                    }
+                })
+            });
+        Ok(Self {
+            work: work.into(),
+            uses,
+            replacements,
+            go: json["Go"].as_str().map(str::to_owned),
+            settings: (!incomplete).then_some(settings),
+        })
     }
-    let replaced = directives(&raw)
-        .into_iter()
-        .filter(|each| each.directive == "replace")
-        .filter_map(|each| each.fields.first().map(|name| unquoted(name)))
+}
+
+/// Before go list can run, its staged files must already be selected.
+/// Share the manifest hints across consumers. Keep a parent with nested
+/// workspace members intact. Only the native graph determines imports.
+pub(super) fn workspace_members(repo: &Repository, work: &str) -> Result<Vec<u8>, Error> {
+    let workspace = Workspace::read(repo, work)?;
+    let members: BTreeSet<_> = workspace
+        .uses
+        .iter()
+        .filter_map(|path| resolve(workspace.directory(), path))
         .collect();
-    Ok(Some(Workspace { work, replaced }))
+    let mut value = String::new();
+    for dir in &members {
+        let prefix = format!("{dir}/");
+        if dir.is_empty()
+            || members
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&prefix))
+        {
+            continue;
+        }
+        let file = join(dir, "go.mod");
+        let Some(raw) = repo.metadata(&file)? else {
+            continue;
+        };
+        let Ok(module) = Module::parse(&file, &raw) else {
+            continue;
+        };
+        if !dir.contains(['\n', '\0']) && !module.path.contains('\0') {
+            value.push_str(dir);
+            value.push('\n');
+            value.push_str(&module.path);
+            value.push('\0');
+        }
+    }
+    Ok(value.into_bytes())
 }
 
 /// The vendor directory the go command builds the module from by
@@ -80,15 +232,10 @@ pub(super) fn vendored(
     workspace: Option<&Workspace>,
 ) -> Result<Option<String>, Error> {
     let (directory, go) = match workspace {
-        Some(workspace) => {
-            let raw = repo.text(&workspace.work)?.unwrap_or_default();
-            let go = directives(&raw)
-                .into_iter()
-                .find(|each| each.directive == "go")
-                .and_then(|each| each.fields.first().map(|v| v.to_string()))
-                .unwrap_or_default();
-            (workspace.directory().to_string(), go)
-        }
+        Some(workspace) => (
+            workspace.directory().to_string(),
+            workspace.go.clone().unwrap_or_default(),
+        ),
         None => (root.to_string(), module.go.clone()),
     };
     let vendor = join(&directory, "vendor");
@@ -158,7 +305,7 @@ pub(super) fn locked(
     {
         let mut fields = group.split_whitespace();
         let path = fields.next().ok_or_else(invalid)?;
-        if module.replaces(path) && !workspace.replaced.iter().any(|name| name == path) {
+        if module.replaces(path) && !workspace.replaces(path) {
             continue;
         }
         let raw = fields.next().ok_or_else(invalid)?;
@@ -695,144 +842,54 @@ fn gather(name: &str, fetches: impl IntoIterator<Item = (String, Vec<String>)>) 
     action
 }
 
-/// A go.work rewritten for a directory `up` from where it is, each
-/// directory it names relative to itself led from there: what the go
-/// command reads of it is the same. A `use` names a directory, relative
-/// unless absolute; a `replace` names one where its target begins with
-/// `./` or `../`, or is absolute. A line rewritten keeps its comment.
-pub(super) fn rebased(raw: &str, up: &str) -> String {
-    let lead = |path: &str| -> String {
-        let rest = path.strip_prefix("./").unwrap_or(path);
-        match (up, rest) {
-            (".", ".") => ".".to_string(),
-            (".", rest) if rest == ".." || rest.starts_with("../") => rest.to_string(),
-            (".", rest) => format!("./{rest}"),
-            (up, ".") => up.to_string(),
-            (up, rest) => format!("{up}/{rest}"),
-        }
+/// Emit the generated workspace from Go's decoded directives. Only local
+/// paths move when the file is staged beneath its original directory.
+pub(super) fn rebased(workspace: &Workspace, up: &str) -> Result<String, Error> {
+    use crate::link::quoted;
+
+    let directory = |name: &str| {
+        let path =
+            if name.starts_with('/') || (up == "." && (name == ".." || name.starts_with("../"))) {
+                name.to_owned()
+            } else if name == "." {
+                up.to_owned()
+            } else {
+                format!("{up}/{}", name.strip_prefix("./").unwrap_or(name))
+            };
+        quoted(path.as_bytes())
     };
     let mut out = String::new();
-    let mut block: Option<String> = None;
-    for line in raw.lines() {
-        let (code, comment) = split_comment(line);
-        let mut tokens = tokens(code);
-        let directive = match (&block, tokens.as_slice()) {
-            (Some(_), [only]) if only == ")" => {
-                block = None;
-                None
-            }
-            (Some(directive), _) => Some(directive.clone()),
-            (None, [directive, open]) if open == "(" => {
-                block = Some(directive.clone());
-                None
-            }
-            (None, [_, ..]) => Some(tokens.remove(0)),
-            (None, []) => None,
-        };
-        let at = match directive.as_deref() {
-            Some("use") => tokens.first().map(|_| 0),
-            Some("replace") => tokens.iter().position(|t| t == "=>").map(|arrow| arrow + 1),
-            _ => None,
-        };
-        let changed = at.and_then(|at| {
-            let token = tokens.get(at)?;
-            let path = unquoted(token);
-            let absolute = path.starts_with('/');
-            let relative =
-                path.starts_with("./") || path.starts_with("../") || path == "." || path == "..";
-            let directory = match directive.as_deref() {
-                Some("use") => !absolute,
-                _ => relative,
-            };
-            let was_quoted = token.starts_with('"') || token.starts_with('`');
-            directory.then(|| (at, quoted(&lead(&path), was_quoted)))
-        });
-        let Some((at, led)) = changed else {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        };
-        tokens[at] = led;
-        let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-        let head = match (&block, directive.as_deref()) {
-            (None, Some(directive)) => format!("{directive} "),
-            _ => String::new(),
-        };
-        out.push_str(&format!("{indent}{head}{}{comment}\n", tokens.join(" ")));
+    if let Some(go) = &workspace.go {
+        out.push_str(&format!("go {go}\n"));
     }
-    out
-}
-
-/// A line of a go.work and its comment, a comment beginning outside a
-/// quoted string, with the space before it.
-fn split_comment(line: &str) -> (&str, &str) {
-    let mut quote: Option<char> = None;
-    let bytes: Vec<char> = line.chars().collect();
-    let mut offset = 0;
-    for (i, c) in bytes.iter().enumerate() {
-        match (quote, c) {
-            (Some(q), c) if *c == q && (q == '`' || i == 0 || bytes[i - 1] != '\\') => quote = None,
-            (None, '"' | '`') => quote = Some(*c),
-            (None, '/') if bytes.get(i + 1) == Some(&'/') => {
-                let code = &line[..offset];
-                let trimmed = code.trim_end();
-                return (trimmed, &line[trimmed.len()..]);
-            }
-            _ => {}
-        }
-        offset += c.len_utf8();
+    out.push_str(workspace.settings.as_deref().ok_or_else(|| {
+        Error::invalid(
+            "unread-evaluation",
+            &workspace.work,
+            "go work edit -json omitted workspace settings needed for a local replacement",
+            "Use Go 1.27 or newer to report toolchain and godebug directives.",
+        )
+    })?);
+    for name in &workspace.uses {
+        out.push_str(&format!("use {}\n", directory(name)));
     }
-    (line, "")
-}
-
-/// The tokens of a line of a go.work, a quoted string one token with
-/// its quotes.
-fn tokens(code: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut chars = code.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-            continue;
+    for replacement in &workspace.replacements {
+        out.push_str(&format!("replace {}", quoted(replacement.name.as_bytes())));
+        if let Some(version) = &replacement.old_version {
+            out.push_str(&format!(" {version}"));
         }
-        let mut token = String::new();
-        if c == '"' || c == '`' {
-            token.push(c);
-            chars.next();
-            let mut escaped = false;
-            for next in chars.by_ref() {
-                token.push(next);
-                if next == c && !escaped {
-                    break;
-                }
-                escaped = c == '"' && next == '\\' && !escaped;
-            }
+        out.push_str(" => ");
+        if let Some(version) = &replacement.version {
+            out.push_str(&format!(
+                "{} {version}",
+                quoted(replacement.target.as_bytes())
+            ));
         } else {
-            while let Some(&next) = chars.peek() {
-                if next.is_whitespace() {
-                    break;
-                }
-                token.push(next);
-                chars.next();
-            }
+            out.push_str(&directory(&replacement.target));
         }
-        found.push(token);
+        out.push('\n');
     }
-    found
-}
-
-/// A path as a go.work writes it: quoted where it was, or where it holds
-/// what a bare one may not.
-fn quoted(path: &str, was: bool) -> String {
-    if was
-        || path.is_empty()
-        || path.contains(|c: char| c.is_whitespace() || c == '"' || c == '`' || c == '\\')
-        || path.contains("//")
-    {
-        format!("{path:?}")
-    } else {
-        path.to_string()
-    }
+    Ok(out)
 }
 
 /// The way up from the module at `root` to the directory `to` above it.

@@ -105,6 +105,7 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
     }
     Ok(wire::DescribeResponse {
         name: d.name,
+        metadata: d.metadata,
         interests: interests(d.interests),
         catalog_interests: interests(d.catalog_interests),
         options,
@@ -432,12 +433,13 @@ mod guest {
         Ok(response.value)
     }
 
-    impl Host for WasmHost {
-        fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    impl WasmHost {
+        fn lookup(&self, path: &str, metadata: bool) -> Result<Option<Vec<u8>>, Error> {
             let response: wire::ReadResponse = ask(
                 host_read,
                 &wire::ReadRequest {
                     path: path.into(),
+                    metadata,
                     most_bytes: crate::repository::READ_AT_MOST,
                 },
             )?;
@@ -445,6 +447,14 @@ mod guest {
                 return Err(crate::repository::too_large(path));
             }
             Ok(response.found.then_some(response.content))
+        }
+    }
+    impl Host for WasmHost {
+        fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+            self.lookup(path, false)
+        }
+        fn metadata(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+            self.lookup(path, true)
         }
 
         fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error> {

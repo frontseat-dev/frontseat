@@ -18,7 +18,7 @@ func settled(t *testing.T) (string, *Keeper, func() *Snapshot) {
 	if err := os.WriteFile(file, []byte("before"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	k := &Keeper{now: func() time.Time { return time.Now().Add(3 * time.Second) }}
+	k := &Keeper{fileSystem: dating, now: func() time.Time { return time.Now().Add(3 * time.Second) }}
 	return file, k, func() *Snapshot {
 		s, err := k.Take(t.Context(), Tree{Root: root, Paths: map[string]string{"": "."}})
 		if err != nil {
@@ -57,5 +57,23 @@ func TestSnapshotChangeHintsUseAlreadyCollectedMetadata(t *testing.T) {
 	}
 	if _, _, err := changed.Digest(t.Context(), "", "file"); err == nil {
 		t.Fatal("hint bypassed snapshot freshness")
+	}
+}
+
+func TestUndatedStorageHintsOrderWorkWithoutAuthorizingReuse(t *testing.T) {
+	_, k, take := settled(t)
+	k.fileSystem = unnamed
+	first := take()
+	want, ok, err := first.Digest(t.Context(), "", "file")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	next := take()
+	if next.MayHaveChanged("", "file") {
+		t.Error("previously observed file lost its ordering hint")
+	}
+	got, ok, err := next.Digest(t.Context(), "", "file")
+	if err != nil || !ok || got != want || next.Hashed() != 1 {
+		t.Fatalf("digest %q, found %t, error %v, hashed %d", got, ok, err, next.Hashed())
 	}
 }

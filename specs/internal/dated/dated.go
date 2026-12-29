@@ -18,10 +18,4 @@ var Linux = map[uint32]string{
 	0xf2f52010: "f2fs",
 	0xca451a4e: "bcachefs",
 	0x2fc12fc1: "zfs",
-	0x794c7630: "overlayfs",
 }
-
-// Overlay is the one of them that keeps no file of its own: it gives the
-// change time of the file system beneath it, and is trusted only as far
-// as that one is.
-const Overlay = 0x794c7630

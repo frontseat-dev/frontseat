@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -66,6 +67,11 @@ type Snapshot struct {
 // over the old one, so a reader that took the names under the lock reads
 // them after it without it (names).
 type taken struct {
+	// On filesystems without reliable change times, only reads from
+	// this snapshot can satisfy another request without hashing.
+	device  uint64
+	trusted bool
+
 	// at is the repository's directory as the workspace names it, and
 	// directory the same with any link on the way to it followed: where
 	// its files are read.
@@ -764,14 +770,21 @@ func (s *Snapshot) Content(at string) ([]byte, error) {
 	}
 	// Always open through the repository root, even on a hit. An ancestor
 	// may have become a link outside without changing the file itself.
-	at = filepath.Join(s.repositories[repository].directory, filepath.FromSlash(name))
+	t := s.repositories[repository]
+	at = filepath.Join(t.directory, filepath.FromSlash(name))
 	var content []byte
+	var cacheable bool
 	got, found, err := s.ask(repository, name, func(file *os.File) (string, int64, error) {
 		info, err := file.Stat()
 		if err != nil {
 			return "", 0, err
 		}
-		if cached, ok := s.keeper.cachedContent(at, look(info)); ok {
+		as := look(info)
+		cacheable = !t.verify(as)
+		if !cacheable {
+			return reading(&content)(file)
+		}
+		if cached, ok := s.keeper.cachedContent(at, as); ok {
 			content = []byte(cached.data)
 			return cached.hash, int64(len(content)), nil
 		}
@@ -783,7 +796,9 @@ func (s *Snapshot) Content(at string) ([]byte, error) {
 	if !found {
 		return nil, fmt.Errorf("%s: %w", path.Join(repository, name), fs.ErrNotExist)
 	}
-	s.keeper.rememberContent(at, got.hash, content)
+	if cacheable {
+		s.keeper.rememberContent(at, got.hash, content)
+	}
 	return content, nil
 }
 
@@ -1327,6 +1342,9 @@ func (s *Snapshot) askContext(ctx context.Context, repository, name string, read
 	for range asksAtMost {
 		when := s.knows(t, key)
 		found, there, err := s.once(ctx, t, repository, name, key, when, read)
+		if err == nil {
+			return found, there, nil
+		}
 		if errors.Is(err, errAgain) {
 			continue
 		}
@@ -1356,14 +1374,19 @@ func (s *Snapshot) beginHash(ctx context.Context, t *taken, key string, when kne
 			s.mu.Unlock()
 			return errAgain
 		}
-		done := t.hashing[key]
-		if done == nil {
+		done, active := t.hashing[key]
+		if !active {
 			if t.hashing == nil {
 				t.hashing = make(map[string]chan struct{})
 			}
-			t.hashing[key] = make(chan struct{})
+			t.hashing[key] = nil
 			s.mu.Unlock()
 			return nil
+		}
+		// Only a second reader needs a channel to wait on.
+		if done == nil {
+			done = make(chan struct{})
+			t.hashing[key] = done
 		}
 		s.mu.Unlock()
 		select {
@@ -1376,7 +1399,9 @@ func (s *Snapshot) beginHash(ctx context.Context, t *taken, key string, when kne
 
 func (s *Snapshot) endHash(t *taken, key string) {
 	s.mu.Lock()
-	close(t.hashing[key])
+	if done := t.hashing[key]; done != nil {
+		close(done)
+	}
 	delete(t.hashing, key)
 	s.mu.Unlock()
 }
@@ -1388,23 +1413,19 @@ func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key str
 		// The run asked before and it was not there: to the run it is not.
 		return held{}, false, nil
 	}
-	at := filepath.Join(t.directory, filepath.FromSlash(key))
 	known, asked := when.known, when.asked
+	at := filepath.Join(t.directory, filepath.FromSlash(key))
 	if read == nil && when.listed {
-		// Asked only what it held, a file that was listed is looked at
-		// and not opened: it is the file that was listed, or it does not
-		// look as that one did. Nothing is read of it here.
-		info, err := os.Stat(at)
-		if err != nil || !info.Mode().IsRegular() || look(info) != when.was {
-			return held{}, false, &Changed{Repository: repository, Path: key}
-		}
-		if !asked {
+		if !asked && !t.verify(when.was) {
 			known, asked = s.keeper.kept(at, when.was)
 		}
-		// What was read before the file had settled is not gone by as
-		// the file looks: written again within the moment its times are
-		// told in, it looks the same. It is read again, below.
+		// Only a cache hit needs a separate stat. On a miss the opened
+		// descriptor is checked against the listing before and after hashing.
 		if asked && known.settled {
+			info, err := os.Stat(at)
+			if err != nil || !info.Mode().IsRegular() || look(info) != when.was {
+				return held{}, false, &Changed{Repository: repository, Path: key}
+			}
 			if !s.keep(t, key, when, &known) {
 				return held{}, false, errAgain
 			}
@@ -1473,7 +1494,7 @@ func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key str
 	}
 	// mine is whether the run itself has gone by what the file held.
 	mine := when.asked
-	if !asked {
+	if !asked && !t.verify(now) {
 		// What the daemon knew the file held when it looked as it does.
 		known, asked = s.keeper.kept(at, now)
 	}
@@ -1518,7 +1539,13 @@ func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key str
 	if !s.keep(t, key, when, &found) {
 		return held{}, false, errAgain
 	}
-	s.keeper.keep(at, found)
+	if t.verify(now) {
+		// Keep only a scheduling hint. No cached bytes or digest may
+		// satisfy a later read or survive a daemon restart.
+		s.keeper.record(at, kept{looked: now})
+	} else {
+		s.keeper.keep(at, found)
+	}
 	return found.held, true, nil
 }
 
@@ -1593,25 +1620,31 @@ func hidden(name string) bool {
 // and the size of what it read: what a file held, to a run. It stops
 // where the context ends, between one part of the file and the next.
 func digest(ctx context.Context, file *os.File) (string, int64, error) {
-	sum := sha256.New()
-	// Neither the hash nor until copies by itself, so the parts are
-	// these, whatever io.Copy would choose and whatever the system.
-	size, err := io.CopyBuffer(sum, until{ctx: ctx, from: file}, make([]byte, part))
-	return hex.EncodeToString(sum.Sum(nil)), size, err
+	state := digestBuffers.Get().(*digestBuffer)
+	defer digestBuffers.Put(state)
+	state.sum.Reset()
+	state.ctx, state.from = ctx, file
+	size, err := io.CopyBuffer(state.sum, state, state.buf[:])
+	state.ctx, state.from = nil, nil
+	return hex.EncodeToString(state.sum.Sum(state.buf[:0])), size, err
 }
 
-// part is how much of a file digest reads at a time.
 const part = 32 << 10
 
-// until reads from a reader until a context ends.
-type until struct {
+// One reader owns the buffer until both the digest and the hex string
+// are complete. Release the file and context before returning it.
+type digestBuffer struct {
+	sum  hash.Hash
+	buf  [part]byte
 	ctx  context.Context
-	from io.Reader
+	from *os.File
 }
 
-func (u until) Read(p []byte) (int, error) {
-	if err := u.ctx.Err(); err != nil {
+var digestBuffers = sync.Pool{New: func() any { return &digestBuffer{sum: sha256.New()} }}
+
+func (b *digestBuffer) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return u.from.Read(p)
+	return b.from.Read(p)
 }

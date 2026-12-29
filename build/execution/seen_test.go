@@ -17,7 +17,7 @@ func TestWhatWasNotThereHoldsBeneathADirectoryThatIsNot(t *testing.T) {
 
 // The weak key is Buildbarn's, computed as its document's example says
 // (doc/input_root_access_recording.md, bb-remote-execution at
-// frontseat/observe): its preimage's length, and its digest.
+// frontseat/recording): its preimage's length, and its digest.
 func TestTheWeakKeyIsBuildbarnsAsItsDocumentSays(t *testing.T) {
 	action := Action{Platform: map[string]string{"observe": "v1", "OSFamily": "linux"}}
 	got := weakKey("frontseat/b", "v1", "sha256", Digest{Hash: "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", Size: 142}, action.PlatformMessage())

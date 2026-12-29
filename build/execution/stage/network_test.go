@@ -41,7 +41,7 @@ func TestAnActionThatReachesTheNetworkIsSentWhereItMay(t *testing.T) {
 	// runner sandboxes that reach nothing, where its loopback is its own.
 	test := plan.Action{Declared: &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Command: &pluginv1.Command{Arguments: []string{"true"}}}}
 	_, staged = fetching(t, snapshot, test)
-	for _, property := range []string{execution.NetworkProperty, RunnerProperty} {
+	for _, property := range []string{execution.NetworkProperty, execution.RunnerProperty} {
 		if got, named := staged.Platform[property]; named {
 			t.Errorf("a test with no services is sent with %s=%q", property, got)
 		}

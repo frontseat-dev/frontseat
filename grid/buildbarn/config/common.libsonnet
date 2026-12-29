@@ -1,19 +1,59 @@
-local storage = { grpc: { client: { address: 'storage:8981' } } };
+local store(address) = { grpc: { client: { address: address } } };
+local storage = store('storage:8981');
+local cache(entries) = {
+  cacheSize: entries,
+  cacheDuration: '60s',
+  cacheReplacementPolicy: 'LEAST_RECENTLY_USED',
+};
+local base = [
+  { name: 'ISA', value: 'aarch64' },
+  { name: 'OSFamily', value: 'linux' },
+];
 {
+  blockStore(file, size, index, newBlocks):: {
+    keyLocationMap: index + {
+      maximumGetAttempts: 16,
+      maximumPutAttempts: 64,
+    },
+    oldBlocks: 8,
+    currentBlocks: 24,
+    newBlocks: newBlocks,
+    blocksOnBlockDevice: {
+      source: { file: { path: file, sizeBytes: size } },
+      spareBlocks: 3,
+    },
+  },
+  persistentStore(name, size, index, newBlocks=1)::
+    local root = '/var/lib/frontseat/' + name;
+    self.blockStore(root + '/blocks', size, {
+      onBlockDevice: { file: { path: root + '/key_location_map', sizeBytes: index } },
+    }, newBlocks) + {
+      persistent: { stateDirectoryPath: root + '/persistent_state', minimumEpochInterval: '300s' },
+    },
+  offline: { properties: base },
+  recordingPlatforms: [
+    { properties: base +
+      (if writable then [{ name: 'changes', value: 'v1' }] else []) +
+      [{ name: 'observe', value: 'v1' }] }
+    for writable in [false, true]
+  ],
   queues: [
     {
       mode: mode,
       name: 'arm64-' + mode,
       platform: {
-        properties: [
-          { name: 'ISA', value: 'aarch64' },
-          { name: 'OSFamily', value: 'linux' },
-        ] + (if mode == 'egress' then [{ name: 'network', value: mode }] else []),
+        properties: base + (if mode == 'egress' then [{ name: 'network', value: mode }] else []),
       },
     }
     for mode in ['offline', 'egress']
   ],
-  blobstore: {
+  readCaches(chunks):: {
+    cdcParameterCache: cache(16),
+    chunkMappingCache: cache(32768),
+    chunkCache: cache(chunks),
+  },
+  blobstore: self.blobstoreFor(storage),
+  blobstoreFor(storage):: {
     contentAddressableStorage: { chunkStorage: storage, chunkMappingStorage: storage },
     actionCache: { completenessChecking: { backend: storage, maximumTotalTreeSizeBytes: 64 * 1024 * 1024 } },
   },

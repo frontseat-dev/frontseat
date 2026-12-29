@@ -54,7 +54,7 @@ fn context(plugin: &TestPlugin<impl Plugin>, written: &Written) -> TestContext {
 /// evaluation's result read where it says (the testkit's planned): the
 /// project and the actions of the last Plan.
 fn planned(written: &Written, root: &str) -> (Project, Vec<Action>) {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     written.planned(&plugin, &context(&plugin, written), root)
 }
 

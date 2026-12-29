@@ -122,7 +122,7 @@ func (in *listedInputs) changes(s *Snapshot, t *taken) ([]int, []string, bool) {
 		if checked, ok := in.latest[next]; ok {
 			before = checked.as
 		}
-		if before != as {
+		if t.verify(as) || before != as {
 			changed = append(changed, next)
 		}
 		next++

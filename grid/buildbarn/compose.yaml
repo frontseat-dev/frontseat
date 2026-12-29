@@ -1,6 +1,10 @@
 name: frontseat-buildbarn
 
 x-runner: &runner
+  entrypoint: ["/bb/bb_runner", "/config/runner.jsonnet"]
+  depends_on:
+    init: {condition: service_completed_successfully}
+    runner-installer: {condition: service_completed_successfully}
   init: true
   user: "65532:65532"
   restart: unless-stopped
@@ -13,6 +17,11 @@ services:
       - data:/var/lib/frontseat
       - arm64-offline:/queues/arm64-offline
       - arm64-egress:/queues/arm64-egress
+      - observe-socket:/sockets/observe
+      - observe-2-socket:/sockets/observe-2
+      - observe-3-socket:/sockets/observe-3
+      - observe-4-socket:/sockets/observe-4
+      - changes-socket:/sockets/changes
     command:
       - sh
       - -ec
@@ -23,6 +32,7 @@ services:
           mkdir -p "$$dir/persistent_state"
         done
         chown -R 65532:65532 /var/lib/frontseat
+        chown 65532:65532 /sockets/*
         for queue in /queues/*; do
           mkdir -p "$$queue/build" "$$queue/cache"
           chown 65532:65532 "$$queue" "$$queue/build" "$$queue/cache"
@@ -78,33 +88,101 @@ services:
     command: ["/config/worker.jsonnet"]
     depends_on:
       init: {condition: service_completed_successfully}
+  recorder:
+    restart: unless-stopped
+    platform: linux/arm64
+    build:
+      context: ../../target/grid
+      dockerfile: ../../grid/buildbarn/Recorder.Dockerfile
+    cap_add: [SYS_ADMIN]
+    devices: [/dev/fuse]
+    volumes:
+      - ./config:/config:ro
+      - recorder-inputs:/backing
+      - observe-socket:/sockets/observe
+      - observe-2-socket:/sockets/observe-2
+      - observe-3-socket:/sockets/observe-3
+      - observe-4-socket:/sockets/observe-4
+      - changes-socket:/sockets/changes
+      - ../../target/grid-mounts/observe:/slots/observe:rshared
+      - ../../target/grid-mounts/observe-2:/slots/observe-2:rshared
+      - ../../target/grid-mounts/observe-3:/slots/observe-3:rshared
+      - ../../target/grid-mounts/observe-4:/slots/observe-4:rshared
+      - ../../target/grid-mounts/changes:/slots/changes:rshared
+    command: ["/config/recorder.jsonnet"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+  runner-arm64-observe:
+    <<: *runner
+    platform: linux/arm64
+    image: frontseat-toolchain-arm64:local
+    pull_policy: never
+    network_mode: none
+    volumes:
+      - ../../target/grid-mounts/observe:/slot:rslave
+      - observe-socket:/worker
+      - runner-bin:/bb:ro
+      - ./config/recording-runner.jsonnet:/config/runner.jsonnet:ro
+      - ./config/runner.jsonnet:/config/base.jsonnet:ro
+  runner-arm64-observe-2:
+    extends: runner-arm64-observe
+    volumes:
+      - ../../target/grid-mounts/observe-2:/slot:rslave
+      - observe-2-socket:/worker
+  runner-arm64-observe-3:
+    extends: runner-arm64-observe
+    volumes:
+      - ../../target/grid-mounts/observe-3:/slot:rslave
+      - observe-3-socket:/worker
+  runner-arm64-observe-4:
+    extends: runner-arm64-observe
+    volumes:
+      - ../../target/grid-mounts/observe-4:/slot:rslave
+      - observe-4-socket:/worker
+  runner-arm64-changes:
+    extends: runner-arm64-observe
+    volumes:
+      - ../../target/grid-mounts/changes:/slot:rslave
+      - changes-socket:/worker
+  runner-installer:
+    image: ghcr.io/buildbarn/bb-runner-installer:20261223T194455Z-1ff8201@sha256:6452be918ce4e78ed03626f1ffe0021754b41dfc6c757fe4963abb0d626e5c8d
+    platform: linux/arm64
+    network_mode: none
+    volumes:
+      - runner-bin:/bb
   runner-arm64-offline:
     <<: *runner
     platform: linux/arm64
-    image: frontseat-buildbarn-runner-arm64:local
+    image: frontseat-toolchain-arm64:local
     build:
-      context: ../..
-      dockerfile: grid/buildbarn/Dockerfile
+      context: .
     network_mode: none
     volumes:
       - arm64-offline:/worker
-    depends_on:
-      init: {condition: service_completed_successfully}
+      - runner-bin:/bb:ro
+      - ./config/runner.jsonnet:/config/runner.jsonnet:ro
   runner-arm64-egress:
     <<: *runner
     platform: linux/arm64
-    image: frontseat-buildbarn-runner-arm64:local
+    image: frontseat-toolchain-arm64:local
     networks: [egress]
     pull_policy: never
     volumes:
       - arm64-egress:/worker
-    depends_on:
-      init: {condition: service_completed_successfully}
+      - runner-bin:/bb:ro
+      - ./config/runner.jsonnet:/config/runner.jsonnet:ro
 
 networks:
   egress:
 
 volumes:
+  runner-bin:
+  recorder-inputs:
+  observe-socket:
+  observe-2-socket:
+  observe-3-socket:
+  observe-4-socket:
+  changes-socket:
   data:
   arm64-offline:
   arm64-egress:

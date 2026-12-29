@@ -37,15 +37,15 @@ type definition struct {
 }
 
 // Record reports whether the decision for a changed path can be deferred.
-// Another copy supplied by a project or the workspace may need all bytes.
+// Staging resolved provider copies. Workspace paths may also have aliases.
 func (e *Edits) Record(i int, a *plan.Action, inputs Inputs, repo, name string) bool {
 	want, ok := inputs[name]
 	if !ok || repo != a.Repository {
 		return false
 	}
-	if len(a.Handed) > 0 || len(a.WorkspaceFiles) > 0 {
+	if len(a.WorkspaceFiles) > 0 {
 		files := plan.Changes{repo: {name}}
-		if files.Reads(plan.Action{Repository: repo, Handed: a.Handed, WorkspaceFiles: a.WorkspaceFiles}) {
+		if files.Reads(plan.Action{Repository: repo, WorkspaceFiles: a.WorkspaceFiles}) {
 			return false
 		}
 	}

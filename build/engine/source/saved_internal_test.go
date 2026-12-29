@@ -99,10 +99,10 @@ func TestWhatWasSavedIsUsedOnlyAsFarAsItCouldBeThisDaemonsOwn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tree, file := one(t)
-			at := stopped(t, tree, nil, file)
+			at := stopped(t, tree, dating, file)
 			rewritten(t, at, c.change)
 
-			if read := startedAgain(t, at, tree, nil, file); read != c.read {
+			if read := startedAgain(t, at, tree, dating, file); read != c.read {
 				t.Errorf("the daemon started again read %d files; want %d", read, c.read)
 			}
 		})

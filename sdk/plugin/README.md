@@ -144,6 +144,34 @@ inputs and outputs. Prefer its structured output or supported API.
 Cargo's `cargo metadata`, Go's `go list` and TypeScript's
 `tsc --showConfig` answer different parts of that question.
 
+For a deterministic single-file query, declare a `MetadataProvider` in
+`Description.metadata` and select the filename in `interests`. Choose one
+provider for each filename.
+
+- `MetadataProvider::embedded("go.mod", "modfile")` selects the WASI command
+  in the plugin's `frontseat.metadata.modfile` custom section. The command
+  reads up to 512 files from one repository on stdin and writes one reply
+  per file in the same order on stdout. Prefix each file and reply with a
+  four-byte little-endian unsigned byte count. An answer must depend only
+  on its own file. See [ABI 55](../../api/plugin-proto/ABI.md) for limits. The host
+  tracks the source read when requested and caches successful answers by
+  content within this provider. Use `TestPlugin::with_provider` to run
+  the same code natively in tests. See `plugins/go/src/lib.rs`.
+- `MetadataProvider::command("go.work", "go", &["work", "edit", "-json"])`
+  runs the pinned tool before analysis.
+
+For command providers the host invokes the pinned tool with the declared arguments
+and a final `./path/to/manifest` argument. Set fixed tool settings in
+`MetadataProvider.environment` to disable ambient workspace or toolchain
+selection. Read stdout with
+`repo.metadata(path)?` using a repository-relative path. Analyze, Plan,
+Shared and Arrange can read results for any matched file of this plugin
+in the same repository. The host may
+batch files and reuse each answer independently. A command must work
+offline and must never consult another file in the batch. Use an
+evaluation for discovery that depends on multiple files. See the
+[evaluating example](examples/evaluating.rs).
+
 1. During `Analyze`, identify the project and the minimum inputs needed
    to ask the tool. Reuse the SDK's discovery and installation helpers.
 2. When discovery requires running the tool, declare a cacheable
@@ -173,6 +201,14 @@ planned fetches. Within one repository and plugin, identical declarations
 of the same name produce one action. The name must keep the same meaning
 across projects and rounds. Conflicting declarations fail planning.
 
+When a shared fetch command needs only part of an installed tool,
+`Action::shared_fetch(name, outputs).fetch_tool_files("go", ["bin/go", "go.env"])`
+declares the tool and the regular files to stage beneath its locked version.
+Use this only when those files cover the command's requirements. Test the
+command against the full installation, including its configuration defaults
+and failure cases. Use `.tool("go")` to supply the whole installation.
+The host resolves the environment against complete installations in both cases.
+
 A shared fetch can download a verified asset or run a pinned tool.
 Supply the immutable pin and any required configuration as action
 inputs using `Action::file` or `Download`. Never include credentials.
@@ -199,7 +235,7 @@ takes precedence. Generated files and artifacts always keep their contents.
 
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABI 53. A plugin
+The host in this checkout loads Wasm plugins built for ABI 57. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.

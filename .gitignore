@@ -33,3 +33,6 @@ mise.local.lock
 
 # Local credentials and installs left by older checkouts.
 /portal/
+
+# Local bootstrap outputs of embedded plugin providers.
+/plugins/*/*/_package/

@@ -248,7 +248,7 @@ func TestAPublicPackageOnNoListIsFound(t *testing.T) {
 // generatedAPIs are where the API's Go and the plugin contract's are
 // generated: packages named for their version, which a file names for
 // their service (buildv1, pluginv1).
-var generatedAPIs = []string{"sdk/go/api", "build/engine/pluginapi", "common/runner/runnerapi", "build/execution/reapi/recordapi"}
+var generatedAPIs = []string{"sdk/go/api", "build/engine/pluginapi", "common/runner/runnerapi"}
 
 // version is how a package named for its version is named: v1, v2alpha1.
 var version = regexp.MustCompile(`^(v[0-9]+)((alpha|beta)[0-9]*)?$`)

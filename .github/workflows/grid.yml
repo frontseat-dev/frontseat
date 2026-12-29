@@ -1,7 +1,5 @@
 name: Grid
 on:
-  schedule:
-    - cron: '17 5 * * 1'
   workflow_dispatch:
   pull_request:
     paths:
@@ -47,7 +45,7 @@ jobs:
           go test -count=1 ./build/daemon/lifecycle -run 'Test(Checkouts|Embedded|Storage|RemoteOutputs)'
       - name: Execute on the grid and verify cache reuse
         run: |
-          docker compose -f grid/buildbarn/compose.yaml up --build -d
+          mise start
           timeout 90 bash -c 'until echo > /dev/tcp/127.0.0.1/8980; do sleep 1; done'
           timeout 90 bash -c 'until echo > /dev/tcp/127.0.0.1/8983; do sleep 1; done'
           FRONTSEAT_TEST_ASSETS=127.0.0.1:8983 go test -timeout 30s -count=1 ./build/execution/download -run '^TestNothingPushesAnAssetToTheService$'

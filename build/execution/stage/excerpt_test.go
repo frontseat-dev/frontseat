@@ -11,6 +11,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/build/execution"
 
@@ -192,11 +193,8 @@ func TestEditSharesTheProjectionOnlyAcrossEquivalentReaders(t *testing.T) {
 	if edits.Record(4, &action, inputs, "another", name) {
 		t.Fatal("cross-repository read")
 	}
-	action.Handed = []plan.Handed{{Root: "app", Patterns: []string{"**"}}}
-	if edits.Record(4, &action, inputs, "", name) {
-		t.Fatal("handed full copy")
-	}
-	action.Handed = nil
+	// Full provider copies are resolved during staging, covered by
+	// TestProviderEditsCompareWhatWasStagedAtEveryDestination.
 	action.WorkspaceFiles = []string{"./" + name}
 	if edits.Record(4, &action, inputs, "", name) {
 		t.Fatal("workspace full copy")
@@ -418,5 +416,66 @@ func TestCopiedExcerptCannotOccupyTheRuntimeDirectory(t *testing.T) {
 		if got != (at == RuntimeDirectory) {
 			t.Fatalf("%s taken=%t", at, got)
 		}
+	}
+}
+
+func TestProviderEditsCompareWhatWasStagedAtEveryDestination(t *testing.T) {
+	const name = "lib/sub/a.go"
+	for _, into := range []string{"../lib", "deps/lib"} {
+		for _, full := range []string{"", "other", "source", "workspace"} {
+			t.Run(into+"/"+full, func(t *testing.T) {
+				action := listing()
+				action.Handed = []plan.Handed{{Root: "lib", Into: into, Patterns: []string{"**"}, Excerpted: []string{"sub/*.go"}}}
+				switch full {
+				case "other":
+					action.Handed = append(action.Handed, plan.Handed{Root: "lib", Into: "other", Patterns: []string{"**"}})
+				case "source":
+					action.Sources = append(action.Sources, pattern.Group{Directory: "lib", Patterns: []string{"**"}})
+				case "workspace":
+					action.WorkspaceFiles = []string{name}
+				}
+				snapshot := func(body string) *source.Snapshot {
+					return sourcetest.Taken(t, map[string]string{name: body, "app/main.go": "package main\n"})
+				}
+				var record Record
+				count := 0
+				_, err := OfRecording(t.Context(), snapshot("package a\nfunc A(){}"), cutting{&count}, action, installed(), nil, nil, &record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var edits Edits
+				if edits.Record(0, &action, record.Inputs, "", name) != (full == "") {
+					t.Fatalf("unexpected comparison for %v", record.Inputs)
+				}
+				if full != "" {
+					return
+				}
+				if !edits.Record(0, &action, record.Inputs, "", "app/main.go") {
+					t.Fatal("lost own projection")
+				}
+				var graph Definitions
+				for _, pkg := range []string{"a", "b"} {
+					changed := graph.Invalidate(t.Context(), snapshot("package "+pkg+"\nfunc B(){}"), cutting{&count}, edits, nil)
+					if changed[0] != (pkg != "a") {
+						t.Fatalf("package %s changed=%v", pkg, changed)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestFullProviderCopyOverridesAnOwnExcerpt(t *testing.T) {
+	action := listing()
+	action.Handed = []plan.Handed{{Root: "app", Into: "other", Patterns: []string{"**"}}}
+	s := sourcetest.Taken(t, map[string]string{"app/main.go": "package main\n"})
+	var record Record
+	count := 0
+	_, err := OfRecording(t.Context(), s, cutting{&count}, action, installed(), nil, nil, &record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := record.Inputs["app/main.go"]; ok {
+		t.Fatal("full copy compared as excerpt")
 	}
 }

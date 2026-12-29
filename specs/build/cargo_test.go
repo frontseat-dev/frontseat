@@ -324,6 +324,7 @@ func TestAWorkspaceManifestChangeInvalidatesTheCargoMemberCompile(t *testing.T) 
 func TestAFileOutsideThePackageThatItsBuildReadsIsWhatItsCompileIsBuiltFrom(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
+	collector := spec.observeBuilds()
 
 	const compile = "//greet:cargo.compile"
 	workspace := spec.cargoWorkspace()
@@ -331,6 +332,8 @@ func TestAFileOutsideThePackageThatItsBuildReadsIsWhatItsCompileIsBuiltFrom(t *t
 	workspace.write("shared/notice.txt", "Read by greet, "+nonce(spec)+".")
 	workspace.write("shared/unread.txt", "Read by no one.")
 	first := workspace.build(of(compile)).succeeded()
+	span := spec.actionSpans(collector, first)[compile]
+	spec.Expect(spec.requiredSpanInt(span, "frontseat.action.compiler_inputs")).To(BeNumerically(">=", 2))
 	workspace.write("shared/unread.txt", "Read by no one, still.")
 	first.afterUnreadChange(of(compile))
 	spec.Expect(workspace.cameFromAfter(compile, func() {
@@ -544,3 +547,16 @@ var helloRequiresGreet = []Requirement{{
 	at:         "0.1.0",
 	providedBy: "greet",
 }}
+
+func TestCargoResolvesAnExcludedDependencyOfAnotherMember(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	w := spec.cargoWorkspace()
+	w.write("Cargo.toml", strings.Replace(w.file("Cargo.toml"), "members = [\"greet\", \"hello\"]", "members = [\"hello\", \"other\"]\nexclude = [\"greet\"]", 1))
+	w.write("greet/Cargo.toml", "[package]\nname = \"greet\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nitoa = \"1\"\n")
+	w.write("greet/Cargo.lock", w.file("Cargo.lock"))
+	w.write("other/Cargo.toml", "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+	w.write("other/src/lib.rs", "")
+	w.write("Cargo.lock", w.file("Cargo.lock")+"\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\n")
+	w.build(of("//other:cargo.compile")).succeeded()
+}

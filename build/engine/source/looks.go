@@ -197,17 +197,17 @@ func Beside(ctx context.Context, at time.Time, files ...string) (*Looks, error) 
 // read and nothing is held. Read is said before the look is waited on
 // or added to another (With): it is no one else's yet.
 func (l *Looks) Read(file string, read func(io.Reader) error) (string, error) {
-	return l.readFile(file, read, true)
+	return l.readFile(file, read, true, fileSystemOf)
 }
 
 // Consume has Read's complete-read and watch semantics for a caller that
 // computes its own identity. An unwatched read needs no additional digest.
 func (l *Looks) Consume(file string, read func(io.Reader) error) error {
-	_, err := l.readFile(file, read, false)
+	_, err := l.readFile(file, read, false, fileSystemOf)
 	return err
 }
 
-func (l *Looks) readFile(file string, read func(io.Reader) error, digest bool) (string, error) {
+func (l *Looks) readFile(file string, read func(io.Reader) error, digest bool, on func(string) (string, bool)) (string, error) {
 	opened, info, err := openedAt(file)
 	if err != nil {
 		l.holds(file)(named(os.Stat(file)))
@@ -234,6 +234,8 @@ func (l *Looks) readFile(file string, read func(io.Reader) error, digest bool) (
 		used = usedOf{hashes: []string{hex.EncodeToString(sum.Sum(nil))}}
 	}
 	if l != nil {
+		_, dated := on(file)
+		used.verifyContent = !dated
 		l.use(file, used, !settledBy(as, l.at))
 	}
 	if err != nil {
@@ -259,8 +261,9 @@ func (r *toItsEnd) Read(p []byte) (int, error) {
 // SHA-256 of each reading, every one, sorted and each once, and whether
 // a reader failed, which used none that are known.
 type usedOf struct {
-	hashes []string
-	failed bool
+	verifyContent bool
+	hashes        []string
+	failed        bool
 }
 
 // heldBy reports whether a file that holds what hashes so holds the
@@ -273,13 +276,13 @@ func (u usedOf) heldBy(hash string) bool {
 func (u usedOf) with(other usedOf) usedOf {
 	hashes := slices.Concat(u.hashes, other.hashes)
 	slices.Sort(hashes)
-	return usedOf{hashes: slices.Compact(hashes), failed: u.failed || other.failed}
+	return usedOf{hashes: slices.Compact(hashes), failed: u.failed || other.failed, verifyContent: u.verifyContent || other.verifyContent}
 }
 
 // doubts reports whether what was used of a file must be read again
-// whatever the file looks like: two contents were used, and whatever it
-// holds differs from one of them.
-func (u usedOf) doubts() bool { return len(u.hashes) > 1 }
+// regardless of metadata, either because it cannot be trusted or because
+// the readers used different bytes.
+func (u usedOf) doubts() bool { return u.verifyContent || len(u.hashes) > 1 }
 
 // holds is how a file beside, by the path it is named with, is held as
 // it looks, where it is there: looked at again by every look after.
@@ -383,10 +386,10 @@ func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
 		}
 		for _, each := range listings {
 			for name, as := range each.listed {
-				seen.files[path.Join(repository, name)] = as
+				seen.files[watchName(repository, name)] = as
 			}
 			for name, as := range each.links {
-				seen.links[path.Join(repository, name)] = as
+				seen.links[watchName(repository, name)] = as
 			}
 		}
 	}
@@ -397,7 +400,7 @@ func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
 			continue
 		}
 		for _, name := range names {
-			key := path.Join(repository, name)
+			key := watchName(repository, name)
 			if err != nil {
 				// As a run that asks for it finds it.
 				seen.files[key] = unlooked
@@ -504,21 +507,21 @@ func (s *Snapshot) Looks(beside ...*Looks) *Looks {
 		}
 		for _, each := range listings {
 			for name, as := range each.listed {
-				l.files[path.Join(repository, name)] = as
+				l.files[watchName(repository, name)] = as
 			}
 			for name, as := range each.links {
-				l.links[path.Join(repository, name)] = as
+				l.links[watchName(repository, name)] = as
 			}
 		}
 		for name, known := range t.held {
-			key := path.Join(repository, name)
+			key := watchName(repository, name)
 			if _, listed := t.listed[name]; !listed {
 				l.named[repository] = append(l.named[repository], name)
 				l.files[key] = known.looked
 			}
-			if !known.settled {
+			if verify := t.verify(known.looked); verify || !known.settled {
 				l.doubted = append(l.doubted, key)
-				l.read[key] = readAs{directory: t.directory, name: name, hash: known.held.hash}
+				l.read[key] = readAs{directory: t.directory, name: name, hash: known.held.hash, verifyContent: verify}
 			}
 		}
 		for name := range t.absent {
@@ -529,7 +532,7 @@ func (s *Snapshot) Looks(beside ...*Looks) *Looks {
 				continue
 			}
 			l.named[repository] = append(l.named[repository], name)
-			l.files[path.Join(repository, name)] = as
+			l.files[watchName(repository, name)] = as
 		}
 	}
 	s.mu.Unlock()
@@ -644,6 +647,15 @@ func (l *Looks) add(beside []*Looks) *Looks {
 	return l
 }
 
+// Listed names are already clean. Keep the existing string when
+// the workspace adds no repository prefix to it.
+func watchName(repository, name string) string {
+	if repository == "" && name != "" {
+		return name
+	}
+	return path.Join(repository, name)
+}
+
 // Since names the files that do not look as they did in a look before,
 // and the links: those that look otherwise, those that are there now
 // and were not, and those that were and are not, sorted, each once. A
@@ -748,6 +760,7 @@ func (l *Looks) Await(ctx context.Context, every time.Duration) ([]string, error
 // look's (whole).
 type readAs struct {
 	directory, name, hash string
+	verifyContent         bool
 }
 
 // reread reads again each file that had not settled when the run read
@@ -777,7 +790,7 @@ func (l *Looks) reread(ctx context.Context, now *Looks) ([]string, error) {
 		switch {
 		case !as.holds(ctx, now.files[name]):
 			unlike = append(unlike, name)
-		case !settledBy(now.files[name], now.at):
+		case as.verifyContent || !settledBy(now.files[name], now.at):
 			still = append(still, name)
 		}
 	}
@@ -894,6 +907,7 @@ func (l *Looks) keep(name, hash string, as looked, settled bool) {
 // take is keep, of l alone.
 func (l *Looks) take(name string, as looked, settled bool) {
 	l.files[name] = as
+	settled = settled && !l.whole[name].doubts()
 	i, doubted := slices.BinarySearch(l.doubted, name)
 	switch {
 	case settled && doubted:

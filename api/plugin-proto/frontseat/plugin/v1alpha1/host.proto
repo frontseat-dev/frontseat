@@ -100,6 +100,9 @@ message ReadRequest {
   // and at most 4 MiB (4194304): a file larger is answered too_large,
   // with no content, and is never copied into the module. Zero is 4 MiB.
   uint32 most_bytes = 2;
+  // Metadata reads this plugin's precomputed stdout for the exact path
+  // in Analyze, Plan, Shared or Arrange. It never executes a command.
+  bool metadata = 3;
 }
 
 // ReadResponse is a file of the repository.

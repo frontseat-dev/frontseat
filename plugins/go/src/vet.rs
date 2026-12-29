@@ -96,8 +96,9 @@ const LEARNT: &str = concat!(
     "if [ -n \"$work\" ]; then find \"$work\" -name vet.cfg -exec grep -H '^\t\"ImportPath\": ' {} + > _vet/index || [ $? -eq 1 ]; else : > _vet/index; fi\n",
     "sed -n 's|^\\(.*\\)/vet\\.cfg:\t\"ImportPath\": \"\\(.*\\)\",$|\t\\2\t\\1|p' _vet/index > _vet/indexed\n",
     "sed 's/.*/\t&\t/' _vet/required > _vet/patterns; grep -F -f _vet/patterns _vet/indexed > _vet/chosen || [ $? -eq 1 ]\n",
-    "while read -r ip dir; do if [ -f \"$dir/vet.out\" ]; then mkdir -p \"$(dirname \"_vet/pkg/$ip\")\"; cp \"$dir/vet.out\" \"_vet/pkg/$ip.vetx\"; fi; done < _vet/chosen\n",
-    "while read -r ip file; do if [ -n \"$ip\" ]; then mkdir -p \"$(dirname \"_vet/pkg/$ip\")\"; cp \"$file\" \"_vet/pkg/$ip.a\"; fi; done < _vet/exported\n",
+    copy_package!(),
+    "while read -r ip dir; do if [ -f \"$dir/vet.out\" ]; then copy_package \"$dir/vet.out\" \"_vet/pkg/$ip.vetx\"; fi; done < _vet/chosen\n",
+    "while read -r ip file; do if [ -n \"$ip\" ]; then copy_package \"$file\" \"_vet/pkg/$ip.a\"; fi; done < _vet/exported\n",
     "while read -r ip; do if [ ! -f \"_vet/pkg/$ip.a\" ] || [ ! -f \"_vet/pkg/$ip.vetx\" ]; then echo \"$0: $ip, which a package of the module imports, was not compiled and vetted apart; the go command said:\" >&2; cat _vet/vetted.log >&2; exit 1; fi; done < _vet/required\n",
     "rm -rf \"$v\" \"$w\" _vet/exported _vet/index _vet/indexed _vet/patterns _vet/chosen _vet/vetted.log \"$cache/trim.txt\"\n",
 );
@@ -186,6 +187,10 @@ pub(super) fn apart(
     module: &crate::manifest::Module,
     graphs: &crate::graph::Graphs,
 ) -> Result<Result<Planned, Fallback>, Error> {
+    // The vet configuration requires absolute file names at execution.
+    if repo.root().is_empty() {
+        return Ok(Err(Fallback::of("dynamic-root", root)));
+    }
     match crate::graph::admit(repo, root, module, graphs)? {
         Ok(admitted) => plan(repo, root, &admitted),
         Err(fallback) => Ok(Err(fallback)),
@@ -230,7 +235,7 @@ pub(super) fn plan(
         if main_of_tests || (!node.for_test.is_empty() && !tested && !external) {
             continue;
         }
-        let directory = crate::listed::within(repo, root, &manifest, &node.dir, "graph")?;
+        let directory = node.directory(repo, root, &manifest)?;
         let piece = if directory.is_empty() {
             ".".to_string()
         } else {

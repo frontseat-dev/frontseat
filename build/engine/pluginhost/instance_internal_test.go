@@ -44,7 +44,7 @@ func TestAGuestImportsNothingOfAnotherInstance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	host, plugin := hostAndPlugin(t)
-	other, err := plugin.instantiate(ctx, io.Discard)
+	other, _, err := plugin.instantiate(ctx, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

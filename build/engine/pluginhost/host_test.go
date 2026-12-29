@@ -154,7 +154,8 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 	for _, action := range planned.GetActions() {
 		outputs := action.GetOutputs()
 		if action.GetName() == "list-dependencies" {
-			if len(outputs) != 2 || outputs[0].GetPath() != "~/built-with/" || outputs[1].GetPath() != "~/built-with-workspace" || outputs[0].GetOptional() || outputs[1].GetOptional() {
+			want := []string{"~/built-with/go.mod", "~/built-with/go.sum", "~/built-with/packages", "~/built-with/external", "~/built-with-workspace"}
+			if !slices.EqualFunc(outputs, want, func(o *pluginv1.Output, path string) bool { return !o.GetOptional() && o.GetPath() == path }) {
 				t.Errorf("%s leaves %v; want what the module is built with from outside and of the workspace", action.GetName(), outputs)
 			}
 			continue

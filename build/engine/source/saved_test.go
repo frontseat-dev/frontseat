@@ -14,7 +14,9 @@ const program = "the program"
 
 // opened is the keeper saved at a file, as a daemon of the program that
 // starts opens it.
-func opened(file string) *source.Keeper { return source.OpenKeeper(file, program) }
+func opened(file string) *source.Keeper {
+	return source.OnDatedStorage(source.OpenKeeper(file, program))
+}
 
 // stoppedAfterReading is a daemon that read files once and stopped,
 // saving what it knew at a file it returns, with what the first of the
@@ -97,7 +99,7 @@ func TestWhatAKeeperKnewIsKnownAfterTheDaemonStartsAgain(t *testing.T) {
 		"a directory":              opened(t.TempDir()),
 		"a pipe nothing writes to": opened(piped(t)),
 		"cut short":                opened(cutShort(t, kept)),
-		"saved by another program": source.OpenKeeper(kept, "another program"),
+		"saved by another program": source.OnDatedStorage(source.OpenKeeper(kept, "another program")),
 	} {
 		if read, still := readsOf(t, keeper, tree, inside); read != 1 || still != was {
 			t.Errorf("a keeper %s: a run read %d files and got %s; want the file read, and %s", name, read, still, was)

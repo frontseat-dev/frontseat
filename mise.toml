@@ -88,7 +88,11 @@ run = [
 
 [tasks.start]
 description = "Start the optional local Buildbarn grid"
-run = "docker compose -f grid/buildbarn/compose.yaml up -d"
+run = [
+  "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o target/grid/bb_worker github.com/buildbarn/bb-remote-execution/cmd/bb_worker",
+  "for slot in observe observe-2 observe-3 observe-4 changes; do mkdir -p target/grid-mounts/$slot/build; done",
+  "docker compose -f grid/buildbarn/compose.yaml up --build -d",
+]
 
 [tasks.stop]
 description = "Stop the local grid and keep its cache"
@@ -157,6 +161,7 @@ hide = true
 # One after another: each cargo command builds in the one directory of
 # what is built, which cargo locks.
 run = [
+  "go run ./specs/cmd/prepare-modules -providers-only",
   "cargo run --quiet --locked -p frontseat-plugin-generate -- --check",
   # The SDK and the plugins: formatted, free of what clippy warns of, for
   # the machine that builds them and for the module they become, and
@@ -189,7 +194,6 @@ run = [
   "buf generate --template buf.gen.sdk.yaml",
   "buf generate --template buf.gen.daemon.yaml",
   "buf generate --template buf.gen.runner.yaml",
-  "buf generate --template buf.gen.observe.yaml",
   # Told the repository it writes for: this task runs in api/.
   "cargo run --quiet --locked -p frontseat-plugin-generate -- --root \"{{config_root}}\"",
 ]

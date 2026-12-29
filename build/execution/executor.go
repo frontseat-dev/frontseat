@@ -90,6 +90,11 @@ var ErrUnobserved = errors.New("the grid kept no record of what an observed acti
 // policy lets them reach it advertise it, as tenant zero's do; every other
 // action is sent to those that reach nothing.
 const (
+	// RunnerProperty is the platform property a test with services is
+	// sent by, and RunnerSandboxes its value: the workers whose runner
+	// makes a runner sandbox for each action advertise it.
+	RunnerProperty  = "frontseat-runner"
+	RunnerSandboxes = "sandbox-v2"
 	NetworkProperty = "network"
 	Egress          = "egress"
 )
@@ -148,10 +153,9 @@ type Action struct {
 	// ActionIDArguments indexes the arguments filled from the logical
 	// action digest once the executor has constructed the input root.
 	ActionIDArguments []int
-	// Told is what the action's root tells the confiner its runner starts
-	// it by (confine.ActionFile, at which it is written), the daemon's
-	// alone to write; nil, the root says nothing, and it is confined with
-	// what its request gives alone.
+	// Told is the daemon's encoded environment and report setup. REAPI
+	// stages it as a script for ordinary commands. Nil leaves the
+	// executable and its environment unchanged.
 	Told []byte
 	// Environment is the command's whole environment.
 	Environment map[string]string

@@ -1,6 +1,7 @@
 package reapi_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
@@ -92,20 +93,22 @@ func composeSetup(t testing.TB) []byte {
 
 // BenchmarkComposeInputReuse changes only the command to force the worker
 // to stage the same inputs again. A repeated command checks the separate
-// action cache. Run on the single-worker Compose grid while otherwise idle.
+// action cache. Run on the Compose grid while otherwise idle.
 func BenchmarkComposeInputReuse(b *testing.B) {
 	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
 		b.Skip("requires the Compose grid")
 	}
 	// Exercise a small working set and one above the original 10,000-file limit.
-	for _, count := range []int{1000, 12000} {
-		b.Run(fmt.Sprintf("%d-files", count), func(b *testing.B) {
-			benchmarkInputReuse(b, count)
-		})
+	for _, mode := range []string{"offline", "egress"} {
+		for _, count := range []int{1000, 12000} {
+			b.Run(fmt.Sprintf("%s/%d-files", mode, count), func(b *testing.B) {
+				benchmarkInputReuse(b, mode, count)
+			})
+		}
 	}
 }
 
-func benchmarkInputReuse(b *testing.B, count int) {
+func benchmarkInputReuse(b *testing.B, mode string, count int) {
 	grid := reapitest.Dial(b)
 	nonce := time.Now().UnixNano()
 	files := make(map[string]string, count)
@@ -120,6 +123,9 @@ func benchmarkInputReuse(b *testing.B, count int) {
 		action := shell(dir, fmt.Sprintf("echo %d >&2; stat -c '%%d:%%i:%%h' inputs/*", id))
 		action.Arguments[0] = "sh"
 		action.Told = setup
+		if mode == "egress" {
+			action.Platform["network"] = mode
+		}
 		result, err := grid.Execute(b.Context(), action)
 		if err != nil {
 			b.Fatal(err)
@@ -187,5 +193,116 @@ func TestComposeActionIDReachesWorker(t *testing.T) {
 	action.Environment = map[string]string{"MODE": "debug"}
 	if run(false) == first {
 		t.Fatal("changed command retained ID")
+	}
+}
+
+func TestComposeRecordingSlots(t *testing.T) {
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		t.Skip("Compose recording slots")
+	}
+	dir := root(t, map[string]string{"src/file": "one", "extra": "unused", "edit": "start"})
+	t.Run("exact setup on recording platform", func(t *testing.T) {
+		a := shell(dir, "test -d \"$HOME\" && test -d \"$TMPDIR\"")
+		a.Platform = execution.Recorded(a.Platform)
+		var err error
+		a.Told, err = confine.Encode(confine.Action{Root: execution.HeldRoot, Home: ".frontseat/home", Temporary: ".frontseat/tmp", SayRoot: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		succeedsSaying(t, reapitest.Dial(t), a, execution.HeldRoot+"\n")
+	})
+	for _, writable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("writable=%t", writable), func(t *testing.T) {
+			script := `test "$PWD" = /slot/build/action/root && test "$HOME" = "$PWD/.frontseat/home" && test -d "$TMPDIR" || exit 71; `
+			if writable {
+				script += "mv src dst && printf X >> edit"
+			} else {
+				script += "cat src/file | tee product"
+			}
+			a := shell(dir, script)
+			a.Arguments = append(a.Arguments, t.TempDir())
+			a.Platform = execution.Recorded(a.Platform)
+			a.Observed = true
+			a.Changes = writable
+			if writable {
+				a.Platform = execution.Changing(a.Platform)
+			} else {
+				a.Outputs = []string{"product"}
+			}
+			var err error
+			a.Told, err = confine.Encode(confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Root: execution.HeldRoot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, value := range []string{"one", "one", "one", "two"} {
+				if err := os.WriteFile(dir+"/src/file", []byte(value), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if i == 2 {
+					if err := os.WriteFile(dir+"/extra", []byte(t.Name()), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				g := reapitest.Dial(t)
+				r, err := g.Execute(t.Context(), a)
+				if err != nil || r.ExitCode != 0 || r.Cached != (i == 1 || i == 2 && !writable) || r.Observation == nil {
+					t.Fatalf("run %d: %+v %v stderr %s", i, r, err, r.Stderr)
+				}
+				if writable {
+					want := map[string]string{"dst/file": value, "edit": "startX"}
+					removed := false
+					for _, change := range r.Changes {
+						if data, ok := want[change.Path]; ok && change.File.Digest.Hash == fmt.Sprintf("%x", sha256.Sum256([]byte(data))) {
+							delete(want, change.Path)
+						}
+						if change.Path == "src" && change.Effect == execution.PathRemoved {
+							removed = true
+						}
+					}
+					if len(want) > 0 || !removed {
+						t.Fatalf("missing changes: %v", r.Changes)
+					}
+				} else if string(r.Stdout) != value {
+					t.Fatalf("got %q want %q", r.Stdout, value)
+				}
+			}
+		})
+	}
+}
+
+func TestComposeRecordedOutputChanges(t *testing.T) {
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		t.Skip("Compose recording slots")
+	}
+	for _, tc := range []struct{ name, output, command string }{
+		{"removed", "out", "mkdir -p out; echo created > out/new"},
+		{"added", "d/out", "if test -f d/in; then cat d/in; else echo absent; fi > d/out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := shell(t.TempDir(), tc.command)
+			a.Outputs = []string{tc.output}
+			a.Inputs = nil
+			a.Arguments = append(a.Arguments, t.TempDir())
+			a.Observed = true
+			a.Platform = execution.Recorded(a.Platform)
+			a.Written = map[string]execution.Written{"unused": {}}
+			if tc.name == "removed" {
+				a.Written["out/old"] = execution.Written{}
+				a.Written["out/keep"] = execution.Written{}
+			}
+			first, err := reapitest.Dial(t).Execute(t.Context(), a)
+			if err != nil || first.ExitCode != 0 || !first.Outputs[tc.output].Digest.Valid() {
+				t.Fatal(first, err)
+			}
+			if tc.name == "removed" {
+				delete(a.Written, "out/old")
+			} else {
+				a.Written["d/in"] = execution.Written{Content: []byte("new")}
+			}
+			next, err := reapitest.Dial(t).Execute(t.Context(), a)
+			if err != nil || next.Cached || next.ExitCode != 0 || !next.Outputs[tc.output].Digest.Valid() || next.Outputs[tc.output].Digest == first.Outputs[tc.output].Digest {
+				t.Fatalf("stale %s: %+v %v", tc.output, next, err)
+			}
+		})
 	}
 }

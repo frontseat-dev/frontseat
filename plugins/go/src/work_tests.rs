@@ -3,15 +3,68 @@
 //! written for what no checkout builds. Each held to what the go command
 //! says, where it is asked.
 
-use crate::manifest::Module;
 use crate::work::{rebased, up_to};
 use frontseat_plugin::prelude::*;
-use frontseat_plugin_test::TestPlugin;
+
+#[test]
+fn a_workspace_import_without_a_requirement_expands_the_listing() {
+    use crate::vet_tests::{evaluated, left_of};
+    let written = crate::programs::written(
+        "workspace-import",
+        &[
+            ("go.work", "go 1.24\nuse (\n ./app\n ./lib\n)\n"),
+            ("app/go.mod", "module example.org/app\ngo 1.24\n"),
+            ("app/app.go", "package app\nimport _ \"example.org/lib\"\n"),
+            ("lib/go.mod", "module example.org/lib\ngo 1.24\n"),
+            ("lib/lib.go", "package lib\nimport _ \"math/bits\"\n"),
+        ],
+    );
+    let plugin = crate::test_plugin();
+    let (go, worker) = crate::vet_tests::go_host(&written);
+    let context = written.context(
+        plugin
+            .context(Profile::Production)
+            .tool("go", &go)
+            .execution_platform(&worker),
+    );
+    let host = crate::prepared(written.host());
+    let analysis = plugin.analyze(&host, &context, &["app"]).answered();
+    let project = &analysis.analyses[0].projects[0];
+    let modules = crate::go_command_tests::named(&project.actions, crate::work::MODULES);
+    let (os, arch) = worker.split_once('/').unwrap();
+    let graph =
+        crate::go_command_tests::named(&project.actions, &crate::graph::evaluation(os, arch));
+    let mut results = vec![left_of(
+        &modules.name,
+        evaluated(&written, project, modules, &[]),
+    )];
+    written.stage(&written.selected(project, graph));
+    std::fs::write(written.root.join("lib/lib.go"), []).unwrap();
+    let partial = written.run(project, graph, &[]);
+    assert!(partial.status.success());
+    results.push(left_of(&graph.name, partial.stdout));
+    let more = plugin.plan(&host, &context, "app", &results).answered();
+    let expanded = more
+        .actions
+        .iter()
+        .find(|a| a.as_evaluation().is_some())
+        .expect("expand graph");
+    let complete = evaluated(&written, project, expanded, &[]);
+    assert!(String::from_utf8_lossy(&complete).contains("Pmath/bits\0"));
+    results.push(left_of(&expanded.name, complete));
+    let plan = plugin.plan(&host, &context, "app", &results).answered();
+    assert!(plan
+        .replaced()
+        .unwrap()
+        .requires
+        .iter()
+        .any(|r| r.coordinate.as_ref().unwrap().name == "example.org/lib"));
+}
 
 #[test]
 fn go_environment_must_match_the_execution_worker() {
     let host = frontseat_plugin_test::TestHost::new(frontseat_plugin_test::Files::new());
-    let context = TestPlugin::new(crate::served())
+    let context = crate::test_plugin()
         .context(Profile::Development)
         .execution_platform("linux/arm64")
         .platform("linux/amd64");
@@ -34,7 +87,7 @@ fn go_environment_must_match_the_execution_worker() {
 
 #[test]
 fn resolved_external_modules_are_reported_without_extra_local_dependencies() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development).root("/repo");
     let files = frontseat_plugin_test::Files::new()
         .with("go.work", "go 1.21\n\nuse ./app\n")
@@ -43,7 +96,7 @@ fn resolved_external_modules_are_reported_without_extra_local_dependencies() {
             "module example.org/app\n\ngo 1.21\n\nrequire example.org/lib v1.0.0\n",
         )
         .with("app/go.sum", "example.org/lib v1.0.0 h1:A=\n");
-    let host = frontseat_plugin_test::TestHost::new(files);
+    let host = crate::prepared(frontseat_plugin_test::TestHost::new(files));
     for (suffix, external) in [("Mexample.org/lib\0Vv1.0.0\0", true), ("", false)] {
         let modules = crate::vet_tests::left_of(
             crate::work::MODULES,
@@ -61,7 +114,7 @@ fn resolved_external_modules_are_reported_without_extra_local_dependencies() {
 
 #[test]
 fn workspace_replacement_uses_the_lock_of_the_replacement() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development).root("/repo");
     let files = frontseat_plugin_test::Files::new()
         .with(
@@ -73,7 +126,7 @@ fn workspace_replacement_uses_the_lock_of_the_replacement() {
             "module example.org/app\n\ngo 1.21\n\nrequire example.org/lib v1.0.0\n",
         )
         .with("go.work.sum", "example.org/fork v1.2.3 h1:A=\n");
-    let host = frontseat_plugin_test::TestHost::new(files);
+    let host = crate::prepared(frontseat_plugin_test::TestHost::new(files));
     let modules = crate::vet_tests::left_of(
         crate::work::MODULES,
         b"Mexample.org/app\0m\0D/repo/app\0Mexample.org/lib\0Vv1.0.0\0Rexample.org/fork\0rv1.2.3\0"
@@ -134,7 +187,7 @@ type Said = (String, String, i32, bool);
 fn asked(
     written: &frontseat_plugin_test::Written,
 ) -> frontseat_plugin_test::Answer<frontseat_plugin::wire::PlanResponse> {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .tool("go", &crate::vet_tests::go_version(written));
@@ -201,7 +254,7 @@ fn a_module_is_handed_what_the_go_command_builds_it_with_where_its_directory_is(
         .any(|input| format!("{input:?}").contains(".frontseat/go")));
 
     let written = untidy(false);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .tool("go", &crate::vet_tests::go_version(&written));
@@ -222,7 +275,7 @@ fn coordinate(name: &str) -> Coordinate {
 /// its go.work.sum lock, each once.
 #[test]
 fn a_workspace_fetches_what_any_of_its_sums_locks() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let files = frontseat_plugin_test::Files::new()
         .with("go.work", "go 1.21\n\nuse ./app\n")
@@ -245,7 +298,7 @@ fn a_workspace_fetches_what_any_of_its_sums_locks() {
         );
     let answer = plugin
         .analyze(
-            &frontseat_plugin_test::TestHost::new(files),
+            &crate::prepared(frontseat_plugin_test::TestHost::new(files)),
             &context,
             &["app"],
         )
@@ -276,19 +329,55 @@ fn a_workspace_fetches_what_any_of_its_sums_locks() {
 
 /// A go.work led from a module beneath it names what it named: a `use`
 /// relative however it is written, a `replace` by a directory, a quoted
-/// path with a space, and a path a comment repeats left in its comment.
+/// path with a space, and an absolute directory.
 #[test]
 fn a_go_work_led_from_a_module_names_what_it_named() {
     assert_eq!(up_to("a/b", ""), "../..");
     assert_eq!(up_to("a/b", "a"), "..");
     assert_eq!(up_to("a", "a"), ".");
     let raw = "go 1.21\n\nuse (\n\t.\n\t./x\n\tapp // app, not ./x\n\t\"./with space\"\n\t/abs/y\n)\nuse ./z\nreplace a.com/m => ../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n";
-    assert_eq!(
-        rebased(raw, ".."),
-        "go 1.21\n\nuse (\n\t..\n\t../x\n\t../app // app, not ./x\n\t\"../with space\"\n\t/abs/y\n)\nuse ../z\nreplace a.com/m => ../../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n"
-    );
-    // Where it is, it names the same; `use app` is `./app` there.
-    assert_eq!(rebased(raw, "."), raw.replace("\tapp //", "\t./app //"));
+    let plugin = crate::test_plugin();
+    let host = plugin.prepare(frontseat_plugin_test::TestHost::new(
+        frontseat_plugin_test::Files::new().with("go.work", raw),
+    ));
+    let context = plugin.context(Profile::Development);
+    let workspace = crate::work::of(&context.repository(&host), "app")
+        .unwrap()
+        .unwrap();
+    for (up, paths, local) in [
+        (
+            "..",
+            ["..", "../x", "../app", "../with space", "/abs/y", "../z"],
+            "../../m",
+        ),
+        (
+            ".",
+            [".", "./x", "./app", "./with space", "/abs/y", "./z"],
+            "../m",
+        ),
+    ] {
+        let host = plugin.prepare(frontseat_plugin_test::TestHost::new(
+            frontseat_plugin_test::Files::new()
+                .with("app/go.work", rebased(&workspace, up).unwrap()),
+        ));
+        let data = context
+            .repository(&host)
+            .metadata("app/go.work")
+            .unwrap()
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let uses: Vec<_> = json["Use"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["DiskPath"].as_str().unwrap())
+            .collect();
+        assert_eq!(uses, paths);
+        assert_eq!(json["Replace"][0]["New"]["Path"], local);
+        assert_eq!(json["Replace"][1]["Old"]["Version"], "v1.0.0");
+        assert_eq!(json["Replace"][1]["New"]["Path"], "b.com/n");
+        assert_eq!(json["Replace"][1]["New"]["Version"], "v1.0.0");
+    }
 }
 
 /// A module of the repository that the workspace does not use is no
@@ -297,7 +386,7 @@ fn a_go_work_led_from_a_module_names_what_it_named() {
 /// a directory is not fetched, unless the go.work replaces it again.
 #[test]
 fn what_a_sum_locks_is_fetched_whatever_the_repository_holds_of_its_path() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let fetches = |work: &str| {
         let files = frontseat_plugin_test::Files::new()
@@ -311,7 +400,7 @@ fn what_a_sum_locks_is_fetched_whatever_the_repository_holds_of_its_path() {
             .with("near/go.mod", "module example.org/near\n");
         let answer = plugin
             .analyze(
-                &frontseat_plugin_test::TestHost::new(files),
+                &crate::prepared(frontseat_plugin_test::TestHost::new(files)),
                 &context,
                 &["app"],
             )
@@ -406,7 +495,6 @@ fn goflags_that_change_what_is_built_from_are_refused() {
         assert_eq!(error.reason, "goflags-not-served", "{flags}");
     }
     crate::work::plain_flags("app/go.mod", "-trimpath -modcacherw").unwrap();
-    let _ = Module::parse("app/go.mod", "module a.com/x\n").unwrap();
 }
 
 /// What each action of a module of a workspace is given of the module
@@ -650,25 +738,47 @@ fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
 /// written, is.
 #[test]
 fn only_a_go_work_that_uses_a_module_is_its_workspace() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     for (work, used) in [
         ("go 1.21\n\nuse ./other\n", false),
         ("go 1.21\n\nuse (\n\t./other\n\t./a/app\n)\n", true),
         ("go 1.21\n\nuse a/app // bare\n", true),
         ("go 1.21\n\nuse \"./a/app/\"\n", true),
+        ("go 1.21\n\nuse \"./a/\\x61pp\"\n", true),
         ("go 1.21\n\nuse ./a\n", false),
     ] {
         let files = frontseat_plugin_test::Files::new()
             .with("go.work", work)
             .with("a/app/go.mod", "module example.org/app\n");
-        let host = frontseat_plugin_test::TestHost::new(files);
+        let host = crate::prepared(frontseat_plugin_test::TestHost::new(files));
         let repo = context.repository(&host);
         assert_eq!(
             crate::work::of(&repo, "a/app").unwrap().is_some(),
             used,
             "{work}"
         );
+    }
+}
+
+#[test]
+fn go_reports_the_workspace_settings_that_affect_compilation() {
+    let plugin = crate::test_plugin();
+    let context = plugin.context(Profile::Development);
+    for (directive, custom) in [
+        ("", false),
+        ("toolchain go1.27.3", true),
+        ("godebug panicnil=1", true),
+    ] {
+        let host = plugin.prepare(frontseat_plugin_test::TestHost::new(
+            frontseat_plugin_test::Files::new()
+                .with("go.work", format!("go 1.27\n{directive}\nuse ./app\n")),
+        ));
+        let workspace = crate::work::of(&context.repository(&host), "app")
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.go.as_deref(), Some("1.27"));
+        assert_eq!(workspace.custom_settings(), custom);
     }
 }
 
@@ -719,11 +829,11 @@ fn only_package_discovery_stages_workspace_archives() {
 /// The evaluations Analyze declares for the module at app of a
 /// repository of files, with the Go it pins: at least one.
 pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> Vec<Action> {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development).tool("go", go);
     let answer = plugin
         .analyze(
-            &frontseat_plugin_test::TestHost::new(files),
+            &crate::prepared(frontseat_plugin_test::TestHost::new(files)),
             &context,
             &["app"],
         )
@@ -740,7 +850,7 @@ pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> V
 
 #[test]
 fn module_discovery_selects_manifests_and_vendor_metadata_without_sources() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let files = frontseat_plugin_test::Files::new()
         .with("go.work", "go 1.23\nuse ./app\n")
         .with("app/go.mod", "module example.org/app\ngo 1.23\n")
@@ -770,4 +880,56 @@ fn module_discovery_selects_manifests_and_vendor_metadata_without_sources() {
             "vendor/modules.txt"
         ]
     );
+}
+
+#[test]
+fn equivalent_workspaces_stage_identical_go_inputs() {
+    use frontseat_plugin_test::{Files, TestHost};
+    let plugin = crate::test_plugin();
+    let context = plugin.context(Profile::Development);
+    let stage = |raw: &str| {
+        let host = plugin.prepare(TestHost::new(Files::new().with("go.work", raw)));
+        let workspace = crate::work::of(&context.repository(&host), "app")
+            .unwrap()
+            .unwrap();
+        rebased(&workspace, "..").unwrap()
+    };
+    let staged = stage("go 1.27\ntoolchain go1.27.3\ngodebug panicnil=1\nuse ./app\nreplace example.org/a => \"./lib (generated)\"\n");
+    assert_eq!(staged, stage("go 1.27\n\n// notes\nuse (\n \"./\\x61pp\" // name\n)\nreplace (\n example.org/a => \"./lib (generated)\"\n)\ngodebug panicnil=1\ntoolchain go1.27.3\n"));
+    let host = plugin.prepare(TestHost::new(Files::new().with("app/go.work", staged)));
+    let bytes = context
+        .repository(&host)
+        .metadata("app/go.work")
+        .unwrap()
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(parsed["Toolchain"], "go1.27.3");
+    assert_eq!(parsed["Godebug"][0]["Key"], "panicnil");
+    assert_eq!(parsed["Godebug"][0]["Value"], "1");
+    assert_eq!(parsed["Use"][0]["DiskPath"], "../app");
+    assert_eq!(parsed["Replace"][0]["New"]["Path"], "../lib (generated)");
+}
+
+#[test]
+fn incomplete_workspace_metadata_cannot_silently_drop_settings() {
+    use frontseat_plugin_test::{Files, TestHost};
+    let plugin = crate::test_plugin();
+    let context = plugin.context(Profile::Development).tool("go", "1.26.0");
+    for line in [
+        "toolchain go1.26.0",
+        "godebug (\n panicnil=1\n)",
+        "godebug(\n panicnil=1\n)",
+        "// toolchain example",
+    ] {
+        let host =
+            TestHost::new(Files::new().with("go.work", format!("go 1.26\n{line}\nuse ./app\n")))
+                .with_metadata(
+                    Files::new().with("go.work", r#"{"Go":"1.26","Use":[{"DiskPath":"./app"}]}"#),
+                );
+        let workspace = crate::work::of(&context.repository(&host), "app")
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.custom_settings(), !line.starts_with("//"));
+        assert_eq!(rebased(&workspace, "..").is_err(), !line.starts_with("//"));
+    }
 }

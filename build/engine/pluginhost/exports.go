@@ -98,7 +98,48 @@ func ResultSources(action *pluginv1.Action) []*pluginv1.ResultSource {
 			out = append(out, report)
 		}
 	}
+	for _, dep := range action.GetDepfiles() {
+		out = append(out, depfileSource(dep))
+	}
 	return out
+}
+
+func depfileSource(d *pluginv1.Depfile) *pluginv1.ResultSource {
+	return &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: d.GetFile()}}
+}
+
+func checkDepfiles(a *pluginv1.Action) error {
+	if len(a.GetDepfiles()) == 0 {
+		return nil
+	}
+	if len(a.GetDepfiles()) > 64 {
+		return fmt.Errorf("action %q declares more than 64 depfiles", a.GetName())
+	}
+	if a.GetBuild() == nil || a.GetChanges() != nil {
+		return fmt.Errorf("only an ordinary build may declare depfiles: %q", a.GetName())
+	}
+	what := func() string { return fmt.Sprintf("the depfile of %q", a.GetName()) }
+	places := Leaves(&pluginv1.Action{Outputs: a.GetOutputs(), Exports: a.GetExports()})
+	for _, d := range a.GetDepfiles() {
+		if err := checkResultSource(what, a, depfileSource(d)); err != nil {
+			return err
+		}
+		target := d.GetTarget()
+		if !plainOutput(target) || strings.HasPrefix(target, "~/") || strings.HasSuffix(target, "/") {
+			return fmt.Errorf("%s has invalid target %q", what(), target)
+		}
+		places = append(places, target)
+	}
+	for _, d := range a.GetDepfiles() {
+		file := d.GetFile()
+		for _, other := range places {
+			if file == other || strings.HasPrefix(file, other+"/") || strings.HasPrefix(other, file+"/") {
+				return fmt.Errorf("%s at %q overlaps %q", what(), file, other)
+			}
+		}
+		places = append(places, file)
+	}
+	return nil
 }
 
 // checkTestReport holds what a test says of its runner's report: where

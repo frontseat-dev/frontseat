@@ -22,7 +22,7 @@ func TestSnapshotHintsNamesLinksAndStaleMetadata(t *testing.T) {
 	if err := os.Symlink("a[1]", link); err != nil {
 		t.Fatal(err)
 	}
-	k := &Keeper{now: func() time.Time { return time.Now().Add(3 * time.Second) }}
+	k := &Keeper{fileSystem: dating, now: func() time.Time { return time.Now().Add(3 * time.Second) }}
 	s, err := k.Take(t.Context(), Tree{Root: root, Paths: map[string]string{"": "."}})
 	if err != nil {
 		t.Fatal(err)

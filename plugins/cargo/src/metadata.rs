@@ -94,6 +94,24 @@ struct Package {
     manifest_path: String,
     dependencies: Vec<Dependency>,
     targets: Vec<Target>,
+    metadata: Option<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    frontseat: Option<Bindings>,
+}
+
+#[derive(Deserialize)]
+struct Bindings {
+    #[serde(default)]
+    artifacts: Vec<Artifact>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    manifest: String,
+    path: String,
 }
 
 /// A dependency as the manifest declares it.
@@ -137,6 +155,7 @@ pub(super) struct Said {
     pub(super) by_path: Vec<ByPath>,
     /// Its targets.
     pub(super) targets: Vec<Target>,
+    pub(super) artifacts: Vec<Requirement>,
     /// The further evaluations of what it depends on by path that is no
     /// member of its workspace (`asked_of`).
     pub(super) further: Vec<Action>,
@@ -326,7 +345,62 @@ pub(super) fn read(
         }
         further.push(action);
     }
+    // Cargo reports file dependencies in package metadata but never opens
+    // their producers. Verify each named manifest on the worker as well as
+    // in Plan so an artifact dependency has the same evidence on plain REAPI.
+    let mut artifacts = Vec::new();
+    let mut seen = BTreeSet::new();
+    if let Some(bindings) = own.metadata.and_then(|m| m.frontseat) {
+        for artifact in bindings.artifacts {
+            if !canonical_relative(&artifact.manifest) || !canonical_relative(&artifact.path) {
+                return Err(unread(
+                    &manifest,
+                    "artifact paths must be relative to the package",
+                ));
+            }
+            let provider = join(root, &artifact.manifest);
+            let path = join(root, &artifact.path);
+            if !seen.insert(path.clone()) || repo.read(&path)?.is_some() {
+                return Err(unread(
+                    &manifest,
+                    &format!("artifact {path} is duplicated or present in the checkout"),
+                ));
+            }
+            let bytes = repo.read(&provider)?.ok_or_else(|| {
+                unread(&manifest, &format!("missing artifact manifest {provider}"))
+            })?;
+            let name = format!("{EVALUATION}/artifact/{}", artifacts.len());
+            if let Some(e) = evaluations
+                .iter()
+                .find(|e| e.root == root && e.action == name)
+            {
+                if e.content != bytes {
+                    return Err(unread(
+                        &manifest,
+                        &format!("artifact manifest {provider} changed during evaluation"),
+                    ));
+                }
+            } else {
+                complete = false;
+            }
+            further.push(
+                Action::new(
+                    name,
+                    Command::new(["cat".to_string(), format!("./{}", artifact.manifest)]),
+                )
+                .evaluate(ResultSource::stdout())
+                .inputs([Input::source(frontseat_plugin::repository::literal(
+                    &artifact.manifest,
+                ))]),
+            );
+            artifacts.push(Requirement {
+                coordinate: Some(Coordinate::file(path)),
+                ..Default::default()
+            });
+        }
+    }
     Ok(Some(Said {
+        artifacts,
         workspace,
         others,
         by_path,

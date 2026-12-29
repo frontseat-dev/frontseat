@@ -40,7 +40,7 @@ func readOnce(t *testing.T, keeper *source.Keeper, tree source.Tree, file string
 func TestAFileThatLooksAsItDidIsNotReadAgain(t *testing.T) {
 	tree := repository(t)
 	inside := filepath.Join(tree.Root, "inside")
-	keeper := &source.Keeper{}
+	keeper := source.OnDatedStorage(new(source.Keeper))
 	settled()
 
 	first, was := readOnce(t, keeper, tree, inside)
@@ -69,7 +69,7 @@ func TestAFileThatLooksAsItDidIsNotReadAgain(t *testing.T) {
 // it, and is known to the run after by what was read.
 func TestAFileReadForItsContentIsKnownToTheNextRun(t *testing.T) {
 	tree := repository(t)
-	keeper := &source.Keeper{}
+	keeper := source.OnDatedStorage(new(source.Keeper))
 	settled()
 	first := begun(t, keeper, tree)
 	if _, _, err := first.Read(context.Background(), "", "inside"); err != nil {

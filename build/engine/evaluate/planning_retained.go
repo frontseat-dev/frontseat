@@ -284,7 +284,9 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 			return nil, nil, errReplyChanged
 		}
 		after := new(pluginv1.PlanResponse)
-		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, scopes.view(ctx, view, ref.Repository, 0), "Plan", asked.request, after)
+		replay := scopes.view(ctx, view, ref.Repository, 0)
+		replay.metadata = k.plans.graph.session.metadata
+		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, replay, "Plan", asked.request, after)
 		if err != nil {
 			return nil, nil, errReplyChanged
 		}

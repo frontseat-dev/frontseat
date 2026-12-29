@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/common/confine"
 	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 )
 
@@ -79,6 +80,10 @@ func TestAnActionGivenThePinsWholeIsGivenWhatMiseReadsBesideTheLock(t *testing.T
 // the digest mise.lock names, and refuse one that was edited, which it
 // otherwise takes for what it says.
 func TestAToolIsInstalledWithMiseHeldToItsLock(t *testing.T) {
+	installingAction, err := confine.ReadAction(standardWorker.installing)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, variable := range installingAction.Environment {
 		if variable.Name == "MISE_LOCKED" && len(variable.Parts) == 1 && variable.Parts[0] == "1" {
 			return

@@ -13,9 +13,8 @@ import "fmt"
 // taken to keep none: nothing saved is used of a repository on it, and
 // nothing of it is saved (begin, Save).
 //
-// Only what outlasts the daemon is held to this. A running daemon's
-// keeper goes by how a file looks on any file system, as it did before
-// and as Bazel's and Buck2's do: that is not changed here.
+// The same decision governs live snapshots and watches. Where metadata
+// cannot prove equality, check the bytes of previously read inputs.
 //
 // What the tools before do (their clones, at the commits named):
 //
@@ -71,15 +70,9 @@ var darwinDates = map[string]bool{
 //     bcachefs (bcachefs/fs.c, bch2_setattr_copy);
 //   - zfs, which is not the kernel's own (OpenZFS 2.2: zpl_setattr hands
 //     ia_ctime to zfs_setattr, which stores it);
-//   - overlayfs, which keeps no time of its own: it answers the time of
-//     the file beneath, the upper one once a file is written
-//     (overlayfs/inode.c: ovl_getattr; ovl_setattr changes the upper
-//     file through notify_change). Not held: what is beneath cannot be
-//     asked from inside a container, and an overlay whose upper
-//     directory is on a file system that is not on this list is trusted
-//     as one that is. It is here because a container's own files are
-//     an overlay of its runtime's storage, which is as a rule on a
-//     disk of the kernel's own, and a workspace's box is a container.
+//
+// OverlayFS reports timestamps from its backing layers. Their filesystem
+// types cannot in general be verified from within a container.
 var linuxDates = map[uint32]string{
 	0x0000ef53: "ext4",
 	0x58465342: "xfs",
@@ -88,7 +81,6 @@ var linuxDates = map[uint32]string{
 	0xf2f52010: "f2fs",
 	0xca451a4e: "bcachefs",
 	0x2fc12fc1: "zfs",
-	0x794c7630: "overlayfs",
 }
 
 // linuxUndated names the file systems of Linux most often met that are
@@ -109,6 +101,7 @@ var linuxDates = map[uint32]string{
 //     warns of NFS for the same.
 //   - ntfs, the kernel's own drivers: not looked into, so not trusted.
 var linuxUndated = map[uint32]string{
+	0x794c7630: "overlayfs",
 	0x00004d44: "msdos",
 	0x2011bab0: "exfat",
 	0x65735546: "fuse",
@@ -188,8 +181,14 @@ func (k *Keeper) dated(places map[string]place) {
 			k.dates = map[place]bool{}
 		}
 		k.dates[at] = dates
-		if !dates {
+		if !dates && k.file != "" {
 			k.untold = append(k.untold, Unkept{Directory: at.Directory, FileSystem: fileSystem})
 		}
 	}
+}
+
+// Only files on the repository's own device inherit its trust decision.
+// A nested mount can supply different timestamp semantics.
+func (t *taken) verify(as looked) bool {
+	return !t.trusted || as.device != t.device
 }

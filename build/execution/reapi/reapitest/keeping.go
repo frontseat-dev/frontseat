@@ -52,6 +52,9 @@ type Keeping struct {
 	// past its time (DEADLINE_EXCEEDED), saying how the run went all the
 	// same, as Buildbarn does.
 	Failing bool
+	// ExitCode and Stderr simulate a command failure without a worker error.
+	ExitCode int32
+	Stderr   string
 	// Checking, where set before it serves, has it refuse an action whose
 	// input root names what its storage does not hold, in the call
 	// itself, before any operation: FailedPrecondition, with a
@@ -112,7 +115,7 @@ func (k *Keeping) GetActionResult(_ context.Context, request *repb.GetActionResu
 func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_ExecuteServer) error {
 	now := time.Now()
 	stamp := func(at time.Duration) *timestamppb.Timestamp { return timestamppb.New(now.Add(at * time.Millisecond)) }
-	result := &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{
+	result := &repb.ActionResult{ExitCode: k.ExitCode, StderrRaw: []byte(k.Stderr), ExecutionMetadata: &repb.ExecutedActionMetadata{
 		QueuedTimestamp: stamp(0), WorkerStartTimestamp: stamp(1),
 		InputFetchStartTimestamp: stamp(1), InputFetchCompletedTimestamp: stamp(2),
 		ExecutionStartTimestamp: stamp(2), ExecutionCompletedTimestamp: stamp(3),
@@ -138,7 +141,9 @@ func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_Ex
 	if k.Unworked {
 		return status.Errorf(codes.FailedPrecondition, "No workers exist for instance name prefix %q platform {}", request.GetInstanceName())
 	}
-	k.Keep(request.GetInstanceName(), request.GetActionDigest().GetHash(), result)
+	if result.ExitCode == 0 {
+		k.Keep(request.GetInstanceName(), request.GetActionDigest().GetHash(), result)
+	}
 	answer := &repb.ExecuteResponse{Result: result, CachedResult: k.Cached}
 	if k.Failing {
 		answer.Status = status.New(codes.DeadlineExceeded, "the action ran past its time").Proto()

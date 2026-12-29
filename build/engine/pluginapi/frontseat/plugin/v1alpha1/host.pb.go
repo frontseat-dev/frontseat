@@ -107,7 +107,10 @@ type ReadRequest struct {
 	// Most_bytes is the most of the file the plugin takes, more than none
 	// and at most 4 MiB (4194304): a file larger is answered too_large,
 	// with no content, and is never copied into the module. Zero is 4 MiB.
-	MostBytes     uint32 `protobuf:"varint,2,opt,name=most_bytes,json=mostBytes,proto3" json:"most_bytes,omitempty"`
+	MostBytes uint32 `protobuf:"varint,2,opt,name=most_bytes,json=mostBytes,proto3" json:"most_bytes,omitempty"`
+	// Metadata reads this plugin's precomputed stdout for the exact path
+	// in Analyze, Plan, Shared or Arrange. It never executes a command.
+	Metadata      bool `protobuf:"varint,3,opt,name=metadata,proto3" json:"metadata,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -154,6 +157,13 @@ func (x *ReadRequest) GetMostBytes() uint32 {
 		return x.MostBytes
 	}
 	return 0
+}
+
+func (x *ReadRequest) GetMetadata() bool {
+	if x != nil {
+		return x.Metadata
+	}
+	return false
 }
 
 // ReadResponse is a file of the repository.
@@ -422,11 +432,12 @@ var File_frontseat_plugin_v1alpha1_host_proto protoreflect.FileDescriptor
 
 const file_frontseat_plugin_v1alpha1_host_proto_rawDesc = "" +
 	"\n" +
-	"$frontseat/plugin/v1alpha1/host.proto\x12\x19frontseat.plugin.v1alpha1\"@\n" +
+	"$frontseat/plugin/v1alpha1/host.proto\x12\x19frontseat.plugin.v1alpha1\"\\\n" +
 	"\vReadRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
-	"most_bytes\x18\x02 \x01(\rR\tmostBytes\"[\n" +
+	"most_bytes\x18\x02 \x01(\rR\tmostBytes\x12\x1a\n" +
+	"\bmetadata\x18\x03 \x01(\bR\bmetadata\"[\n" +
 	"\fReadResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\fR\acontent\x12\x1b\n" +

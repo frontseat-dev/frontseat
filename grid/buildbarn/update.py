@@ -9,7 +9,7 @@ import subprocess
 COMPOSE = Path("grid/buildbarn/compose.yaml")
 PROVIDERS = {
     "bb-storage": ("bb-storage",),
-    "bb-remote-execution": ("bb-scheduler", "bb-worker"),
+    "bb-remote-execution": ("bb-scheduler", "bb-worker", "bb-runner-installer"),
     "bb-remote-asset": ("bb-remote-asset",),
 }
 TAG = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}"
@@ -20,16 +20,25 @@ def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def latest(repo):
+def latest(repo, recorder_base=None):
     refs = run("git", "ls-remote", "--tags", "--refs", "https://github.com/buildbarn/" + repo + ".git")
-    releases = []
+    releases = {}
     for line in refs.splitlines():
         commit, tag = line.split("\trefs/tags/")
         if re.fullmatch(TAG, tag):
             if not commit.startswith(tag.split("-")[1]):
                 raise ValueError(f"{repo}: tag {tag} disagrees with {commit}")
-            releases.append(tag)
-    return max(releases)
+            stamp = tag.split("-")[0].replace("T", "").replace("Z", "")
+            releases[tag] = f"v0.0.0-{stamp}-{commit[:12]}"
+    newest = max(releases)
+    if recorder_base is None:
+        return newest
+    for tag, version in releases.items():
+        if version == recorder_base:
+            if newest != tag:
+                print(f"{repo} {newest} available. Keeping {tag} until the recorder fork is rebased.", flush=True)
+            return tag
+    raise ValueError(f"no release matches the recorder base {recorder_base}")
 
 
 def check_images(text):
@@ -115,7 +124,11 @@ def sync(versions):
 
 def main():
     os.environ["GOTOOLCHAIN"] = "local"
-    tags = {repo: latest(repo) for repo in PROVIDERS}
+    execution = "bb-remote-execution"
+    selected = json.loads(run("go", "list", "-m", "-json", "github.com/buildbarn/" + execution))
+    if selected.get("Replace", {}).get("Path") != "github.com/frontseat-dev/" + execution:
+        raise ValueError("expected the workspace to select the recorder fork")
+    tags = {repo: latest(repo, selected["Version"] if repo == execution else None) for repo in PROVIDERS}
     versions = {}
     for repo in ("bb-storage", "bb-remote-execution"):
         mod = "github.com/buildbarn/" + repo
@@ -123,6 +136,8 @@ def main():
         version = run("go", "list", "-m", "-f", "{{.Version}}", release)
         if not re.fullmatch(r"v0\.0\.0-[0-9]{14}-[0-9a-f]{12}", version):
             raise ValueError(f"unexpected Go version for {release}: {version}")
+        if repo == execution and version != selected["Version"]:
+            raise ValueError(f"{release} would bypass the recorder fork")
         versions[mod] = version
         print(release, version, flush=True)
     compose = images(tags)

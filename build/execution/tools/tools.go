@@ -2,26 +2,17 @@
 // what its repository pins with mise, and mise is what fetches it: one
 // action, the only kind that reaches the network, runs mise against the
 // tool's pins, cut from the repository's (pins.For), and leaves the
-// tool's installation as a directory. That directory is then a tree in the root of every action
-// that names the tool, which runs offline, in a home of its own, with
+// tool's installation as a directory. Actions receive that tree or, for
+// shared fetches, selected regular files. Each has its own home, with
 // what mise says the tool and the repository's mise.toml put in the
 // environment: asked of mise once, by an action laid out as
 // the action's root is, and not at every action. An action so sees its
 // tools as it sees its sources: as inputs, the same on every worker.
 //
-// A worker therefore needs a runner that starts frontseat-confine
-// (common/confine) around every command, as its platform says (given),
-// mise, and what a fetch's command runs to place what the asset service
-// fetched for a download (exec/download): the shell, tar, and the
-// programs that cut and check a part of one.
-//
-// Whatever a worker runs for a repository is confined: an action, and
-// the install of a tool the repository pins. What confines it is the
-// runner sandbox it runs in, one action at a time, which holds its root
-// and the system's programs and libraries. An action that is not a fetch
-// is sent to sandboxes that reach nothing; a fetch and an install are
-// sent to those that reach the network (stage's network property), as
-// the sandbox's policy says.
+// Standard execution uses a setup script in the input root. The worker
+// provides the shell, mise and the utilities used to unpack downloads.
+// The execution platform enforces isolation and network access. Installs
+// and fetches request the network queue.
 package tools
 
 import (
@@ -42,6 +33,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -91,55 +83,70 @@ const External = home + "/external"
 // the daemon runs what it runs itself.
 const Path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-// worker is what every action, and every install of a tool, is given of
-// the worker's: where its programs are, and how mise is to run there.
-var worker = []confine.Variable{
-	{Name: "PATH", Parts: []string{Path}},
-	{Name: "MISE_YES", Parts: []string{"1"}},
-	{Name: "MISE_TRUSTED_CONFIG_PATHS", Parts: []string{"/"}},
+type workerEnvironment struct {
+	base       []confine.Variable
+	installing []byte
 }
 
-// beneath is a value naming a path beneath the action's root, which is
-// known only on the worker.
+var (
+	standardWorker = newWorkerEnvironment(Path)
+	macWorker      = newWorkerEnvironment(Path + ":/opt/homebrew/bin")
+)
+
+// Use the execution platform, never the daemon's inherited PATH.
+func (p *Provisioner) worker() *workerEnvironment {
+	if strings.EqualFold(p.Platform["OSFamily"], "darwin") {
+		return &macWorker
+	}
+	return &standardWorker
+}
+
+func newWorkerEnvironment(search string) workerEnvironment {
+	worker := []confine.Variable{
+		{Name: "PATH", Parts: []string{search}},
+		{Name: "MISE_YES", Parts: []string{"1"}},
+		{Name: "MISE_TRUSTED_CONFIG_PATHS", Parts: []string{"/"}},
+	}
+
+	// installing is how a tool a repository pins is installed, in a root
+	// that holds the repository's pin files and nothing else. A repository's
+	// pins can name a step of its own to run once a tool is installed, and a
+	// repository is not the worker's to trust: so mise, and whatever it
+	// runs, is confined to the root, as an action is. It has the network, to
+	// fetch with. mise is held to the lock: what it fetches has the checksum
+	// the lock holds, and a lock it cannot read, or one that does not pin
+	// the tool, is a failure. Without that a mise older than the lock's
+	// format reads no lock and installs what it is served; and the lock mise
+	// keeps of a tool from npm beside mise.lock (pins.Sidecars) is held to
+	// the digest mise.lock names only where mise is locked: otherwise mise
+	// takes one that was edited for what it says.
+	installingAction := confine.Action{
+		Home:      ".home",
+		Temporary: ".tmp",
+		Environment: append([]confine.Variable{
+			{Name: "MISE_DATA_DIR", Parts: beneath(".mise")},
+			{Name: "MISE_LOCKED", Parts: []string{"1"}},
+		}, worker...),
+	}
+
+	// base is what every action's command runs with, after its own
+	// environment and before what mise and what it is given as written say:
+	// its home, its temporary directory and mise's own beneath its root, and
+	// mise offline; the confiner then gives the command a temporary
+	// directory of its own beside the root, in place of this one, which mise
+	// keeps. Its own environment names none of them for it.
+	base := append([]confine.Variable{
+		{Name: "HOME", Parts: beneath(Home)},
+		{Name: "TMPDIR", Parts: beneath(temporary)},
+		{Name: "MISE_DATA_DIR", Parts: beneath(data)},
+		{Name: "MISE_OFFLINE", Parts: []string{"1"}},
+		{Name: "MISE_EXEC_AUTO_INSTALL", Parts: []string{"0"}},
+	}, worker...)
+	return workerEnvironment{base: base, installing: mustEncode(installingAction)}
+}
+
+// beneath is a path relative to the root known only on the worker.
 func beneath(at string) []string { return []string{"", "/" + at} }
-
-// installing is how a tool a repository pins is installed, in a root
-// that holds the repository's pin files and nothing else. A repository's
-// pins can name a step of its own to run once a tool is installed, and a
-// repository is not the worker's to trust: so mise, and whatever it
-// runs, is confined to the root, as an action is. It has the network, to
-// fetch with. mise is held to the lock: what it fetches has the checksum
-// the lock holds, and a lock it cannot read, or one that does not pin
-// the tool, is a failure. Without that a mise older than the lock's
-// format reads no lock and installs what it is served; and the lock mise
-// keeps of a tool from npm beside mise.lock (pins.Sidecars) is held to
-// the digest mise.lock names only where mise is locked: otherwise mise
-// takes one that was edited for what it says.
-var installing = mustEncode(installingAction)
-
-// installingAction is installing as the confiner is told it.
-var installingAction = confine.Action{
-	Home:      ".home",
-	Temporary: ".tmp",
-	Environment: append([]confine.Variable{
-		{Name: "MISE_DATA_DIR", Parts: beneath(".mise")},
-		{Name: "MISE_LOCKED", Parts: []string{"1"}},
-	}, worker...),
-}
-
-// base is what every action's command runs with, after its own
-// environment and before what mise and what it is given as written say:
-// its home, its temporary directory and mise's own beneath its root, and
-// mise offline; the confiner then gives the command a temporary
-// directory of its own beside the root, in place of this one, which mise
-// keeps. Its own environment names none of them for it.
-var base = append([]confine.Variable{
-	{Name: "HOME", Parts: beneath(Home)},
-	{Name: "TMPDIR", Parts: beneath(temporary)},
-	{Name: "MISE_DATA_DIR", Parts: beneath(data)},
-	{Name: "MISE_OFFLINE", Parts: []string{"1"}},
-	{Name: "MISE_EXEC_AUTO_INSTALL", Parts: []string{"0"}},
-}, worker...)
 
 // sets says whether what runs an action sets name itself: frontseat-confine
 // (HOME, TMPDIR, PATH, PWD and mise's MISE_*).
@@ -198,8 +205,8 @@ func Within(label string, within map[string]string, mise []string, own ...map[st
 // found. An action that reaches no network is held to the grid's root
 // (root), which the confiner is told, to run it nowhere else; one that
 // reaches it is held to none.
-func command(own map[string]string, given []given, within map[string]string, network bool, root string) ([]byte, error) {
-	env := owned(own, len(given)+len(within))
+func (w *workerEnvironment) command(own map[string]string, given []given, within map[string]string, network bool, root string) ([]byte, error) {
+	env := w.owned(own, len(given)+len(within))
 	for _, each := range given {
 		env = append(env, confine.Variable{Name: each.name, Parts: each.parts})
 	}
@@ -219,19 +226,19 @@ func command(own map[string]string, given []given, within map[string]string, net
 // build on: the root it ran in, on its first line, then mise's answer.
 // It reaches no network, so it is held to the grid's root (root) as
 // every such action is.
-func asking(own map[string]string, root string) ([]byte, error) {
-	return confine.Encode(confine.Action{Home: Home, Temporary: temporary, SayRoot: true, Root: root, Environment: owned(own, 0)})
+func (w *workerEnvironment) asking(own map[string]string, root string) ([]byte, error) {
+	return confine.Encode(confine.Action{Home: Home, Temporary: temporary, SayRoot: true, Root: root, Environment: w.owned(own, 0)})
 }
 
 // owned is what every command an action runs by is first given: the
 // action's own environment, by name, then the base every action has,
 // with room for more after them.
-func owned(own map[string]string, more int) []confine.Variable {
-	env := make([]confine.Variable, 0, len(own)+len(base)+more)
+func (w *workerEnvironment) owned(own map[string]string, more int) []confine.Variable {
+	env := make([]confine.Variable, 0, len(own)+len(w.base)+more)
 	for _, name := range sortedNames(own) {
 		env = append(env, confine.Variable{Name: name, Parts: []string{own[name]}})
 	}
-	return append(env, base...)
+	return append(env, w.base...)
 }
 
 // commands are the two an action of an environment runs by, as its
@@ -316,6 +323,8 @@ type Provisioner struct {
 	// runs by, with what mise puts in their environment, asked of mise
 	// once for the run where the daemon did not keep them (Answers).
 	environs shared[*prepared]
+	// selections shares CAS directory lookups across independent module fetches.
+	selections shared[map[string]execution.Held]
 
 	// named is the platform this provisioner is of, "linux/amd64", where
 	// it is one an action said it runs on (On); empty for the workers'
@@ -346,9 +355,15 @@ type Provisioner struct {
 	read   map[[2]string]envReads
 }
 
-// Recorded is the platform of every action that reaches no network,
-// which runs at the grid's root, recorded (execution.Recorded): one map for
-// the run, which no action changes.
+// CanRecord reports whether offline actions have a recording worker.
+// Embedded workers mount a private root instead of using a fixed path.
+func (p *Provisioner) CanRecord() bool {
+	local, _ := p.Executor.(interface{ RecordsLocally() bool })
+	return p.Root != "" || (local != nil && local.RecordsLocally())
+}
+
+// Recorded selects the recording platform. Action.Observed separately
+// controls whether cache lookup can reuse a different input root.
 func (p *Provisioner) Recorded() map[string]string {
 	p.recordedOnce.Do(func() { p.recorded = execution.Recorded(p.Platform) })
 	return p.recorded
@@ -430,6 +445,7 @@ func (p *Provisioner) kept(key string) string {
 func (p *Provisioner) Join() {
 	p.installs.join()
 	p.environs.join()
+	p.selections.join()
 	p.mu.Lock()
 	p.joined = true
 	on := make([]*Provisioner, 0, len(p.on))
@@ -544,11 +560,12 @@ type asked struct {
 // it is in what its root tells the confiner (execution.Action.Told), so in
 // its key.
 func (p *Provisioner) Use(ctx context.Context, action execution.Action, repository string, tools []string, fetch bool, within map[string]string) (execution.Action, error) {
-	return p.UseRecording(ctx, action, repository, tools, fetch, within, nil)
+	return p.UseRecording(ctx, action, repository, tools, fetch, within, nil, nil)
 }
 
-// UseRecording also records which environment supplied the staged command.
-func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action, repository string, tools []string, fetch bool, within map[string]string, record **EnvironmentID) (execution.Action, error) {
+// UseRecording resolves the full environment before narrowing the tools of
+// a shared fetch and records which environment supplied the staged command.
+func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action, repository string, tools []string, fetch bool, within map[string]string, selected map[string][]string, record **EnvironmentID) (execution.Action, error) {
 	if err := Within(action.Label, within, nil, action.Environment); err != nil {
 		return execution.Action{}, err
 	}
@@ -562,6 +579,15 @@ func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action,
 	held := make(map[string]execution.Held, len(action.Held)+len(given.installs))
 	maps.Copy(held, action.Held)
 	maps.Copy(held, given.installs)
+	for _, tool := range slices.Sorted(maps.Keys(selected)) {
+		versions, err := given.versions()
+		if err != nil {
+			return execution.Action{}, err
+		}
+		if err := p.selectFiles(ctx, held, given.roots[tool], versions[tool], selected[tool]); err != nil {
+			return execution.Action{}, fmt.Errorf("%s selecting files of %s: %w", action.Label, tool, err)
+		}
+	}
 	action.Held = held
 	if len(given.installs) > 0 {
 		pinned := [2]string{path.Join(repository, pins.Files[0]), path.Join(repository, pins.Files[1])}
@@ -623,7 +649,7 @@ func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action,
 		told = given.fetch
 	}
 	if len(within) > 0 {
-		if told, err = command(action.Environment, given.given, within, fetch, p.Root); err != nil {
+		if told, err = p.worker().command(action.Environment, given.given, within, fetch, p.Root); err != nil {
 			return execution.Action{}, err
 		}
 	}
@@ -643,6 +669,8 @@ type prepared struct {
 	commands
 	names    []string
 	installs map[string]execution.Held
+	roots    map[string]string
+	versions func() (map[string]string, error)
 	pins     map[string]execution.Written
 }
 
@@ -675,12 +703,14 @@ func (p *Provisioner) environ(ctx context.Context, root string, files execution.
 	variables = maps.Clone(variables)
 	return p.environs.do(ctx, key, func(asking context.Context) (*prepared, error) {
 		installs := make(map[string]execution.Held, len(tools))
+		roots := make(map[string]string, len(tools))
 		for _, tool := range tools {
 			tree, installed, err := p.Installed(asking, root, files, repository, tool)
 			if err != nil {
 				return nil, err
 			}
-			installs[path.Join(confine.MiseInstalls, installed)] = execution.Held{Digest: tree, Directory: true}
+			roots[tool] = path.Join(confine.MiseInstalls, installed)
+			installs[roots[tool]] = execution.Held{Digest: tree, Directory: true}
 		}
 		pinsGiven, err := p.pinsOf(root, files, repository, tools)
 		if len(tools) == 0 && errors.Is(err, fs.ErrNotExist) {
@@ -703,8 +733,55 @@ func (p *Provisioner) environ(ctx context.Context, root string, files execution.
 		for i, each := range cmds.given {
 			names[i] = each.name
 		}
-		return &prepared{commands: cmds, names: names, installs: installs, pins: pinsGiven.inRepository}, nil
+		return &prepared{
+			commands: cmds, names: names, installs: installs, roots: roots, pins: pinsGiven.inRepository,
+			versions: sync.OnceValues(func() (map[string]string, error) {
+				return pins.Resolved(pinsGiven.lock)
+			}),
+		}, nil
 	})
+}
+
+// selectFiles replaces a whole tool in the private action root. Keep the
+// environment's installation intact for other commands and for mise itself.
+func (p *Provisioner) selectFiles(ctx context.Context, held map[string]execution.Held, root, version string, paths []string) error {
+	if !fs.ValidPath(version) || version == "." || strings.ContainsAny(version, "/\\\x00") {
+		return fmt.Errorf("expected one locked installation version, got %q", version)
+	}
+	tree := held[root]
+	if root == "" || !tree.Directory || len(paths) == 0 {
+		return fmt.Errorf("missing installation or empty selection")
+	}
+	// mise installs into <tool>/<resolved version>. Keep that component
+	// in the staged paths, as referenced by the environment mise returned.
+	within := make([]string, len(paths))
+	for i, name := range paths {
+		within[i] = version + "/" + name
+	}
+	key := keyOf(tree.Digest.Hash, strconv.FormatInt(tree.Digest.Size, 10), within, nil)
+	files, err := p.selections.do(ctx, key, func(ctx context.Context) (map[string]execution.Held, error) {
+		finder, ok := p.Executor.(execution.Finding)
+		if !ok {
+			return nil, fmt.Errorf("the grid cannot find files in a tool installation")
+		}
+		return finder.Find(ctx, tree, within)
+	})
+	if err != nil {
+		return err
+	}
+	for _, name := range within {
+		file, ok := files[name]
+		if !ok || file.Directory {
+			return fmt.Errorf("%q is missing or is not a regular file", name)
+		}
+		at := path.Join(root, name)
+		if _, exists := held[at]; exists {
+			return fmt.Errorf("input already present at %q", at)
+		}
+		held[at] = file
+	}
+	delete(held, root)
+	return nil
 }
 
 // keptEnviron is what the daemon keeps what mise gave an action of some
@@ -803,7 +880,7 @@ func (p *Provisioner) ask(ctx context.Context, root, repository string, tools []
 	config := pinsGiven.config
 	var vars []given
 	if config != nil {
-		told, err := asking(variables, p.Root)
+		told, err := p.worker().asking(variables, p.Root)
 		if err != nil {
 			return commands{}, err
 		}
@@ -817,9 +894,9 @@ func (p *Provisioner) ask(ctx context.Context, root, repository string, tools []
 			Told:             told,
 			Platform:         p.Platform,
 		}
-		// It reaches no network, so it runs where every such action does:
-		// at the grid's root, recorded.
-		if p.Root != "" {
+		// Let mise inspect installed tools lazily. Its environment is
+		// still cached only for the exact inputs it was given.
+		if p.CanRecord() {
 			ask.Platform = p.Recorded()
 		}
 		for at, each := range installs {
@@ -849,11 +926,11 @@ func (p *Provisioner) ask(ctx context.Context, root, repository string, tools []
 			}
 		}
 	}
-	run, err := command(variables, vars, nil, false, p.Root)
+	run, err := p.worker().command(variables, vars, nil, false, p.Root)
 	if err != nil {
 		return commands{}, err
 	}
-	fetch, err := command(variables, vars, nil, true, p.Root)
+	fetch, err := p.worker().command(variables, vars, nil, true, p.Root)
 	if err != nil {
 		return commands{}, err
 	}
@@ -1128,7 +1205,7 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 		Root:                   filepath.Join(root, filepath.FromSlash(repository)),
 		Written:                given.written("."),
 		Arguments:              []string{"mise", "install", named},
-		Told:                   installing,
+		Told:                   p.worker().installing,
 		Outputs:                []string{output},
 		// It fetches the tool, so it is sent where the network is reached.
 		Platform: execution.Reaching(p.Platform),

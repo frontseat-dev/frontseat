@@ -27,6 +27,11 @@ pub use crate::wire::EvaluationResult as Evaluation;
 pub trait Host {
     /// Returns a file of the repository, if it is there.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error>;
+
+    /// Return the native result for a matched path, if any.
+    fn metadata(&self, _path: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(None)
+    }
     /// Returns repository-relative paths beneath a literal directory, sorted.
     /// Patterns are relative to that directory; empty directory means the root.
     fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error>;
@@ -195,6 +200,11 @@ impl<'a> Repository<'a> {
             context: context.unwrap_or_default(),
             matched: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Read this plugin's native command stdout in Analyze, Plan, Shared or Arrange.
+    pub fn metadata(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.host.metadata(path)
     }
 
     /// The view of an analysis, told the files the plugin's interests

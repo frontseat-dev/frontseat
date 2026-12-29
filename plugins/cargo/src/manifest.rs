@@ -74,6 +74,18 @@ pub(super) struct Package {
     /// The workspace's root, where the package names it
     /// (`package.workspace`), relative to the package.
     workspace: Option<String>,
+    metadata: Option<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    frontseat: Option<Bindings>,
+}
+
+#[derive(Deserialize)]
+struct Bindings {
+    #[serde(default)]
+    artifacts: Vec<Spanned<Value>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -101,6 +113,20 @@ pub(super) fn read(repo: &Repository, dir: &str) -> Result<Option<Read>, Error> 
 }
 
 impl Read {
+    pub(super) fn artifact_line(&self, index: usize) -> Option<i32> {
+        let artifact = self
+            .manifest
+            .package
+            .as_ref()?
+            .metadata
+            .as_ref()?
+            .frontseat
+            .as_ref()?
+            .artifacts
+            .get(index)?;
+        Some(line_of(&self.text, Some(artifact.span().start)))
+    }
+
     /// The line a dependency is written on, by the key the manifest
     /// writes it under: at the top or for some targets, of any kind.
     /// Zero where it is written nowhere here.

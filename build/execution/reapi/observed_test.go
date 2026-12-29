@@ -13,6 +13,7 @@ import (
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -21,7 +22,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/reapi"
 	"github.com/frontseat-dev/frontseat/build/execution/reapi/reapitest"
-	"github.com/frontseat-dev/frontseat/build/execution/reapi/recordapi/buildbarn/inputrootaccess"
 )
 
 // compiling is an observed action given two files, of which it reads
@@ -195,12 +195,18 @@ func keptOfItsWeakKey(t *testing.T, c candidate) (*reapitest.Keeping, *reapi.Gri
 // observed, which is run.
 func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 	other := unbelieved()
+	conflict := readAs("was")
+	conflict.Lookups = append(conflict.Lookups, fileOf("other.txt", "changed"), fileOf("read.txt", "read"))
+	rootFile := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("", "data")}}
 	for name, c := range map[string]struct {
 		candidate
 		observed, found bool
 	}{
 		"a file it did not read changed":             {candidate{record: readAs("read")}, true, true},
+		"a failed command":                           {candidate{record: readAs("read"), result: &repb.ActionResult{ExitCode: 23}}, true, false},
 		"a file it read changed":                     {candidate{record: readAs("was")}, true, false},
+		"a later lookup contradicts the first":       {candidate{record: conflict}, true, false},
+		"the input root is a file":                   {candidate{record: rootFile}, true, false},
 		"its reference names another weak key":       {candidate{record: readAs("read"), otherWeak: true}, true, false},
 		"the grid let go of its record":              {candidate{record: readAs("read"), letGo: true}, true, false},
 		"its record holds what an input root cannot": {candidate{record: other}, true, false},
@@ -481,6 +487,22 @@ func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
 			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: c.record})
 			foundAs(t, grid, daemon, action, c.found)
 		})
+	}
+}
+
+func TestMacWorkerChecksTheProgramAtItsFixedRoot(t *testing.T) {
+	for _, found := range []bool{false, true} {
+		grid := &reapitest.Keeping{}
+		daemon := served(t, grid)("frontseat/b")
+		recording(t, grid)
+		action := running(t, "/private/tmp/frontseat-grid.noindex/build/action/root/app/tools/compile")
+		action.Platform["OSFamily"] = "darwin"
+		seen := ranAs("app", "app/tools")
+		if found {
+			seen = ranAs("app", "app/tools", "app/tools/compile")
+		}
+		(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: seen})
+		foundAs(t, grid, daemon, action, found)
 	}
 }
 
@@ -949,6 +971,7 @@ func TestARecordIsReadStrictly(t *testing.T) {
 			{Path: "missing", Result: &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}},
 			{Path: "link", Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: "read.txt"}}},
 			{Path: "tools", Result: &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}},
+			{Path: "", Result: &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}},
 		},
 		Listings: []*inputrootaccess.Listing{
 			{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("link", inputrootaccess.Listing_SYMLINK), entry("read.txt", inputrootaccess.Listing_FILE), entry("tools", inputrootaccess.Listing_DIRECTORY)}},
@@ -963,7 +986,7 @@ func TestARecordIsReadStrictly(t *testing.T) {
 		Files:       map[string]execution.Entry{"read.txt": {Digest: execution.Digest{Hash: hashOf("read"), Size: 4}}},
 		Absent:      []string{"missing"},
 		Links:       map[string]string{"link": "read.txt"},
-		Directories: []string{"tools"},
+		Directories: []string{"tools", ""},
 		Listings:    map[string][]execution.Member{"": {{Name: "link", Kind: execution.Link}, {Name: "read.txt", Kind: execution.File}, {Name: "tools", Kind: execution.Directory}}, "tools": {}},
 	}
 	if !reflect.DeepEqual(read, want) {
@@ -978,6 +1001,13 @@ func TestARecordIsReadStrictly(t *testing.T) {
 		"a listing of another kind":  {Listings: []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("x", inputrootaccess.Listing_OTHER)}}}},
 		"an entry that is a path":    {Listings: []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("x/y", inputrootaccess.Listing_FILE)}}}},
 		"a listing that leaves root": {Listings: []*inputrootaccess.Listing{{Path: ".."}}},
+		"two digests for one file":   {Lookups: []*inputrootaccess.Lookup{fileOf("x", "first"), fileOf("x", "last")}},
+		"one file repeated":          {Lookups: []*inputrootaccess.Lookup{fileOf("x", "data"), fileOf("x", "data")}},
+		"two kinds for one path":     {Lookups: []*inputrootaccess.Lookup{fileOf("x", "data"), {Path: "x", Result: &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}}}},
+		"a missing root":             {Lookups: []*inputrootaccess.Lookup{{Result: &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}}}},
+		"a link at the root":         {Lookups: []*inputrootaccess.Lookup{{Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: "x"}}}}},
+		"two listings of the root":   {Listings: []*inputrootaccess.Listing{{Path: ""}, control.Listings[0]}},
+		"two entries of one name":    {Listings: []*inputrootaccess.Listing{{Entries: []*inputrootaccess.Listing_Entry{entry("x", inputrootaccess.Listing_FILE), entry("x", inputrootaccess.Listing_DIRECTORY)}}}},
 	} {
 		if _, err := reapi.Observed(record); err == nil {
 			t.Errorf("a record with %s was read", name)
@@ -1108,5 +1138,56 @@ func TestAGridWithNoWorkerOfWhatTheActionIsGivenIsRefusedByName(t *testing.T) {
 	_, err = daemon.Execute(t.Context(), action)
 	if !errors.Is(err, execution.ErrNoWorkers) || strings.Contains(err.Error(), "platform property given") {
 		t.Errorf("the control: an action that says nothing of what it is given: %v, want the grid's refusal as it was", err)
+	}
+}
+
+func TestObservedFailurePreservesCommandDiagnostics(t *testing.T) {
+	for _, code := range []int32{0, 23} {
+		grid := &reapitest.Keeping{ExitCode: code, Stderr: "compiler diagnostic"}
+		daemon := served(t, grid)("frontseat/b")
+		action := compiling(t, map[string]string{"read.txt": "read"})
+		action.Observed = true
+		got, err := daemon.Execute(t.Context(), action)
+		if code == 0 {
+			if !errors.Is(err, execution.ErrUnobserved) {
+				t.Fatalf("successful action without a record: %v", err)
+			}
+		} else if err != nil || got.ExitCode != 23 || string(got.Stderr) != grid.Stderr || got.Observation != nil || got.Kept != nil {
+			t.Fatalf("failed action: exit=%d stderr=%q observation=%v kept=%v err=%v", got.ExitCode, got.Stderr, got.Observation, got.Kept, err)
+		}
+	}
+}
+
+func TestObservedExactHitRequiresSuccess(t *testing.T) {
+	for _, code := range []int32{0, 23} {
+		grid, dial, daemon := recordingDaemon(t)
+		action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+		key := executed(t, daemon, action).Action
+		const instance = "frontseat/b"
+		result, err := grid.GetActionResult(t.Context(), &repb.GetActionResultRequest{InstanceName: instance, ActionDigest: &repb.Digest{Hash: key.Hash, SizeBytes: key.Size}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := proto.Clone(result).(*repb.ActionResult)
+		kept.ExitCode = code
+		grid.Keep(instance, key.Hash, kept)
+		got := executed(t, dial(instance), action)
+		if got.Cached != (code == 0) || got.ExitCode != 0 {
+			t.Errorf("cached exit %d returned cached=%v exit=%d", code, got.Cached, got.ExitCode)
+		}
+	}
+}
+
+func TestRemoteSetupRequiresScriptRead(t *testing.T) {
+	grid := &reapitest.Keeping{}
+	client := served(t, grid)("frontseat/b")
+	recording(t, grid)
+	action := compiling(t, map[string]string{"read.txt": "read"})
+	action.Told = composeSetup(t)
+	wire := action
+	wire.Arguments = append([]string{"/bin/sh", ".frontseat/action.sh"}, action.Arguments...)
+	(&seeing{grid: grid}).kept(t, "frontseat/b", wire, candidate{record: readAs("read")})
+	if executed(t, client, action).Cached {
+		t.Fatal("reused a result whose record omits the setup script")
 	}
 }

@@ -24,8 +24,8 @@ import (
 
 // The plugin ABIs this host loads.
 const (
-	MinABI = 53
-	MaxABI = 53
+	MinABI = 57
+	MaxABI = 57
 )
 
 // memoryLimitPages bounds a module's memory, in 64 KiB pages: 256 MiB.
@@ -45,7 +45,7 @@ type Host struct {
 	// ended; live is how many there are of both, closed whether the host
 	// is, and idle closed once it is and none is left.
 	starting map[*context.CancelFunc]struct{}
-	running  map[api.Module]struct{}
+	running  map[api.Module]context.CancelFunc
 	live     int
 	closed   bool
 	idle     chan struct{}
@@ -60,7 +60,7 @@ func New(context.Context) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Host{on: on, starting: map[*context.CancelFunc]struct{}{}, running: map[api.Module]struct{}{}, idle: make(chan struct{})}, nil
+	return &Host{on: on, starting: map[*context.CancelFunc]struct{}{}, running: map[api.Module]context.CancelFunc{}, idle: make(chan struct{})}, nil
 }
 
 // hostRuntime is a runtime plugins are loaded on, sharing what cache
@@ -89,9 +89,10 @@ func (h *Host) Close(ctx context.Context) error {
 	for stop := range h.starting {
 		(*stop)()
 	}
-	var err error
-	for instance := range h.running {
-		err = errors.Join(err, instance.Close(ctx))
+	// A WASI call may still be using the instance's resources. Cancel
+	// execution and let the caller close its own module after it returns.
+	for _, stop := range h.running {
+		stop()
 	}
 	if first && h.live == 0 {
 		close(h.idle)
@@ -99,9 +100,9 @@ func (h *Host) Close(ctx context.Context) error {
 	h.mu.Unlock()
 	select {
 	case <-h.idle:
-		return err
+		return nil
 	case <-ctx.Done():
-		return errors.Join(err, ctx.Err())
+		return ctx.Err()
 	}
 }
 
@@ -130,7 +131,8 @@ type Plugin struct {
 	Digest string
 	// ABI is the plugin ABI the module speaks, as its export
 	// frontseat_abi says: the one place it is said.
-	ABI uint32
+	ABI       uint32
+	providers map[string]*embeddedProvider
 
 	// host is the host that loaded the module, rt the runtime it was
 	// compiled on and compiled what that runtime made of it, which is
@@ -264,6 +266,9 @@ func (h *Host) Load(ctx context.Context, module []byte) (*Plugin, error) {
 	if err := p.asked(ctx, compiled.conforms); err != nil {
 		return nil, err
 	}
+	if err := p.loadProviders(ctx, compiled); err != nil {
+		return nil, err
+	}
 	on.keep(compiled)
 	loaded = true
 	return p, nil
@@ -276,11 +281,11 @@ func (p *Plugin) asked(ctx context.Context, conforms error) error {
 	if conforms != nil {
 		return fmt.Errorf("pluginhost: %s is not a plugin: %w", digest[:12], conforms)
 	}
-	instance, err := p.instantiate(ctx, io.Discard)
+	instance, running, err := p.instantiate(ctx, io.Discard)
 	if err != nil {
 		return fmt.Errorf("pluginhost: instantiating %s: %w", digest[:12], err)
 	}
-	got, err := instance.ExportedFunction("frontseat_abi").Call(ctx)
+	got, err := instance.ExportedFunction("frontseat_abi").Call(running)
 	p.ended(ctx, instance)
 	if err != nil {
 		return fmt.Errorf("pluginhost: %s: %w", digest[:12], err)
@@ -322,45 +327,48 @@ func instanceConfig(compiled wazero.CompiledModule) wazero.ModuleConfig {
 // (ended). The module starts under a context the host's closing ends,
 // as its caller's going does, so that one that never finishes starting
 // is ended by either.
-func (p *Plugin) instantiate(ctx context.Context, stderr io.Writer) (api.Module, error) {
+func (p *Plugin) instantiate(ctx context.Context, stderr io.Writer) (api.Module, context.Context, error) {
 	h := p.host
-	starting, stop := context.WithCancel(ctx)
-	defer stop()
+	running, stop := context.WithCancel(ctx)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return nil, errClosed
+		stop()
+		return nil, nil, errClosed
 	}
 	h.live++
 	h.starting[&stop] = struct{}{}
 	h.mu.Unlock()
-	instance, err := p.rt.InstantiateModule(starting, p.compiled, p.config.WithStderr(stderr))
+	instance, err := p.rt.InstantiateModule(running, p.compiled, p.config.WithStderr(stderr))
 	h.mu.Lock()
 	delete(h.starting, &stop)
 	closed := h.closed
 	if err == nil && !closed {
-		h.running[instance] = struct{}{}
+		h.running[instance] = stop
 	}
 	h.mu.Unlock()
 	switch {
 	case err != nil:
+		stop()
 		h.left()
 		if closed {
-			return nil, errClosed
+			return nil, nil, errClosed
 		}
-		return nil, err
+		return nil, nil, err
 	case closed:
+		stop()
 		_ = instance.Close(context.WithoutCancel(ctx))
 		h.left()
-		return nil, errClosed
+		return nil, nil, errClosed
 	}
-	return instance, nil
+	return instance, running, nil
 }
 
 // ended closes an instance, which is the host's no longer.
 func (p *Plugin) ended(ctx context.Context, instance api.Module) {
 	h := p.host
 	h.mu.Lock()
+	h.running[instance]()
 	delete(h.running, instance)
 	h.mu.Unlock()
 	_ = instance.Close(context.WithoutCancel(ctx))
@@ -464,6 +472,9 @@ func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, req
 		return nil, nil, unanswered("%w", err)
 	}
 	state := &callState{source: src}
+	if method == "Analyze" || method == "Plan" || method == "Shared" || method == "Arrange" {
+		state.metadataPlugin = p
+	}
 	if method == "Analyze" || method == "Plan" {
 		state.plugin = p
 	}
@@ -486,10 +497,11 @@ func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, req
 		}
 		return unanswered("the module trapped, which is a bug in the plugin: %w; %s", err, stderr.said())
 	}
-	instance, err := p.instantiate(ctx, stderr)
+	instance, running, err := p.instantiate(ctx, stderr)
 	if err != nil {
 		return nil, nil, stopped(err)
 	}
+	ctx = running
 	defer p.ended(ctx, instance)
 	alloc, free, call := instance.ExportedFunction("frontseat_alloc"), instance.ExportedFunction("frontseat_free"), instance.ExportedFunction("frontseat_call")
 	// What the module reads through the host is written into memory it

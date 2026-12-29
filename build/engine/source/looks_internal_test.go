@@ -287,7 +287,7 @@ func TestAFileBesideIsLookedAtOnceAndReadAgainWhereItHadNotSettled(t *testing.T)
 			if err != nil {
 				t.Fatalf("looked at beside, it was waited on: %v", err)
 			}
-			if _, err := l.Read(file, nothing); err != nil {
+			if _, err := l.readFile(file, nothing, true, dating); err != nil {
 				t.Fatal(err)
 			}
 			if doubted := !l.Settled(); doubted != tc.doubted || !l.whole[file].heldBy(hashOf("settings: these\n")) {
@@ -662,7 +662,7 @@ func parts(t *testing.T) (*Looks, map[string]string) {
 	}
 	made.Lists(filepath.Join(dir, "plugins"), ".wasm")
 	for _, path := range paths {
-		if _, err := made.Read(path, nothing); err != nil {
+		if _, err := made.readFile(path, nothing, true, dating); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -765,7 +765,7 @@ func TestAPartReadBeforeItSettledIsReadAgainByTheFirstWaitAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			made.now = clock
-			if _, err := made.Read(file, nothing); err != nil {
+			if _, err := made.readFile(file, nothing, true, dating); err != nil {
 				t.Fatal(err)
 			}
 			if made.Settled() {
@@ -811,7 +811,7 @@ func settledBeside(t *testing.T, file string) *Looks {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Read(file, nothing); err != nil {
+	if _, err := l.readFile(file, nothing, true, dating); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -832,7 +832,7 @@ func TestAFileBesideWrittenAsItWasReadIsAnswered(t *testing.T) {
 		"the control, nothing appended":           false,
 	} {
 		t.Run(name, func(t *testing.T) {
-			file, l := readSettled(t, func(file string) {
+			file, l := readSettled(t, dating, func(file string) {
 				if !appended {
 					return
 				}
@@ -1011,7 +1011,7 @@ func TestAFileBesideWrittenAgainWithWhatItHeldAsItWasReadIsAnsweredByNoWait(t *t
 	}
 	for how, write := range ways {
 		t.Run(how, func(t *testing.T) {
-			file, l := readSettled(t, func(file string) { writtenAgain(t, file, write) })
+			file, l := readSettled(t, dating, func(file string) { writtenAgain(t, file, write) })
 			if strings.HasPrefix(how, "the control") {
 				awaits(t, l.With(), time.Second, []string{file})
 				return
@@ -1136,7 +1136,7 @@ func TestAFileBesideWhoseReaderFailedIsAnsweredOnceAndNotAgain(t *testing.T) {
 					t.Fatal(err)
 				}
 				l.now = clock
-				if _, err := l.Read(file, failing); err == nil {
+				if _, err := l.readFile(file, failing, true, dating); err == nil {
 					t.Fatal("a reader that failed was not said to")
 				}
 				return l
@@ -1357,7 +1357,7 @@ func readAndWritten(t *testing.T, between bool) (string, *Looks) {
 // through a look taken once it had settled, by a reader that does
 // meanwhile to it once it has read it to its end; Read is held to say
 // the hash of what the reader used. It says the file and the look.
-func readSettled(t *testing.T, meanwhile func(file string)) (string, *Looks) {
+func readSettled(t *testing.T, on func(string) (string, bool), meanwhile func(file string)) (string, *Looks) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "build.yaml")
 	written, as := justWritten(t, file, "settings: these\n")
@@ -1365,13 +1365,13 @@ func readSettled(t *testing.T, meanwhile func(file string)) (string, *Looks) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	used, err := l.Read(file, func(r io.Reader) error {
+	used, err := l.readFile(file, func(r io.Reader) error {
 		if err := nothing(r); err != nil {
 			return err
 		}
 		meanwhile(file)
 		return nil
-	})
+	}, true, on)
 	if err != nil || used != hashOf("settings: these\n") {
 		t.Fatalf("Read said %s (%v); want the hash of what its reader used", used, err)
 	}

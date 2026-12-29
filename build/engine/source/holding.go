@@ -308,6 +308,7 @@ func appendLook(buffer []byte, name string, as looked) []byte {
 	buffer = binary.AppendVarint(buffer, as.size)
 	buffer = binary.AppendVarint(buffer, as.written)
 	buffer = binary.AppendVarint(buffer, as.changed)
+	buffer = binary.AppendUvarint(buffer, as.device)
 	buffer = binary.AppendUvarint(buffer, as.file)
 	return binary.AppendUvarint(buffer, uint64(as.mode))
 }

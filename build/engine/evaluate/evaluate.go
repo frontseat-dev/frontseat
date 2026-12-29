@@ -212,6 +212,10 @@ func Evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 // of the grid runs at (Context.root), from Analyze on: what a plugin
 // declares names the root where its tool needs where it runs.
 func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, platform string) (Evaluation, error) {
+	return evaluateWithMetadata(ctx, src, plugins, answers, profile, entities, root, platform, nil)
+}
+
+func evaluateWithMetadata(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, platform string, metadata *metadataPhase) (Evaluation, error) {
 	out := Evaluation{Entities: entities, Listed: map[string][]string{}, Root: root, ExecutionPlatform: platform}
 	started := map[entity.Ref]config.Service{}
 	tests := map[string][]config.TestRuntime{}
@@ -305,7 +309,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if !plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
+			if err := analyze(ctx, metadata, view, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -333,7 +337,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
+			if err := analyze(ctx, metadata, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -426,6 +430,9 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		}
 	}
 	built := assembly{rules: policies, profile: profile, pinned: pinnedBy, tests: tests, started: started, catalog: catalogGraph}
+	if metadata != nil {
+		built.metadata = metadata.current
+	}
 	// What a project's evaluations leave plans it (plannedReads): the
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
@@ -443,6 +450,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 // and actions are known: what each repository pins and says of its tests
 // and services, and the catalog's graph.
 type assembly struct {
+	metadata metadataIndex
 	deferred *deferredTests
 	rules    map[string]map[string]buildv1.RulePolicy
 	profile  typev1.Profile
@@ -1256,7 +1264,7 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		group := together[order[n]]
 		answered[n] = &pluginv1.ArrangeResponse{}
 		var err error
-		if given[n], err = answers.ask(ctx, asked[n], repositoryView{source: src, repository: group.project.Repository}, "Arrange", requests[n], answered[n]); err != nil {
+		if given[n], err = answers.ask(ctx, asked[n], repositoryView{metadata: a.metadata, source: src, repository: group.project.Repository}, "Arrange", requests[n], answered[n]); err != nil {
 			failed[n] = mistaken(group.project.Repository, err)
 		}
 		return nil
@@ -1441,7 +1449,7 @@ func discover(ctx context.Context, view repositoryView, plugin *pluginhost.Plugi
 //
 // A plugin given generator configurations Components declared is asked
 // about the directory each is run in too, with them (generators).
-func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
+func analyze(ctx context.Context, metadata *metadataPhase, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
 	name := plugin.Description.GetName()
 	declared := plugin.Description.GetOptions()
 	// Discover roots against the original snapshot, so a claimed manifest cannot
@@ -1469,6 +1477,12 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 			return err
 		}
 		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out), Roots: []string{root}, Matched: matched[root]}
+	}
+	if err := metadata.prepare(ctx, view, plugin, requests); err != nil {
+		return fmt.Errorf("plugin %s metadata: %w", name, err)
+	}
+	if metadata != nil {
+		view.metadata = metadata.current
 	}
 	view.scope = &sharedScope{ctx: ctx}
 	defer view.scope.close()
@@ -1753,6 +1767,7 @@ func directories(files []string) []string {
 
 // repositoryView is one repository of a source, as a plugin reads it.
 type repositoryView struct {
+	metadata   metadataIndex
 	scope      *sharedScope
 	source     Source
 	repository string

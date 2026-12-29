@@ -889,7 +889,7 @@ func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *plugin
 	if plugin == nil {
 		return nil, false, nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
 	}
-	view := repositoryView{source: listedView{Source: p.src, generated: p.out.Generated}, repository: ref.Repository, scope: p.scopes[ref.Repository]}
+	view := repositoryView{metadata: p.st.assembly.metadata, source: listedView{Source: p.src, generated: p.out.Generated}, repository: ref.Repository, scope: p.scopes[ref.Repository]}
 	answer := &pluginv1.PlanResponse{}
 	again, reads, err := p.answers.askObserved(keyed(ctx, request, key), plugin, view, "Plan", request, answer)
 	switch {
@@ -1095,7 +1095,7 @@ func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answ
 
 // plannedWhole is Planned, of whatever answers.
 func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, platform string, grid Grid) (Evaluation, error) {
-	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root, platform)
+	out, err := evaluateWithMetadata(ctx, src, plugins, answers, profile, entities, root, platform, &metadataPhase{src: src, grid: grid})
 	if err != nil {
 		return out, err
 	}

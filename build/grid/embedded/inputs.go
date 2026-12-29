@@ -20,6 +20,14 @@ import (
 
 const maxCachedBytes = 4 << 30
 
+// Keep private action data out of normal Mac directory browsing and indexing.
+func scratchDirectory(parent, prefix string) (string, error) {
+	if runtime.GOOS == "darwin" {
+		prefix = "." + prefix + "*.noindex"
+	}
+	return os.MkdirTemp(parent, prefix)
+}
+
 // Limit working trees before they start materializing. Overlapping local
 // actions share a bounded cache which disappears when the last one ends.
 type inputs struct {
@@ -36,17 +44,17 @@ func newInputs(base rcas.FileFetcher, limit int) *inputs {
 	return &inputs{slots: semaphore.NewWeighted(int64(limit)), base: base}
 }
 
-func (p *inputs) acquire(ctx context.Context) (rcas.FileFetcher, func(), error) {
+func (p *inputs) acquire(ctx context.Context, observed bool) (rcas.FileFetcher, func(), error) {
 	if err := p.slots.Acquire(ctx, 1); err != nil {
 		return nil, nil, err
 	}
-	if runtime.GOOS != "darwin" {
+	if observed || runtime.GOOS != "darwin" {
 		return p.base, func() { p.slots.Release(1) }, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.active == 0 {
-		root, err := os.MkdirTemp("", "frontseat-inputs-")
+		root, err := scratchDirectory("", "frontseat-inputs-")
 		if err != nil {
 			p.slots.Release(1)
 			return nil, nil, err

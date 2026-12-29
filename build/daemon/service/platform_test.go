@@ -50,3 +50,16 @@ func TestObservationIsSeparateFromWorkerRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestObservedMacWorkerRoot(t *testing.T) {
+	mac := execution.Recorded(map[string]string{"OSFamily": "darwin", "ISA": "aarch64"})
+	cfg := configuration{Platform: mac, Platforms: map[string]map[string]string{"darwin/arm64": mac}}
+	root, err := cfg.workerPlatforms()
+	if err != nil || root != "/private/tmp/frontseat-grid.noindex/build/action/root" {
+		t.Fatalf("Mac worker root %q, error %v", root, err)
+	}
+	cfg = configuration{Platform: mac, Platforms: map[string]map[string]string{"linux/arm64": execution.Recorded(map[string]string{"OSFamily": "linux"})}}
+	if _, err := cfg.workerPlatforms(); err == nil {
+		t.Fatal("accepted two different fixed roots for one evaluation")
+	}
+}

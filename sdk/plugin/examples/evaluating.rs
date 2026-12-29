@@ -72,7 +72,23 @@ impl Plugin for Evaluating {
     fn describe(&self) -> Description {
         Description {
             name: "evaluating".into(),
-            interests: vec!["**/evaluating.txt".into()],
+            interests: vec![
+                "**/evaluating.txt".into(),
+                "**/metadata.mod".into(),
+                "go.work".into(),
+            ],
+            metadata: [("metadata.mod", "mod"), ("go.work", "work")]
+                .into_iter()
+                .map(|(filename, subcommand)| MetadataProvider {
+                    environment: [
+                        ("GOTOOLCHAIN".into(), "local".into()),
+                        ("GOWORK".into(), "off".into()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    ..MetadataProvider::command(filename, "go", &[subcommand, "edit", "-json"])
+                })
+                .collect(),
             ..Default::default()
         }
     }
@@ -105,7 +121,13 @@ impl Plugin for Evaluating {
         let many = String::from_utf8_lossy(&said)
             .lines()
             .any(|line| line.trim_start().starts_with("many "));
-        let evaluate = Action::new(kinds::EVALUATE, Command::new(["sh", "-c", script.as_str()]))
+        let command = match repo.metadata(&join(root, "metadata.mod"))? {
+            Some(json) => {
+                Command::new(["printf", "metadata\\n%s", &String::from_utf8_lossy(&json)])
+            }
+            None => Command::new(["sh", "-c", script.as_str()]),
+        };
+        let evaluate = Action::new(kinds::EVALUATE, command)
             .evaluate(result)
             .inputs([Input::whole_repository()])
             .inputs(many.then(|| Input::source("evaluating.txt")));
@@ -129,6 +151,10 @@ impl Plugin for Evaluating {
             }],
             ..Default::default()
         })
+    }
+
+    fn shared(&self, repo: &Repository, key: &str) -> Result<Vec<u8>, Error> {
+        Ok(repo.metadata(key)?.unwrap_or_default())
     }
 
     fn plan(
@@ -186,6 +212,11 @@ impl Plugin for Evaluating {
             ["lines"] => arguments = vec!["echo".into(), format!("{}", 1 + lines.count())],
             ["root"] => arguments = vec!["echo".into(), repo.root().into()],
             ["digest"] => arguments = vec!["echo".into(), evaluation.sha256.clone()],
+            ["native", file] => {
+                let data = repo.compute(file)?;
+                arguments = vec!["echo".into(), String::from_utf8_lossy(&data).into_owned()];
+            }
+            ["metadata"] => arguments = vec!["echo".into(), text.to_string()],
             ["where"] => {
                 let at = text
                     .lines()
@@ -287,16 +318,23 @@ impl Plugin for Evaluating {
         Ok(Plan::replace(vec![compile], requires, provides))
     }
 
-    /// What a `show` compile is handed is placed where it reads it: it
-    /// needs nothing written to find it.
+    /// A handed project can read the workspace membership during arrangement.
     fn arrange(
         &self,
-        _repo: &Repository,
-        _root: &str,
+        repo: &Repository,
+        root: &str,
         _actions: &[String],
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        Ok(Vec::new())
+        Ok(repo
+            .metadata("go.work")?
+            .map(|content| File {
+                path: join(root, "arranged/work.json"),
+                content,
+                ..Default::default()
+            })
+            .into_iter()
+            .collect())
     }
 
     fn test_result(&self, report: &ToolReport, _exit_code: i32) -> Result<TestResult, Error> {

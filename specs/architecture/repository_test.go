@@ -163,7 +163,6 @@ var namedElsewhere = map[string][]string{
 	"common/git/git.go":                   {"internal/hostgit"},
 	"plugins/go/src/composition_tests.rs": {"internal/ledger"},
 	"plugins/go/src/go_command_tests.rs":  {"internal/deep/d.go"},
-	"grid/buildbarn/Dockerfile":           {"internal/action"},
 	// The fixture repository the forge writes for a test.
 	"internal/testing/testforge/generated.go": {"api/buf.gen.lib.yaml", "api/buf.gen.yaml", "api/gen/go/go.mod", "api/gen/go/go.sum", "api/gen/go/keep.go", "api/hello/v1/hello.proto"},
 	"internal/testing/testforge/testforge.go": {"docs/guide.md"},
@@ -179,14 +178,6 @@ var namedElsewhere = map[string][]string{
 	"sdk/plugin/src/diagnostics.rs": {"cmd/vet"},
 	// The fixture Backstage repository of the Backstage plugin's tests.
 	"plugins/backstage/src/packages.rs": {"plugins/hello", "plugins/hello-react", "plugins/hello-backend", "plugins/hello-backend/package.json", "plugins/hello/package.json", "plugins/hello-react/src/Greeting.tsx", "plugins/hello/catalog-info.yaml"},
-	// The Remote Execution API's protos, copied in, and what names them:
-	// by their path in the Buf module of copied-in protos
-	// (api/third-party-proto), not in this repository; and the instance
-	// name of the API's own example.
-	"api/buf.gen.observe.yaml":        {"build/bazel"},
-	"api/third-party-proto/README.md": {"build/bazel/remote/execution/v2/remote_execution.proto", "build/bazel/semver/semver.proto"},
-	"api/third-party-proto/build/bazel/remote/execution/v2/remote_execution.proto": {"build/bazel/semver/semver.proto", "server/instance"},
-	"api/third-party-proto/buildbarn/inputrootaccess/inputrootaccess.proto":        {"build/bazel/remote/execution/v2/remote_execution.proto"},
 	// GitHub's command line, as mise's lock names where it comes from.
 	"mise.lock": {"cli/cli"},
 }

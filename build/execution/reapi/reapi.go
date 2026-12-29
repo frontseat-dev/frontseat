@@ -201,25 +201,28 @@ func (g *Grid) Close() error {
 	return g.client.Close()
 }
 
-// named holds what a stored directory lists to being names: each is one
-// file name, and no two are the same.
+// A directory has one namespace for files, links and subdirectories.
+type directoryNames map[string]bool
+
+func (seen directoryNames) add(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return fmt.Errorf("%q is not a file name", name)
+	}
+	if seen[name] {
+		return fmt.Errorf("it lists %q twice", name)
+	}
+	seen[name] = true
+	return nil
+}
+
+// named validates names and file digests in a stored directory.
 func named(d *repb.Directory) error {
 	if d == nil {
 		return fmt.Errorf("stored directory is missing")
 	}
-	seen := map[string]bool{}
-	check := func(name string) error {
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
-			return fmt.Errorf("%q is not a file name", name)
-		}
-		if seen[name] {
-			return fmt.Errorf("it lists %q twice", name)
-		}
-		seen[name] = true
-		return nil
-	}
+	seen := directoryNames{}
 	for _, file := range d.GetFiles() {
-		if err := check(file.GetName()); err != nil {
+		if err := seen.add(file.GetName()); err != nil {
 			return err
 		}
 		if err := requiredDigest(file.GetName(), file.GetDigest()); err != nil {
@@ -227,12 +230,12 @@ func named(d *repb.Directory) error {
 		}
 	}
 	for _, link := range d.GetSymlinks() {
-		if err := check(link.GetName()); err != nil {
+		if err := seen.add(link.GetName()); err != nil {
 			return err
 		}
 	}
 	for _, child := range d.GetDirectories() {
-		if err := check(child.GetName()); err != nil {
+		if err := seen.add(child.GetName()); err != nil {
 			return err
 		}
 		if err := requiredDigest(child.GetName(), child.GetDigest()); err != nil {
@@ -282,11 +285,39 @@ func (g *Grid) Prepare(ctx context.Context, action execution.Action) (execution.
 // it holds already, and its root's digest. It is made once for an
 // action and changed by no one.
 type description struct {
+	record          bool // local input mount, independent of weak cache lookup
+	overlaps        bool
 	request         *repb.Action
-	setup           confine.Action
 	action, command *uploadinfo.Entry
 	blobs           []*uploadinfo.Entry
 	root            digest.Digest
+}
+
+// A directory input may contain an output path without supplying any
+// file at that path. Refine the declaration against the prepared tree.
+// A subtree held only in CAS stays conservative without a remote read.
+func (d description) hasStagedOutput(action execution.Action) bool {
+	if !action.LeavesStaged() {
+		return false
+	}
+	if !action.Observed {
+		return true
+	}
+	staged := stagedRoot{made: inputBlobs(d.blobs)}
+	top, err := staged.directory(d.root)
+	if err != nil {
+		return true
+	}
+	for _, output := range action.Outputs {
+		at := path.Join(action.WorkingDirectory, output)
+		if at == "." {
+			return true
+		}
+		if _, _, found, err := stagedAt(top, at); err != nil || found {
+			return true
+		}
+	}
+	return false
 }
 
 // described returns an action as the grid is sent it.
@@ -295,10 +326,16 @@ func (g *Grid) described(ctx context.Context, prepared *execution.Action) (made 
 		return description{}, err
 	}
 	act := &repb.Action{InputRootDigest: made.root.ToProto(), Platform: prepared.PlatformMessage()}
+	made.overlaps = made.hasStagedOutput(*prepared)
+	if g.local == nil && prepared.Observed && made.overlaps {
+		// Unread files can pass through an output tree. A later removal
+		// is invisible to the record. Salt suppresses weak publication.
+		act.Salt = []byte("frontseat/staged-outputs")
+	}
 	// Hash the template before substituting its ID or applying local
 	// executor settings. Observed lookups must see the resolved command.
 	if len(prepared.ActionIDArguments) > 0 {
-		command, err := digest.NewFromMessage(prepared.Command())
+		command, err := digest.NewFromMessage(g.wireCommand(*prepared))
 		if err != nil {
 			return description{}, err
 		}
@@ -327,7 +364,7 @@ func (g *Grid) described(ctx context.Context, prepared *execution.Action) (made 
 		action.Arguments = slices.Clone(action.Arguments)
 		action.Arguments[0] = tool
 	}
-	if made.command, err = uploadinfo.EntryFromProto(action.Command()); err != nil {
+	if made.command, err = uploadinfo.EntryFromProto(g.wireCommand(action)); err != nil {
 		return description{}, err
 	}
 	act.CommandDigest = made.command.Digest.ToProto()
@@ -405,7 +442,7 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 	actionEntry, blobs, root := made.action, made.blobs, made.root
 	// When a result can carry an input through unchanged, uploading it
 	// can restore an evicted output needed to validate the cached result.
-	sent := action.LeavesStaged()
+	sent := made.overlaps
 	if sent {
 		if err := g.sendInputs(ctx, action, made); err != nil {
 			return execution.Result{}, err
@@ -433,8 +470,14 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 		}
 		found.key = actionEntry.Digest
 	}
-	if done == nil && observed {
-		if done, found, err = g.observed(ctx, action, root, blobs); err != nil {
+	var own execution.Digest
+	if action.Observed {
+		if own, err = g.observationKey(action, made.request, sent); err != nil {
+			return execution.Result{}, fmt.Errorf("observation key %s: %w", action.Label, err)
+		}
+	}
+	if done == nil && observed && own.Hash != "" {
+		if done, found, err = g.observed(ctx, action, own, root, blobs); err != nil {
 			return execution.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
 		}
 	}
@@ -459,8 +502,6 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 	if done != nil && action.Observed {
 		if seen = g.observation(ctx, done); seen == nil {
 			done, cached = nil, false
-		} else {
-			g.found(action, found, done)
 		}
 	}
 	if done == nil {
@@ -471,10 +512,7 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 		}
 		running, ran := telemetry.Start(ctx, "grid.run")
 		if g.local != nil {
-			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.setup)
-			if err == nil && done.GetExitCode() == 0 {
-				_, err = g.client.UpdateActionResult(running, &repb.UpdateActionResultRequest{ActionDigest: actionEntry.Digest.ToProto(), ActionResult: done})
-			}
+			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.record)
 		} else {
 			done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		}
@@ -491,12 +529,16 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 				return execution.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, execution.ErrUnchanged)
 			}
 		}
-		if action.Observed {
+		// A failed command has diagnostics but no reusable observation.
+		if action.Observed && done.GetExitCode() == 0 {
 			if seen = g.observation(ctx, done); seen == nil {
 				return execution.Result{}, fmt.Errorf("reapi: %s: the grid ran it observed and kept no record of what it touched that can be read: %w", action.Label, execution.ErrUnobserved)
 			}
-			// What it ran is kept under its own instance, by its exact key.
-			g.found(action, known{instance: g.client.InstanceName, key: actionEntry.Digest}, done)
+		}
+		if g.local != nil && done.GetExitCode() == 0 {
+			if _, err := g.client.UpdateActionResult(ctx, &repb.UpdateActionResultRequest{ActionDigest: actionEntry.Digest.ToProto(), ActionResult: done}); err != nil {
+				return execution.Result{}, fmt.Errorf("cache %s: %w", action.Label, err)
+			}
 		}
 		// The grid keeps what it ran where it succeeded alone
 		// (Buildbarn's cachingBuildExecutor), under the daemon's own
@@ -506,7 +548,11 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 			found = known{}
 		}
 	}
+	g.found(action, own, found, done, seen)
 	span.SetAttributes(attribute.Bool("cached", cached))
+	if !cached && done.GetExitCode() == 0 {
+		traceFilesystem(span, made, done)
+	}
 	result = execution.Result{
 		ExitCode: int(done.GetExitCode()),
 		Cached:   cached,
@@ -894,7 +940,7 @@ func (g *Grid) rootAt(ctx context.Context, action execution.Action, depth int) (
 	if depth > 8 {
 		return digest.Digest{}, nil, fmt.Errorf("reapi: prepared input roots are nested too deeply")
 	}
-	action, err := told(action)
+	action, err := g.withSetup(action, depth)
 	if err != nil {
 		return digest.Digest{}, nil, err
 	}
@@ -974,12 +1020,7 @@ func (g *Grid) rootAt(ctx context.Context, action execution.Action, depth int) (
 // is not UTF-8, which no path an action is told over the wire holds, is
 // refused once every other is placed rather than at once.
 func placed(label string, root digest.Digest, blobs []*uploadinfo.Entry, held map[string]execution.Held) (digest.Digest, []*uploadinfo.Entry, error) {
-	made := &placing{label: label, inputs: make(map[digest.Digest]*uploadinfo.Entry, len(blobs))}
-	for _, blob := range blobs {
-		if blob.IsBlob() {
-			made.inputs[blob.Digest] = blob
-		}
-	}
+	made := &placing{label: label, inputs: inputBlobs(blobs)}
 	top := made.input(root)
 	if top == nil {
 		top = &repb.Directory{}
@@ -1123,61 +1164,75 @@ func ungiven(action execution.Action, refused error) error {
 	return fmt.Errorf("%s: no worker matches the requested platform property given: %w", action.Label, refused)
 }
 
-// told is an action as its root is sent: with what it tells the
-// confiner its runner starts it by (execution.Action.Told) at
-// confine.ActionFile, which is the daemon's alone to write. An action
-// whose root could hold anything else at that path is refused, whatever
-// would bring it, under any spelling of the path: a file it writes or a
-// directory it makes there or above it, an input that is the file, or a
-// directory given whole that holds one, and anything held, copied or
-// prepared there or above it. Each root prepared beneath it is one a
-// service's program is run in, told by its own, and is sent so too
-// (rootAt). The refusal says no path the action named.
-func told(action execution.Action) (execution.Action, error) {
-	mine := errors.New("is where an action's root tells its runner of it, which the daemon alone writes: the action is not sent")
-	for _, at := range keys(action.Written) {
-		if over(at) {
-			return execution.Action{}, fmt.Errorf("reapi: %s: a file it writes %w", action.Label, mine)
+// withSetup reserves setup paths for the daemon, including in prepared roots.
+// Only a top-level ordinary command invokes the portable script. Nested
+// service programs consume their setup through their service launcher.
+func (g *Grid) withSetup(action execution.Action, depth int) (execution.Action, error) {
+	for _, reserved := range []string{confine.ActionFile, setupFile} {
+		if err := checkSetupPath(action, reserved); err != nil {
+			return execution.Action{}, err
 		}
-	}
-	for _, at := range action.Directories {
-		// An empty directory made above it places nothing over it.
-		if path.Clean(filepath.ToSlash(at)) == confine.ActionFile {
-			return execution.Action{}, fmt.Errorf("reapi: %s: a directory it makes %w", action.Label, mine)
-		}
-	}
-	for _, place := range [][]string{keys(action.Held), keys(action.Copies), keys(action.Prepared)} {
-		for _, at := range place {
-			if over(at) {
-				return execution.Action{}, fmt.Errorf("reapi: %s: what it is handed %w", action.Label, mine)
-			}
-		}
-	}
-	for _, input := range action.Inputs {
-		if !over(input) {
-			continue
-		}
-		// A directory given whole brings the file only where it holds one.
-		if _, err := os.Lstat(filepath.Join(action.Root, filepath.FromSlash(confine.ActionFile))); path.Clean(filepath.ToSlash(input)) != confine.ActionFile && errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		return execution.Action{}, fmt.Errorf("reapi: %s: an input %w", action.Label, mine)
 	}
 	if action.Told == nil {
 		return action, nil
 	}
+	name, content := confine.ActionFile, action.Told
+	if depth == 0 && g.portable(action) {
+		setup, err := confine.ReadAction(action.Told)
+		if err != nil {
+			return execution.Action{}, err
+		}
+		name = setupFile
+		content, err = setupScript(action, setup)
+		if err != nil {
+			return execution.Action{}, err
+		}
+	}
 	written := make(map[string]execution.Written, len(action.Written)+1)
 	maps.Copy(written, action.Written)
-	written[confine.ActionFile] = execution.Written{Content: action.Told}
+	written[name] = execution.Written{Content: content}
 	action.Written = written
 	return action, nil
 }
 
+func checkSetupPath(action execution.Action, reserved string) error {
+	mine := errors.New("would replace the daemon's action setup: the action is not sent")
+	for _, at := range keys(action.Written) {
+		if over(at, reserved) {
+			return fmt.Errorf("reapi: %s: a file it writes %w", action.Label, mine)
+		}
+	}
+	for _, at := range action.Directories {
+		// An empty directory made above it places nothing over it.
+		if path.Clean(filepath.ToSlash(at)) == reserved {
+			return fmt.Errorf("reapi: %s: a directory it makes %w", action.Label, mine)
+		}
+	}
+	for _, place := range [][]string{keys(action.Held), keys(action.Copies), keys(action.Prepared)} {
+		for _, at := range place {
+			if over(at, reserved) {
+				return fmt.Errorf("reapi: %s: what it is handed %w", action.Label, mine)
+			}
+		}
+	}
+	for _, input := range action.Inputs {
+		if !over(input, reserved) {
+			continue
+		}
+		// A directory given whole brings the file only where it holds one.
+		if _, err := os.Lstat(filepath.Join(action.Root, filepath.FromSlash(reserved))); path.Clean(filepath.ToSlash(input)) != reserved && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		return fmt.Errorf("reapi: %s: an input %w", action.Label, mine)
+	}
+	return nil
+}
+
 // over says whether a path of an action's root, however it is spelt, is
-// confine.ActionFile or a directory above it.
-func over(at string) bool {
+// reserved or a directory above it.
+func over(at, reserved string) bool {
 	at = path.Clean(filepath.ToSlash(at))
-	return at == confine.ActionFile || at == "." || at == "/" || strings.HasPrefix(confine.ActionFile, strings.TrimPrefix(at, "./")+"/")
+	return at == reserved || at == "." || at == "/" || strings.HasPrefix(reserved, strings.TrimPrefix(at, "./")+"/")
 }
 
 // beneathPlaced says whether at is, or is beneath, a path where the root

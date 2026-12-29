@@ -49,10 +49,10 @@ func (s *Selection) Inputs() *DefinitionInputs { return s.inputs }
 // schedule. Test filtering and target selection can change both order
 // and membership without changing the definitions. A projection can
 // defer the decision for a matched path by returning false.
-func (s *Selection) Readers(files Changes, position func(model.Label) (int, bool), changed func(int, string, string) bool) map[int]bool {
+func (s *Selection) Readers(files Changes, position func(model.Label) (int, bool), checks ReaderChecks) map[int]bool {
 	d := s.inputs
 	d.once.Do(func() { d.index = IndexInputs(s.actions) })
 	return d.index.readers(s.actions, files, func(i int) (int, bool) {
 		return position(s.actions[i].Label)
-	}, changed)
+	}, checks)
 }

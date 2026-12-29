@@ -176,3 +176,51 @@ func describe(source *pluginv1.ResultSource) string {
 func (runner Runner) EvaluationDirectory(action plan.Action, done execution.Result) (execution.Held, bool, error) {
 	return stage.Filled(action, done)
 }
+
+// Keep only worker and compiler reads staged from this checkout. Generated
+// files, installed tools and other actions' outputs have separate identities.
+// A report can add a reader, never remove one from the declared selection.
+func (runner Runner) confirmedInputs(ctx context.Context, a plan.Action, done execution.Result, inputs []string) (map[string]bool, int) {
+	remaining := int64(execution.DepfileLimit)
+	var reported map[string]bool
+	for _, d := range a.Declared.GetDepfiles() {
+		src := &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: d.GetFile()}}
+		report, why, err := runner.reported(ctx, a, src, done, "missing depfile")
+		if err != nil || why != "" || report.Size <= 0 || report.Size > remaining {
+			continue
+		}
+		remaining -= report.Size
+		data, err := report.Read(ctx)
+		if err != nil || int64(len(data)) != report.Size {
+			continue
+		}
+		names, ok := execution.DepfileInputs(data, path.Join(a.ProjectRoot, d.GetTarget()))
+		if !ok {
+			continue
+		}
+		if reported == nil {
+			reported = make(map[string]bool, len(names))
+		}
+		for _, name := range names {
+			reported[name] = true
+		}
+	}
+	var observed map[string]execution.Entry
+	if done.Observation != nil {
+		observed = done.Observation.Files
+	}
+	if len(reported) == 0 && len(observed) == 0 {
+		return nil, 0
+	}
+	compilerCount := 0
+	kept := make(map[string]bool, len(reported))
+	for _, name := range inputs {
+		if reported[name] {
+			compilerCount++
+		}
+		if _, seen := observed[name]; seen || reported[name] {
+			kept[name] = true
+		}
+	}
+	return kept, compilerCount
+}

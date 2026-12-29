@@ -2,8 +2,13 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +22,10 @@ import (
 // No source files are requested. A snapshot enables definition reuse.
 type emptySnapshot struct{ execution.Files }
 
-func TestEmbeddedActionsShareOutputsAndCacheOnlySuccess(t *testing.T) {
+func embeddedExecutor(t *testing.T) (context.Context, execution.Executor, *Storage) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	storage, err := OpenStorage(ctx, storageRoot(t))
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +36,109 @@ func TestEmbeddedActionsShareOutputsAndCacheOnlySuccess(t *testing.T) {
 		storage.Close()
 		t.Fatal(err)
 	}
-	defer executor.Close()
+	t.Cleanup(func() { executor.Close() })
+	return ctx, executor, storage
+}
+
+func embeddedShell(t *testing.T, script, file string) execution.Action {
+	t.Helper()
+	setup, err := confine.Encode(confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return execution.Action{
+		Root: t.TempDir(), Told: setup, Arguments: []string{"/bin/sh", "-ec", script},
+		Written:     map[string]execution.Written{file: {Content: []byte(file)}},
+		Environment: map[string]string{"PATH": "/usr/bin:/bin"},
+	}
+}
+
+// A comparison stages fresh inputs, keeping the same pre-execution values
+// for Observation.Holds. Links come from an output tree so the SDK does
+// not dereference them when constructing the action.
+type comparisonInputs map[string]string
+
+func (comparisonInputs) directories() []string { return []string{"tmp"} }
+
+func (in comparisonInputs) cone() execution.Cone {
+	c := execution.Cone{Files: map[string]execution.Entry{}, Links: map[string]string{}, Directories: in.directories()}
+	for name, data := range in {
+		if target, link := strings.CutPrefix(data, "->"); link {
+			c.Links[name] = target
+		} else {
+			c.Files[name] = execution.Entry{Digest: execution.Digest{Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(data))), Size: int64(len(data))}}
+		}
+	}
+	return c
+}
+
+func compilerInputs(t *testing.T, result execution.Result) []string {
+	t.Helper()
+	deps, ok := execution.DepfileInputs(result.Stdout, "tmp/out")
+	if !ok {
+		t.Fatalf("invalid compiler report %q", result.Stdout)
+	}
+	return deps
+}
+
+func (in comparisonInputs) prediction(t *testing.T, paths map[string][]string) (func(comparisonInputs) bool, bool) {
+	t.Helper()
+	c := in.cone()
+	o, ok := execution.ProjectAccesses(c.Staged(), paths)
+	if !o.Holds(c) {
+		t.Fatal("prediction rejects its own inputs")
+	}
+	return func(next comparisonInputs) bool { return o.Holds(next.cone()) }, !ok
+}
+
+func (in comparisonInputs) run(t *testing.T, ctx context.Context, grid execution.Executor, command string) execution.Result {
+	t.Helper()
+	// Measure the tool directly. The recorder starts before any setup
+	// script, so its race runtime needs its options in the wire command.
+	probe := func(script string) execution.Action {
+		return execution.Action{
+			Root: t.TempDir(), Arguments: []string{"/bin/sh", "-ec", script},
+			Written:     map[string]execution.Written{},
+			Environment: map[string]string{"PATH": "/usr/bin:/bin", "GORACE": "atexit_sleep_ms=0"},
+		}
+	}
+	a := probe(command)
+	a.Outputs = []string{"tmp/out"}
+	a.Directories = in.directories()
+	a.Fresh = true
+	var links []string
+	for _, name := range slices.Sorted(maps.Keys(in)) {
+		value := in[name]
+		if target, link := strings.CutPrefix(value, "->"); link {
+			// Fixture links have clean targets relative to links/. Never
+			// collapse an interior link/.. pair when projecting a path.
+			if path.Dir(name) != "links" || strings.ContainsAny(name+target, "'") ||
+				path.Clean(target) != target || !filepath.IsLocal(path.Join("links", target)) || path.IsAbs(target) {
+				t.Fatal("invalid fixture link")
+			}
+			links = append(links, fmt.Sprintf("ln -s -- '%s' '%s'", target, name))
+			continue
+		}
+		a.Written[name] = execution.Written{Content: []byte(value)}
+	}
+	if len(links) > 0 {
+		producer := probe("mkdir -p links; " + strings.Join(links, "; "))
+		producer.Outputs = []string{"links"}
+		r, err := grid.Execute(ctx, producer)
+		if err != nil || r.ExitCode != 0 || !r.Outputs["links"].Directory {
+			t.Fatalf("staging links: %v %s", err, r.Stderr)
+		}
+		a.Held = r.Outputs
+	}
+	r, err := grid.Execute(ctx, a)
+	if err != nil || r.Cached || r.ExitCode != 0 || r.Observation != nil || !r.Outputs["tmp/out"].Digest.Valid() {
+		t.Fatalf("fresh run: %v cached=%t exit=%d stderr=%s", err, r.Cached, r.ExitCode, r.Stderr)
+	}
+	return r
+}
+
+func TestEmbeddedActionsShareOutputsAndCacheOnlySuccess(t *testing.T) {
+	ctx, executor, _ := embeddedExecutor(t)
 	run := func(t *testing.T, a execution.Action) execution.Result {
 		t.Helper()
 		r, err := executor.Execute(ctx, a)
@@ -149,12 +257,18 @@ func TestEmbeddedActionsShareOutputsAndCacheOnlySuccess(t *testing.T) {
 	if _, err := executor.Execute(ctx, execution.Action{Root: a.Root, Arguments: []string{"/bin/echo", "fetch"}, Platform: execution.Reaching(nil)}); err != nil {
 		t.Errorf("fetch: %v", err)
 	}
+	checkEmbeddedCancellation(t, ctx, executor, execution.Action{Root: a.Root})
+}
+
+func checkEmbeddedCancellation(t *testing.T, ctx context.Context, executor execution.Executor, a execution.Action) {
+	t.Helper()
 	started := filepath.Join(t.TempDir(), "started")
 	running, stop := context.WithCancel(ctx)
 	defer stop()
 	ended := make(chan error, 1)
 	go func() {
-		_, err := executor.Execute(running, execution.Action{Root: a.Root, Arguments: []string{"/bin/sh", "-c", `echo "$PWD" > "$1"; /bin/sleep 30 & wait`, "sh", started}})
+		a.Arguments = []string{"/bin/sh", "-c", `echo "$PWD" > "$1"; /bin/sleep 30 & wait`, "sh", started}
+		_, err := executor.Execute(running, a)
 		ended <- err
 	}()
 	for {
@@ -178,4 +292,126 @@ func TestEmbeddedActionsShareOutputsAndCacheOnlySuccess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("command still running")
 	}
+}
+
+func TestEmbeddedRecordingUsesTheActionCache(t *testing.T) {
+	ctx, g, _ := embeddedExecutor(t)
+	if !g.(interface{ RecordsLocally() bool }).RecordsLocally() {
+		t.Skip("no usable recording mount")
+	}
+	setup, err := confine.Encode(confine.Action{
+		Home: ".frontseat/home", Temporary: ".frontseat/tmp",
+		Environment: []confine.Variable{{Name: "DEMO", Parts: []string{"ready"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := execution.Action{
+		Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Label: "//demo:read", Told: setup,
+		Arguments:   []string{"/bin/sh", "-ec", "test -d \"$HOME\" && test -d \"$TMPDIR\" && test \"$DEMO\" = ready || exit 13; cat read; if test -e absent;then cat absent;fi; ls d; echo ok > out"},
+		Environment: map[string]string{"PATH": "/bin:/usr/bin"}, Outputs: []string{"out"},
+		Written: map[string]execution.Written{"unused": {Content: []byte("other")}, "d/one": {Content: []byte("one")}},
+	}
+	for i, content := range []string{"first ", "first ", "first ", "second "} {
+		if i == 2 {
+			a.Written["unused"] = execution.Written{Content: []byte("changed")}
+		}
+		a.Written["read"] = execution.Written{Content: []byte(content)}
+		r, err := g.Execute(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Cached != (i == 1 || i == 2) || r.ExitCode != 0 || string(r.Stdout) != content+"one\n" || r.Observation == nil || !r.Outputs["out"].Digest.Valid() {
+			t.Fatalf("run %d: %+v", i, r)
+		}
+		o := r.Observation
+		_, read := o.Files["read"]
+		_, unused := o.Files["unused"]
+		if !read || unused || len(o.Listings["d"]) != 1 || !slices.Contains(o.Absent, "absent") {
+			t.Fatalf("incorrect recording: %+v", o)
+		}
+	}
+
+	a.Fresh = true
+	if got, err := g.Execute(ctx, a); err != nil || got.Cached || got.ExitCode != 0 {
+		t.Fatalf("fresh recorded action: %+v %v", got, err)
+	}
+	a.Fresh = false
+	a.Written["absent"] = execution.Written{Content: []byte("now ")}
+	if got, err := g.Execute(ctx, a); err != nil || got.Cached || got.ExitCode != 0 || string(got.Stdout) != "second now one\n" {
+		t.Fatalf("previously absent input: %+v %v", got, err)
+	}
+	a.Written["d/two"] = execution.Written{}
+	if got, err := g.Execute(ctx, a); err != nil || got.Cached || got.ExitCode != 0 || string(got.Stdout) != "second now one\ntwo\n" {
+		t.Fatalf("listing changed: %+v %v", got, err)
+	}
+	a.Told, err = confine.Encode(confine.Action{
+		Home: ".frontseat/home", Temporary: ".frontseat/tmp",
+		Environment: []confine.Variable{{Name: "DEMO", Parts: []string{"changed"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.Execute(ctx, a); err != nil || got.Cached || got.ExitCode != 13 {
+		t.Fatalf("setup changed: %+v %v", got, err)
+	}
+	a.Told = setup
+	a.Arguments = []string{"/bin/sh", "-ec", "echo diagnostic >&2; exit 23"}
+	for range 2 {
+		r, err := g.Execute(ctx, a)
+		if err != nil || r.Cached || r.ExitCode != 23 || string(r.Stderr) != "diagnostic\n" || r.Observation != nil {
+			t.Fatalf("failed recorded action: %+v %v", r, err)
+		}
+	}
+	checkEmbeddedCancellation(t, ctx, g, execution.Action{Root: a.Root, Observed: true, Platform: a.Platform})
+}
+
+func TestEmbeddedRecordingSeparatesHostExecutables(t *testing.T) {
+	ctx, g, _ := embeddedExecutor(t)
+	if !g.(interface{ RecordsLocally() bool }).RecordsLocally() {
+		t.Skip("no usable recording mount")
+	}
+	tool := filepath.Join(t.TempDir(), "tool")
+	a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{tool}, Written: map[string]execution.Written{"unused": {}}}
+	for i, word := range []string{"first", "first", "other"} {
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\necho "+word+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		a.Written["unused"] = execution.Written{Content: []byte{byte(i)}}
+		r, err := g.Execute(ctx, a)
+		if err != nil || r.Cached != (i == 1) || string(r.Stdout) != word+"\n" {
+			t.Fatalf("host tool run %d: %+v %v", i, r, err)
+		}
+	}
+}
+
+func TestEmbeddedRecordingOutputInputs(t *testing.T) {
+	ctx, g, _ := embeddedExecutor(t)
+	if !g.(interface{ RecordsLocally() bool }).RecordsLocally() {
+		t.Skip("no usable recording mount")
+	}
+	t.Run("removed staged output", func(t *testing.T) {
+		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{"/bin/sh", "-ec", "mkdir -p out; echo done > out/new"}, Outputs: []string{"out"}, Written: map[string]execution.Written{"out/old": {}, "out/keep": {}}}
+		first, err := g.Execute(ctx, a)
+		if err != nil || first.ExitCode != 0 || !first.Outputs["out"].Digest.Valid() {
+			t.Fatalf("%+v %v", first, err)
+		}
+		delete(a.Written, "out/old")
+		next, err := g.Execute(ctx, a)
+		if err != nil || next.Cached || next.ExitCode != 0 || !next.Outputs["out"].Digest.Valid() || next.Outputs["out"].Digest == first.Outputs["out"].Digest {
+			t.Fatalf("removed file retained: %+v %v", next, err)
+		}
+	})
+	t.Run("new input in output parent", func(t *testing.T) {
+		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{"/bin/sh", "-ec", "if test -f d/in; then cat d/in; else echo absent; fi; echo ok > d/out"}, Outputs: []string{"d/out"}, Written: map[string]execution.Written{"unused": {}}}
+		first, err := g.Execute(ctx, a)
+		if err != nil || first.ExitCode != 0 || string(first.Stdout) != "absent\n" {
+			t.Fatalf("%+v %v", first, err)
+		}
+		a.Written["d/in"] = execution.Written{Content: []byte("present")}
+		next, err := g.Execute(ctx, a)
+		if err != nil || next.Cached || next.ExitCode != 0 || string(next.Stdout) != "present" {
+			t.Fatalf("new input missed: %+v %v", next, err)
+		}
+	})
 }

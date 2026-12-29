@@ -21,8 +21,7 @@ build/
     fix/  program/  publish/
   grid/
     embedded/  storage/   local runner and persistent Buildbarn storage
-    worker/  cmd/runner/  Linux runner and entry point
-    internal/             process setup shared by both runners
+    internal/             embedded process lifetime and storage protocol
 internal/testing/         private helpers shared across Go packages
 grid/buildbarn/           optional Compose deployment
 ```
@@ -39,13 +38,13 @@ a different stdout limit can require a new result even if the underlying
 command is identical. Policy decisions are applied to the evidence after
 lookup, so promoting a rule can reuse an existing result.
 
-The Linux runner imports neither the embedded executor nor the storage
-server. Docker copies only the runner sources, shared process setup,
-confinement library, module files and tool pins. Changes to the daemon
-and plugin host therefore leave the runner source layers intact.
-Run `go list -deps ./build/grid/cmd/runner` to inspect the Go dependency
-graph. The [architecture tests](../specs/architecture/build_client_test.go)
-check these boundaries.
+Frontseat prepares the same REAPI command and inputs for embedded and
+remote execution. The optional Compose grid runs upstream `bb_runner`.
+The toolchain image contains no Frontseat program. Standard workers need
+a POSIX shell, env, mkdir, rm and the tools required by the action. The
+daemon stages a setup script for working paths, environment and test
+reports. The script participates in the input digest. The daemon checks
+the action cache by exact key without requiring worker file-access reports.
 
 ### Test inputs and cache reuse
 

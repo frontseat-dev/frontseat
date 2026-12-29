@@ -197,14 +197,28 @@ impl Listed {
 }
 
 /// A package's directory within its module, from the path the go
-/// command names it by: beneath the one root every action runs at.
+/// command names it by: relative to the module as seen by this invocation of go list.
 pub(super) fn within(
     repo: &Repository,
     root: &str,
     manifest: &str,
     dir: &str,
+    module_dir: &str,
     name: &str,
 ) -> Result<String, Error> {
+    if repo.root().is_empty() {
+        if !module_dir
+            .strip_prefix('/')
+            .is_some_and(|path| path.split('/').all(|part| !matches!(part, "" | "." | "..")))
+        {
+            return Err(unread(
+                manifest,
+                name,
+                "it names no absolute module directory",
+            ));
+        }
+        return relative(module_dir, dir, manifest, name);
+    }
     let at_root = repo.root().trim_end_matches('/');
     // A module at the repository's root is at the root itself.
     let module = if root.is_empty() {
@@ -239,18 +253,7 @@ impl Written<'_> {
         manifest: &str,
         name: &str,
     ) -> Result<String, Error> {
-        // A dynamic worker root is private to this invocation of go list.
-        if repo.root().is_empty() {
-            if !self.module_dir.starts_with('/') || self.module_dir == "/" {
-                return Err(unread(
-                    manifest,
-                    name,
-                    "it names no absolute module directory",
-                ));
-            }
-            return relative(self.module_dir, self.dir, manifest, name);
-        }
-        within(repo, root, manifest, self.dir, name)
+        within(repo, root, manifest, self.dir, self.module_dir, name)
     }
 }
 
@@ -580,9 +583,8 @@ mod tests {
 #[test]
 fn planning_rejects_wrong_platform_in_graph_and_direct_listings() {
     use crate::vet_tests::left_of;
-    use frontseat_plugin_test::TestPlugin;
     let host = frontseat_plugin_test::TestHost::new(frontseat_plugin_test::Files::new());
-    let context = TestPlugin::new(crate::served())
+    let context = crate::test_plugin()
         .context(Profile::Development)
         .root("/repo")
         .execution_platform("linux/arm64");

@@ -9,7 +9,7 @@
 use crate::go_command_tests::{alone, fetched, left, lock, named, whole};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::Evaluation;
-use frontseat_plugin_test::{TestPlugin, Written};
+use frontseat_plugin_test::Written;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -77,7 +77,7 @@ fn written(name: &str, files: &[(&str, &str)]) -> Written {
     let pairs: Vec<(&str, &str)> = all.into_iter().collect();
     let written = crate::programs::written(name, &pairs);
     fetched(&written, "example.com/p", "v1.0.0", WRAPPER);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, _) = written.planned(&plugin, &context, "app");
     alone(&written, &project);
@@ -103,7 +103,7 @@ fn written(name: &str, files: &[(&str, &str)]) -> Written {
 
 /// The module planned, as a production build has it.
 pub(super) fn planned(written: &Written, with: &[(&str, &str)]) -> (Project, Vec<Action>) {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .tool("go", &go_version(written));
@@ -121,14 +121,21 @@ pub(super) fn kept_of(written: &Written) -> PathBuf {
 /// workspace arranged for it, and keeps what it left. Whether it passed
 /// and what it printed.
 fn run(written: &Written, project: &Project, action: &Action) -> (bool, String) {
-    run_under(written, project, action, &|module| {
+    run_under(&[], written, project, action, &|module| {
         std::fs::write(module.join("go.work"), "go 1.24\n\nuse .\n").unwrap();
     })
 }
 
 /// Runs an action as `run` does, the workspace arranged for it, and
 /// what it is handed, as `arranged` stages them in the module.
+pub(super) fn producer<'a>(actions: &'a [Action], name: &str) -> Option<&'a Action> {
+    actions
+        .iter()
+        .find(|a| a.outputs.iter().any(|o| o.path == name))
+}
+
 pub(super) fn run_under(
+    actions: &[Action],
     written: &Written,
     project: &Project,
     action: &Action,
@@ -140,6 +147,12 @@ pub(super) fn run_under(
     arranged(&module);
     for input in &action.inputs {
         if let Some(frontseat_plugin::wire::input::Kind::Output(name)) = &input.kind {
+            if let Some(owner) = producer(actions, name) {
+                let at = module.join(name);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::copy(kept_of(written).join(&owner.name).join(name), at).unwrap();
+                continue;
+            }
             for (file, content) in left(&kept_of(written).join(name)) {
                 let at = module.join(file);
                 std::fs::create_dir_all(at.parent().unwrap()).unwrap();
@@ -199,13 +212,15 @@ fn in_order(actions: &[Action]) -> Vec<&Action> {
 /// comes after what it reads of them.
 pub(super) fn ordered<'a>(actions: &'a [Action], chosen: &dyn Fn(&str) -> bool) -> Vec<&'a Action> {
     let mut pending: Vec<&Action> = actions.iter().filter(|a| chosen(&a.name)).collect();
+    let selected: BTreeSet<_> = pending.iter().map(|a| &a.name).collect();
     let mut ordered: Vec<&Action> = Vec::new();
     while !pending.is_empty() {
         let before = pending.len();
         pending.retain(|action| {
             let ready = action.inputs.iter().all(|input| match &input.kind {
                 Some(frontseat_plugin::wire::input::Kind::Output(name)) => {
-                    !chosen(name) || ordered.iter().any(|done| &done.name == name)
+                    let name = producer(actions, name).map_or(name, |owner| &owner.name);
+                    !selected.contains(name) || ordered.iter().any(|done| &done.name == name)
                 }
                 _ => true,
             });
@@ -473,11 +488,11 @@ fn admitted(written: &Written, with: &[(&str, &str)], go: &str) -> Result<(), St
     let (project, _) = planned(written, with);
     let graph = named(&project.actions, "evaluate/graph/linux-amd64");
     let content = evaluated(written, &project, graph, with);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = written.context(plugin.context(Profile::Production).tool("go", go));
-    let host = written.host();
+    let host = crate::prepared(written.host());
     let repo = context.repository(&host);
-    let raw = repo.text("app/go.mod").unwrap().unwrap();
+    let raw = repo.metadata("app/go.mod").unwrap().unwrap();
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
     let evaluations = [left_of(&graph.name, content)];
     match crate::vet::apart(
@@ -495,15 +510,27 @@ fn admitted(written: &Written, with: &[(&str, &str)], go: &str) -> Result<(), St
 
 /// The go command's version, as a go.work writes it.
 pub(super) fn go_version(written: &Written) -> String {
-    let version = crate::programs::go_command(&written.kept, "go")
-        .args(["env", "GOVERSION"])
+    go_host(written).0
+}
+
+/// Ask the same tool that will run the evaluations. GOHOSTOS and
+/// GOHOSTARCH describe the worker even when a build targets another OS.
+pub(super) fn go_host(written: &Written) -> (String, String) {
+    let output = crate::programs::go_command(&written.kept, "go")
+        .args(["env", "GOVERSION", "GOHOSTOS", "GOHOSTARCH"])
         .output()
         .unwrap();
-    String::from_utf8(version.stdout)
-        .unwrap()
-        .trim()
-        .trim_start_matches("go")
-        .to_string()
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let values = String::from_utf8(output.stdout).unwrap();
+    let mut lines = values.lines();
+    let version = lines.next().unwrap().trim_start_matches("go");
+    let os = lines.next().unwrap();
+    let arch = lines.next().unwrap();
+    (version.to_owned(), format!("{os}/{arch}"))
 }
 
 /// A module keeps today's lint, and is still planned, wherever what is

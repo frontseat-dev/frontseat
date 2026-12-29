@@ -6,6 +6,9 @@ license.workspace = true
 description = "The Go plugin: builds Go modules."
 publish = false
 
+[package.metadata.frontseat]
+artifacts = [{ manifest = "modfile/go.mod", path = "modfile/_package/modfile-wasip1-wasm" }]
+
 [lib]
 crate-type = ["cdylib"]
 

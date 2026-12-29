@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530
 	github.com/bazelbuild/remote-apis-sdks v0.0.0-20261104145708-67e564a2db07
+	github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851
 	github.com/frontseat-dev/frontseat/build/engine v0.0.0
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0
 	github.com/frontseat-dev/frontseat/common/runner v0.0.0

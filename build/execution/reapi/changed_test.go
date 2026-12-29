@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/reapi"
-	"github.com/frontseat-dev/frontseat/build/execution/reapi/recordapi/buildbarn/inputrootaccess"
 )
 
 // What a worker kept of what an action changed is read strictly: each

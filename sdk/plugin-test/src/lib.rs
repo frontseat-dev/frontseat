@@ -346,6 +346,7 @@ pub enum Read {
 /// the host.
 #[derive(Default)]
 pub struct TestHost {
+    metadata: Files,
     files: Files,
     everything: Option<Error>,
     reads_failing: BTreeMap<String, Error>,
@@ -355,6 +356,12 @@ pub struct TestHost {
 }
 
 impl TestHost {
+    /// Supply precomputed command results by repository-relative path.
+    pub fn with_metadata(mut self, metadata: Files) -> Self {
+        self.metadata = metadata;
+        self
+    }
+
     /// A host serving these files.
     pub fn new(files: Files) -> Self {
         Self {
@@ -415,6 +422,10 @@ impl TestHost {
 }
 
 impl Host for TestHost {
+    fn metadata(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self.metadata.0.get(path).cloned())
+    }
+
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
         self.failing(&self.reads_failing, path)?;
         // The host reads a file of the repository, and fails the call for
@@ -696,16 +707,29 @@ impl<T> Answer<T> {
     }
 }
 
+type Provider = fn(&[u8]) -> Vec<u8>;
+
 /// A plugin asked as the host asks it: each call encoded, answered
 /// through the SDK's dispatch, and the answer decoded.
 pub struct TestPlugin<P> {
     plugin: P,
+    embedded: BTreeMap<String, Provider>,
 }
 
 impl<P: Plugin> TestPlugin<P> {
     /// Wraps a plugin, usually `crate::served()`.
     pub fn new(plugin: P) -> Self {
-        Self { plugin }
+        Self {
+            plugin,
+            embedded: BTreeMap::new(),
+        }
+    }
+
+    /// Run the provider's native build in tests, with the same stdin as WASI.
+    #[must_use]
+    pub fn with_provider(mut self, name: &str, provider: Provider) -> Self {
+        self.embedded.insert(name.into(), provider);
+        self
     }
 
     fn ask<Response: Message + Default>(
@@ -857,7 +881,61 @@ impl<P: Plugin> TestPlugin<P> {
             self.context(Profile::Development),
             |context, (tool, version)| context.tool(tool, version),
         );
-        self.analyze(&TestHost::new(files), &context, roots)
+        self.analyze(&self.prepare(TestHost::new(files)), &context, roots)
+    }
+
+    /// Run the declared single-file metadata queries for this test fixture.
+    ///
+    /// # Panics
+    ///
+    /// If the declared tool cannot read the fixture.
+    #[must_use]
+    pub fn prepare(&self, mut host: TestHost) -> TestHost {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let description = self.describe();
+        let interests: Vec<_> = description.interests.iter().map(String::as_str).collect();
+        for query in description.metadata {
+            for (path, content) in &host.files.0 {
+                if path.rsplit('/').next() != Some(query.filename.as_str())
+                    || !glob::listed("", path, &interests)
+                {
+                    continue;
+                }
+                if !query.embedded.is_empty() {
+                    if let Some(run) = self.embedded.get(&query.embedded) {
+                        host.metadata.0.insert(path.clone(), run(content));
+                    }
+                    assert!(
+                        host.metadata.0.contains_key(path),
+                        "{path}: supply the embedded provider result with TestHost::with_metadata"
+                    );
+                    continue;
+                }
+                let id = NEXT.fetch_add(1, Ordering::Relaxed);
+                let input = Written::new(&format!("metadata-{id}"), &[]);
+                assert!(std::path::Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_))));
+                let file = input.root.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, content).unwrap();
+                let result = std::process::Command::new(&query.tool)
+                    .current_dir(&input.root)
+                    .envs(&query.environment)
+                    .args(&query.arguments)
+                    .arg(format!("./{path}"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{path}: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                host.metadata.0.insert(path.clone(), result.stdout);
+            }
+        }
+        host
     }
 
     /// Asks Analyze of these roots.
