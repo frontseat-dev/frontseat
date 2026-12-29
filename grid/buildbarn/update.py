@@ -9,7 +9,7 @@ import subprocess
 COMPOSE = Path("grid/buildbarn/compose.yaml")
 PROVIDERS = {
     "bb-storage": ("bb-storage",),
-    "bb-remote-execution": ("bb-scheduler", "bb-worker", "bb-runner-installer"),
+    "bb-remote-execution": ("bb-worker", "bb-runner-installer"),
     "bb-remote-asset": ("bb-remote-asset",),
 }
 TAG = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}"

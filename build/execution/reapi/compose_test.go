@@ -306,3 +306,64 @@ func TestComposeRecordedOutputChanges(t *testing.T) {
 		})
 	}
 }
+
+// The native worker and the recorder are different processes on one host.
+// A light pair must overlap, while either dimension alone can fill the host.
+func TestComposeWorkerBudget(t *testing.T) {
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		t.Skip("Compose worker budget")
+	}
+	exerciseWorkerBudget(t, testgrid.Platform())
+}
+
+func exerciseWorkerBudget(t *testing.T, platform map[string]string) {
+	t.Helper()
+	grid := reapitest.Dial(t)
+	for _, tc := range []struct {
+		name        string
+		cpu, memory int64
+		overlap     bool
+	}{
+		{"light", 1, 1 << 20, true},
+		{"cpu", 1 << 20, 1 << 20, false},
+		{"memory", 1, 1 << 60, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type reply struct {
+				r   execution.Result
+				err error
+			}
+			results := make(chan reply, 2)
+			for _, observed := range []bool{false, true} {
+				a := shell(t.TempDir(), "getconf _NPROCESSORS_ONLN && sleep 1")
+				a.Arguments = append(a.Arguments, t.TempDir())
+				a.Platform = platform
+				a.CPU, a.MemoryBytes = tc.cpu, tc.memory
+				if observed {
+					a.Platform = execution.Recorded(a.Platform)
+					a.CPU, a.MemoryBytes = 1, 1<<20
+				}
+				a.Observed = observed
+				a.Fresh = true
+				go func() { r, err := grid.Execute(t.Context(), a); results <- reply{r, err} }()
+			}
+			a, b := <-results, <-results
+			for _, each := range []reply{a, b} {
+				if each.err != nil || each.r.ExitCode != 0 || each.r.Cached || each.r.Started.IsZero() || each.r.Worked <= 0 {
+					t.Fatalf("%+v %v", each.r, each.err)
+				}
+			}
+			if b.r.Started.Before(a.r.Started) {
+				a, b = b, a
+			}
+			overlap := a.r.Started.Add(a.r.Worked).Sub(b.r.Started)
+			t.Logf("overlap %s", overlap)
+			// The grid reserves one CPU for the host when possible.
+			cpus := strings.TrimSpace(string(a.r.Stdout))
+			wantOverlap := tc.overlap && cpus != "1" && cpus != "2"
+			if (overlap > 0) != wantOverlap {
+				t.Errorf("with %s CPUs expected overlap=%t", cpus, wantOverlap)
+			}
+		})
+	}
+}

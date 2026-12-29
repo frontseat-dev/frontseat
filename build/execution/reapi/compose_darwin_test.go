@@ -12,6 +12,10 @@ import (
 	"github.com/frontseat-dev/frontseat/build/execution/reapi/reapitest"
 )
 
+func TestComposeMacWorkerBudget(t *testing.T) {
+	exerciseWorkerBudget(t, map[string]string{"OSFamily": "darwin", "ISA": "aarch64"})
+}
+
 func TestComposeMacWorkersAndCache(t *testing.T) {
 	grid := reapitest.Dial(t)
 	for _, slot := range []string{"plain", "egress", "observe"} {

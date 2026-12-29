@@ -31,9 +31,10 @@ const Version = 1
 
 // File is the settings as they are written.
 type File struct {
-	Version int    `yaml:"version"`
-	Plugins string `yaml:"plugins"`
-	Grid    Grid   `yaml:"grid"`
+	Version int     `yaml:"version"`
+	Plugins string  `yaml:"plugins"`
+	Grid    Grid    `yaml:"grid,omitempty"`
+	Worker  *Worker `yaml:"worker,omitempty"`
 	// Platform is the properties of the grid's workers.
 	Platform map[string]string `yaml:"platform,omitempty"`
 	// Platforms are the properties of the grid's workers of each
@@ -41,6 +42,14 @@ type File struct {
 	// such an action asks for these in place of Platform.
 	Platforms map[string]map[string]string `yaml:"platforms,omitempty"`
 	Publish   Publish                      `yaml:"publish,omitempty"`
+}
+
+// Worker selects embedded execution with a local resource budget.
+type Worker struct {
+	Resources struct {
+		CPU    int    `yaml:"cpu"`
+		Memory string `yaml:"memory"`
+	} `yaml:"resources"`
 }
 
 // Grid is the grid a build's actions run on, and how it is asked.
@@ -118,7 +127,7 @@ func Read(path string) (File, error) {
 // document or the mark that ends one (...), an anchor, an alias, a merge
 // key and a tag are refused by name, so that every value is read where
 // it is written; version is the integer written 1; and everything else
-// but grid.tls, which is true or false, is a text written as one, never
+// but worker.resources.cpu (a positive integer) and grid.tls, which is true or false, is a text written as one, never
 // a null, a truth or a number taken for one, with no control character
 // in it and no key of no name.
 func Parse(raw []byte, path string) (File, error) {
@@ -152,6 +161,14 @@ func Parse(raw []byte, path string) (File, error) {
 	}
 	if said.Version != Version {
 		return File{}, fmt.Errorf("the build's settings (%s): version is %d, and this daemon reads version %d", path, said.Version, Version)
+	}
+	if said.Worker != nil {
+		root := document.Content[0]
+		for i := 0; i < len(root.Content); i += 2 {
+			if key := root.Content[i].Value; key != "version" && key != "worker" {
+				return File{}, in(fmt.Errorf("worker selects embedded execution and cannot be combined with %s", key))
+			}
+		}
 	}
 	return said, nil
 }
@@ -192,6 +209,10 @@ func plainly(node *yaml.Node, at string) error {
 		case ".version":
 			if kind != "!!int" || strings.Trim(node.Value, "0123456789") != "" {
 				return wrong(node, "version is an integer, written as 1")
+			}
+		case ".worker.resources.cpu":
+			if kind != "!!int" || strings.Trim(node.Value, "0123456789") != "" || strings.HasPrefix(node.Value, "0") {
+				return wrong(node, "worker.resources.cpu must be a positive decimal integer")
 			}
 		case ".grid.tls":
 			if kind != "!!bool" {

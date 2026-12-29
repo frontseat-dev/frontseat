@@ -1128,6 +1128,9 @@ pub struct Action {
     /// They add evidence of reads and never remove declared inputs.
     #[prost(message, repeated, tag = "22")]
     pub depfiles: ::prost::alloc::vec::Vec<Depfile>,
+    /// Optional scheduling estimates. They never change the command.
+    #[prost(message, optional, tag = "23")]
+    pub resources: ::core::option::Option<ActionResources>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
@@ -1176,6 +1179,17 @@ pub mod action {
         #[prost(message, tag = "18")]
         SharedBuild(super::SharedBuild),
     }
+}
+/// ActionResources describes the action and all of its child processes.
+/// Both estimates must be positive when supplied.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ActionResources {
+    /// CPU cores used concurrently.
+    #[prost(uint32, tag = "1")]
+    pub cpu: u32,
+    /// Peak resident memory in bytes.
+    #[prost(uint64, tag = "2")]
+    pub memory_bytes: u64,
 }
 /// Depfile identifies one target in a compiler's Make-style report.
 /// Both names are plain paths relative to the project. Inside the report

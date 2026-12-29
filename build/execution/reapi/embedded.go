@@ -23,7 +23,7 @@ import (
 // LocalRunner runs a staged action on a trusted host on a cache miss.
 type LocalRunner interface {
 	RecordsLocally() bool
-	Run(context.Context, *repb.Digest, *repb.Action, bool) (*repb.ActionResult, error)
+	Run(context.Context, *repb.Digest, *repb.Action, bool, int64, int64) (*repb.ActionResult, error)
 }
 
 // Embedded owns a private CAS and ActionCache connection. The storage

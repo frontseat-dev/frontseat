@@ -85,7 +85,8 @@ type Config struct {
 	Plugins  [][]byte
 	// LocalStorage selects trusted host execution with a private cache.
 	// The daemon takes ownership of the connection.
-	LocalStorage *grpc.ClientConn
+	LocalStorage            *grpc.ClientConn
+	WorkerCPU, WorkerMemory int64
 	// OutputCache opens the private disk cache on the first remote output read.
 	OutputCache func(context.Context) (*grpc.ClientConn, error)
 	Grid        Grid
@@ -121,10 +122,10 @@ func LaunchAction(ctx context.Context, directory string) error {
 	return embedded.Launch(ctx, directory)
 }
 
-// Embedded uses the storage connection for blobs and results only.
+// Embedded shares storage and resource reservations between checkouts.
 // Commands run in the caller, never in the shared storage service.
 func Embedded(ctx context.Context, storage *grpc.ClientConn) (*reapi.Grid, error) {
-	return reapi.Embedded(ctx, storage, embedded.NewRunner(storage))
+	return reapi.Embedded(ctx, storage, embedded.NewRunner(storage, 0, 0))
 }
 
 // New opens the grid and plugin runtime, then serves the build API. Close
@@ -137,7 +138,7 @@ func New(ctx context.Context, config Config) (*Daemon, error) {
 		if config.Grid.Address != "" {
 			return nil, fmt.Errorf("cannot select both embedded and remote execution")
 		}
-		grid, err = Embedded(ctx, config.LocalStorage)
+		grid, err = reapi.Embedded(ctx, config.LocalStorage, embedded.NewRunner(config.LocalStorage, config.WorkerCPU, config.WorkerMemory))
 	} else {
 		grid, err = dial(ctx, config.Grid, config.Log)
 	}

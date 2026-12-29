@@ -12,7 +12,7 @@ local runner(slot, properties=[]) = {
   endpoint: { address: 'unix://' + root + '/' + slot + '.sock' },
   concurrency: 1,
   platform: { properties: base + properties },
-  workerId: { host: 'macos', slot: slot },
+  workerId: common.workerId('macos', slot, host),
   buildDirectoryOwnerUserId: host.uid,
   buildDirectoryOwnerGroupId: host.gid,
 };

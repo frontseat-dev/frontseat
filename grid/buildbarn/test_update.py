@@ -80,7 +80,16 @@ class GridPins(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "recorder"):
                 update.latest("bb-remote-execution", "v0.0.0-20261223194455-000000000000")
 
-    def test_worker_and_scheduler_must_match(self):
+    def test_scheduler_and_recorder_use_workspace_binaries(self):
+        for name, binary in (("scheduler", "bb_scheduler"), ("recorder", "bb_worker")):
+            service = self.services[name]
+            self.assertEqual(Path(service["build"]["context"]).resolve(), Path("target/grid").resolve())
+            self.assertIn(binary, Path("mise.toml").read_text())
+        frontend = Path("grid/buildbarn/config/frontend.jsonnet").read_text()
+        for header in ("frontseat-cpu", "frontseat-memory-bytes"):
+            self.assertIn(f'"{header}": incomingGRPCMetadata."{header}"', frontend)
+
+    def test_worker_and_runner_must_match(self):
         text = Path("grid/buildbarn/compose.yaml").read_text()
         with self.assertRaises(ValueError):
             update.check_images(text.replace("bb-worker:20", "bb-worker:19"))
@@ -89,6 +98,6 @@ class GridPins(unittest.TestCase):
         text = update.COMPOSE.read_text()
         update.check_images(text)
         with self.assertRaises(ValueError):
-            update.check_images(text.replace("bb-scheduler:20", "bb-scheduler:19"))
+            update.check_images(text.replace("bb-runner-installer:20", "bb-runner-installer:19"))
         with self.assertRaises(ValueError):
             update.check_images(text.replace("bb-storage:20", "bb-storage:19"))

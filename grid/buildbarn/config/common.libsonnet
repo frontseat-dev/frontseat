@@ -10,6 +10,13 @@ local base = [
   { name: 'OSFamily', value: 'linux' },
 ];
 {
+  // Both worker processes advertise one shared capacity for the host.
+  workerId(name, slot, host):: {
+    host: name,
+    slot: slot,
+    cpu: std.toString(std.max(1, host.cpus - 1)),
+    memoryBytes: std.toString(std.floor(host.memory * 0.75)),
+  },
   blockStore(file, size, index, newBlocks):: {
     keyLocationMap: index + {
       maximumGetAttempts: 16,

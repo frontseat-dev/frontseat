@@ -147,10 +147,10 @@ pub(super) fn producer(
             .iter()
             .map(|directory| Input::source(format!("!{}/**", literal(directory)))),
     );
-    Action {
+    crate::actions::compile_resources(Action {
         tools,
         ..Action::new(frontseat_plugin::kinds::GENERATE, command)
-    }
+    })
     .inputs([Input::set(crate::inputs::LISTED)])
     .inputs(module)
     .inputs(beside.iter().cloned())

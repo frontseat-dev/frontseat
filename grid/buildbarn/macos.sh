@@ -28,7 +28,8 @@ mkdir "$root"/{build,native,cache}
 chflags hidden "$root"
 touch "$root/.metadata_never_index"
 cp grid/buildbarn/config/{macos.jsonnet,worker.jsonnet,common.libsonnet} "$root/"
-printf '{"root":"%s","uid":%s,"gid":%s}\n' "$root" "$EUID" "$(id -g)" > "$root/host.json"
+printf '{"root":"%s","uid":%s,"gid":%s,"cpus":%s,"memory":%s}\n' "$root" "$EUID" "$(id -g)" \
+  "$(sysctl -n hw.logicalcpu)" "$(sysctl -n hw.memsize)" > "$root/host.json"
 for slot in observe plain egress; do
   dir=native
   if [[ $slot == observe ]]; then dir=build; fi

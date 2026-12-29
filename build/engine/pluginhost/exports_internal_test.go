@@ -159,3 +159,19 @@ func TestNativeReportsAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResourceEstimatesRequireCPUAndMemory(t *testing.T) {
+	for _, tc := range []struct {
+		cpu    uint32
+		memory uint64
+		valid  bool
+	}{
+		{2, 1 << 30, true}, {0, 1 << 30, false}, {1, 0, false}, {1, 1 << 63, false},
+	} {
+		p := exporting()
+		p.Actions[0].Resources = &pluginv1.ActionResources{Cpu: tc.cpu, MemoryBytes: tc.memory}
+		if err := checkProject("p", "", p, map[string]bool{}); (err == nil) != tc.valid {
+			t.Errorf("%v: %v", tc, err)
+		}
+	}
+}

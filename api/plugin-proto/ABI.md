@@ -17,6 +17,11 @@ or host imports of its own.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
+ABI 58 adds optional `Action.resources`. CPU count and memory bytes are
+positive estimates for the whole action including its children. Memory
+must fit a signed 64-bit byte count. These guide admission only. Plugins
+must include tool parallelism settings in the command itself.
+
 ABI 57 adds `SharedFetch.tool_files`. A shared fetch command may select
 a nonempty list of distinct, exact regular file paths per declared tool,
 relative to its installation. Paths must be clean, use forward slashes
@@ -72,7 +77,7 @@ its inputs are unchanged. An older host could reuse a stale audit result.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 57. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 58. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |

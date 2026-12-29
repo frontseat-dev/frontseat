@@ -55,6 +55,7 @@ func storageBackend(dir string, size, index int64) *store.BlobAccessConfiguratio
 // The caller owns the directories and process lock, and must stop the server
 // and join handlers before returning. Storage flushes before Serve returns.
 func (size Size) Serve(ctx context.Context, content, actions, mappings string, server *grpc.Server, serve func(context.Context) error) error {
+	protocol.RegisterBudget(server)
 	chunks := storageBackend(content, size.Content-size.Content/16, size.ContentIndex-size.ContentIndex/16)
 	chunks.GetLocal().ChunkingParameters = &re.RepMaxCdcParams{MinChunkSizeBytes: 256 << 10, HorizonSizeBytes: 64 << 10}
 	config := &store.BlobstoreConfiguration{

@@ -38,8 +38,8 @@ func TestEmbeddedInputsArePrivateAndReused(t *testing.T) {
 		t.Skip("APFS clones")
 	}
 	base := &countedFiles{}
-	pool := newInputs(base, 2)
-	one, release, err := pool.acquire(t.Context(), false)
+	pool := &inputs{base: base}
+	one, release, err := pool.acquire(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,16 +47,11 @@ func TestEmbeddedInputsArePrivateAndReused(t *testing.T) {
 	if name := filepath.Base(pool.root); name[0] != '.' || filepath.Ext(name) != ".noindex" {
 		t.Errorf("input cache is visible to browsing: %q", name)
 	}
-	two, done, err := pool.acquire(t.Context(), false)
+	two, done, err := pool.acquire(false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer done()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, _, err := pool.acquire(ctx, false); err == nil {
-		t.Fatal("cancelled wait admitted")
-	}
 	root := t.TempDir()
 	dir, err := action.Open(root)
 	if err != nil {
@@ -90,8 +85,8 @@ func TestEmbeddedInputsArePrivateAndReused(t *testing.T) {
 
 func TestOversizedInputsBypassTheCloneCache(t *testing.T) {
 	base := &countedFiles{}
-	pool := newInputs(base, 1)
-	files, done, err := pool.acquire(t.Context(), false)
+	pool := &inputs{base: base}
+	files, done, err := pool.acquire(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,18 +107,15 @@ func TestOversizedInputsBypassTheCloneCache(t *testing.T) {
 	}
 }
 
-func TestRecordedInputsOnlyReserveASlot(t *testing.T) {
+func TestRecordedInputsSkipTheCloneCache(t *testing.T) {
 	base := &countedFiles{}
-	pool := newInputs(base, 1)
-	files, release, err := pool.acquire(t.Context(), true)
+	pool := &inputs{base: base}
+	files, release, err := pool.acquire(true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	if files != base || pool.root != "" || pool.active != 0 {
 		t.Fatal("recorded action created a native clone cache")
-	}
-	if pool.slots.TryAcquire(1) {
-		t.Fatal("recorded action did not reserve its slot")
 	}
 }

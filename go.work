@@ -20,7 +20,7 @@ use (
 )
 
 // The recorder fork tracks the Buildbarn release used by the grid.
-replace github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851 => github.com/frontseat-dev/bb-remote-execution v0.0.0-20261229082458-77d7d4997eec
+replace github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851 => github.com/frontseat-dev/bb-remote-execution v0.0.0-20261229101512-1c1293d483cd
 
 // Unpublished sibling modules resolve from this checkout.
 replace (

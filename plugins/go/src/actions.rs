@@ -627,9 +627,22 @@ fn compiling_apart(
     tags: &[String],
     vetted: bool,
 ) -> Action {
-    Action::new(name, apart(name, from, flags, tags, vetted))
+    compile_resources(Action::new(name, apart(name, from, flags, tags, vetted)))
         .tool("go")
         .output(Output::required(BUILD_CACHE))
+}
+
+// The go command derives its default package parallelism from GOMAXPROCS.
+// Pin it in the command so embedded and remote builds run the same tool.
+pub(super) fn compile_resources(mut action: Action) -> Action {
+    const CPU: u32 = 4;
+    action
+        .command
+        .as_mut()
+        .unwrap()
+        .environment
+        .insert("GOMAXPROCS".into(), CPU.to_string());
+    action.resources(CPU, 4 << 30)
 }
 
 /// Only a known matching worker can supply a target's native library.
@@ -742,7 +755,8 @@ pub(super) fn standard_library(
         command
             .environment
             .retain(|name, _| ALIKE.contains(&name.as_str()));
-        let action = Action::shared_build(name, command, [BUILD_CACHE]).tool("go");
+        let action =
+            compile_resources(Action::shared_build(name, command, [BUILD_CACHE])).tool("go");
         built.push(match platform {
             Some((os, arch)) => made_for(action, os, arch),
             None => action,
@@ -1329,9 +1343,14 @@ pub(super) fn actions(
     if let Some(flag) = &version {
         compiling.insert(compiling.len() - 1, flag.clone());
     }
-    let mut compile = action(COMPILE, with_build_cache(compiling), BUILT, &[embeds])
-        .inputs(debugged)
-        .output(Output::optional(PROGRAMS));
+    let mut compile = compile_resources(action(
+        COMPILE,
+        with_build_cache(compiling),
+        BUILT,
+        &[embeds],
+    ))
+    .inputs(debugged)
+    .output(Output::optional(PROGRAMS));
     // Only the action that links the programs is given the version: the
     // tests and the checks of a module are the same from one release to
     // the next.
@@ -1340,7 +1359,7 @@ pub(super) fn actions(
     }
     // JSON separates findings from tool failures. Include the worker’s actual
     // module directory so cached absolute positions can be made relative.
-    let lint = action(
+    let lint = compile_resources(action(
         LINT,
         // -trimpath as every build of the module says, so that what
         // vet compiles to read is what the cache it is given holds: the
@@ -1362,7 +1381,7 @@ pub(super) fn actions(
         ),
         TESTED,
         &[embeds, test_embeds],
-    )
+    ))
     .inputs(plain.clone())
     .check();
     // gofmt -l names what it would change and writes nothing: a check.
@@ -1430,12 +1449,12 @@ pub(super) fn actions(
             } else {
                 format!("./{directory}")
             });
-            let mut package = action(
+            let mut package = compile_resources(action(
                 &format!("package/{name}-{os}-{arch}"),
                 with_build_cache(arguments),
                 BUILT,
                 &[embeds],
-            )
+            ))
             // What the module is built with, compiled for this
             // platform, where anything was listed: a module whose
             // packages are all for another system than a worker's has
@@ -1683,7 +1702,8 @@ fn tests(
             arguments.push(each.argument.clone());
         }
         let mut build =
-            action(&built, with_build_cache(arguments), TESTED, given).inputs(compiled.cloned());
+            compile_resources(action(&built, with_build_cache(arguments), TESTED, given))
+                .inputs(compiled.cloned());
         let mut pieces = Vec::new();
         for (each, name) in group.iter().map(|each| (each.tested, &each.name)) {
             let directory = &each.directory;
@@ -2203,6 +2223,10 @@ mod tests {
         assert!(reads_a_cache(&tests_alone));
 
         let control = among(&repo, &[""], &[]).unwrap();
+        for name in [super::COMPILE, super::LINT] {
+            let action = control.iter().find(|a| a.name == name).unwrap();
+            assert_eq!(action.resources.as_ref().unwrap().cpu, 4);
+        }
         let apart = apart(&control);
         let names: Vec<&str> = apart.iter().map(|action| action.name.as_str()).collect();
         assert_eq!(
@@ -2243,6 +2267,12 @@ mod tests {
                     std
                 ]
                 .map(Input::output)
+            );
+            let request = layer.resources.as_ref().unwrap();
+            assert_eq!(request.cpu, 4);
+            assert_eq!(
+                layer.command.as_ref().unwrap().environment["GOMAXPROCS"],
+                request.cpu.to_string()
             );
             assert_eq!(
                 layer.outputs,

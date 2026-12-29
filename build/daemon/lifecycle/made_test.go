@@ -574,7 +574,53 @@ func TestEmbeddedMiseUsesProgramIdentity(t *testing.T) {
 		}
 	}
 	check(true)
+	worker := filepath.Join(dir, "frontseat", "build.yaml")
+	testfiles.Write(t, worker, "version: 1\nworker: {resources: {cpu: 2, memory: 2GiB}}\n")
+	before, err := readOf(worker, program, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	again(t, tool, func(b []byte) { b[1<<20] = 'b' })
+	after, err := readOf(worker, program, nil, nil)
+	if err != nil || before.Made == after.Made {
+		t.Errorf("worker missed mise change: %v", err)
+	}
+	if err := os.Remove(worker); err != nil {
+		t.Fatal(err)
+	}
 	check(false)
 	answers(t, made, tool)
+}
+
+func TestWorkerSettingsUseInstalledPluginsAndRejectGridSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	program := filepath.Join(dir, "bin", "frontseat")
+	file := filepath.Join(dir, "frontseat", "build.yaml")
+	testfiles.Write(t, program, "frontseat")
+	testfiles.Write(t, filepath.Join(dir, "plugins", "go.wasm"), "plugin")
+	const worker = "version: 1\nworker:\n  resources:\n    cpu: 4\n    memory: 8GiB\n"
+	testfiles.Write(t, file, worker)
+	_, loaded, err := madeAndRead(t.Context(), time.Now(), file, program, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Settings.Grid.Address != "" || len(loaded.Modules) != 1 || string(loaded.Modules[0]) != "plugin" {
+		t.Fatal(loaded)
+	}
+	testfiles.Write(t, file, strings.Replace(worker, "4", "2", 1))
+	if next, err := readOf(file, program, nil, nil); err != nil || next.Made == loaded.Made {
+		t.Fatalf("worker capacity change: %v", err)
+	}
+	for _, invalid := range []string{
+		worker + "grid: {}\n", worker + "grid:\n  address: grid.example:8980\nplugins: ../plugins\n",
+		strings.Replace(worker, "4", "0", 1), strings.Replace(worker, "4", "'4'", 1),
+		strings.Replace(worker, "8GiB", "8", 1), strings.Replace(worker, "8GiB", "0GiB", 1),
+		strings.Replace(worker, "8GiB", "999999999999GiB", 1),
+	} {
+		testfiles.Write(t, file, invalid)
+		if _, err := readOf(file, program, nil, nil); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
 }
