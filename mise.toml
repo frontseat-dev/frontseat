@@ -125,17 +125,12 @@ modules=$(go list -m | sed 's|$|/...|')
 go vet $modules
 artifacts=$(go run ./specs/cmd/prepare-modules)
 export FRONTSEAT_TEST_ARTIFACTS="$artifacts"
-# The provider deadline also applies under race instrumentation. Run
-# pluginhost (including its nested test process) without competing suites.
-host=$(go list ./build/engine/pluginhost)
-go test -count=1 -race -parallel=1 "$host"
-packages=$(go list $modules)
-modules=$(printf '%s\n' "$packages" | grep -Fvx "$host")
 if [ -n "${FRONTSEAT_TEST_GRID:-}" ]; then
   # Run checkout scenarios alone. Their individual limits include a 30m
   # self-build and a 45m self-test, longer than Go's default package timeout.
   checkout=$(go list ./specs/checkout)
-  modules=$(printf '%s\n' "$modules" | grep -Fvx "$checkout")
+  packages=$(go list $modules)
+  modules=$(printf '%s\n' "$packages" | grep -Fvx "$checkout")
 fi
 go test -count=1 -race $modules
 if [ -n "${FRONTSEAT_TEST_GRID:-}" ]; then
