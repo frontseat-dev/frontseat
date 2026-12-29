@@ -167,6 +167,13 @@ impl Action {
         }
     }
 
+    /// Estimated total CPU and memory for the tool and its children.
+    #[must_use]
+    pub fn resources(mut self, cpu: u32, memory_bytes: u64) -> Self {
+        self.resources = Some(crate::wire::ActionResources { cpu, memory_bytes });
+        self
+    }
+
     /// The same action, run with a tool the repository pins.
     #[must_use]
     pub fn tool(mut self, tool: impl Into<String>) -> Self {

@@ -1110,12 +1110,14 @@ fn modules_built_alike_share_one_standard_library_and_no_other() {
             told.iter()
                 .filter(|name| !platform.contains(name))
                 .collect::<Vec<_>>(),
-            [&"CGO_ENABLED", &"GODEBUG"],
+            [&"CGO_ENABLED", &"GODEBUG", &"GOMAXPROCS"],
             "{}",
             std.name
         );
         assert_eq!(command.environment["CGO_ENABLED"], "0");
         assert_eq!(command.environment["GODEBUG"], "goindex=0");
+        assert_eq!(command.environment["GOMAXPROCS"], "4");
+        assert_eq!(std.resources.as_ref().unwrap().cpu, 4);
         assert!(command.arguments[2].contains("GOWORK=off \"$@\" std"));
         // As every layer compiles: -trimpath, and the build tags.
         assert_eq!(

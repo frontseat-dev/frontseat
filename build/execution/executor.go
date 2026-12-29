@@ -113,6 +113,8 @@ func Reaching(platform map[string]string) map[string]string {
 
 // Action is what an executor is asked to run.
 type Action struct {
+	// CPU and MemoryBytes are scheduling estimates only.
+	CPU, MemoryBytes int64
 	// Label is the action's label, for what the executor reports.
 	Label string
 	// Root is the directory the inputs are read from, where the daemon

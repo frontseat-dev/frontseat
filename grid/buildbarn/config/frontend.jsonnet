@@ -12,6 +12,8 @@ local common = import 'common.libsonnet';
         addMetadataJmespathExpression: {
           expression: |||
             {
+              "frontseat-cpu": incomingGRPCMetadata."frontseat-cpu",
+              "frontseat-memory-bytes": incomingGRPCMetadata."frontseat-memory-bytes",
               "build.bazel.remote.execution.v2.requestmetadata-bin": incomingGRPCMetadata."build.bazel.remote.execution.v2.requestmetadata-bin"
             }
           |||,

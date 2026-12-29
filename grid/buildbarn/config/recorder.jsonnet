@@ -55,7 +55,7 @@ local slots = ['observe', 'observe-2', 'observe-3', 'observe-4', 'changes'];
       maximumFilePoolSizeBytes: quota,
       recordInputRootAccesses: true,
       platform: common.offline,
-      workerId: { host: 'compose', slot: slot },
+      workerId: common.workerId('compose', slot, import '/host.json'),
     }],
   } for slot in slots],
 }

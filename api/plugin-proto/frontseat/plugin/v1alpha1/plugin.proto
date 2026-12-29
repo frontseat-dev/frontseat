@@ -968,6 +968,17 @@ message Action {
   // Depfiles are optional native dependency reports of a build.
   // They add evidence of reads and never remove declared inputs.
   repeated Depfile depfiles = 22;
+  // Optional scheduling estimates. They never change the command.
+  ActionResources resources = 23;
+}
+
+// ActionResources describes the action and all of its child processes.
+// Both estimates must be positive when supplied.
+message ActionResources {
+  // CPU cores used concurrently.
+  uint32 cpu = 1;
+  // Peak resident memory in bytes.
+  uint64 memory_bytes = 2;
 }
 
 // Depfile identifies one target in a compiler's Make-style report.

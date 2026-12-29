@@ -126,7 +126,7 @@ func Serve(ctx context.Context, o Options) error {
 	}
 	ctx = apart(signals.Context(ctx))
 	config := service.Config{Workspace: directory, System: chosen.System(), Plugins: read.Modules, Grid: read.Settings.Grid, Platform: read.Settings.Platform, Platforms: read.Settings.Platforms, Telemetry: signals, Builds: filepath.Join(o.State, Builds), Compiled: o.Compiled, Files: filepath.Join(o.State, Files), Program: read.Made.Program, Given: read.Settings.Given, Mounted: alone, Log: os.Stderr, Made: made}
-	if o.Settings == "" {
+	if read.Settings.Grid.Address == "" {
 		root, err := ConfigDirectory()
 		if err != nil {
 			return err
@@ -136,6 +136,8 @@ func Serve(ctx context.Context, o Options) error {
 			return err
 		}
 		config.LocalStorage = storage.conn
+		config.WorkerCPU = int64(read.Settings.WorkerCPU)
+		config.WorkerMemory = read.Settings.WorkerMemory
 	} else {
 		config.OutputCache = func(ctx context.Context) (*grpc.ClientConn, error) {
 			root, err := ConfigDirectory()
@@ -291,6 +293,14 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 		if err != nil {
 			return Loaded{}, err
 		}
+		if read.WorkerCPU > 0 {
+			local, err := installedPlugins(program)
+			if err != nil {
+				return Loaded{}, err
+			}
+			local.WorkerCPU, local.WorkerMemory = read.WorkerCPU, read.WorkerMemory
+			read = local
+		}
 	}
 	made.Lists(read.PluginDirectory, settings.Module)
 	// Settings identity includes every input by content. Executables
@@ -312,7 +322,7 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 	// same block digest, with watch data taken from the same read.
 	itself := len(read.Plugins)
 	files := append(slices.Clone(read.Plugins), program)
-	if path == "" {
+	if read.Grid.Address == "" {
 		if tool, err := exec.LookPath("mise"); err == nil && filepath.IsAbs(tool) {
 			files = append(files, tool)
 		}
@@ -509,6 +519,10 @@ func installed(program string, made *source.Looks) (settings.Settings, error) {
 			return settings.Settings{}, err
 		}
 	}
+	return installedPlugins(program)
+}
+
+func installedPlugins(program string) (settings.Settings, error) {
 	binary, err := filepath.EvalSymlinks(program)
 	if err != nil {
 		return settings.Settings{}, err

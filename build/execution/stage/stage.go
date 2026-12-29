@@ -635,6 +635,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		platform = execution.Changing(platform)
 	}
 	staged = execution.Action{
+		CPU: int64(action.Declared.GetResources().GetCpu()), MemoryBytes: int64(action.Declared.GetResources().GetMemoryBytes()),
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
 		// sits at its path there in the root.

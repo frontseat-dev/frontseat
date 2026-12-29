@@ -51,7 +51,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"release":           releaseFixture(),
 		"github":            githubFixture(),
 		"go": {
-			ABI: 57, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.work", "!**/testdata/**"}, Metadata: []*pluginv1.MetadataProvider{{Filename: "go.mod", Embedded: "modfile"}, {Filename: "go.work", Tool: "go", Arguments: []string{"work", "edit", "-json"}, Environment: map[string]string{"GOTOOLCHAIN": "local", "GOWORK": "off"}}}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
+			ABI: 58, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.work", "!**/testdata/**"}, Metadata: []*pluginv1.MetadataProvider{{Filename: "go.mod", Embedded: "modfile"}, {Filename: "go.work", Tool: "go", Arguments: []string{"work", "edit", "-json"}, Environment: map[string]string{"GOTOOLCHAIN": "local", "GOWORK": "off"}}}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
 			Absent: files{}, Malformed: fixtureSource(t, "go", "malformed"), ErrorCode: "INVALID_MANIFEST",
 			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: slices.Concat(expectedGoStandardLibrary(), expectedGoEvaluations()), InputSets: []*pluginv1.InputSet{{Name: "listed", AcceptsGenerated: true, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: "**"}}}, Excerpted: goExcerpted, Placeholders: []string{"**", "!**/*.{go,c,cc,cpp,cxx,m,h,hh,hpp,hxx,f,F,for,f90,s,S,sx,swig,swigcxx}", "!**/go.mod", "!**/go.sum", "!**/go.work", "!**/go.work.sum", "!**/vendor/modules.txt", "!**/mise.toml", "!**/mise.lock"}}, {Name: "imported", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}, Excerpted: goExcerpted}, {Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}, {Name: "formatted", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("!**/testdata/**")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
@@ -141,7 +141,7 @@ func expectedGoEvaluations() []*pluginv1.Action {
 func expectedGoStandardLibrary() []*pluginv1.Action {
 	std := func(name string, flags ...string) *pluginv1.Action {
 		return &pluginv1.Action{
-			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", standardAlike, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0"}},
+			Resources: &pluginv1.ActionResources{Cpu: 4, MemoryBytes: 4 << 30}, Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", standardAlike, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOMAXPROCS": "4"}},
 			Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}},
 		}
 	}
@@ -251,7 +251,7 @@ func expectedGoPlan() []*pluginv1.Action {
 			script = vettedAlike
 		}
 		return &pluginv1.Action{
-			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", script, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
+			Resources: &pluginv1.ActionResources{Cpu: 4, MemoryBytes: 4 << 30}, Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", script, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOMAXPROCS": "4", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
 			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with/go.mod"), pluginhosttest.OutputInput("~/built-with/go.sum"), pluginhosttest.OutputInput(packages), pluginhosttest.OutputInput(std)}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
@@ -309,6 +309,10 @@ func expectedGoPlan() []*pluginv1.Action {
 		Command: &pluginv1.Command{Arguments: []string{"~/go/bin/hello"}},
 		Inputs:  []*pluginv1.Input{pluginhosttest.OutputInput("compile")},
 		Kind:    &pluginv1.Action_Program{Program: &pluginv1.Program{}},
+	}
+	for _, a := range []*pluginv1.Action{lint, compile, build} {
+		a.Resources = &pluginv1.ActionResources{Cpu: 4, MemoryBytes: 4 << 30}
+		a.Command.Environment["GOMAXPROCS"] = "4"
 	}
 	return []*pluginv1.Action{list, plain, plainWorkspace, unoptimized, unoptimizedWorkspace, lint, format, compile, build, own, ledger, run}
 }
@@ -570,7 +574,7 @@ func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
 func githubFixture() conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_PRODUCTION, Tools: map[string]string{"gh": "2.105.0"}}
 	fixture := arrangingNothing(context, conformance.Fixture{
-		Name: "github", ABI: 57, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
+		Name: "github", ABI: 58, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
 		Source: files{"frontseat.yaml": "plugins:\n  github: {}\n"}, Absent: files{},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{""}},
 		Projects: []*pluginv1.Project{{Kind: "github-repository", Name: "github", Manifest: "frontseat.yaml", Actions: []*pluginv1.Action{{

@@ -48,7 +48,10 @@ services:
     depends_on:
       init: {condition: service_completed_successfully}
   scheduler:
-    image: ghcr.io/buildbarn/bb-scheduler:20261223T194455Z-1ff8201@sha256:c645ace6a9ec6a501cdf735ba91400ba0ddfb95bb79f67a8eefa10101a69383f
+    platform: linux/arm64
+    build:
+      context: ../../target/grid
+      dockerfile: ../../grid/buildbarn/Scheduler.Dockerfile
     user: "65532:65532"
     restart: unless-stopped
     volumes:
@@ -82,6 +85,7 @@ services:
     user: "65532:65532"
     restart: unless-stopped
     volumes:
+      - ../../target/grid/host.json:/host.json:ro
       - ./config:/config:ro
       - arm64-offline:/queues/arm64-offline
       - arm64-egress:/queues/arm64-egress
@@ -97,6 +101,7 @@ services:
     cap_add: [SYS_ADMIN]
     devices: [/dev/fuse]
     volumes:
+      - ../../target/grid/host.json:/host.json:ro
       - ./config:/config:ro
       - recorder-inputs:/backing
       - observe-socket:/sockets/observe

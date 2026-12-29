@@ -29,6 +29,8 @@ import (
 
 // Settings are what a build daemon is told.
 type Settings struct {
+	WorkerCPU    int
+	WorkerMemory int64
 	// Plugins are the plugins' wasm modules, by path: every
 	// <name>.wasm of PluginDirectory, as it was listed (Modules).
 	Plugins         []string
@@ -91,6 +93,21 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 			return path
 		}
 		return filepath.Join(dir, path)
+	}
+	if f.Worker != nil {
+		r := f.Worker.Resources
+		if r.CPU <= 0 {
+			return Settings{}, errors.New("worker.resources.cpu is required")
+		}
+		for unit, scale := range map[string]int64{"MiB": 1 << 20, "GiB": 1 << 30} {
+			if digits, ok := strings.CutSuffix(r.Memory, unit); ok {
+				n, err := strconv.ParseUint(digits, 10, 63)
+				if err == nil && n > 0 && n <= uint64((1<<63-1)/scale) {
+					return Settings{WorkerCPU: r.CPU, WorkerMemory: int64(n) * scale}, nil
+				}
+			}
+		}
+		return Settings{}, errors.New("worker.resources.memory must be a positive whole number of MiB or GiB")
 	}
 	if f.Plugins == "" {
 		return Settings{}, errors.New("plugins names no directory: a daemon with no plugin builds nothing")

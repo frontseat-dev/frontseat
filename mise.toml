@@ -89,7 +89,8 @@ run = [
 [tasks.start]
 description = "Start the optional local Buildbarn grid"
 run = [
-  "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o target/grid/bb_worker github.com/buildbarn/bb-remote-execution/cmd/bb_worker",
+  "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o target/grid/ github.com/buildbarn/bb-remote-execution/cmd/bb_worker github.com/buildbarn/bb-remote-execution/cmd/bb_scheduler",
+  "sh grid/buildbarn/capacity.sh",
   "for slot in observe observe-2 observe-3 observe-4 changes; do mkdir -p target/grid-mounts/$slot/build; done",
   "docker compose -f grid/buildbarn/compose.yaml up --build -d",
 ]

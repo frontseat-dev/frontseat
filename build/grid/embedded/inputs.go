@@ -13,7 +13,6 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
-	"golang.org/x/sync/semaphore"
 
 	"github.com/frontseat-dev/frontseat/build/grid/internal/action"
 )
@@ -28,10 +27,8 @@ func scratchDirectory(parent, prefix string) (string, error) {
 	return os.MkdirTemp(parent, prefix)
 }
 
-// Limit working trees before they start materializing. Overlapping local
-// actions share a bounded cache which disappears when the last one ends.
+// Overlapping local actions share a bounded cache which disappears when the last one ends.
 type inputs struct {
-	slots  *semaphore.Weighted
 	base   rcas.FileFetcher
 	mu     sync.Mutex
 	active int
@@ -40,38 +37,28 @@ type inputs struct {
 	files  rcas.FileFetcher
 }
 
-func newInputs(base rcas.FileFetcher, limit int) *inputs {
-	return &inputs{slots: semaphore.NewWeighted(int64(limit)), base: base}
-}
-
-func (p *inputs) acquire(ctx context.Context, observed bool) (rcas.FileFetcher, func(), error) {
-	if err := p.slots.Acquire(ctx, 1); err != nil {
-		return nil, nil, err
-	}
+func (p *inputs) acquire(observed bool) (rcas.FileFetcher, func(), error) {
 	if observed || runtime.GOOS != "darwin" {
-		return p.base, func() { p.slots.Release(1) }, nil
+		return p.base, func() {}, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.active == 0 {
 		root, err := scratchDirectory("", "frontseat-inputs-")
 		if err != nil {
-			p.slots.Release(1)
 			return nil, nil, err
 		}
 		dir, err := action.Open(root)
 		if err != nil {
 			os.RemoveAll(root)
-			p.slots.Release(1)
 			return nil, nil, err
 		}
 		if err := probeClone(dir); err != nil {
 			dir.Close()
 			os.RemoveAll(root)
 			if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS) {
-				return p.base, func() { p.slots.Release(1) }, nil
+				return p.base, func() {}, nil
 			}
-			p.slots.Release(1)
 			return nil, nil, err
 		}
 		p.root, p.dir = root, dir
@@ -102,7 +89,6 @@ func probeClone(dir filesystem.Directory) error {
 }
 
 func (p *inputs) release() {
-	defer p.slots.Release(1)
 	p.mu.Lock()
 	p.active--
 	if p.active != 0 {

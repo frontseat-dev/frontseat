@@ -1,6 +1,7 @@
 package reapi_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -603,5 +605,25 @@ func TestACacheHitSkipsInputChecksWhenOutputsDoNotOverlapInputs(t *testing.T) {
 		if result.Cached != step.hit || (checks == 0) != step.hit {
 			t.Fatalf("%s: cached=%v, input checks=%d", step.name, result.Cached, checks)
 		}
+	}
+}
+
+func TestResourceRequestsTravelOutsideTheActionDigest(t *testing.T) {
+	got := make(chan [2]string, 2)
+	k := &reapitest.Keeping{OnExecute: func(ctx context.Context) {
+		got <- [2]string{strings.Join(metadata.ValueFromIncomingContext(ctx, "frontseat-cpu"), ","), strings.Join(metadata.ValueFromIncomingContext(ctx, "frontseat-memory-bytes"), ",")}
+	}}
+	g := served(t, k)("")
+	a := anAction(t)
+	a.Fresh = true
+	first := executed(t, g, a)
+	a.CPU, a.MemoryBytes = 3, 8<<30
+	second := executed(t, g, a)
+	if first.Action != second.Action {
+		t.Fatal("resource estimates changed the action digest")
+	}
+	close(got)
+	if before, after := <-got, <-got; before != [2]string{} || after != [2]string{"3", "8589934592"} {
+		t.Fatalf("resource headers: %q then %q", before, after)
 	}
 }

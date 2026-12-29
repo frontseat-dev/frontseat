@@ -569,6 +569,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		if err := checkExcerpts(project, action); err != nil {
 			return wrong("%v", err)
 		}
+		if r := action.GetResources(); r != nil && (r.Cpu == 0 || r.MemoryBytes == 0 || r.MemoryBytes > 1<<63-1) {
+			return wrong("action %q needs positive CPU and memory estimates within the supported range", action.GetName())
+		}
 		if err := checkDepfiles(action); err != nil {
 			return wrong("%v", err)
 		}

@@ -344,6 +344,12 @@ fn production_compiles_in_release() {
     let (_, plan) = planned("production", &valid(), &production, "hello");
     let compile = plan.actions.iter().find(|a| a.name == "compile").unwrap();
     assert!(argues(compile, "--release"));
+    let resources = compile.resources.as_ref().unwrap();
+    assert_eq!(resources.cpu, 4);
+    assert_eq!(
+        compile.command.as_ref().unwrap().environment["CARGO_BUILD_JOBS"],
+        resources.cpu.to_string()
+    );
     assert_eq!(
         compile.command.as_ref().unwrap().environment["CARGO_BUILD_DEP_INFO_BASEDIR"],
         "../"

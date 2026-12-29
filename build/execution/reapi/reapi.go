@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -517,8 +519,15 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 		}
 		running, ran := telemetry.Start(ctx, "grid.run")
 		if g.local != nil {
-			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.record)
+			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.record, action.CPU, action.MemoryBytes)
 		} else {
+			// Scheduling hints belong to Execute alone. Neither the command
+			// nor its platform should change when estimates are adjusted.
+			if action.CPU > 0 && action.MemoryBytes > 0 {
+				running = metadata.AppendToOutgoingContext(running,
+					"frontseat-cpu", strconv.FormatInt(action.CPU, 10),
+					"frontseat-memory-bytes", strconv.FormatInt(action.MemoryBytes, 10))
+			}
 			done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		}
 		telemetry.End(ran, err)

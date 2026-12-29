@@ -32,6 +32,7 @@ import (
 // notes each instance its cache was asked of, and each action it was
 // sent to run.
 type Keeping struct {
+	OnExecute func(context.Context)
 	repb.UnimplementedActionCacheServer
 	repb.UnimplementedExecutionServer
 
@@ -113,6 +114,9 @@ func (k *Keeping) GetActionResult(_ context.Context, request *repb.GetActionResu
 // its result under the instance it was run for, as a worker writes it,
 // saying when each part of the run was, as a worker says it.
 func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_ExecuteServer) error {
+	if k.OnExecute != nil {
+		k.OnExecute(stream.Context())
+	}
 	now := time.Now()
 	stamp := func(at time.Duration) *timestamppb.Timestamp { return timestamppb.New(now.Add(at * time.Millisecond)) }
 	result := &repb.ActionResult{ExitCode: k.ExitCode, StderrRaw: []byte(k.Stderr), ExecutionMetadata: &repb.ExecutedActionMetadata{

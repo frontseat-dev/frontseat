@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
@@ -29,9 +30,10 @@ import (
 	"github.com/frontseat-dev/frontseat/build/grid/internal/protocol"
 )
 
-// Runner executes trusted commands as the daemon user. Only content
-// and action results cross the storage socket.
+// Runner executes trusted commands as the daemon user. The shared storage process also budgets local work.
 type Runner struct {
+	storage     *grpc.ClientConn
+	capacity    protocol.Resources
 	mounts      runnerMounts
 	recording   bool
 	chunks      blobstore.BlobAccess[*chunk.Chunk]
@@ -42,15 +44,20 @@ type Runner struct {
 	directories rcas.DirectoryFetcher
 }
 
-func NewRunner(storage *grpc.ClientConn) *Runner {
+func NewRunner(storage *grpc.ClientConn, cpu, memory int64) *Runner {
+	if cpu == 0 {
+		cpu = max(1, int64(runtime.GOMAXPROCS(0))-1)
+		memory = physicalMemory()
+		memory -= memory / 4
+	}
 	cs := grpcclients.NewCSBlobAccess(storage, false)
 	cms := grpcclients.NewCMSBlobAccess(storage)
-	d := &Runner{recording: recordingAvailable(), chunks: cs, mappings: cms, reads: cachedReads(cas.ReadInfo{
+	d := &Runner{storage: storage, capacity: protocol.Resources{CPU: cpu, Memory: memory}, recording: recordingAvailable(), chunks: cs, mappings: cms, reads: cachedReads(cas.ReadInfo{
 		ChunkBytesReader:     cas.NewChunkBytesReader(cs),
 		ChunkMappingFetcher:  blobstore.NewBlobAccessMappingFetcher(cms),
 		CDCParametersFetcher: capabilities.NewBaseCDCParametersFetcher(cs),
 	}), fetches: semaphore.NewWeighted(4)}
-	d.inputs = newInputs(rcas.NewCASFileFetcher(d.reads), runtime.GOMAXPROCS(0))
+	d.inputs = &inputs{base: rcas.NewCASFileFetcher(d.reads)}
 	dirs := rcas.NewCASDirectoryFetcher(cas.NewMessageReader[re.Directory](d.reads, protocol.MessageLimit), cas.NewStorageBackedStreamReader(d.reads), protocol.MessageLimit, 0)
 	d.directories = rcas.NewCachingDirectoryFetcher(dirs, digest.KeyWithInstance, 1000, 1<<20, eviction.NewLRUSet[rcas.CachingDirectoryFetcherKey]())
 	return d
@@ -62,8 +69,13 @@ func (d *Runner) RecordsLocally() bool { return d.recording }
 type executeAction func(builder.BuildDirectory, pb.RunnerClient, pool.FilePool, ...builder.LocalBuildExecutorOption) (*re.ActionResult, error)
 
 // Run gives each action a fresh working tree, including on a forced rerun.
-func (d *Runner) Run(ctx context.Context, key *re.Digest, act *re.Action, observed bool) (*re.ActionResult, error) {
-	files, release, e := d.inputs.acquire(ctx, observed)
+func (d *Runner) Run(ctx context.Context, key *re.Digest, act *re.Action, observed bool, cpu, memory int64) (*re.ActionResult, error) {
+	ctx, free, err := d.capacity.Reserve(ctx, d.storage, protocol.Resources{CPU: cpu, Memory: memory})
+	if err != nil {
+		return nil, err
+	}
+	defer free()
+	files, release, e := d.inputs.acquire(observed)
 	if e != nil {
 		return nil, e
 	}

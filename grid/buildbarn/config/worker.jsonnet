@@ -18,7 +18,7 @@ local common = import 'common.libsonnet';
       endpoint: { address: 'unix://' + root + '/runner' },
       concurrency: 2,
       platform: queue.platform,
-      workerId: { host: 'compose', slot: queue.name },
+      workerId: common.workerId('compose', queue.name, import '/host.json'),
     }],
   } for queue in common.queues],
   inputDownloadConcurrency: 10,

@@ -46,6 +46,12 @@ daemon stages a setup script for working paths, environment and test
 reports. The script participates in the input digest. The daemon checks
 the action cache by exact key without requiring worker file-access reports.
 
+The client sends resource estimates as optional `frontseat-cpu` and
+`frontseat-memory-bytes` gRPC metadata on Execute. Changing an estimate
+leaves the action digest intact. Other REAPI services can ignore the
+metadata. The [Compose grid](../grid/buildbarn/README.md#worker-capacity)
+forwards both values to the scheduler for admission across queues.
+
 ### Test inputs and cache reuse
 
 Keep package tests and their local fixtures beside the implementation. Use
@@ -106,6 +112,34 @@ and moon matches them in `crates/task/src/task.rs` at 97113e0783. Like
 bob's store in the table above, cache lookup relies on the caller to
 choose the key. The test action selects the files before lookup.
 
+## Worker admission
+
+The [local worker budget](build-settings.md#local-worker-resources) is
+shared across checkout daemons using the same storage socket. The owner
+admits actions in FIFO order after a cache miss. Each action holds a
+stream until its working tree has been released. A disconnected daemon
+loses its reservations. Execution stays in the checkout daemon.
+
+The following sources informed the design at the revisions above.
+
+| Project | Source and behavior | Frontseat decision |
+|---|---|---|
+| Bazel | `src/main/java/com/google/devtools/build/lib/actions/ResourceManager.java` checks multiple resources together. | Reserve CPU and memory atomically. |
+| Buck2 | `app/buck2_action_impl/src/actions/impls/run.rs` assigns a weight to shared actions. | Let plugins estimate the cost of their own actions. |
+| Pants | `src/rust/process_execution/src/bounded.rs` bounds process concurrency by available capacity. | Admit oversized estimates alone to ensure progress. |
+| Please | `src/please.go` configures concurrent build operations. | Keep capacity in machine settings. |
+| Nx | `packages/nx/src/tasks-runner/tasks-schedule.ts` checks whether running tasks allow concurrent work. | Check against active reservations before admitting more work. |
+| moon | `crates/action-pipeline/src/action_pipeline.rs` shares a semaphore among jobs. | Use a shared queue for competing builds. |
+| bob | `bob/bob.go` defaults parallelism from the host CPU count. | Derive defaults locally with headroom. |
+| rules_go | `go/private/rules/binary.bzl` sets `GOMAXPROCS` for the Go wrapper. | Set parallelism in the command where it participates in cache identity. |
+| rules_rust | `rust/private/rustc_resource_set.bzl` defines compiler CPU estimates. | Pair the Cargo estimate with its native job count. |
+
+Buck2's `prelude/go/package_builder.bzl` and Pants's
+`src/python/pants/backend/go/util_rules/build_pkg.py` invoke the Go
+compiler directly. Their compiler flag `-p` names a package. Frontseat's
+Go driver actions use `GOMAXPROCS` to control the driver's default
+parallelism.
+
 ## Shared storage implementation
 
 The [storage client](../build/daemon/lifecycle/storage_client.go) starts a dedicated
@@ -135,8 +169,10 @@ The [Grid workflow](../.github/workflows/grid.yml) checks weekly and on
 manual dispatch from the default branch. It resolves the newest published
 timestamp tag for each upstream repository. The [Go libraries](../build/grid/go.mod)
 and their corresponding [Compose images](../grid/buildbarn/compose.yaml)
-use the same commits. Images are pinned by digest. The scheduler, worker
-and runner installer move together. The asset service has its own release.
+use the same upstream base. Published images are pinned by digest.
+The scheduler and recording worker are built from the fork pinned in
+`go.work`. The ordinary worker and runner installer stay on its upstream
+base until the fork is rebased. The asset service has its own release.
 
 The workflow proposes changes for review. When a candidate patch exists
 but verification fails, it opens a draft. Merging is manual. An unresolved

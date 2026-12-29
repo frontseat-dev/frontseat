@@ -150,10 +150,15 @@ pub(super) fn actions(
         }
     };
     let action = |name: &str, arguments: &[&str]| {
+        const CPU: u32 = 4;
         placed(
-            Action::new(name, cargo(&[arguments, &replace].concat()))
-                .tool(RUST)
-                .inputs(inputs.clone()),
+            Action::new(
+                name,
+                cargo(&[arguments, &replace].concat()).env("CARGO_BUILD_JOBS", CPU.to_string()),
+            )
+            .resources(CPU, 8 << 30)
+            .tool(RUST)
+            .inputs(inputs.clone()),
         )
     };
     let mut compile_arguments = vec!["build", "--locked", "--offline"];

@@ -55,8 +55,27 @@ The recording worker requires Linux FUSE, permission to mount with
 `CAP_SYS_ADMIN` and shared bind mount propagation. The runner containers
 remain unprivileged. Check the Docker host's mount and AppArmor policies
 if the recorder cannot mount. Start from the checkout root with mise.
-It builds the pinned worker and prepares all five mount directories before
-starting Compose.
+It builds the pinned scheduler and recording worker and prepares all five
+mount directories before starting Compose.
+
+### Worker capacity
+
+`mise start` reads the Docker server's CPU count and memory with
+`docker info`. The native Mac worker reads these from `sysctl`. Each
+host advertises all but one CPU (at least one) and 75% of its memory.
+The scheduler groups slots by the `host` in their worker IDs. Plain,
+egress and recording slots on one host share its `cpu` and `memoryBytes`
+budget. The Docker VM and the native Mac have independent budgets even
+when they share physical hardware.
+
+An action without an estimate reserves one CPU and 1 GiB. An oversized
+request runs alone. These reservations control dispatch. A process can
+still use more CPU or memory than estimated.
+
+When upgrading an existing grid or changing Docker's allocation, wait
+for builds to finish, then run `mise stop` followed by `mise start`.
+This keeps cached data and recreates the frontend and workers with the
+current configuration and capacity file. Restart the Mac script separately.
 
 If you edit only the mounted Jsonnet configuration on an existing grid,
 restart the affected services while the grid is idle. For example,
@@ -198,7 +217,7 @@ Run the native mount and grid tests from this checkout with the worker running.
 ```sh
 go test -count=1 -race -tags frontseat_observation ./build/grid/embedded ./build/daemon/lifecycle
 FRONTSEAT_TEST_GRID=127.0.0.1:8980 go test -count=1 -tags frontseat_observation \
-  ./build/execution/reapi -run '^TestComposeMacWorkersAndCache$'
+  ./build/execution/reapi -run '^TestComposeMac(WorkersAndCache|WorkerBudget)$'
 ```
 
 ## Test Linux filesystem recording

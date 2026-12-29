@@ -39,9 +39,48 @@ lose recent entries. Actions with inputs overlapping their outputs use
 only the exact cache locally. Fixed roots, in-place generators and
 service tests require a compatible remote worker.
 
+### Local worker resources
+
+With no settings file, the embedded worker reserves one Go execution slot
+for other work, with at least one slot available for builds. It budgets
+three quarters of physical memory. On Linux it also checks the limit in
+`/sys/fs/cgroup/memory.max` before calculating that share.
+
+To set the local budget explicitly, put both limits in `build.yaml`.
+This file selects the installed plugins and embedded execution. Combining
+`worker` with remote settings is an error.
+
+```yaml
+version: 1
+worker:
+  resources:
+    cpu: 12
+    memory: 32GiB
+```
+
+Use a positive whole number of CPUs and a positive whole number of MiB
+or GiB. Checkouts sharing the private storage socket share this budget.
+When limits change, actions using the previous budget finish before the
+new budget takes effect. Waiting actions enter in request order.
+
+These limits guide scheduling. They do not enforce process memory or
+thread limits. On a cache miss, the worker reserves the plugin's estimate
+for the whole action, defaulting to one CPU and 1 GiB. An action whose
+estimate exceeds the budget runs alone. Changing capacity alone preserves
+action cache keys.
+
+Go compilation and vet use `GOMAXPROCS=4` and request four CPUs and
+4 GiB. Cargo build, test and Clippy use `CARGO_BUILD_JOBS=4` and request
+four CPUs and 8 GiB. These tool settings are part of the command on
+both local and remote workers. A smaller local budget can reduce how
+many actions run together, but the tool settings stay the same.
+
 ## Remote execution
 
-Create the settings file to select a remote grid. The next command replaces
+Configure `grid` to select a remote grid. Its operator controls runner
+concurrency. The [Compose grid](../grid/buildbarn/README.md#worker-capacity)
+calculates its own capacity independently of local settings.
+The next command replaces
 an idle local daemon. A busy daemon must finish first. Invalid settings,
 inaccessible plugins and connection failures stop the command. Frontseat
 never retries a failed remote build on your machine. Removing the file
