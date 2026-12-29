@@ -1,21 +1,6 @@
 local common = import 'common.libsonnet';
 local mib = 1024 * 1024;
-local disk(name, size, index, newBlocks=1) = {
-  local root = '/var/lib/frontseat/' + name,
-  keyLocationMap: {
-    onBlockDevice: { file: { path: root + '/key_location_map', sizeBytes: index } },
-    maximumGetAttempts: 16,
-    maximumPutAttempts: 64,
-  },
-  oldBlocks: 8,
-  currentBlocks: 24,
-  newBlocks: newBlocks,
-  blocksOnBlockDevice: {
-    source: { file: { path: root + '/blocks', sizeBytes: size } },
-    spareBlocks: 3,
-  },
-  persistent: { stateDirectoryPath: root + '/persistent_state', minimumEpochInterval: '300s' },
-};
+local disk = common.persistentStore;
 local access = { getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} } };
 
 {

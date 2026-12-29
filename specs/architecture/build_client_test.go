@@ -1,7 +1,9 @@
 package architecture
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,20 +42,30 @@ func TestBuildClientIsIndependentOfManagedWorkspaces(t *testing.T) {
 }
 
 func TestWorkerIsIndependentOfEmbeddedExecutionAndStorage(t *testing.T) {
-	var runner bool
-	for _, path := range productionImports(t, "./build/grid/cmd/runner") {
+	root := repositoryRoot(t)
+	compose, err := os.ReadFile(filepath.Join(root, "grid/buildbarn/compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(compose), "ghcr.io/buildbarn/bb-runner-installer:") || !strings.Contains(string(compose), "/bb/bb_runner") {
+		t.Fatal("the grid must install and run the upstream Buildbarn runner")
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(root, "grid/buildbarn/Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(dockerfile), "go build") || strings.Contains(string(dockerfile), "build/grid") {
+		t.Fatal("the toolchain image must be independent of Frontseat code")
+	}
+}
+
+func TestEmbeddedExecutionUsesBuildbarnRunner(t *testing.T) {
+	for _, path := range productionImports(t, "./build/grid/embedded") {
 		if path == "github.com/buildbarn/bb-remote-execution/pkg/runner" {
-			runner = true
-		}
-		for _, forbidden := range []string{module + "/build/grid/storage", module + "/build/grid/embedded", "github.com/buildbarn/bb-storage/pkg/blobstore/configuration", "github.com/buildbarn/bb-remote-execution/pkg/builder"} {
-			if beneath(path, forbidden) {
-				t.Errorf("worker imports %s", path)
-			}
+			return
 		}
 	}
-	if !runner {
-		t.Error("worker must use the Buildbarn runner")
-	}
+	t.Fatal("embedded execution must use the upstream Buildbarn runner")
 }
 
 func TestBuildPackageBoundaries(t *testing.T) {

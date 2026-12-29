@@ -200,3 +200,29 @@ func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
 		}
 	}
 }
+
+type recordingHost struct{ execution.Executor }
+
+func (recordingHost) RecordsLocally() bool { return true }
+
+func TestLocalRecordingUsesNoFixedRoot(t *testing.T) {
+	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
+	for _, tc := range []struct {
+		action plan.Action
+		record bool
+	}{{greetTest(""), true}, {modulesFetch(), false}} {
+		p := installed()
+		p.Executor = recordingHost{p.Executor}
+		got, err := Of(t.Context(), snapshot, nil, tc.action, p, &fetched{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var told confine.Action
+		if err := json.Unmarshal(got.Told, &told); err != nil {
+			t.Fatal(err)
+		}
+		if got.Observed != tc.record || (got.Platform[execution.ObserveProperty] == execution.ObserveVersion) != tc.record || told.Root != "" {
+			t.Fatalf("want recorded=%v, got recorded=%v platform=%v root=%q", tc.record, got.Observed, got.Platform, told.Root)
+		}
+	}
+}

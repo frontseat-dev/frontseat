@@ -10,7 +10,7 @@ local common = import 'common.libsonnet';
     native: {
       buildDirectoryPath: root + '/build',
       cacheDirectoryPath: root + '/cache',
-      maximumCacheFileCount: if offline then 100000 else 10000,
+      maximumCacheFileCount: 100000,
       maximumCacheSizeBytes: (if offline then 4 else 1) * 1024 * 1024 * 1024,
       cacheReplacementPolicy: 'LEAST_RECENTLY_USED',
     },
@@ -24,8 +24,8 @@ local common = import 'common.libsonnet';
   inputDownloadConcurrency: 10,
   outputUploadConcurrency: 10,
   directoryCache: {
-    maximumCount: 1000,
-    maximumSizeBytes: 1024 * 1024,
+    maximumCount: 10000,
+    maximumSizeBytes: 16 * 1024 * 1024,
     cacheReplacementPolicy: 'LEAST_RECENTLY_USED',
   },
 }

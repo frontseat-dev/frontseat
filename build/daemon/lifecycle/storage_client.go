@@ -17,7 +17,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+
+	"github.com/frontseat-dev/frontseat/build/daemon/service"
 )
+
+// LaunchAction is the private daemon action entry point.
+func LaunchAction(ctx context.Context, directory string) error {
+	return service.LaunchAction(ctx, directory)
+}
 
 // Storage holds a connection for the lifetime of one checkout daemon.
 // The owner serves local storage only. It has no execution endpoint.

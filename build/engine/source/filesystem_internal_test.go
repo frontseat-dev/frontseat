@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -128,7 +129,7 @@ func TestOfTwoRepositoriesOnlyTheOneWhoseFileSystemIsTrustedIsSaved(t *testing.T
 // trust, that what it knows of it is not kept, with where it is and the
 // file system's name. The controls are the repository on a file system
 // it trusts, of which nothing is said, and the keeper that is saved
-// nowhere, which keeps nothing of any and asks of none.
+// nowhere, which reports no persistence warnings.
 func TestAKeeperSaysOnceWhichRepositoriesItDoesNotKeep(t *testing.T) {
 	tree, _ := one(t)
 	directory, err := filepath.EvalSymlinks(tree.Root)
@@ -167,10 +168,7 @@ func TestAKeeperSaysOnceWhichRepositoriesItDoesNotKeep(t *testing.T) {
 		t.Errorf("of a repository whose file system it trusts the keeper said %v; want nothing", said)
 	}
 
-	unsaved := &Keeper{fileSystem: func(string) (string, bool) {
-		t.Error("a keeper that is saved nowhere asked what file system a repository is on")
-		return exfat("")
-	}}
+	unsaved := &Keeper{fileSystem: exfat}
 	take(t, unsaved, tree)
 	if said := unsaved.Unkept(); said != nil {
 		t.Errorf("a keeper that is saved nowhere said %v; want nothing", said)
@@ -210,7 +208,7 @@ func TestOnlyTheFileSystemsKnownToDateChangesThemselvesAreTrusted(t *testing.T) 
 		0xf2f52010: {"f2fs", true},
 		0xca451a4e: {"bcachefs", true},
 		0x2fc12fc1: {"zfs", true},
-		0x794c7630: {"overlayfs", true},
+		0x794c7630: {"overlayfs", false},
 		0x4d44:     {"msdos", false},
 		0x2011bab0: {"exfat", false},
 		0x65735546: {"fuse", false},
@@ -227,8 +225,8 @@ func TestOnlyTheFileSystemsKnownToDateChangesThemselvesAreTrusted(t *testing.T) 
 			t.Errorf("Linux's %#x is %q, trusted: %t; want %q, %t", magic, name, dates, want.name, want.dates)
 		}
 	}
-	if len(linuxDates) != 8 {
-		t.Errorf("%d file systems of Linux are trusted; want the 8 this test names", len(linuxDates))
+	if len(linuxDates) != 7 {
+		t.Errorf("%d file systems of Linux are trusted; want the 7 this test names", len(linuxDates))
 	}
 	for name, want := range map[string]bool{
 		"apfs": true, "hfs": true,
@@ -241,4 +239,114 @@ func TestOnlyTheFileSystemsKnownToDateChangesThemselvesAreTrusted(t *testing.T) 
 	if len(darwinDates) != 2 {
 		t.Errorf("%d file systems of macOS are trusted; want the 2 this test names", len(darwinDates))
 	}
+}
+
+// Model a filesystem that returns identical stat data after an in-place
+// rewrite. Keep the real bytes and hashes, giving the first read the
+// metadata that the host will report for the second.
+func TestLiveReadsOnUndatedFilesystems(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fs   func(string) (string, bool)
+	}{{"exfat", exfat}, {"unknown", unnamed}, {"nested", dating}} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, file := one(t)
+			k := &Keeper{now: later, fileSystem: tc.fs}
+			snapshot := func() *Snapshot {
+				run := take(t, k, tree)
+				if tc.name == "nested" {
+					// Present the same files below a root on a different device.
+					root, ok := placed(run.repositories[""].directory)
+					if !ok {
+						t.Fatal("no root identity")
+					}
+					root.Device++
+					k.begin(run.Root, map[string]place{"": root}, run.repositories)
+				}
+				return run
+			}
+			a := snapshot()
+			old, err := a.Content(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !snapshot().Holds(t.Context(), a.Holding()) {
+				t.Fatal("unchanged content invalidated")
+			}
+			watch := a.Looks()
+			if changes, err := watch.reread(t.Context(), watch); err != nil || len(changes) != 0 {
+				t.Fatalf("unchanged watch %v %v", changes, err)
+			}
+			if err := os.WriteFile(file, []byte("new text"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo := a.repositories[""]
+			prior := repo.held["file"]
+			prior.looked = look(info)
+			repo.held["file"], repo.listed["file"] = prior, prior.looked
+			at := filepath.Join(repo.directory, "file")
+			k.keep(at, prior)
+			k.rememberContent(at, prior.held.hash, old)
+			watch.files["file"] = prior.looked
+			if changes, err := watch.reread(t.Context(), watch); err != nil || !slices.Equal(changes, []string{"file"}) {
+				t.Errorf("watch missed rewrite: %v %v", changes, err)
+			}
+			if data, err := snapshot().Content(file); err != nil || string(data) != "new text" {
+				t.Errorf("stale bytes %q %v", data, err)
+			}
+			b := snapshot()
+			if b.Holds(t.Context(), a.Holding()) {
+				t.Error("held stale plan")
+			}
+			want, _, _, err := take(t, &Keeper{}, tree).File(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _, _, err := b.File(file); err != nil || got != want {
+				t.Errorf("live hash %s, clean %s, err %v", got, want, err)
+			}
+		})
+	}
+}
+
+// The path disappears during the read, so its filesystem cannot be
+// identified when the watch records the bytes. A successful comparison
+// must not stop later checks, including in copies made for other waits.
+func TestWatchKeepsCheckingBytesWhenFilesystemIsUnknown(t *testing.T) {
+	file, record := readSettled(t, fileSystemOf, func(file string) {
+		if err := os.Rename(file, file+".away"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Rename(file+".away", file); err != nil {
+		t.Fatal(err)
+	}
+	wait := record.With()
+	now, err := wait.lookAt(t.Context(), later())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := wait.reread(t.Context(), now); err != nil || len(changes) != 0 {
+		t.Fatalf("unchanged: %v %v", changes, err)
+	}
+	if wait.Settled() || record.With().Settled() {
+		t.Fatal("watch stopped verifying content")
+	}
+}
+
+// OnDatedStorage sets the prerequisite for tests of cross-run metadata
+// reuse regardless of the filesystem hosting the temporary directory.
+func OnDatedStorage(k *Keeper) *Keeper {
+	k.fileSystem = dating
+	return k
+}
+
+// OnUndatedStorage exercises the same workload with mandatory content checks.
+func OnUndatedStorage(k *Keeper) *Keeper {
+	k.fileSystem = unnamed
+	return k
 }

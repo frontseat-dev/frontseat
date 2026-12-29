@@ -603,6 +603,16 @@ func BenchmarkAnIdleWait(b *testing.B) {
 //
 //	go test -run '^$' -bench BenchmarkWhatAWaitKeeps -benchtime 3x ./build/engine/source/ -args -look "$PWD"
 func BenchmarkWhatAWaitKeeps(b *testing.B) {
+	benchmarkWaitStorage(b, source.OnDatedStorage(new(source.Keeper)))
+}
+
+// BenchmarkWaitWithContentVerification measures the additional reads and
+// retained hashes when metadata cannot establish equality across runs.
+func BenchmarkWaitWithContentVerification(b *testing.B) {
+	benchmarkWaitStorage(b, source.OnUndatedStorage(new(source.Keeper)))
+}
+
+func benchmarkWaitStorage(b *testing.B, keeper *source.Keeper) {
 	tree := waitedOn(b)
 	heap := func() uint64 {
 		var stats runtime.MemStats
@@ -610,9 +620,8 @@ func BenchmarkWhatAWaitKeeps(b *testing.B) {
 		runtime.ReadMemStats(&stats)
 		return stats.HeapAlloc
 	}
-	// The daemon's keeper is the daemon's, whatever its runs keep: it
-	// knows every file before what a run keeps is measured.
-	keeper := new(source.Keeper)
+	// Prime the same inputs under both policies. Only the trusted
+	// filesystem can carry those hashes into the measured run.
 	ran := func() (*source.Snapshot, int) {
 		snapshot, err := keeper.Take(b.Context(), tree)
 		if err != nil {
@@ -631,11 +640,13 @@ func BenchmarkWhatAWaitKeeps(b *testing.B) {
 	}
 	ran()
 	var run, wait uint64
+	var hashed int
 	var files int
 	for b.Loop() {
 		before := heap()
 		snapshot, read := ran()
 		files = read
+		hashed = snapshot.Hashed()
 		taken := heap()
 		looks := snapshot.Looks()
 		run, wait = taken-before, heap()-taken
@@ -643,6 +654,7 @@ func BenchmarkWhatAWaitKeeps(b *testing.B) {
 		runtime.KeepAlive(looks)
 	}
 	b.ReportMetric(float64(files), "files")
+	b.ReportMetric(float64(hashed), "hashed/run")
 	b.ReportMetric(float64(run), "kept-bytes/run")
 	b.ReportMetric(float64(wait), "kept-bytes/wait")
 }

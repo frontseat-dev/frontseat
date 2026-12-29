@@ -173,7 +173,7 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		own := runner.Tools == nil
 		switch {
 		case own:
-			held = &tools.Provisioner{Executor: runner.Executor, Answers: runner.Answers, Platform: runner.Platform, Platforms: runner.Platforms, Root: execution.HeldRoot}
+			held = &tools.Provisioner{Executor: runner.Executor, Answers: runner.Answers, Platform: runner.Platform, Platforms: runner.Platforms, Root: execution.WorkerRoot(runner.Platform)}
 		case again:
 			held = runner.Tools.Renew(stale)
 		default:
@@ -661,6 +661,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	}
 	var done execution.Result
 	var key *stagedKey
+	var staged execution.Action
 	// answered is whether the grid answered: with what a worker did for
 	// this run, or with what it kept. An action that could not be staged,
 	// or that the grid did not answer, has no result from anywhere.
@@ -693,7 +694,6 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		done, err = stage.Archive(ctx, snapshot, action, held, runner.Downloads)
 		answered = err == nil
 	} else if err == nil && clash == "" {
-		var staged execution.Action
 		var record *cache.Definition
 		if answered {
 			done.ExitCode = stage.Ended(action, done)
@@ -845,6 +845,11 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		runner.keys.added()
 		key.replayable = true
 		key.left = left
+		if len(staged.Inputs) > 0 && (len(action.Declared.GetDepfiles()) > 0 || done.Observation != nil) {
+			var compilerCount int
+			key.confirmed, compilerCount = runner.confirmedInputs(ctx, action, done, staged.Inputs)
+			trace.SpanFromContext(ctx).SetAttributes(attribute.Int("frontseat.action.compiler_inputs", compilerCount), attribute.Int("frontseat.action.confirmed_inputs", len(key.confirmed)))
+		}
 	}
 	events.Finished(result)
 	return result.GetOutcome(), left, err

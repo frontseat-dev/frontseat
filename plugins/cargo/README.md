@@ -53,6 +53,14 @@ Otherwise, before any action, the plugin writes the
 workspace manifest narrowed to the packages present: the package and
 the dependencies it was handed, each at its own root.
 
+For native binaries and Rust libraries (`lib` and `rlib`), Cargo writes
+Make-style dependency files beside its build products. Frontseat sets
+`CARGO_BUILD_DEP_INFO_BASEDIR` to the repository root and collects the
+reports privately. When a file confirmed by Cargo changes, Frontseat
+can skip matching that action’s source patterns again. Other files still
+follow the declared inputs because a report can omit reads by a macro or
+build script. Reports are never packaged.
+
 cargo keeps what it builds in `.frontseat-cargo` beneath the package
 (`CARGO_TARGET_DIR`), and never in a `target` directory: a directory
 whose name begins with a dot is in no listing of the repository, so
@@ -175,3 +183,17 @@ Specs: `specs/build/cargo_test.go`. Conformance fixture:
 ## Release artifacts
 
 In production, `package/native` copies binaries from the native release build. Targets with required features are excluded. The existing WebAssembly package remains independent. Neither action publishes to crates.io.
+
+## Using a file built by another project
+
+When Cargo cannot infer a file dependency such as an embedded executable,
+declare the producer manifest and its output relative to the package.
+
+```toml
+[package.metadata.frontseat]
+artifacts = [{ manifest = "modfile/go.mod", path = "modfile/_package/modfile-wasip1-wasm" }]
+```
+
+Frontseat asks Cargo for this table, verifies the producer manifest and
+binds the path to a file provided by the graph. The file must be absent
+from checkout inputs.

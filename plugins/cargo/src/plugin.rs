@@ -88,7 +88,15 @@ impl Plugin for CargoPlugin {
         if in_place(&parsed) {
             return Ok(Vec::new());
         }
-        let mut present: Vec<String> = handed
+        let crates: Vec<_> = handed
+            .iter()
+            .filter(|h| {
+                h.coordinate
+                    .as_ref()
+                    .is_some_and(|c| c.ecosystem == "cargo")
+            })
+            .collect();
+        let mut present: Vec<String> = crates
             .iter()
             .filter_map(|each| each.coordinate.as_ref().map(|c| c.name.clone()))
             .collect();
@@ -103,7 +111,7 @@ impl Plugin for CargoPlugin {
                 narrowed.insert(key.into(), value.clone());
             }
         }
-        let mut members: Vec<String> = handed
+        let mut members: Vec<String> = crates
             .iter()
             .filter_map(|each| resolve(root, &each.into))
             .chain([root.to_string()])
@@ -199,7 +207,7 @@ impl Plugin for CargoPlugin {
             .at(manifest)
             .help("Make the root a workspace alone, with the package as a member, or a package alone."));
         }
-        let requires = said
+        let mut requires: Vec<Requirement> = said
             .by_path
             .iter()
             .map(|dependency| Requirement {
@@ -218,6 +226,21 @@ impl Plugin for CargoPlugin {
                 }),
             })
             .collect();
+        for (index, artifact) in said.artifacts.iter_mut().enumerate() {
+            let line = found.own.artifact_line(index).ok_or_else(|| {
+                Error::invalid(
+                    "unread-evaluation",
+                    &manifest,
+                    "cargo named an undeclared artifact",
+                    "Check package.metadata.frontseat.artifacts.",
+                )
+            })?;
+            artifact.origin = Some(Origin {
+                path: manifest.clone(),
+                line,
+            });
+        }
+        requires.append(&mut said.artifacts);
         let mut actions = std::mem::take(&mut said.further);
         actions.extend(crate::actions::actions(
             repo,

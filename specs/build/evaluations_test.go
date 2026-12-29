@@ -245,3 +245,56 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeManifestMetadataReachesAnalysis(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	workspace.write("app/evaluating.txt", "stdout\nbuild first.txt\n")
+	workspace.write("app/first.txt", "ordinary input\n")
+	for _, name := range []string{"first", "second"} {
+		workspace.write("_metadata/metadata.mod", "module example.org/other\n")
+		workspace.write("app/metadata.mod", "module \"example.org/"+name+"\"\n")
+		build := workspace.build(of("app/")).succeeded()
+		spec.Expect(build.printed("//app:evaluating.compile")).To(ContainSubstring("example.org/"+name), build.diagnostics())
+	}
+}
+
+func TestNativeManifestMetadataSharedAcrossRootsDuringPlan(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	workspace.write("app/evaluating.txt", "native lib/metadata.mod\n")
+	for _, name := range []string{"before", "after"} {
+		workspace.write("lib/metadata.mod", "module example.org/"+name+"\n")
+		build := workspace.build(of("app/")).succeeded()
+		spec.Expect(build.printed("//app:evaluating.compile")).To(ContainSubstring("example.org/"+name), build.diagnostics())
+	}
+}
+
+func TestNativeManifestMetadataFailureNamesTheManifestAndRecovers(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	workspace.write("app/evaluating.txt", "stdout\n")
+	workspace.write("app/metadata.mod", "notadirective invalid\n")
+	failed := workspace.build(of("app/")).ended()
+	spec.Expect(failed.diagnostics()).To(And(ContainSubstring("app/metadata.mod"), ContainSubstring("unknown directive")), failed.diagnostics())
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), failed.diagnostics())
+	workspace.write("app/metadata.mod", "module example.org/recovered\n")
+	again := workspace.build(of("app/")).succeeded()
+	spec.Expect(again.printed("//app:evaluating.compile")).To(ContainSubstring("example.org/recovered"))
+}
+
+func TestNativeManifestMetadataReachesArrange(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	workspace.write("app/site/evaluating.txt", "export dist mkdir -p dist && echo fresh > dist/index.html\n")
+	workspace.write("app/evaluating.txt", "show arranged app/site\nrequires app/site\n")
+	for _, member := range []string{"first", "second"} {
+		workspace.write("go.work", "go 1.24\nuse ./"+member+"\n")
+		built := workspace.build().succeeded()
+		spec.Expect(built.printed("//app:evaluating.compile")).To(ContainSubstring("./"+member), built.diagnostics())
+	}
+}

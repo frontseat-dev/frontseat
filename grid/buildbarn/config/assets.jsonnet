@@ -19,28 +19,7 @@ local common = import 'common.libsonnet';
     actionCache: {
       completenessChecking: {
         backend: {
-          'local': {
-            keyLocationMap: {
-              onBlockDevice: {
-                file: { path: '/var/lib/frontseat/assets/key_location_map', sizeBytes: 16 * 1024 * 1024 },
-              },
-              maximumGetAttempts: 16,
-              maximumPutAttempts: 64,
-            },
-            oldBlocks: 8,
-            currentBlocks: 24,
-            newBlocks: 1,
-            blocksOnBlockDevice: {
-              source: {
-                file: { path: '/var/lib/frontseat/assets/blocks', sizeBytes: 64 * 1024 * 1024 },
-              },
-              spareBlocks: 3,
-            },
-            persistent: {
-              stateDirectoryPath: '/var/lib/frontseat/assets/persistent_state',
-              minimumEpochInterval: '300s',
-            },
-          },
+          'local': common.persistentStore('assets', 64 * 1024 * 1024, 16 * 1024 * 1024),
         },
         maximumTotalTreeSizeBytes: 64 * 1024 * 1024,
       },

@@ -51,7 +51,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"release":           releaseFixture(),
 		"github":            githubFixture(),
 		"go": {
-			ABI: 53, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
+			ABI: 57, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.work", "!**/testdata/**"}, Metadata: []*pluginv1.MetadataProvider{{Filename: "go.mod", Embedded: "modfile"}, {Filename: "go.work", Tool: "go", Arguments: []string{"work", "edit", "-json"}, Environment: map[string]string{"GOTOOLCHAIN": "local", "GOWORK": "off"}}}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
 			Absent: files{}, Malformed: fixtureSource(t, "go", "malformed"), ErrorCode: "INVALID_MANIFEST",
 			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: slices.Concat(expectedGoStandardLibrary(), expectedGoEvaluations()), InputSets: []*pluginv1.InputSet{{Name: "listed", AcceptsGenerated: true, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: "**"}}}, Excerpted: goExcerpted, Placeholders: []string{"**", "!**/*.{go,c,cc,cpp,cxx,m,h,hh,hpp,hxx,f,F,for,f90,s,S,sx,swig,swigcxx}", "!**/go.mod", "!**/go.sum", "!**/go.work", "!**/go.work.sum", "!**/vendor/modules.txt", "!**/mise.toml", "!**/mise.lock"}}, {Name: "imported", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}, Excerpted: goExcerpted}, {Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}, {Name: "formatted", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("!**/testdata/**")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
@@ -180,12 +180,13 @@ func TestTheGoPluginPlansAPackageOverWhatItIsBuiltWithForItsPlatform(t *testing.
 	// what vet learns; and the workspace's packages over it. It starts
 	// from the standard library compiled for that platform.
 	layer.Command.Arguments[2], layer.Command.Arguments[3] = alikeWhicheverRun, layer.Name
-	layer.Inputs[1] = pluginhosttest.OutputInput("compile/std-linux-arm64")
+	layer.Inputs[2] = pluginhosttest.OutputInput("~/built-with/external")
+	layer.Inputs[3] = pluginhosttest.OutputInput("compile/std-linux-arm64")
 	workspace := shipped(want[2], "compile-workspace-linux-arm64")
 	workspace.Command.Arguments[2], workspace.Command.Arguments[3] = workspaceAlike, workspace.Name
 	workspace.Inputs[1] = pluginhosttest.OutputInput(layer.Name)
 	packaged := shipped(want[7], "package/hello-linux-arm64")
-	packaged.Command.Arguments = []string{"go", "build", "-trimpath", "-o", "_package/hello-linux-arm64", "."}
+	packaged.Command.Arguments = []string{"sh", "-ec", useGoCache + `exec "$@"`, "go-cache", "go", "build", "-trimpath", "-o", "_package/hello-linux-arm64", "."}
 	packaged.Inputs[len(packaged.Inputs)-1] = pluginhosttest.OutputInput(workspace.Name)
 	packaged.Outputs = []*pluginv1.Output{{Path: "_package/hello-linux-arm64"}}
 	packaged.Kind = &pluginv1.Action_Package{Package: &pluginv1.Package{}}
@@ -236,20 +237,22 @@ func expectedGoPlan() []*pluginv1.Action {
 	// tests, as the go command reads them where it lists.
 	list.Inputs[0] = pluginhost.SetInput("imported")
 	list.Inputs[1].GetDependency().Excerpted = goExcerpted
-	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/"}, {Path: "~/built-with-workspace"}}
+	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/go.mod"}, {Path: "~/built-with/go.sum"}, {Path: "~/built-with/packages"}, {Path: "~/built-with/external"}, {Path: "~/built-with-workspace"}}
 	// It is compiled from what was listed and nothing of the module,
 	// into the go command's build cache, which a shell then makes the
 	// same as any other run's: as every action but a development
 	// compile compiles, and as that does. What lint and the tests'
 	// compile are given holds, besides, what vet learnt of each package.
 	layer := func(name, std string, flags ...string) *pluginv1.Action {
+		packages := "~/built-with/external"
 		script := alikeWhicheverRun
 		if name == "compile-dependencies" {
+			packages = "~/built-with/packages"
 			script = vettedAlike
 		}
 		return &pluginv1.Action{
 			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", script, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
-			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with/"), pluginhosttest.OutputInput(std)}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with/go.mod"), pluginhosttest.OutputInput("~/built-with/go.sum"), pluginhosttest.OutputInput(packages), pluginhosttest.OutputInput(std)}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
 	plain, unoptimized := layer("compile-dependencies", "compile/std"), layer("compile-dependencies-unoptimized", "compile/std-unoptimized", "-gcflags=all=-N -l")
@@ -270,7 +273,7 @@ func expectedGoPlan() []*pluginv1.Action {
 		return action
 	}
 	plainWorkspace, unoptimizedWorkspace := workspace(plain, "compile-workspace"), workspace(unoptimized, "compile-workspace-unoptimized")
-	lint := action("lint", []string{"sh", "-ec", `pwd -P; exec go vet -json -trimpath "$@"`, "vet", "./..."})
+	lint := action("lint", []string{"sh", "-ec", useGoCache + `pwd -P; exec go vet -json -trimpath "$@"`, "vet", "./..."})
 	lint.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{}}
 	lint.Inputs = append(lint.Inputs, pluginhosttest.OutputInput("compile-workspace"))
 	// gofmt reads the module's Go files, and is told nothing of the go
@@ -280,7 +283,7 @@ func expectedGoPlan() []*pluginv1.Action {
 		Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"gofmt", "-w", "."}}, Rewrites: []string{"**/*.go"}}},
 	}
 	// A compile is given the module less its tests.
-	compile := action("compile", []string{"go", "install", "-trimpath", "-gcflags=all=-N -l", "./..."})
+	compile := action("compile", []string{"sh", "-ec", useGoCache + `exec "$@"`, "go-cache", "go", "install", "-trimpath", "-gcflags=all=-N -l", "./..."})
 	compile.Inputs[0] = pluginhost.SetInput("module")
 	compile.Inputs = append(compile.Inputs, pluginhosttest.OutputInput("compile-workspace-unoptimized"))
 	compile.Outputs = []*pluginv1.Output{{Path: "~/go/bin/", Optional: true}}
@@ -288,7 +291,7 @@ func expectedGoPlan() []*pluginv1.Action {
 	// tests on every worker, and a test for each of the two: its own
 	// program, run in its package's directory, with its fixtures and
 	// nothing a build is handed.
-	build := action("compile-tests", []string{"go", "test", "-c", "-trimpath", "-o", "_tests/0/", ".", "./internal/ledger/..."})
+	build := action("compile-tests", []string{"sh", "-ec", useGoCache + `exec "$@"`, "go-cache", "go", "test", "-c", "-trimpath", "-o", "_tests/0/", ".", "./internal/ledger/..."})
 	build.Inputs = append(build.Inputs, pluginhosttest.OutputInput("compile-workspace"))
 	build.Outputs = []*pluginv1.Output{{Path: "_tests/0/hello.test"}, {Path: "_tests/0/ledger.test"}}
 	own := action("test/.", []string{"./_tests/0/hello.test", "-test.paniconexit0", "-test.timeout=10m"})
@@ -313,20 +316,49 @@ func expectedGoPlan() []*pluginv1.Action {
 // What the Go plugin has a shell do, and asks the go command of each
 // package a module is built with, as its actions say them.
 const (
-	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\n: > \"$at/sums\"\nif [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; echo >> \"$at/sums\"; fi\nwork=$(go env GOWORK)\nif [ -n \"$work\" ] && [ \"$work\" != off ]; then\n  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi\n  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n  rm \"$HOME/sums\"\nfi\nsed '/^$/d' \"$at/sums\" > \"$at/lines\"\nif [ -s \"$at/lines\" ]; then sort -u -o \"$at/go.sum\" \"$at/lines\"; fi\nrm \"$at/sums\" \"$at/lines\"\n"
-	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
+	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^E //p' \"$at/listed\" > \"$at/external\"\nsed -n 's/^[EP] //p' \"$at/listed\" > \"$at/packages\"\nsort -u -o \"$at/packages\" \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\n: > \"$at/sums\"\nif [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; echo >> \"$at/sums\"; fi\nwork=$(go env GOWORK)\nif [ -n \"$work\" ] && [ \"$work\" != off ]; then\n  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi\n  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n  rm \"$HOME/sums\"\nfi\nsed '/^$/d' \"$at/sums\" > \"$at/lines\"\nsort -u -o \"$at/go.sum\" \"$at/lines\"\nrm \"$at/sums\" \"$at/lines\"\n"
+	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if .Main}}{{if ne .Path \"example.com/hello\"}}W {{$.ImportPath}}{{end}}{{else}}{{if not .Replace}}E {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
 	// What compiles what the module is built with, in two parts: what
 	// is between them, in the one lint and the tests' compile are
 	// given, vets each package compiled, as each of those vets.
-	compiling         = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntouch -t 200001020000 \"$HOME/given\"\ntags=$1; shift\n"
-	fromOutside       = "date +%s > \"$cache/trim.txt\"\ncd \"$HOME/built-with\"\nlisted=packages\n"
-	compiled          = "if [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < \"$listed\" > \"$HOME/loadable\"; fi\nif [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
-	compiledApart     = compiling + fromOutside + compiled
-	madeAlike         = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -newer \"$HOME/given\" -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\" \"$HOME/given\"\nunread=$(find \"$cache\" -type f -name '*-a' -exec sh -c 'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]' 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} +)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+	useGoCache    = `export GOCACHE="$HOME/.cache/go-build"; mkdir -p "$GOCACHE"; date +%s > "$GOCACHE/trim.txt"; `
+	compiling     = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntags=$1; shift\ndate +%s > \"$cache/trim.txt\"\n"
+	fromOutside   = "cd \"$HOME/built-with\"\n"
+	compiled      = "if [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < \"$listed\" > \"$HOME/loadable\"; fi\nif [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
+	compiledApart = compiling + fromOutside + "listed=packages\n" + compiled
+	madeAlike     = "rm -f \"$HOME/loadable\"\nrm -f \"$cache/trim.txt\"\n" + `unread=$(find "$cache" -type f -name '*-a' \( ! -size 175c -print -o -exec awk '
+    function id(s) { return length(s) == 64 && s ~ /^[0-9a-f]+$/ }
+    function decimal(s) {
+        return s ~ /^(0|[1-9][0-9]*)$/ && (length(s) < 19 ||
+            (length(s) == 19 && "x" s <= "x9223372036854775807"))
+    }
+    BEGIN {
+        for (i = 1; i < ARGC; i++) {
+            file = ARGV[i]
+            if ((getline < file) != 1) exit 1
+            close(file)
+            if (NF != 5 || !id($2) || !id($3) || !decimal($4) || !decimal($5) ||
+                $0 != sprintf("v1 %s %s %20s %20s", $2, $3, $4, $5)) {
+                print file
+                exit
+            }
+            if ($5 != "0") {
+                printf "v1 %s %s %20s %20s\n", $2, $3, $4, "0" > file
+                if (close(file) != 0) exit 1
+            }
+        }
+    }
+' {} + \))
+if [ -n "$unread" ]; then
+    echo "$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread" >&2
+    rm -rf "$cache"
+    mkdir "$cache"
+fi
+`
 	vetted            = "if [ -s \"$HOME/loadable\" ]; then\nv=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\ncp go.mod \"$v/go.mod\"\nif [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\nprintf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ncd \"$v\"\ngo vet -json -trimpath \"$@\" . || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\ncd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\nfi\n"
-	inWorkspace       = "date +%s > \"$cache/trim.txt\"\nlisted=$HOME/built-with-workspace\n"
+	inWorkspace       = "listed=$HOME/built-with-workspace\n"
 	standard          = "cd \"$HOME\"\nGOWORK=off \"$@\" std || [ $? -eq 1 ]\nlisted=\n"
-	alikeWhicheverRun = compiledApart + madeAlike
+	alikeWhicheverRun = compiling + fromOutside + "listed=external\n" + compiled + madeAlike
 	vettedAlike       = compiledApart + vetted + madeAlike
 	workspaceAlike    = compiling + inWorkspace + compiled + madeAlike
 	standardAlike     = compiling + standard + compiled + madeAlike
@@ -538,7 +570,7 @@ func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
 func githubFixture() conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_PRODUCTION, Tools: map[string]string{"gh": "2.105.0"}}
 	fixture := arrangingNothing(context, conformance.Fixture{
-		Name: "github", ABI: 53, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
+		Name: "github", ABI: 57, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
 		Source: files{"frontseat.yaml": "plugins:\n  github: {}\n"}, Absent: files{},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{""}},
 		Projects: []*pluginv1.Project{{Kind: "github-repository", Name: "github", Manifest: "frontseat.yaml", Actions: []*pluginv1.Action{{

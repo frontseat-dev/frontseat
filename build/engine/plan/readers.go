@@ -72,11 +72,19 @@ func IndexInputs(actions []Action) *InputIndex {
 // rules. Include the path itself because "dir/**" may also match "dir".
 // Changes from a snapshot are canonical repository-relative names.
 func (index *InputIndex) Readers(actions []Action, files Changes) map[int]bool {
-	return index.readers(actions, files, nil, nil)
+	return index.readers(actions, files, nil, ReaderChecks{})
+}
+
+// ReaderChecks is scoped to one comparison. Confirmed identifies a
+// full source staged and reported by the previous successful action.
+// Changed can defer a declared input for projection comparison.
+type ReaderChecks struct {
+	Confirmed func(int, string, string) bool
+	Changed   func(int, string, string) bool
 }
 
 // A deferred input must not hide another edit that requires the full action.
-func (index *InputIndex) readers(actions []Action, files Changes, position func(int) (int, bool), changed func(int, string, string) bool) map[int]bool {
+func (index *InputIndex) readers(actions []Action, files Changes, position func(int) (int, bool), checks ReaderChecks) map[int]bool {
 	var readers map[int]bool
 	for repo, names := range files {
 		for j, name := range names {
@@ -99,12 +107,17 @@ func (index *InputIndex) readers(actions []Action, files Changes, position func(
 							continue
 						}
 					}
-					if readers[pos] || deferred[pos] || !one.Reads(actions[i]) {
+					if readers[pos] || deferred[pos] {
 						continue
 					}
-					if changed != nil && !changed(pos, repo, names[j]) {
-						deferred[pos] = true
-						continue
+					if checks.Confirmed == nil || !checks.Confirmed(pos, repo, names[j]) {
+						if !one.Reads(actions[i]) {
+							continue
+						}
+						if checks.Changed != nil && !checks.Changed(pos, repo, names[j]) {
+							deferred[pos] = true
+							continue
+						}
 					}
 					if readers == nil {
 						readers = make(map[int]bool)

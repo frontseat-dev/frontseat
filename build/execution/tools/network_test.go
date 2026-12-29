@@ -20,13 +20,14 @@ import (
 // answers as installing does.
 type sent struct {
 	mu        sync.Mutex
-	platforms map[string]map[string]string
+	actions   map[string]execution.Action
+	recording bool
 	formats   map[string]repb.Command_OutputDirectoryFormat
 }
 
 func (s *sent) Execute(ctx context.Context, action execution.Action) (execution.Result, error) {
 	s.mu.Lock()
-	s.platforms[action.Label] = action.Platform
+	s.actions[action.Label] = action
 	if s.formats != nil {
 		s.formats[action.Label] = action.Command().GetOutputDirectoryFormat()
 	}
@@ -43,14 +44,15 @@ func (s *sent) Execute(ctx context.Context, action execution.Action) (execution.
 func TestTheInstallOfAToolIsSentWhereTheNetworkIsReached(t *testing.T) {
 	root := t.TempDir()
 	testpins.Go(t, filepath.Join(root, "repo"))
-	grid := &sent{formats: make(map[string]repb.Command_OutputDirectoryFormat), platforms: map[string]map[string]string{}}
+	grid := &sent{formats: make(map[string]repb.Command_OutputDirectoryFormat), actions: map[string]execution.Action{}}
 	p := &tools.Provisioner{Executor: grid, Platform: testgrid.Platform(), Root: execution.HeldRoot}
 	action := execution.Action{Label: "//repo/module:compile", Root: root, WorkingDirectory: "repo/module", Arguments: []string{"go", "build", "./..."}, Platform: p.Platform}
 	if _, err := p.Use(context.Background(), action, "repo", []string{"go"}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	installs := 0
-	for label, platform := range grid.platforms {
+	for label, sentAction := range grid.actions {
+		platform := sentAction.Platform
 		if strings.HasPrefix(label, "mise install ") {
 			installs++
 			if grid.formats[label] != repb.Command_TREE_AND_DIRECTORY {
@@ -67,9 +69,34 @@ func TestTheInstallOfAToolIsSentWhereTheNetworkIsReached(t *testing.T) {
 		}
 	}
 	if installs == 0 {
-		t.Fatalf("no tool was installed: asked %v", grid.platforms)
+		t.Fatalf("no tool was installed: asked %v", grid.actions)
 	}
 	if _, named := p.Platform[execution.NetworkProperty]; named {
 		t.Error("the provisioner's platform, every action's, was changed")
+	}
+}
+
+func (s *sent) RecordsLocally() bool { return s.recording }
+
+func TestLocalEnvironmentUsesLazyInputsWithExactLookup(t *testing.T) {
+	for _, recording := range []bool{false, true} {
+		local := &sent{recording: recording, actions: map[string]execution.Action{}}
+		_, p, action := pinnedGo(t, local)
+		if _, err := p.Use(t.Context(), action, "repo", []string{"go"}, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		want := p.Platform
+		if recording {
+			want = p.Recorded()
+		}
+		env, ok := local.actions["mise env go"]
+		if exact, weak := execution.Lookups(env); !ok || !exact || weak || !maps.Equal(env.Platform, want) {
+			t.Fatalf("recording=%v platform=%v want %v exact=%v weak=%v", recording, env.Platform, want, exact, weak)
+		}
+		for label, install := range local.actions {
+			if strings.HasPrefix(label, "mise install ") && !maps.Equal(install.Platform, execution.Reaching(p.Platform)) {
+				t.Fatalf("%s used %v", label, install.Platform)
+			}
+		}
 	}
 }

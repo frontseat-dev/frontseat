@@ -2,7 +2,9 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -532,4 +534,47 @@ func TestEmbeddedLoadsInstalledPluginsAndWatchesSettings(t *testing.T) {
 	if _, err := readOf(file, program, nil, nil); err == nil {
 		t.Fatal("missing explicit settings selected local execution")
 	}
+}
+
+// The bootstrap tool contributes its full program identity to the local
+// settings. The daemon watches the same bytes the client identified.
+func TestEmbeddedMiseUsesProgramIdentity(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	bin := filepath.Join(dir, "bin")
+	t.Setenv("PATH", bin)
+	program := filepath.Join(bin, "frontseat")
+	tool := filepath.Join(bin, "mise")
+	testfiles.Write(t, program, "frontseat")
+	testfiles.Write(t, filepath.Join(dir, "plugins", "go.wasm"), "plugin")
+	content := strings.Repeat("a", 2<<20) + "z"
+	if err := os.WriteFile(tool, []byte(content), 0755); err != nil {
+		t.Fatal(err)
+	}
+	made, daemon, err := madeAndRead(t.Context(), time.Now(), "", program, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := programID(strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.New()
+	for _, item := range [][2]string{{"settings", "embedded"}, {"mise " + tool, id}, {"plugin go.wasm", fmt.Sprintf("%x", sha256.Sum256([]byte("plugin")))}} {
+		fmt.Fprintf(want, "%d:%s:%s\n", len(item[0]), item[0], item[1])
+	}
+	if daemon.Made.Settings != fmt.Sprintf("%x", want.Sum(nil)) {
+		t.Error("mise did not use the full program identity")
+	}
+	check := func(same bool) {
+		t.Helper()
+		client, err := readOf("", program, nil, nil)
+		if err != nil || client.Made.Program != daemon.Made.Program || (client.Made.Settings == daemon.Made.Settings) != same {
+			t.Fatalf("settings equality want %v, got %v, %v", same, client.Made, err)
+		}
+	}
+	check(true)
+	again(t, tool, func(b []byte) { b[1<<20] = 'b' })
+	check(false)
+	answers(t, made, tool)
 }

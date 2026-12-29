@@ -948,3 +948,22 @@ func TestLockedArchiveMustBeOneVerifiedHomeFile(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedFetchSelectsOnlyFilesOfItsDeclaredTools(t *testing.T) {
+	t.Parallel()
+	roots := []string{"services"}
+	selected := func() *pluginv1.AnalyzeResponse {
+		a := shared()
+		lastAction(a).GetSharedFetch().ToolFiles = map[string]*pluginv1.ToolFiles{"go": {Paths: []string{"bin/go", "go.env"}}}
+		return a
+	}
+	if err := pluginhost.CheckAnalysis("go", roots, selected()); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "undeclared tool", "go", roots, selected, func(a *pluginv1.AnalyzeResponse) { lastAction(a).Tools = []string{"node"} })
+	for _, paths := range [][]string{nil, {""}, {"."}, {"../go"}, {"/bin/go"}, {"a/../go"}, {"bin//go"}, {"bin/go", "bin/go"}, {"bin\\go"}} {
+		refused(t, "invalid selection "+strings.Join(paths, ","), "go", roots, selected, func(a *pluginv1.AnalyzeResponse) {
+			lastAction(a).GetSharedFetch().ToolFiles["go"].Paths = paths
+		})
+	}
+}

@@ -26,12 +26,12 @@ func TestAPluginsInputAtTheActionFileIsRefused(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "clean"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := told(execution.Action{Root: root, Inputs: []string{"clean", "."}, Written: map[string]execution.Written{".frontseat/other": {}}, Directories: []string{".frontseat"}})
+	sent, err := new(Grid).withSetup(execution.Action{Root: root, Inputs: []string{"clean", "."}, Written: map[string]execution.Written{".frontseat/other": {}}, Directories: []string{".frontseat"}}, 0)
 	if _, there := sent.Written[confine.ActionFile]; err != nil || there {
 		t.Fatalf("the control: an action that says nothing is sent with %v (%v), want no file", sent.Written, err)
 	}
 	own := execution.Action{Root: root, Told: []byte(`{"no_tests":5}`), Written: map[string]execution.Written{"x": {}}, Prepared: map[string]execution.Action{"service": {Root: root, Told: []byte(`{}`)}}}
-	if sent, err := told(own); err != nil || string(sent.Written[confine.ActionFile].Content) != `{"no_tests":5}` {
+	if sent, err := new(Grid).withSetup(own, 0); err != nil || string(sent.Written[confine.ActionFile].Content) != `{"no_tests":5}` {
 		t.Fatalf("the control: an action the daemon tells is sent with %q (%v)", sent.Written[confine.ActionFile].Content, err)
 	}
 	if len(own.Written) != 1 {
@@ -60,7 +60,7 @@ func TestAPluginsInputAtTheActionFileIsRefused(t *testing.T) {
 		"a copy above it":                             {Root: root, Copies: map[string]execution.Copy{filepath.Dir(confine.ActionFile): {}}},
 		"another action's root prepared above":        {Root: root, Prepared: map[string]execution.Action{filepath.Dir(confine.ActionFile): {}}},
 	} {
-		if sent, err := told(action); err == nil {
+		if sent, err := new(Grid).withSetup(action, 0); err == nil {
 			t.Errorf("an action with %s is sent, its file %q", name, sent.Written[confine.ActionFile].Content)
 		} else if strings.Contains(err.Error(), "x/..") || strings.Contains(err.Error(), confine.ActionFile+"/") {
 			t.Errorf("the refusal of %s repeats what it refused: %v", name, err)

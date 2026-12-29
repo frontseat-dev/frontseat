@@ -1,6 +1,8 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::{Files, Read, TestHost, TestPlugin};
 
+const RUN_WITH_CACHE: &str = r#"export GOCACHE="$HOME/.cache/go-build"; mkdir -p "$GOCACHE"; date +%s > "$GOCACHE/trim.txt"; exec "$@""#;
+
 /// The module these tests read, spelled here: it holds more than the
 /// fixture the conformance harness reads (testdata/), which is that
 /// harness's to keep small.
@@ -54,13 +56,15 @@ fn files(malformed: bool, locked: bool) -> Files {
 }
 
 fn plugin() -> TestPlugin<impl Plugin> {
-    TestPlugin::new(crate::served())
+    crate::test_plugin()
 }
 
 #[test]
 fn workspace_graphs_follow_the_worker_and_distinct_shipping_platforms() {
     let plugin = plugin();
-    let host = TestHost::new(files(false, true).with("go.work", "go 1.27\n\nuse ./app\n"));
+    let host = crate::prepared(TestHost::new(
+        files(false, true).with("go.work", "go 1.27\n\nuse ./app\n"),
+    ));
     for (worker, target, expected) in [
         ("linux/arm64", "linux/arm64", vec!["linux-arm64"]),
         ("linux/amd64", "linux/amd64", vec!["linux-amd64"]),
@@ -92,7 +96,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
     assert_eq!(plugin.describe().name, "go");
     let written = crate::programs::written("composed", MODULE);
     for profile in [Profile::Development, Profile::Production] {
-        let host = TestHost::new(files(false, true));
+        let host = crate::prepared(TestHost::new(files(false, true)));
         let got = plugin
             .analyze(&host, &plugin.context(profile), &["app"])
             .answered();
@@ -241,7 +245,13 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .iter()
                 .map(|o| (o.path.as_str(), o.optional))
                 .collect::<Vec<_>>(),
-            [("~/built-with/", false), ("~/built-with-workspace", false)]
+            [
+                ("~/built-with/go.mod", false),
+                ("~/built-with/go.sum", false),
+                ("~/built-with/packages", false),
+                ("~/built-with/external", false),
+                ("~/built-with-workspace", false)
+            ]
         );
         let layers: Vec<&Action> = planned
             .iter()
@@ -264,7 +274,13 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             assert_eq!(
                 layer.inputs,
                 [
-                    Input::output("~/built-with/"),
+                    Input::output("~/built-with/go.mod"),
+                    Input::output("~/built-with/go.sum"),
+                    Input::output(if layer.name.ends_with("unoptimized") {
+                        "~/built-with/external"
+                    } else {
+                        "~/built-with/packages"
+                    }),
                     Input::output(std),
                     Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
                     Input::output("fetch/example.com/dep@v1.0.0")
@@ -391,7 +407,11 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             ]
         );
         let fetch = &project.actions[1];
-        assert!(fetch.as_shared_fetch().is_some() && fetch.inputs.is_empty());
+        assert!(fetch.inputs.is_empty());
+        for action in [go_mod, fetch] {
+            let files = &action.as_shared_fetch().unwrap().tool_files;
+            assert_eq!(files["go"].paths, ["bin/go", "go.env"]);
+        }
         assert_eq!(
             fetch.command.as_ref().unwrap().arguments,
             ["go", "mod", "download", "-x", "example.com/dep@v1.0.0"]
@@ -476,6 +496,10 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(
             build.command.as_ref().unwrap().arguments,
             [
+                "sh",
+                "-ec",
+                RUN_WITH_CACHE,
+                "go-cache",
                 "go",
                 "test",
                 "-c",
@@ -616,7 +640,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
 #[test]
 fn served_plugin_reports_invalid_manifests_and_missing_projects() {
     let plugin = plugin();
-    let host = TestHost::new(files(true, false));
+    let host = crate::prepared(TestHost::new(files(true, false)));
     let context = plugin.context(Profile::Development);
     let err = plugin
         .analyze(&host, &context, &["app"])
@@ -632,7 +656,7 @@ fn served_plugin_reports_invalid_manifests_and_missing_projects() {
 #[test]
 fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
     let plugin = plugin();
-    let host = TestHost::new(files(false, false));
+    let host = crate::prepared(TestHost::new(files(false, false)));
     let unpinned = plugin.context(Profile::Development);
     let pinned = unpinned.clone().tool("go", "1.27.3");
     let handed = Handoff {
@@ -673,13 +697,43 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
     // Where the repository has a go.work, what is written is that one,
     // each path led from the module, with its go.work.sum beside it, and
     // the module required by its coordinate alone replaced.
+    let escaped = crate::prepared(TestHost::new(
+        Files::new()
+            .with("app/go.mod", "module example.com/hello\n")
+            .with(
+                "go.work",
+                "go 1.27\nuse \"./\\x61pp\"\nreplace \"example.com/\\x78\" => \"\\x2e/\\x78\"\n",
+            ),
+    ));
+    let arranged = plugin
+        .arrange(
+            &escaped,
+            &pinned,
+            "app",
+            &["compile"],
+            std::slice::from_ref(&handed),
+        )
+        .answered()
+        .files;
+    let rewritten = crate::prepared(TestHost::new(
+        Files::new().with("app/go.work", arranged[0].content.clone()),
+    ));
+    let data = pinned
+        .repository(&rewritten)
+        .metadata("app/go.work")
+        .unwrap()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(json["Use"][0]["DiskPath"], "../app");
+    assert_eq!(json["Replace"][0]["Old"]["Path"], "example.com/x");
+    assert_eq!(json["Replace"][0]["New"]["Path"], "../x");
     let files = Files::new()
         .with("app/go.mod", "module example.com/hello\n")
         .with("go.work", "go 1.27\n\nuse (\n\t./app\n\t\"./lib\" // the library\n)\n\nreplace example.com/x => ./x\ngodebug panicnil=1\n")
         .with("go.work.sum", "a.com/x v1.0.0 h1:A=\n");
     let got = plugin
         .arrange(
-            &TestHost::new(files),
+            &crate::prepared(TestHost::new(files)),
             &pinned,
             "app",
             &["compile"],
@@ -700,7 +754,7 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
         written,
         [
             ("app/go.work.sum", "a.com/x v1.0.0 h1:A=\n".to_string()),
-            ("app/go.work", "go 1.27\n\nuse (\n\t../app\n\t\"../lib\" // the library\n)\n\nreplace example.com/x => ../x\ngodebug panicnil=1\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n".to_string()),
+            ("app/go.work", "go 1.27\ngodebug panicnil=1\nuse \"../app\"\nuse \"../lib\"\nreplace \"example.com/x\" => \"../x\"\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n".to_string()),
         ]
     );
 }
@@ -711,7 +765,7 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
 #[test]
 fn served_plugin_links_the_version_where_the_option_names_its_variables() {
     let plugin = plugin();
-    let host = TestHost::new(files(false, true));
+    let host = crate::prepared(TestHost::new(files(false, true)));
     let written = crate::programs::written("versioned", MODULE);
     let actions =
         |context: &frontseat_plugin_test::TestContext| written.planned(&plugin, context, "app").1;
@@ -731,6 +785,10 @@ fn served_plugin_links_the_version_where_the_option_names_its_variables() {
     assert_eq!(
         versioned[0].command.as_ref().unwrap().arguments,
         [
+            "sh",
+            "-ec",
+            RUN_WITH_CACHE,
+            "go-cache",
             "go",
             "install",
             "-trimpath",
@@ -747,7 +805,16 @@ fn served_plugin_links_the_version_where_the_option_names_its_variables() {
         .unwrap();
     assert_eq!(
         compile.command.as_ref().unwrap().arguments,
-        ["go", "install", "-trimpath", "./..."]
+        [
+            "sh",
+            "-ec",
+            RUN_WITH_CACHE,
+            "go-cache",
+            "go",
+            "install",
+            "-trimpath",
+            "./..."
+        ]
     );
     // A variable that is none, or set to nothing a release has, is the
     // module's author's mistake.
@@ -864,6 +931,8 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
             .map(|input| {
                 if *input == Input::output("compile/std") {
                     std.clone()
+                } else if *input == Input::output("~/built-with/packages") {
+                    Input::output("~/built-with/external")
                 } else {
                     input.clone()
                 }
@@ -878,6 +947,10 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
     assert_eq!(
         command.arguments,
         [
+            "sh",
+            "-ec",
+            RUN_WITH_CACHE,
+            "go-cache",
             "go",
             "build",
             "-trimpath",
@@ -938,7 +1011,7 @@ fn local_replacements_require_the_named_module_at_the_exact_discovered_path() {
                 .with("testdata/lib/go.mod", "module example.org/lib\n")
                 .with("decoy/go.mod", "module example.org/lib\n");
         }
-        let result = plugin.analyze(&TestHost::new(files), &context, &["app"]);
+        let result = plugin.analyze(&crate::prepared(TestHost::new(files)), &context, &["app"]);
         if accepted {
             let answer = result.answered();
             let project = &answer.analyses[0].projects[0];
@@ -968,7 +1041,7 @@ fn a_replacement_alone_adds_no_requirement() {
         .with("lib/go.mod", "module example.org/lib\n");
     let answer = plugin
         .analyze(
-            &TestHost::new(files),
+            &crate::prepared(TestHost::new(files)),
             &plugin.context(Profile::Development),
             &["app"],
         )
@@ -987,7 +1060,7 @@ fn std_of(
     files = files
         .with("kit/go.mod", "module example.com/kit\n\ngo 1.21\n")
         .with("kit/kit.go", "package kit\n");
-    let host = TestHost::new(files);
+    let host = crate::prepared(TestHost::new(files));
     let got = plugin.analyze(&host, context, &[root]).answered();
     got.analyses[0].projects[0]
         .actions

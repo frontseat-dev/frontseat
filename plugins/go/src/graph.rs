@@ -151,21 +151,29 @@ pub(super) fn workspace_of(repo: &Repository, root: &str) -> Result<Option<Strin
 /// would say where the module is and when its files were written.
 pub(super) fn evaluate(
     repo: &Repository,
-    root: &str,
+    module: &str,
     workspace: Option<&str>,
     platform: (&str, &str),
     tags: &[String],
-    fetched: &[String],
-    replaces: bool,
+    locked: &crate::manifest::Locked,
+    repository: Option<Input>,
 ) -> Result<Action, Error> {
     let at = repo.root().trim_end_matches('/');
     let work = crate::work::go_work(at, workspace);
     // The build cache, beneath the module, is said to the shell and not
     // in the environment, which is then every module's alike: what the
     // tools' environment is asked by (`exec/tools`) is the same for each.
+    // Z carries the same dependency lines as list-dependencies. Emit
+    // them only for the platform that will run the native Go actions.
+    let mut asked = ASKED.to_owned();
+    if repo.execution_platform().and_then(|p| p.split_once('/')) == Some(platform) {
+        asked.push('Z');
+        asked.push_str(&crate::actions::dependency_template(module));
+        asked.push_str(r#"{{"\x00"}}"#);
+    }
     let arguments = crate::listed::of_every_package(
         &[
-            "sh", "-c", LISTED, "graph", EVALUATED, "go", "list", "-e", "-deps", "-test", ASKED,
+            "sh", "-c", LISTED, "graph", EVALUATED, "go", "list", "-e", "-deps", "-test", &asked,
         ],
         tags,
     );
@@ -180,14 +188,15 @@ pub(super) fn evaluate(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .plan_directory(EVALUATED, ["**/*-d"])
-        // The whole repository where the go command may read a module of
-        // it besides this one: under a workspace, or where the go.mod
-        // replaces one by a directory, whose go.mod it reads to load the
-        // graph of modules (all of it, for a go before graphs were
-        // pruned).
-        .inputs((workspace.is_some() || replaces).then(|| discovery(root)))
+        .inputs(repository)
         .inputs([Input::set(crate::inputs::LISTED)])
-        .inputs(fetched.iter().map(Input::output)))
+        .inputs(
+            locked
+                .entries
+                .iter()
+                .flat_map(crate::actions::fetches_of)
+                .map(Input::output),
+        ))
 }
 
 /// What of the whole repository the listing of a module at `root` is
@@ -207,7 +216,22 @@ pub(super) fn excerpted(root: &str) -> Vec<String> {
 }
 
 pub(super) fn discovery(root: &str) -> Input {
-    Input::repository_discovery(excerpted(root), crate::inputs::placeholders())
+    scoped(root, &[])
+}
+
+pub(super) fn scoped(root: &str, siblings: &[String]) -> Input {
+    let mut imports = excerpted(root);
+    let mut names = crate::inputs::placeholders();
+    for dir in siblings {
+        let files = join(&frontseat_plugin::repository::literal(dir), "**/*.go");
+        imports.push(format!("!{files}"));
+        names.push(files);
+    }
+    Input::repository_discovery(imports, names)
+}
+
+pub(super) fn expanded(name: &str) -> String {
+    name.replacen("/graph/", "/expanded/", 1)
 }
 
 /// A module as the go command says a package is of it.
@@ -257,6 +281,15 @@ pub(super) struct Node {
 }
 
 impl Node {
+    pub(super) fn directory(
+        &self,
+        repo: &Repository,
+        root: &str,
+        manifest: &str,
+    ) -> Result<String, Error> {
+        crate::listed::within(repo, root, manifest, &self.dir, &self.module_dir, "graph")
+    }
+
     /// Its import path, without the tests it is built again for.
     pub(super) fn path(&self) -> &str {
         self.id.split(" [").next().unwrap_or(&self.id)
@@ -272,6 +305,7 @@ impl Node {
 /// What the evaluation said, read.
 #[derive(Default, Debug)]
 pub(super) struct Graph {
+    dependencies: Option<String>,
     pub(super) nodes: Vec<Node>,
     // Full go list IDs distinguish packages rebuilt for different tests.
     by_id: std::collections::BTreeMap<String, usize>,
@@ -348,6 +382,13 @@ fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
         };
         let module = || unread(manifest, name, "it says of a module before naming it");
         match what {
+            'Z' => {
+                let lines = graph.dependencies.get_or_insert_with(String::new);
+                if !value.is_empty() {
+                    lines.push_str(&value);
+                    lines.push('\n');
+                }
+            }
             'L' => node.listed = true,
             'Q' => node.for_test = value,
             'N' => node.name = value,
@@ -436,24 +477,6 @@ pub(super) fn numbers(version: &str) -> Vec<u32> {
         .collect()
 }
 
-/// What a go.work says that would make the go command build otherwise
-/// than it builds a module alone: its go line, and whether it says a
-/// godebug or a toolchain.
-fn workspace_says(raw: &str) -> (Option<String>, bool) {
-    let mut go = None;
-    let mut otherwise = false;
-    for line in raw.lines() {
-        let text = line.split("//").next().unwrap_or("");
-        let mut fields = text.split_whitespace();
-        match fields.next() {
-            Some("go") => go = fields.next().map(str::to_string),
-            Some("toolchain" | "godebug") => otherwise = true,
-            _ => {}
-        }
-    }
-    (go, otherwise)
-}
-
 /// A module admitted, with its graph: every package of it among the
 /// rest, read.
 pub(super) struct Admitted<'a> {
@@ -524,7 +547,8 @@ impl Graphs {
             .iter()
             .filter(|e| e.root == root && e.path.is_empty() && e.action.starts_with(&prefix))
         {
-            let result = read(&manifest, &e.action, &e.content);
+            let chosen = left(evaluations, root, &expanded(&e.action)).unwrap_or(e);
+            let result = read(&manifest, &chosen.action, &chosen.content);
             if let Ok(graph) = &result {
                 for node in &graph.nodes {
                     if let Some(of) = node.module.as_ref().filter(|of| of.main) {
@@ -551,11 +575,40 @@ impl Graphs {
         }
     }
 
+    // Drop the platform graphs before building the action list.
+    pub(super) fn into_worker_dependencies(self, repo: &Repository) -> Option<String> {
+        let (os, arch) = repo.execution_platform()?.split_once('/')?;
+        let worker = evaluation(os, arch);
+        let (_, graph) = self
+            .by_action
+            .into_iter()
+            .find(|(name, _)| name == &worker)?;
+        graph.ok()?.dependencies
+    }
+
     pub(super) fn get(&self, name: &str) -> Option<Result<&Graph, &Error>> {
         self.by_action
             .iter()
             .find(|(action, _)| action == name)
             .map(|(_, result)| result.as_ref())
+    }
+
+    pub(super) fn expand(&self, root: &str, evaluations: &[Evaluation]) -> Vec<String> {
+        self.by_action
+            .iter()
+            .filter_map(|(name, graph)| {
+                let full = expanded(name);
+                if left(evaluations, root, &full).is_some() {
+                    return None;
+                }
+                let graph = graph.as_ref().ok()?;
+                graph
+                    .nodes
+                    .iter()
+                    .any(|node| node.error.is_some() || node.incomplete)
+                    .then_some(full)
+            })
+            .collect()
     }
 }
 
@@ -599,20 +652,18 @@ fn repository_admits(repo: &Repository, root: &str, manifest: &str) -> Result<()
     // What the repository's workspace says, which its listing was made
     // under, is what the workspace arranged for the module's actions says.
     let pinned = repo.pinned("go", manifest).ok().map(str::to_string);
-    let work = crate::work::of(repo, root)
-        .ok()
-        .flatten()
-        .map(|workspace| workspace.work);
-    if let Some(work) = &work {
-        let raw = repo.text(work).ok().flatten().unwrap_or_default();
-        let (go, otherwise) = workspace_says(&raw);
-        if otherwise {
+    let workspace = crate::work::of(repo, root)
+        .map_err(|_| Fallback::of("workspace", "unavailable workspace metadata"))?;
+    let work = workspace.as_ref().map(|w| &w.work);
+    if let Some(workspace) = &workspace {
+        let work = &workspace.work;
+        if workspace.custom_settings() {
             return Err(Fallback::of(
                 "workspace",
                 format!("{work} says a toolchain or a godebug"),
             ));
         }
-        if go.is_none() || go != pinned {
+        if workspace.go.is_none() || workspace.go != pinned {
             return Err(Fallback::of(
                 "workspace",
                 format!("{work} is for another go than the repository pins"),
@@ -797,7 +848,7 @@ fn admitting<'a>(
         if admitted.testmain(node) {
             continue;
         }
-        let Ok(directory) = crate::listed::within(repo, root, &manifest, &node.dir, "graph") else {
+        let Ok(directory) = node.directory(repo, root, &manifest) else {
             return Err(Fallback::of("outside", node.id.clone()));
         };
         let at = if directory.is_empty() {
@@ -834,7 +885,7 @@ fn admitting<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{excerpted, numbers, read, workspace_says};
+    use super::{excerpted, numbers, read};
 
     /// What a module's listing is given of the whole repository as far as
     /// its imports is every Go file but the module's own tests, which
@@ -938,11 +989,5 @@ mod tests {
         assert!(numbers("1.17") >= vec![1, 17]);
         assert!(numbers("1.16") < vec![1, 17]);
         assert!(numbers("1.21rc1") >= vec![1, 17]);
-        assert_eq!(
-            workspace_says("go 1.27.3\n\nuse .\n"),
-            (Some("1.27.3".into()), false)
-        );
-        assert!(workspace_says("go 1.27\ntoolchain go1.27.3\n").1);
-        assert!(workspace_says("godebug (\n\tx=1\n)\n").1);
     }
 }

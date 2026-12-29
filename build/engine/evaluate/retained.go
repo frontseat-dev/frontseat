@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/frontseat-dev/frontseat/build/engine/config"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
+
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/record"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
@@ -175,7 +176,11 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		queries := &retainedAsking{Answers: p.answers, observed: observed}
 		result = retainedResult{}
 		p.evaluations++
-		result.evaluation, err = evaluate(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied), p.root, p.platform)
+		metadata := &metadataPhase{src: src, grid: p.grid}
+		if p.trace != nil {
+			metadata.previous = p.trace.session.metadata
+		}
+		result.evaluation, err = evaluateWithMetadata(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied), p.root, p.platform, metadata)
 		measured := queries.measured()
 		out.work.Asked += measured.Asked
 		out.work.Again += measured.Again
@@ -189,7 +194,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		}
 		// Whole, and of this source: kept from here, whatever becomes of
 		// the plan asked of it. No plan of the evaluation before is its.
-		next := &retainedTrace{structural: observed.reads(), queries: queries.queries, rested: queries.rested, repositories: queries.repositories}
+		next := &retainedTrace{session: pluginSession{metadata: metadata.current}, structural: observed.reads(), queries: queries.queries, rested: queries.rested, repositories: queries.repositories}
 		next.hold(src)
 		p.trace = next
 		p.valid, p.profile, p.supplied, p.result = true, profile, slices.Clone(supplied), result
@@ -457,7 +462,9 @@ func (t *retainedTrace) same(ctx context.Context, src Source, answers *Answers, 
 		}
 		after := q.responseType.New().Interface()
 		*reasked++
-		again, _, value, err := answers.answerObserved(ctx, q.plugin, scopes.view(ctx, q.view(src), q.repository, t.graph.calls[i].scope), q.method, request, after)
+		replay := scopes.view(ctx, q.view(src), q.repository, t.graph.calls[i].scope)
+		replay.metadata = t.session.metadata
+		again, _, value, err := answers.answerObserved(ctx, q.plugin, replay, q.method, request, after)
 		if err != nil {
 			return nil, errReplyChanged
 		}

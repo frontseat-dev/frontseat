@@ -33,6 +33,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -66,29 +67,38 @@ type module struct {
 }
 
 func main() {
+	providersOnly := flag.Bool("providers-only", false, "build only the providers used by native and WASI plugin builds")
 	dist := flag.String("dist", "", "write each plugin's module as <name>.wasm into this directory too, which holds nothing else")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: prepare-modules [-dist DIR], in the repository; it prints where the modules are laid out")
+		fmt.Fprintln(os.Stderr, "usage: prepare-modules [-dist DIR | -providers-only], in the repository; it prints where the modules are laid out")
 	}
 	flag.Parse()
-	if flag.NArg() > 0 {
+	if flag.NArg() > 0 || (*providersOnly && *dist != "") {
 		flag.Usage()
 		os.Exit(2)
 	}
-	set, err := prepare(*dist)
+	set, err := prepare(*dist, *providersOnly)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "prepare-modules:", err)
 		os.Exit(1)
 	}
-	fmt.Println(set)
+	if !*providersOnly {
+		fmt.Println(set)
+	}
 }
 
-func prepare(dist string) (string, error) {
+func prepare(dist string, providersOnly bool) (string, error) {
 	// Held to the lock, as every build of this repository is: preparing
 	// the tests' modules changes nothing of it.
 	said, err := cargo("metadata", "--locked", "--no-deps", "--format-version", "1")
 	if err != nil {
 		return "", err
+	}
+	if err := buildProviders(said); err != nil {
+		return "", err
+	}
+	if providersOnly {
+		return "", nil
 	}
 	chosen, kept, err := selected(said)
 	if err != nil {
@@ -410,4 +420,42 @@ func lay(kept string, found []module) (string, error) {
 		}
 	}
 	return set, nil
+}
+
+// buildProviders bootstraps the Go package outputs that Cargo receives from
+// the build graph during a self-build. Native SDK tests run the same source.
+func buildProviders(said []byte) error {
+	var workspace struct {
+		Packages []struct {
+			Manifest string `json:"manifest_path"`
+			Metadata struct {
+				Frontseat struct {
+					Artifacts []struct{ Manifest, Path string }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(said, &workspace); err != nil {
+		return err
+	}
+	for _, pkg := range workspace.Packages {
+		for _, artifact := range pkg.Metadata.Frontseat.Artifacts {
+			dir, base := path.Split(artifact.Manifest)
+			name := path.Base(dir)
+			if base != "go.mod" || dir != name+"/" || name == "." || !filepath.IsLocal(name) || artifact.Path != path.Join(dir, "_package", name+"-wasip1-wasm") {
+				return fmt.Errorf("%s: cannot bootstrap artifact %q from %q", pkg.Manifest, artifact.Path, artifact.Manifest)
+			}
+			for _, target := range [][2]string{{"wasip1", "wasm"}, {runtime.GOOS, runtime.GOARCH}} {
+				output := filepath.Join("_package", name+"-"+target[0]+"-"+target[1])
+				cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", output, "./cmd/"+name)
+				cmd.Dir = filepath.Join(filepath.Dir(pkg.Manifest), filepath.FromSlash(dir))
+				cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+target[0], "GOARCH="+target[1])
+				cmd.Stderr = os.Stderr
+				if err := cmd.Run(); err != nil {
+					return fmt.Errorf("build %s: %w", artifact.Path, err)
+				}
+			}
+		}
+	}
+	return nil
 }

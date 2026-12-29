@@ -12,9 +12,6 @@ spec:
   consumesApis: [api:plugin-api]
   dependsOn: ['component:dice', 'component:api', 'component:build-engine', 'component:confine', 'component:core', 'component:go-sdk', 'component:record', 'component:runner-contract', 'component:internal-testing']
   frontseat:
-    generated:
-      - directory: reapi/recordapi
-        by: component:api
     test:
       inputsByAction:
         go.test/run:

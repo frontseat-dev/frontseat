@@ -1,6 +1,8 @@
 package pluginhost
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,5 +122,40 @@ func TestAnExportIsFoundAtItsPlaceHoweverItIsSpelled(t *testing.T) {
 	}
 	if !Reported(action, "out") || !Reported(action, "out/") || Reported(action, "dist") {
 		t.Error("a reported export is not said reported at its place however it is spelled, or an export of a path is")
+	}
+}
+
+func TestDepfilesArePrivateBuildReports(t *testing.T) {
+	for _, tc := range []struct {
+		file, target string
+		valid        bool
+	}{
+		{"obj/main.d", "obj/main", true}, {"../bad", "obj/main", false}, {"obj/main.d", "../bad", false}, {"make.log", "obj/main", false}, {"obj/main.d", "obj/main.d", false}, {"out/report.d", "obj/main", false},
+	} {
+		project := exporting()
+		a := project.Actions[0]
+		a.Depfiles = []*pluginv1.Depfile{{File: tc.file, Target: tc.target}}
+		err := checkProject("p", "", project, map[string]bool{})
+		if (err == nil) != tc.valid {
+			t.Errorf("%v: %v", tc, err)
+		}
+		if tc.valid && !slices.Contains(ResultFiles(a), tc.file) {
+			t.Error("not collected")
+		}
+	}
+}
+
+func TestNativeReportsAreBounded(t *testing.T) {
+	p := exporting()
+	a := p.Actions[0]
+	for i := range 65 {
+		a.Depfiles = append(a.Depfiles, &pluginv1.Depfile{File: fmt.Sprintf("obj/%d.d", i), Target: fmt.Sprintf("obj/%d", i)})
+	}
+	if err := checkProject("p", "", p, map[string]bool{}); err == nil {
+		t.Fatal("accepted more than 64 reports")
+	}
+	a.Depfiles = a.Depfiles[:64]
+	if err := checkProject("p", "", p, map[string]bool{}); err != nil {
+		t.Fatal(err)
 	}
 }

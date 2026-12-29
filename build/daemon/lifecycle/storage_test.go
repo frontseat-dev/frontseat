@@ -25,6 +25,13 @@ import (
 
 // Exercise the same process boundary as the CLI, with small data files.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 5 && os.Args[1] == "daemon" && os.Args[2] == "action" && os.Args[3] == "--directory" {
+		if err := LaunchAction(context.Background(), os.Args[4]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 5 && os.Args[1] == "daemon" && os.Args[2] == "storage" && os.Args[3] == "--state" {
 		syscall.Umask(0002) // A group-writable default must still allow a restart.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

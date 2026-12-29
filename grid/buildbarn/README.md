@@ -7,16 +7,40 @@ does not need access to Docker.
 
 Use a trusted, single-user machine. The endpoints bind to loopback and
 use plaintext without authentication. Actions share a persistent remote
-cache. Each queue has its own runner, build directory and local file cache.
+cache. Each runner has a separate build directory.
 
 | Linux target | REAPI ISA | Default | With `network=egress` |
 |---|---|---|---|
 | `linux/arm64` | `aarch64` | Offline | Network enabled |
 
-The ARM64 runners use Buildbarn's local runner library with Frontseat's
-action environment and mise. Only the egress runners can download tools.
-Run trusted code only. The grid does not offer managed isolation,
-fixed roots, input observation, in-place generation or service-backed tests.
+The upstream Buildbarn installer supplies `bb_runner` on a read-only volume.
+The image supplies the toolchain and mise. Frontseat stages the action setup
+in the input root and invokes it through a standard REAPI command. Only the egress runners can download tools.
+The ordinary offline and download queues use native directories. The
+recording worker pinned by `go.work` serves five offline slots. Each has
+its own FUSE mount, socket and runner, so concurrent actions see the same
+path at `/slot/build/action/root` in separate containers.
+Four slots share the `observe=v1` queue and record reads, missing paths,
+links and directory listings. The `changes=v1` slot also records edits
+to private copies of inputs. Writable actions use exact cache keys.
+The recorder shares Buildbarn's in-memory caches for chunk data, chunk
+mappings and chunking parameters across slots for up to a minute.
+It also shares a 4 GiB disk read cache for immutable chunks. Concurrent
+requests for the same missing chunk share a fetch from grid storage.
+Writes and presence checks still go to grid storage. The recorder keeps
+the cache index in memory, so the first build after a restart repopulates
+the cache. Allow space for `/read-cache` in the recorder container in
+addition to the action scratch space.
+
+The four read-only recording slots also share up to 4 GiB or 150,000
+verified files in the recorder's private `recorder-inputs` volume at
+`/backing`. The first open fills the file. Linux FUSE passthrough then
+serves reads and memory mappings directly. A recorder restart clears
+these files. Budget space for both caches and filesystem overhead.
+The writable changes slot retains writeback caching. On kernels without
+passthrough, read-only slots use ordinary FUSE reads with writeback off.
+Run trusted code only.
+The grid provides neither managed isolation nor service-backed tests.
 
 The runners provide Make and C/C++ compilers. Python comes from mise.
 For Node dependencies that build with node-gyp, pin Python in the
@@ -27,11 +51,21 @@ do not include Mercurial, which depends on system Python.
 ## Start and connect
 
 On AMD64 hosts, enable Linux ARM64 emulation in the container runtime.
-Verify the runtime and start the grid from the checkout root.
+The recording worker requires Linux FUSE, permission to mount with
+`CAP_SYS_ADMIN` and shared bind mount propagation. The runner containers
+remain unprivileged. Check the Docker host's mount and AppArmor policies
+if the recorder cannot mount. Start from the checkout root with mise.
+It builds the pinned worker and prepares all five mount directories before
+starting Compose.
+
+If you edit only the mounted Jsonnet configuration on an existing grid,
+restart the affected services while the grid is idle. For example,
+`docker compose -f grid/buildbarn/compose.yaml restart worker recorder`
+reloads both worker configurations.
 
 ```sh
 docker run --rm --platform linux/arm64 ubuntu:24.04 uname -m
-docker compose -f grid/buildbarn/compose.yaml up --build -d
+mise start
 docker compose -f grid/buildbarn/compose.yaml ps
 ```
 
@@ -60,9 +94,9 @@ It uses a separate temporary configuration and leaves your settings alone.
   cat >"$XDG_CONFIG_HOME/frontseat/build.yaml" <<YAML
 version: 1
 plugins: "$root/dist/plugins"
-platform: {OSFamily: linux, ISA: aarch64}
+platform: {OSFamily: linux, ISA: aarch64, observe: v1}
 platforms:
-  linux/arm64: {OSFamily: linux, ISA: aarch64}
+  linux/arm64: {OSFamily: linux, ISA: aarch64, observe: v1}
 grid:
   address: 127.0.0.1:8980
   assets: 127.0.0.1:8983
@@ -97,14 +131,192 @@ The second build should report `cached` for `//:custom.copy`. For your
 own projects, put the same settings in `~/.config/frontseat/build.yaml`
 or `$XDG_CONFIG_HOME/frontseat/build.yaml` with an absolute plugin path.
 
+## Run native macOS workers on Apple Silicon
+
+For a local build, run `dist/bin/frontseat build` without a grid setting.
+The embedded runner serves private NFSv4 mounts over Unix sockets on the
+Mac. It needs no containers.
+
+To run grid actions on the Mac, start the Compose grid with `mise start`
+in OrbStack, then run this from the checkout root in a separate terminal.
+
+```sh
+grid/buildbarn/macos.sh
+```
+
+The script builds the pinned worker and runner, then registers Darwin
+ARM64 queues for plain, egress and recorded actions. Storage and scheduling
+stay in Compose. OrbStack must resolve the Compose services at
+`storage.frontseat-buildbarn.orb.local` and
+`scheduler.frontseat-buildbarn.orb.local`. The script publishes no ports.
+Press Ctrl-C to disconnect the worker and unmount its private volume.
+
+**Only use this on a trusted, single-user machine.** Anyone able to submit
+jobs to the local grid can execute commands under your macOS account.
+All three queues have the host's network access. Recording tracks reads
+within the action root. It provides no security isolation. Stop the worker
+before allowing untrusted grid clients.
+
+Run `mise run build` and use the following settings in a separate shell
+to try the Mac worker without changing your default configuration.
+
+```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+mkdir -p "$XDG_CONFIG_HOME/frontseat"
+cat >"$XDG_CONFIG_HOME/frontseat/build.yaml" <<YAML
+version: 1
+plugins: "$PWD/dist/plugins"
+platform: {OSFamily: darwin, ISA: aarch64, observe: v1}
+grid:
+  address: 127.0.0.1:8980
+  assets: 127.0.0.1:8983
+YAML
+chmod 600 "$XDG_CONFIG_HOME/frontseat/build.yaml"
+```
+
+Use `dist/bin/frontseat build --verbose` in a project that supports macOS.
+Use separate configurations for recorded Linux and Darwin builds. Planning
+uses one fixed worker root per daemon. The Mac worker serves one recorded
+action at a time and has no in-place generation or service-test queue.
+
+The embedded runner uses a fresh mount for each recorded action. A
+directory scan at its top sees only a Spotlight exclusion marker. The
+action receives a private path and uses one-second NFS attribute caching.
+The grid reuses a fixed action path and disables NFS attribute caching
+there. Its parent is hidden from ordinary Finder browsing. Direct access
+to known paths is still possible. Keep preview tools away from live
+action directories because they can contribute reads to the recording.
+
+The native Mac worker and each embedded runner reuse Buildbarn reads for
+up to one minute. Each keeps up to 256 decompressed chunks, 32,768
+chunk mappings and 16 sets of chunking parameters in memory. These are
+entry limits. Memory use depends on chunk sizes, and expired entries may
+stay allocated until eviction. Every action still records its own reads.
+
+Run the native mount and grid tests from this checkout with the worker running.
+
+```sh
+go test -count=1 -race -tags frontseat_observation ./build/grid/embedded ./build/daemon/lifecycle
+FRONTSEAT_TEST_GRID=127.0.0.1:8980 go test -count=1 -tags frontseat_observation \
+  ./build/execution/reapi -run '^TestComposeMacWorkersAndCache$'
+```
+
+## Test Linux filesystem recording
+
+Run these diagnostics in the Linux dev container with trusted inputs. They
+exercise the embedded executor and its process adapter. They
+use private test storage and leave the running Compose grid unchanged.
+
+```sh
+go test -race -tags frontseat_observation ./build/grid/internal/action ./build/daemon/lifecycle ./build/execution/reapi \
+  -run '^(TestReadSpanning.*|TestWorker.*|TestLinuxRunnerObservations|TestFilesystemTrace.*|TestFilesystemPrediction.*)$' -count=1
+go test ./build/grid/internal/action -run '^$' -bench BenchmarkWorkerRecording -benchtime=10x -count=5
+go test -tags frontseat_observation ./build/grid/internal/action -run '^$' -bench BenchmarkWorkerRecording -benchtime=10x -count=5
+```
+
+The experimental build requires Linux 5.3 or newer on ARM64 or AMD64,
+permission to trace child processes with ptrace and permission to install a
+seccomp filter. The launcher sets `no_new_privs` for the command and its
+descendants. The filter selects which calls stop for recording. If setup
+fails, the runner reports an error. The worker probe also requires a kernel
+that supports `openat2` and `faccessat2` (Linux 5.8 or newer) and a
+filesystem that supports hard links and `copy_file_range`.
+Run the benchmarks on an idle machine.
+They measure a scan of 800 staged files and a small C++ compilation.
+
+`TestFilesystemPredictions` uses Go, G++, Rust, Node.js and GNU coreutils.
+It stages each baseline, projects the recorded names onto the original
+inputs and calls `Observation.Holds` before executing each edit afresh.
+It compares the digest of the designated output with the baseline. The
+test fails on a predicted hit that changes that output. It also checks
+expected misses, unnecessary rebuilds and cases where it declines to
+predict reuse. The comparison holds both operands of a failed two-path
+lookup absent when both were absent initially. Writable mappings require
+initial absence too. A read with unknown ordering after a reported rename
+retains the full initial file digest and mode. This does not establish the
+order of those events. The recorder keeps successful one-way moves as
+consecutive source and destination names in `renamed`. For example, after
+`mv src moved`, a read of `moved/data` also holds `src/data`. A listing
+holds the original membership and a failed lookup holds the original
+absence. The comparison follows chains while retaining each intermediate
+name. When a path contains `..`, the recorder opens the preceding directory
+beneath the action root and records both its name and its resolved target
+before climbing. The comparison retains the links and directory existence.
+It abstains on unresolved parents, ambiguous or cyclic moves, nested
+destinations, unresolved links and expansions beyond the report budget.
+Directory removal holds the initial membership, including an empty listing,
+or the initial absence of a scratch directory. Run the comparison separately
+to see the counts.
+
+```sh
+go test -tags frontseat_observation ./build/daemon/lifecycle -run '^TestFilesystemPredictions$' -count=1 -v
+```
+
+In tagged embedded builds, the recorder sends a bounded summary
+through a private socket. The runner attaches it to successful results as
+`frontseat.filesystem.v1` in a protobuf Struct in auxiliary metadata.
+The paths are relative to the input root. They can reveal filenames to
+readers of the action cache. Keep experimental runs on private storage.
+
+The report summarizes selected opens, lookups, missing names and successful
+directory reads. Opened paths include in-root executable images and resolved
+file descriptors when visible through procfs. It can miss intermediate links,
+scripts executed through interpreters, inherited descriptors and accesses
+racing with another thread. Oversized summaries are discarded. These diagnostics
+never qualify a result for reuse across different action keys. Ordinary
+builds run without the tracing helper.
+
+When a client built with `frontseat_observation` records a `grid` span for
+a successful uncached action, it compares reported paths with the input
+directories available locally. It follows relative link chains within that
+tree, resolving each component before applying `..`. It treats cycles,
+absolute targets, escapes and dangling links as unknown. Only counts go
+into the span.
+
+| Attribute | What it counts |
+| --- | --- |
+| `filesystem.staged` | Successfully accessed names present before execution |
+| `filesystem.unstaged` | Successfully accessed names absent before execution, including tool-created files |
+| `filesystem.missing` | Failed lookups of names absent before execution |
+| `filesystem.unknown` | Unresolved parents or links, remote-only directories and conflicting observations |
+| `filesystem.read_before_write` | Paths with a positive byte read before any observed write, including read-only files |
+| `filesystem.written` | Paths with a positive byte write or a successful descriptor truncation or truncating open |
+| `filesystem.read_after_write` | Paths with a positive byte read after an observed write |
+| `filesystem.mapped` | Paths with a successful file-backed mapping, even if no page was accessed |
+| `filesystem.mapped_writable` | Mapped paths with a writable shared mapping |
+| `filesystem.read_order_unknown` | Paths read with uncertain write order, including through a changed name or after a writable shared mapping |
+| `filesystem.attempted_mutation` | Names involved in directory creation, removal, linking or renaming that succeeded or returned `EEXIST` |
+| `filesystem.renamed` | Successful one-way moves between distinct recorded paths, counted by pair |
+| `filesystem.missing_mutation` | Both names of a two-path operation returning `ENOENT` when both names were recorded |
+| `filesystem.directory_mutation` | Directory removals that succeeded or returned `ENOTEMPTY`, and unlink attempts returning `EISDIR` |
+| `filesystem.uncertain_mutation` | Names involved in other failures or unresolved renames |
+| `filesystem.attempted_exec` | Requested executable paths, including attempts that failed |
+
+Attempts are separate from successful opens. A rename or hard link can
+depend on both names. Creating a symbolic link depends on its destination
+name and does not look up the literal target text.
+
+An absent name looked up before creation and opened afterwards contributes
+to both missing and unstaged. A file read on both sides of a write
+contributes to both read counts. The recorder orders selected descriptor
+operations by their observed return stops and groups them by resolved path.
+Positive transfers through `sendfile`, `splice` and `copy_file_range` count
+as reads and writes for the endpoints inside the input root. A mapping
+alone establishes neither. Device and inode comparisons flag possible
+aliases and renames after a write. A read spanning the first observed
+write has uncertain order. Concurrent operations can complete in a
+different order from their stops. Descriptor reuse, permission changes
+on mappings and unobserved I/O can still hide dependencies. The counts
+cannot prove which bytes an action consumed.
+
 ## Measure worker file reuse
 
-The offline queue stages toolchains and unpacked dependencies for many
-actions. Its file cache can hold up to 100,000 files or 4 GiB. The egress
-queue keeps up to 10,000 files or 1 GiB. Each queue evicts least recently
+Both native queues stage toolchains, including the Go SDK used by each
+module download. Each file cache holds up to 100,000 files. The byte
+limits are 4 GiB offline and 1 GiB for egress. Each queue evicts least recently
 used files when either limit is reached.
 
-Each queue uses Buildbarn's native hardlink cache. The worker links files
+The two ordinary queues use Buildbarn's native hardlink cache. The worker links files
 from the cache into action directories on the same volume. Starting
 the worker clears those links. The remote action cache and content store
 survive a worker restart. See Buildbarn `1ff820109851`,
@@ -118,8 +330,8 @@ FRONTSEAT_TEST_COMPOSE=1 FRONTSEAT_TEST_GRID=127.0.0.1:8980 \
   -bench '^BenchmarkComposeInputReuse$' -benchtime=1x
 ```
 
-The benchmark stages unique tiny files, changes only the command and
-compares device and inode numbers of files with multiple links in both
+On each native queue the benchmark stages unique tiny files, changes
+only the command and compares device and inode numbers of files with multiple links in both
 runs. It then repeats the command to check the action cache separately.
 The 1,000-file case is a control. The 12,000-file case exercises the
 original 10,000-file limit. A sequential scan can evict the remaining
@@ -133,8 +345,8 @@ the separate byte limit in `config/worker.jsonnet`.
 The Compose setup follows the native worker in `bb-deployments`
 (`a354856`, `docker-compose/config/worker-hardlinking-ubuntu22-04.jsonnet`).
 The FUSE example in that deployment loads inputs lazily and requires
-a privileged worker with shared mount propagation. The native worker
-keeps this development grid unprivileged.
+a privileged worker with shared mount propagation. Only the recording worker
+receives the FUSE device and mount capability.
 
 | Source | Relevant behavior and choice here |
 | --- | --- |

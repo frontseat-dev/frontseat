@@ -16,7 +16,6 @@ use crate::go_command_tests::named;
 use crate::vet_tests::{evaluated, go_version, left_of};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::Evaluation;
-use frontseat_plugin_test::TestPlugin;
 
 /// A module of programs, a library, tests internal and external, a
 /// package of tests alone, a package whose files no platform builds,
@@ -135,7 +134,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
         .unwrap();
     }
     let (os, arch) = had.platform.unwrap_or(("linux", "amd64"));
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let mut context = plugin
         .context(Profile::Development)
         .tool("go", &go)
@@ -144,7 +143,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
         context = context.platform(&format!("{os}/{arch}"));
     }
     let context = written.context(context);
-    let host = written.host();
+    let host = crate::prepared(written.host());
     let project = plugin
         .analyze(&host, &context, &["app"])
         .answered()
@@ -152,7 +151,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
         .projects[0]
         .clone();
     let repo = context.repository(&host);
-    let raw = repo.text("app/go.mod").unwrap().unwrap();
+    let raw = repo.metadata("app/go.mod").unwrap().unwrap();
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
     let left = |action: &Action, content: Vec<u8>| left_of(&action.name, content);
     let read = |evaluations: &[Evaluation]| {
@@ -350,10 +349,10 @@ fn a_module_whose_graph_lists_a_package_of_no_module_is_listed_by_its_own_evalua
 #[test]
 fn a_module_with_no_graph_keeps_its_own_evaluation() {
     let written = crate::programs::written("listed-unpinned", MODULE);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = written.context(plugin.context(Profile::Development));
     let project = plugin
-        .analyze(&written.host(), &context, &["app"])
+        .analyze(&crate::prepared(written.host()), &context, &["app"])
         .answered()
         .analyses[0]
         .projects[0]

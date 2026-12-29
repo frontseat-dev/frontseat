@@ -33,9 +33,8 @@ fn as_planned(kept: &std::path::Path, program: &str) -> std::process::Command {
         .env_remove("GOBIN")
         .env_remove("GOFLAGS")
         .env("HOME", kept.join("home"))
-        // Where the go command of a worker keeps its build cache when it
-        // is told nothing: the test's own machine may keep one elsewhere.
-        .env("GOCACHE", kept.join("home/.cache/go-build"))
+        .env_remove("GOCACHE")
+        .env_remove("XDG_CACHE_HOME")
         .env("GOPATH", kept.join("path"));
     go
 }
@@ -47,7 +46,8 @@ fn as_planned(kept: &std::path::Path, program: &str) -> std::process::Command {
 #[cfg(test)]
 pub(super) fn go_command(kept: &std::path::Path, program: &str) -> std::process::Command {
     let mut go = as_planned(kept, program);
-    go.envs([("GOWORK", "off"), ("GOPROXY", "off")]);
+    go.env("GOCACHE", kept.join("home/.cache/go-build"))
+        .envs([("GOWORK", "off"), ("GOPROXY", "off")]);
     go
 }
 

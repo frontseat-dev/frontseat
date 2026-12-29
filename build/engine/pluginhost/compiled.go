@@ -80,6 +80,9 @@ type holding struct {
 // digest says, so two modules never share one, and a module written
 // again otherwise is another.
 type held struct {
+	// A section name identifies the same immutable code for every load
+	// of this module. Never share hosts or invocation state across loads.
+	providers sync.Map // string -> *providerModule
 	// turn is taken by whoever compiles the module or looks at what was
 	// compiled: one load compiles it and the others of it wait, while a
 	// load of another module waits for none of them.
@@ -361,7 +364,8 @@ func shared() wazero.CompilationCache {
 // A daemon loads its plugins at once (LoadAll), so a machine of fewer
 // processors is given no more workers than it has: the memory each holds
 // while it compiles is not measured for twelve modules at once.
-const compileWorkers = 4
+// Three workers keep concurrent compilation within the allocation budget.
+const compileWorkers = 3
 
 // compiling is a context a module is compiled under, by compileWorkers or
 // as many processors as Go runs on, whichever is fewer.
@@ -374,6 +378,7 @@ func compiling(ctx context.Context) context.Context {
 func configuration() wazero.RuntimeConfig {
 	return wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(memoryLimitPages).
+		WithCustomSections(true).
 		WithCloseOnContextDone(true)
 }
 

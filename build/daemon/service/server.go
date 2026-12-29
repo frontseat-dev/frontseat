@@ -171,6 +171,9 @@ func (c *configuration) workerPlatforms() (string, error) {
 		return "", fmt.Errorf("unsupported platform.observe %q", mode)
 	}
 	for name, p := range c.Platforms {
+		if observed && execution.WorkerRoot(p) != execution.WorkerRoot(c.Platform) {
+			return "", fmt.Errorf("platforms.%s requires a different fixed worker root than platform", name)
+		}
 		if value, present := p[execution.ObserveProperty]; present != observed || value != mode {
 			return "", fmt.Errorf("platforms.%s.observe must match platform.observe", name)
 		}
@@ -188,5 +191,5 @@ func (c *configuration) workerPlatforms() (string, error) {
 	for name, p := range c.Platforms {
 		c.Platforms[name] = base(p)
 	}
-	return execution.HeldRoot, nil
+	return execution.WorkerRoot(c.Platform), nil
 }

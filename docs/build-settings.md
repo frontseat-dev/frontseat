@@ -16,8 +16,28 @@ Keep both directories together. Install mise on PATH for projects with
 mise settings. Frontseat shares a private disk cache across your local
 checkouts in `frontseat/storage` under the configuration directory.
 The cache key includes the direct host executable. Pin and stage any tools
-invoked by scripts. Use a compatible remote worker for input observation,
-fixed roots, in-place generators or services.
+invoked by scripts.
+
+On Linux, the embedded runner probes a private FUSE mount when the daemon
+starts. Direct mounting requires access to `/dev/fuse` and the Linux
+`CAP_SYS_ADMIN` capability. On macOS the runner probes a private NFSv4 mount
+served by the daemon over a Unix socket. It needs no external NFS server.
+When the probe succeeds, the runner records
+file lookups and directory listings for staged offline build actions.
+The command starts in a separate process so that the daemon can keep
+serving filesystem requests during startup. A failed recorded action
+reports its error and is never retried without recording.
+
+If the probe fails or the host lacks a recorder, the runner uses ordinary temporary directories. Both modes reuse local
+results by exact action key, including the host-specific salt. For recorded
+actions, the daemon also remembers earlier results in memory. After an
+input changes, it can reuse a result if the rest of the action matches,
+the recorded observations still hold and the outputs are available.
+Restarting the daemon clears these candidates. The storage service
+flushes exact results to disk on clean shutdown. Abrupt termination can
+lose recent entries. Actions with inputs overlapping their outputs use
+only the exact cache locally. Fixed roots, in-place generators and
+service tests require a compatible remote worker.
 
 ## Remote execution
 
@@ -192,15 +212,19 @@ directory it builds: beneath `build/` beside the file. The file is
 believed only while the daemon holds that directory's lock
 (`daemon.lock`): what a daemon that died left there is removed by the
 next command, which starts one. What a daemon printed is beside it
-(`daemon.log`), begun anew once it is over four mebibytes. What a daemon
-knew of a repository's files is kept for the daemon after it only where
-the repository is on a file system known to date a file's changes
-itself, which is what tells a file rewritten with its times set back
-from one left alone: APFS and HFS+ on macOS; ext4, XFS, Btrfs, tmpfs,
-F2FS, bcachefs, ZFS and an overlay on Linux. On any other (FAT, exFAT,
-a network or FUSE mount, virtiofs, 9p, or one the system does not name)
-nothing of it is kept, a daemon started again reads every file once,
-and the daemon says so in `daemon.log`, once for each repository.
+(`daemon.log`), begun anew once it is over four mebibytes.
+
+The daemon can reuse a settled file's hash across builds and restarts
+when the file is on the repository's device and the filesystem tracks
+change times reliably. These filesystems include APFS and HFS+ on macOS
+and ext4, XFS, Btrfs, tmpfs, F2FS, bcachefs and ZFS on Linux.
+
+On OverlayFS, VirtioFS, FUSE, network mounts and unknown filesystems,
+the daemon checks the contents of previously read inputs before reuse.
+The same applies to files on a different device under the repository.
+Metadata can still help the daemon decide which inputs to check first.
+Watch mode keeps checking those inputs even when their timestamps stay
+the same. The daemon logs each repository whose hashes it cannot save.
 
 The directory a command builds is the nearest above where it is run that
 holds a workspace's manifest or a repository's `frontseat.yaml`, and is

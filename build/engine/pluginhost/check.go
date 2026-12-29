@@ -28,6 +28,28 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 	if !pattern.Name(d.GetName()) {
 		return fmt.Errorf("the plugin's name %q is not lower-case [a-z0-9-]", d.GetName())
 	}
+	seenMetadata := map[string]bool{}
+	for _, command := range d.GetMetadata() {
+		file := command.GetFilename()
+		valid := pattern.Name(command.GetTool())
+		if command.GetEmbedded() != "" {
+			valid = pattern.Name(command.Embedded) && command.Tool == "" && len(command.Arguments) == 0 && len(command.Environment) == 0
+		}
+		if !valid || !pattern.Valid(file) || pattern.Escaped(file) != file || strings.ContainsAny(file, "/\x00") || seenMetadata[file] {
+			return fmt.Errorf("plugin %s has an invalid or duplicate metadata provider for %q", d.GetName(), file)
+		}
+		for _, arg := range command.GetArguments() {
+			if strings.ContainsRune(arg, 0) {
+				return fmt.Errorf("plugin %s metadata argument contains NUL", d.GetName())
+			}
+		}
+		for name, value := range command.GetEnvironment() {
+			if !testservice.Exportable(name) || hostSets(name) || strings.ContainsRune(value, 0) {
+				return fmt.Errorf("plugin %s has invalid metadata environment variable %q", d.GetName(), name)
+			}
+		}
+		seenMetadata[file] = true
+	}
 	// What it reads is said in the contract's pattern language, of files
 	// beneath the repository's root, as an action's source inputs are.
 	for _, interest := range slices.Concat(d.GetInterests(), d.GetCatalogInterests()) {
@@ -547,6 +569,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		if err := checkExcerpts(project, action); err != nil {
 			return wrong("%v", err)
 		}
+		if err := checkDepfiles(action); err != nil {
+			return wrong("%v", err)
+		}
 		if err := checkExports(action, exported); err != nil {
 			return wrong("%v", err)
 		}
@@ -965,6 +990,19 @@ func checkShared(action *pluginv1.Action) error {
 		rest, home := strings.CutPrefix(output.GetPath(), "~/")
 		if !home || !pattern.Local(rest) || path.Clean(rest) == "." {
 			return fmt.Errorf("the shared action %q writes %q, which is not beneath its home", n, output.GetPath())
+		}
+	}
+	for _, tool := range slices.Sorted(maps.Keys(shared.GetToolFiles())) {
+		files := shared.GetToolFiles()[tool].GetPaths()
+		if !slices.Contains(action.GetTools(), tool) || len(files) == 0 {
+			return fmt.Errorf("shared fetch %q must select files from a declared tool, got %q", n, tool)
+		}
+		seen := make(map[string]bool, len(files))
+		for _, file := range files {
+			if !pattern.Local(file) || file == "." || path.Clean(file) != file || strings.ContainsAny(file, "\\\x00") || seen[file] {
+				return fmt.Errorf("shared fetch %q selects invalid or repeated file %q of tool %q", n, file, tool)
+			}
+			seen[file] = true
 		}
 	}
 	if err := checkDownloads(n, shared.GetDownloads(), action.GetOutputs()); err != nil {

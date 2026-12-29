@@ -41,7 +41,7 @@ func take(t *testing.T, keeper *Keeper, tree Tree) *Snapshot {
 // once the file is gone and the next run has begun.
 func forgetsWhatIsGone(t *testing.T, tree Tree, file string) {
 	t.Helper()
-	keeper := &Keeper{now: later}
+	keeper := &Keeper{fileSystem: dating, now: later}
 	run := take(t, keeper, tree)
 	if _, _, _, err := run.File(file); err != nil || len(keeper.files) != 1 {
 		t.Fatalf("the keeper knows of %d files, err %v; want the one", len(keeper.files), err)
@@ -79,7 +79,7 @@ func mistaken(t *testing.T, keeper *Keeper, file string) {
 // was known goes by what it read, and so does the run after.
 func TestWhatWasKnownOfAFileGivesWayToWhatIsRead(t *testing.T) {
 	tree, file := one(t)
-	keeper := &Keeper{now: later}
+	keeper := &Keeper{fileSystem: dating, now: later}
 	mistaken(t, keeper, file)
 	run := take(t, keeper, tree)
 
@@ -99,7 +99,7 @@ func TestWhatWasKnownOfAFileGivesWayToWhatIsRead(t *testing.T) {
 // after reads the file for itself.
 func TestARunThatWentByWhatWasWronglyKnownFails(t *testing.T) {
 	tree, file := one(t)
-	keeper := &Keeper{now: later}
+	keeper := &Keeper{fileSystem: dating, now: later}
 	mistaken(t, keeper, file)
 	run := take(t, keeper, tree)
 	if hash, _, _, err := run.File(file); err != nil || hash != "what it held before" {
@@ -145,7 +145,7 @@ func TestWhatAFileJustWrittenHeldIsNotKept(t *testing.T) {
 				t.Fatal(err)
 			}
 			written := time.Unix(0, newest(look(info)))
-			keeper := &Keeper{now: func() time.Time { return written.Add(c.since) }}
+			keeper := &Keeper{fileSystem: dating, now: func() time.Time { return written.Add(c.since) }}
 			run := take(t, keeper, tree)
 			if _, _, _, err := run.File(file); err != nil {
 				t.Fatal(err)
@@ -264,7 +264,7 @@ func TestMissingInputBecomingADirectoryInvalidatesReuse(t *testing.T) {
 
 func TestContentReusesSettledBytesAndChecksLiveFile(t *testing.T) {
 	tree, file := one(t)
-	k := &Keeper{now: later}
+	k := &Keeper{fileSystem: dating, now: later}
 	check := func(s *Snapshot, want string) {
 		t.Helper()
 		got, err := s.Content(file)
@@ -304,7 +304,7 @@ func TestContentReopensUnsettledFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := &Keeper{now: func() time.Time { return time.Unix(0, newest(look(info))) }}
+	k := &Keeper{fileSystem: dating, now: func() time.Time { return time.Unix(0, newest(look(info))) }}
 	for range 2 {
 		s := take(t, k, tree)
 		if _, err := s.Content(file); err != nil || s.Hashed() != 1 {
@@ -347,7 +347,7 @@ func TestCachedContentCannotFollowAMovedDirectoryOutside(t *testing.T) {
 	if err := os.WriteFile(at, []byte("original"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := take(t, &Keeper{now: later}, Tree{Root: root, Paths: map[string]string{"": "."}})
+	s := take(t, &Keeper{fileSystem: dating, now: later}, Tree{Root: root, Paths: map[string]string{"": "."}})
 	if _, err := s.Content(at); err != nil {
 		t.Fatal(err)
 	}

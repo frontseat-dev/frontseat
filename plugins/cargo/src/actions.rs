@@ -157,7 +157,8 @@ pub(super) fn actions(
         )
     };
     let mut compile_arguments = vec!["build", "--locked", "--offline"];
-    if repo.profile()? == Profile::Production {
+    let production = repo.profile()? == Profile::Production;
+    if production {
         compile_arguments.push("--release");
     }
     // What cargo says the package's targets are built as: its library,
@@ -180,23 +181,49 @@ pub(super) fn actions(
     // Cargo builds the ordinary binaries with the package. Only these
     // files cross the packaging boundary, never target/release as a tree.
     let mut binaries = Vec::new();
-    if repo.profile()? == Profile::Production {
-        for target in targets.iter().filter(|t| {
-            t.kind.iter().any(|k| k == "bin")
-                && t.required_features.as_ref().is_none_or(Vec::is_empty)
-        }) {
-            let name = &target.name;
-            if name.contains('/') || name == "." || !frontseat_plugin::repository::plain(name) {
-                return Err(Error::invalid(
-                    "invalid-binary",
-                    manifest,
-                    "Cargo's binary name is not a file name",
-                    "Give each binary a plain name.",
-                ));
-            }
-            let path = format!("{TARGET}/release/{name}");
+    let profile = if production { "release" } else { "debug" };
+    for target in targets.iter().filter(|t| {
+        t.kind.iter().any(|k| k == "bin") && t.required_features.as_ref().is_none_or(Vec::is_empty)
+    }) {
+        let name = &target.name;
+        if name.contains('/') || name == "." || !frontseat_plugin::repository::plain(name) {
+            return Err(Error::invalid(
+                "invalid-binary",
+                manifest,
+                "Cargo's binary name is not a file name",
+                "Give each binary a plain name.",
+            ));
+        }
+        let path = format!("{TARGET}/{profile}/{name}");
+        // Cargo replaces the extension with .d. Only unambiguous
+        // executable names have a private report of their own.
+        if !name.contains('.') {
+            compile = compile.depfile(format!("{path}.d"), &path);
+        }
+        if production {
             compile = compile.output(Output::required(&path));
             binaries.push(path);
+        }
+    }
+    for target in targets.iter().filter(|t| {
+        t.crate_types
+            .iter()
+            .any(|kind| kind == "lib" || kind == "rlib")
+    }) {
+        let stem = format!("{TARGET}/{profile}/lib{}", target.name);
+        let file = format!("{stem}.d");
+        if !compile.depfiles.iter().any(|d| d.file == file) {
+            compile = compile.depfile(file, format!("{stem}.rlib"));
+        }
+    }
+    if !compile.depfiles.is_empty() {
+        let dir = manifest.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let up = frontseat_plugin::repository::up_from(dir)?;
+        if let Some(command) = &mut compile.command {
+            command.environment.insert(
+                "CARGO_BUILD_DEP_INFO_BASEDIR".into(),
+                if up.is_empty() { ".".into() } else { up },
+            );
         }
     }
     let test = action("test", &["test", "--locked", "--offline"]).test();

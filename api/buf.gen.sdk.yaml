@@ -30,16 +30,11 @@ plugins:
   - local: protoc-gen-connect-go
     out: ../sdk/go/api
     opt: paths=source_relative
-# Every module of the workspace (buf.yaml), but the protos copied in from
-# googleapis and the Remote Execution API, whose Go their owners publish,
-# Buildbarn's record of what an observed action touched, whose Go is the
-# daemon's alone (buf.gen.observe.yaml), the plugin contract, whose
-# Go belongs to the engine, and the runner protocol.
+# The engine and runner generate their own bindings. Google publishes
+# the imported types.
 inputs:
   - directory: .
     exclude_paths:
       - third-party-proto/google
-      - third-party-proto/build
-      - third-party-proto/buildbarn
       - plugin-proto/frontseat
       - runner-proto/frontseat

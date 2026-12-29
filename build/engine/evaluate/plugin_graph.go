@@ -15,8 +15,9 @@ import (
 // One retained evaluation owns the engine. Roots advance independently:
 // a build and a query can still be held against different source snapshots.
 type pluginSession struct {
-	engine *dice.Engine[*pluginRevision]
-	seeded [rootCount]bool
+	metadata metadataIndex
+	engine   *dice.Engine[*pluginRevision]
+	seeded   [rootCount]bool
 }
 
 type pluginRoot int
@@ -86,6 +87,7 @@ var errReplyChanged = errors.New("plugin result requires reevaluation")
 // Only the transaction owns the source view and pending read replacements.
 // The initial transaction uses the exact observations of the original calls.
 type pluginRevision struct {
+	metadata metadataIndex
 	calls    []pluginCall
 	requests int
 	seeding  bool
@@ -101,7 +103,7 @@ func (k observationKey) Compute(ctx *pluginContext) (pluginhost.Read, error) {
 	if r.seeding {
 		return pluginhost.Read{}, errReplyChanged
 	}
-	return pluginhost.Observe(ctx.Context, repositoryView{source: r.view(k.index), repository: k.repository}, pluginhost.Read{Import: k.op, Directory: k.directory, Argument: k.argument})
+	return pluginhost.Observe(ctx.Context, repositoryView{metadata: r.metadata, source: r.view(k.index), repository: k.repository}, pluginhost.Read{Import: k.op, Directory: k.directory, Argument: k.argument})
 }
 
 func (observationKey) Equal(a, b pluginhost.Read) bool { return a == b }
@@ -308,7 +310,7 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 			return false, err
 		}
 	}
-	revision := &pluginRevision{calls: p.calls, view: view, ask: ask}
+	revision := &pluginRevision{metadata: p.session.metadata, calls: p.calls, view: view, ask: ask}
 	u := p.session.engine.Updater(revision)
 	if full {
 		for _, call := range p.calls {

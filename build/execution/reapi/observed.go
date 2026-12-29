@@ -11,6 +11,7 @@ import (
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/uploadinfo"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
@@ -18,14 +19,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/execution"
-	"github.com/frontseat-dev/frontseat/build/execution/reapi/recordapi/buildbarn/inputrootaccess"
 )
 
 // What an observing worker writes, and the daemon reads, for every action
 // that reaches no network at the grid's root (execution.Action.Observed), is Buildbarn's input root access recording
-// (doc/input_root_access_recording.md, bb-remote-execution at
-// frontseat/observe; its messages, buildbarn.inputrootaccess, are copied
-// into api/third-party-proto):
+// (doc/input_root_access_recording.md in the fork pinned by go.work).
+// The client and embedded worker share one set of protobuf messages.
 //
 //   - Under an observed action's exact key, in the grid's action cache,
 //     its result, as any worker writes one, whose execution metadata
@@ -130,31 +129,64 @@ func (g *Grid) knows(own execution.Digest, result known) {
 	keep(&g.memo.known, own, listed)
 }
 
-// found has the daemon know a result of an observed action it ran or
-// found under an instance, done, by that instance's weak key of the
-// action, once what it touched was read: by the record its reference
-// names, where that reference names the weak key, as a worker writes it.
-func (g *Grid) found(action execution.Action, result known, done *repb.ActionResult) {
-	own, err := execution.WeakDigest(action, g.client.InstanceName, execution.ObserveVersion)
-	if err != nil {
+// observationKey groups candidates in this daemon. The grid's weak key
+// omits salt, so embedded runs use the prepared host action instead.
+// Only the input root may differ, subject to the record checks below.
+func (g *Grid) observationKey(action execution.Action, request *repb.Action, overlaps bool) (execution.Digest, error) {
+	if action.Changes {
+		return execution.Digest{}, nil
+	}
+	if g.local == nil {
+		return execution.WeakDigest(g.wireAction(action), g.client.InstanceName, execution.ObserveVersion)
+	}
+	// An unread input under an output may be returned unchanged. Its
+	// later removal would be invisible in the record.
+	if overlaps || len(request.GetSalt()) == 0 || request.GetDoNotCache() {
+		return execution.Digest{}, nil
+	}
+	group := proto.Clone(request).(*repb.Action)
+	group.InputRootDigest = nil
+	key, err := digest.NewFromMessage(group)
+	return execution.Digest{Hash: key.Hash, Size: key.Size}, err
+}
+
+// The worker omits the weak key for salted actions.
+func (k known) reference() *inputrootaccess.RecordReference {
+	r := &inputrootaccess.RecordReference{RecordDigest: k.record.ToProto()}
+	if k.weak.Hash != "" {
+		r.WeakKeyDigest = &repb.Digest{Hash: k.weak.Hash, SizeBytes: k.weak.Size}
+	}
+	return r
+}
+
+func (g *Grid) found(action execution.Action, own execution.Digest, result known, done *repb.ActionResult, seen *execution.Observation) {
+	if own.Hash == "" || seen == nil {
 		return
 	}
-	if result.weak = own; result.instance != g.client.InstanceName {
-		if result.weak, err = execution.WeakDigest(action, result.instance, execution.ObserveVersion); err != nil {
+	if g.local == nil {
+		result.weak = own
+		if result.instance != g.client.InstanceName {
+			var err error
+			if result.weak, err = execution.WeakDigest(g.wireAction(action), result.instance, execution.ObserveVersion); err != nil {
+				return
+			}
+		}
+	}
+	if g.portable(action) {
+		// The environment is part of the staged setup script.
+		if _, read := seen.Files[setupFile]; !read {
 			return
 		}
 	}
 	reference := &inputrootaccess.RecordReference{}
-	if !auxiliary(done, referenceType, reference) {
+	if !successfulRecord(done, reference) {
 		return
 	}
-	said := reference.GetWeakKeyDigest()
 	record, sound := digestOf(reference.GetRecordDigest())
-	if !sound || said.GetHash() != result.weak.Hash || said.GetSizeBytes() != result.weak.Size {
-		return
-	}
 	result.record = record
-	g.knows(own, result)
+	if sound && proto.Equal(reference, result.reference()) {
+		g.knows(own, result)
+	}
 }
 
 // knownOf are the results of observed actions of the weak key own the
@@ -181,7 +213,7 @@ func (g *Grid) referenceAt(where at) *inputrootaccess.RecordReference {
 // one whose digests are sound: those alone, and nothing else it says.
 func (g *Grid) remember(where at, done *repb.ActionResult) {
 	reference := &inputrootaccess.RecordReference{}
-	if !auxiliary(done, referenceType, reference) {
+	if !successfulRecord(done, reference) {
 		return
 	}
 	record, sound := digestOf(reference.GetRecordDigest())
@@ -316,18 +348,9 @@ func (g *Grid) recorded(ctx context.Context, reference *inputrootaccess.RecordRe
 // none does. Running the action is always right: what an instance
 // answers other than a result, and a record that cannot be read or is
 // not believed, is taken for nothing kept.
-func (g *Grid) observed(ctx context.Context, action execution.Action, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, known, error) {
+func (g *Grid) observed(ctx context.Context, action execution.Action, own execution.Digest, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, known, error) {
 	program, directory := ranBy(action)
-	staged := &stagedRoot{grid: g, ctx: ctx, made: map[digest.Digest]*uploadinfo.Entry{}}
-	for _, blob := range blobs {
-		if blob.IsBlob() {
-			staged.made[blob.Digest] = blob
-		}
-	}
-	own, err := execution.WeakDigest(action, g.client.InstanceName, execution.ObserveVersion)
-	if err != nil {
-		return nil, known{}, nil
-	}
+	staged := &stagedRoot{grid: g, ctx: ctx, made: inputBlobs(blobs)}
 	// What the daemon ran or found of the weak key is tried first, and
 	// not again from an index.
 	tried := 0
@@ -353,7 +376,7 @@ func (g *Grid) observed(ctx context.Context, action execution.Action, root diges
 		// all the same.
 		reference := g.referenceAt(where)
 		if reference == nil && candidate.record != (digest.Digest{}) {
-			reference = &inputrootaccess.RecordReference{RecordDigest: candidate.record.ToProto(), WeakKeyDigest: &repb.Digest{Hash: candidate.weak.Hash, SizeBytes: candidate.weak.Size}}
+			reference = candidate.reference()
 		}
 		if reference != nil {
 			if holds, err := g.holdsRecord(ctx, reference, candidate.weak, root, staged, program, directory); err != nil || !holds {
@@ -376,7 +399,7 @@ func (g *Grid) observed(ctx context.Context, action execution.Action, root diges
 	for _, candidate := range g.knownOf(own) {
 		seen[at{candidate.instance, candidate.key}] = true
 		tried++
-		reference := &inputrootaccess.RecordReference{RecordDigest: candidate.record.ToProto(), WeakKeyDigest: &repb.Digest{Hash: candidate.weak.Hash, SizeBytes: candidate.weak.Size}}
+		reference := candidate.reference()
 		if holds, err := g.holdsRecord(ctx, reference, candidate.weak, root, staged, program, directory); err != nil || !holds {
 			if ctx.Err() != nil {
 				return nil, known{}, ctx.Err()
@@ -388,18 +411,21 @@ func (g *Grid) observed(ctx context.Context, action execution.Action, root diges
 			continue
 		}
 		kept := &inputrootaccess.RecordReference{}
-		if !auxiliary(done, referenceType, kept) || !proto.Equal(kept, reference) {
+		if !successfulRecord(done, kept) || !proto.Equal(kept, reference) {
 			continue
 		}
 		if done, err := whole(done); done != nil || err != nil {
 			return done, candidate, err
 		}
 	}
+	if g.local != nil {
+		return nil, known{}, ctx.Err()
+	}
 	// Each instance read is tried for its own first dozen: what is stale
 	// in one starves no other.
 	instances := append([]string{g.client.InstanceName}, g.reads...)
 	for i, instance := range instances {
-		weak, err := execution.WeakDigest(action, instance, execution.ObserveVersion)
+		weak, err := execution.WeakDigest(g.wireAction(action), instance, execution.ObserveVersion)
 		if err != nil {
 			return nil, known{}, nil
 		}
@@ -451,6 +477,12 @@ func (g *Grid) observed(ctx context.Context, action execution.Action, root diges
 
 // auxiliary reads the message of a type a result holds among its
 // auxiliary metadata, and says whether it holds one.
+// Only successful commands can supply a reusable input record, even
+// when another cache writer stores failures with execution metadata.
+func successfulRecord(done *repb.ActionResult, into *inputrootaccess.RecordReference) bool {
+	return done.GetExitCode() == 0 && auxiliary(done, referenceType, into)
+}
+
 func auxiliary(done *repb.ActionResult, kind string, into proto.Message) bool {
 	for _, each := range done.GetExecutionMetadata().GetAuxiliaryMetadata() {
 		if each.GetTypeUrl() == kind {
@@ -465,7 +497,7 @@ func auxiliary(done *repb.ActionResult, kind string, into proto.Message) bool {
 // saw the directory it ran in and the program it ran (saw).
 func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak execution.Digest, root digest.Digest, staged *stagedRoot, program, directory string) (bool, error) {
 	reference := &inputrootaccess.RecordReference{}
-	if !auxiliary(done, referenceType, reference) {
+	if !successfulRecord(done, reference) {
 		return false, nil
 	}
 	return g.holdsRecord(ctx, reference, weak, root, staged, program, directory)
@@ -500,6 +532,25 @@ func (g *Grid) recordOver(ctx context.Context, reference *inputrootaccess.Record
 	return kept, top, err
 }
 
+// The worker creates missing output parents before the command starts.
+// A lookup under such a directory cannot observe an input that appears
+// there later. Require evidence for every parent now in the input tree.
+func recordedOutputParents(action execution.Action, seen execution.Observation, top execution.Staged) (bool, error) {
+	for _, output := range action.Outputs {
+		at := path.Join(action.WorkingDirectory, output)
+		for parent := path.Dir(at); parent != "." && parent != "/"; parent = path.Dir(parent) {
+			thing, _, found, err := stagedAt(top, parent)
+			if err != nil {
+				return false, err
+			}
+			if found && (thing.Kind != execution.Directory || !slices.Contains(seen.Directories, parent)) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 // agrees is whether a result found by an action's weak key left at its
 // outputs what is staged there now, for an action that leaves something
 // staged for it (execution.Action.LeavesStaged): the worker brings back what
@@ -512,16 +563,27 @@ func (g *Grid) recordOver(ctx context.Context, reference *inputrootaccess.Record
 // beneath the outputs is gathered once for every candidate, and each
 // tree a result left is read once for this and for held.
 func (g *Grid) agrees(ctx context.Context, action execution.Action, done *repb.ActionResult, root digest.Digest, staged *stagedRoot) (bool, error) {
-	if !action.LeavesStaged() {
+	if len(action.Outputs) == 0 && !g.portable(action) {
 		return true, nil
 	}
 	reference := &inputrootaccess.RecordReference{}
-	if !auxiliary(done, referenceType, reference) {
+	if !successfulRecord(done, reference) {
 		return false, nil
 	}
 	kept, top, err := g.recordOver(ctx, reference, root, staged)
 	if err != nil || top == nil {
 		return false, err
+	}
+	if g.portable(action) {
+		if _, read := kept.observation.Files[setupFile]; !read {
+			return false, nil
+		}
+	}
+	if ok, err := recordedOutputParents(action, kept.observation, top); err != nil || !ok {
+		return false, err
+	}
+	if !action.LeavesStaged() {
+		return true, nil
 	}
 	there, err := staged.beneath(action, top)
 	if err != nil {
@@ -688,9 +750,10 @@ func ranBy(action execution.Action) (program, directory string) {
 		return "", directory
 	}
 	word := command[0]
+	root := execution.WorkerRoot(action.Platform)
 	switch {
-	case strings.HasPrefix(word, execution.HeldRoot+"/"):
-		program = path.Clean(strings.TrimPrefix(word, execution.HeldRoot+"/"))
+	case strings.HasPrefix(word, root+"/"):
+		program = path.Clean(strings.TrimPrefix(word, root+"/"))
 	case path.IsAbs(word) || !strings.Contains(word, "/"):
 		return "", directory
 	default:
@@ -761,7 +824,7 @@ func stagedAt(top execution.Staged, at string) (execution.Thing, execution.Stage
 // not the record's to say.
 func (g *Grid) observation(ctx context.Context, done *repb.ActionResult) *execution.Observation {
 	reference := &inputrootaccess.RecordReference{}
-	if !auxiliary(done, referenceType, reference) {
+	if !successfulRecord(done, reference) {
 		return nil
 	}
 	kept, found, err := g.recorded(ctx, reference)
@@ -787,11 +850,21 @@ func parsed(read *inputrootaccess.Record) record {
 // not the record's to say, and are left out.
 func Observed(read *inputrootaccess.Record) (execution.Observation, error) {
 	out := execution.Observation{Files: map[string]execution.Entry{}, Links: map[string]string{}, Listings: map[string][]execution.Member{}}
+	// A directory can be both looked up and listed, once each. Reject
+	// duplicates before a later observation overwrites an earlier one.
+	looked := make(map[string]bool, len(read.GetLookups()))
 	for n, lookup := range read.GetLookups() {
 		at := lookup.GetPath()
 		if !plainPath(at) {
 			return execution.Observation{}, fmt.Errorf("the record's lookup %d names no plain path of the root", n+1)
 		}
+		if at == "" && lookup.GetDirectory() == nil {
+			return execution.Observation{}, fmt.Errorf("the record's input root must be a directory")
+		}
+		if looked[at] {
+			return execution.Observation{}, fmt.Errorf("the record repeats the lookup of %q", at)
+		}
+		looked[at] = true
 		switch result := lookup.GetResult().(type) {
 		case *inputrootaccess.Lookup_File_:
 			file, sound := digestOf(result.File.GetDigest())
@@ -813,10 +886,17 @@ func Observed(read *inputrootaccess.Record) (execution.Observation, error) {
 		if !plainPath(listing.GetPath()) {
 			return execution.Observation{}, fmt.Errorf("the record's listing %d names no plain path of the root", n+1)
 		}
+		if _, repeated := out.Listings[listing.GetPath()]; repeated {
+			return execution.Observation{}, fmt.Errorf("the record repeats the listing of %q", listing.GetPath())
+		}
+		names := make(directoryNames, len(listing.GetEntries()))
 		members := make([]execution.Member, 0, len(listing.GetEntries()))
 		for _, entry := range listing.GetEntries() {
+			if err := names.add(entry.GetName()); err != nil {
+				return execution.Observation{}, fmt.Errorf("the record's listing %d: %w", n+1, err)
+			}
 			kind, known := kinds[entry.GetType()]
-			if name := entry.GetName(); !known || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+			if !known {
 				return execution.Observation{}, fmt.Errorf("the record's listing %d holds what an input root cannot", n+1)
 			}
 			members = append(members, execution.Member{Name: entry.GetName(), Kind: kind})
@@ -868,6 +948,24 @@ func (s *stagedRoot) tree(ctx context.Context, at digest.Digest) (*repb.Tree, bo
 	return tree, found, err
 }
 
+func inputBlobs(blobs []*uploadinfo.Entry) map[digest.Digest]*uploadinfo.Entry {
+	// File-backed entries can outnumber the directories by several orders
+	// of magnitude. Reserve space only for the entries we index.
+	n := 0
+	for _, blob := range blobs {
+		if blob.IsBlob() {
+			n++
+		}
+	}
+	index := make(map[digest.Digest]*uploadinfo.Entry, n)
+	for _, blob := range blobs {
+		if blob.IsBlob() {
+			index[blob.Digest] = blob
+		}
+	}
+	return index
+}
+
 // directory is the directory of a digest, as execution.Staged.
 func (s *stagedRoot) directory(at digest.Digest) (execution.Staged, error) {
 	if blob, made := s.made[at]; made {
@@ -876,6 +974,9 @@ func (s *stagedRoot) directory(at digest.Digest) (execution.Staged, error) {
 			return nil, err
 		}
 		return &stagedDirectory{root: s, read: read}, nil
+	}
+	if s.grid == nil {
+		return nil, execution.ErrNotKept
 	}
 	s.grid.memo.Lock()
 	read, there := s.grid.memo.directories[at]

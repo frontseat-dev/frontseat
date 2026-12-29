@@ -11,8 +11,220 @@
 use crate::go_command_tests::{fetched, lock, whole};
 use crate::vet_tests::{go_version, kept_of, ordered, run_under};
 use frontseat_plugin::prelude::*;
-use frontseat_plugin_test::{TestPlugin, Written};
+use frontseat_plugin_test::Written;
 use std::path::{Path, PathBuf};
+
+fn dynamic_program(
+    name: &str,
+    target: &str,
+    files: &[(&str, &str)],
+) -> (Written, Project, Vec<Action>) {
+    let written = crate::programs::written(name, files);
+    std::fs::write(
+        written.repository.join("app/go.mod"),
+        "module example.com/app\n\ngo 1.24\n",
+    )
+    .unwrap();
+    let go = go_version(&written);
+    std::fs::write(
+        written.repository.join("go.work"),
+        format!("go {go}\nuse ./app\n"),
+    )
+    .unwrap();
+    let (project, actions) = worker_plan(&written, target);
+    (written, project, actions)
+}
+
+pub(super) fn worker_plan(written: &Written, target: &str) -> (Project, Vec<Action>) {
+    use crate::vet_tests::{evaluated, left_of};
+    let (go, worker) = crate::vet_tests::go_host(written);
+    let plugin = crate::test_plugin();
+    let context = plugin
+        .context(Profile::Development)
+        .tool("go", &go)
+        .execution_platform(&worker)
+        .platform(target);
+    let host = crate::prepared(written.host());
+    let analysis = plugin.analyze(&host, &context, &["app"]).answered();
+    let project = &analysis.analyses[0].projects[0];
+    let evaluate = |actions: &[Action]| -> Vec<_> {
+        actions
+            .iter()
+            .filter(|a| a.as_evaluation().is_some())
+            .map(|a| left_of(&a.name, evaluated(written, project, a, &[])))
+            .collect()
+    };
+    let mut evaluations = evaluate(&project.actions);
+    let mut plan = plugin.plan(&host, &context, "app", &evaluations).answered();
+    let further = evaluate(&plan.actions);
+    if !further.is_empty() {
+        evaluations.extend(further);
+        plan = plugin.plan(&host, &context, "app", &evaluations).answered();
+    }
+    (project.clone(), plan.actions)
+}
+
+#[test]
+fn shipping_for_the_worker_reuses_its_standard_library() {
+    let written = crate::programs::written(
+        "native-std",
+        &[
+            ("app/go.mod", "module example.com/app\n\ngo 1.24\n"),
+            (
+                "app/main.go",
+                "package main\nimport \"fmt\"\nfunc main() { fmt.Println(42) }\n",
+            ),
+        ],
+    );
+    let (go, worker) = crate::vet_tests::go_host(&written);
+    std::fs::write(
+        written.repository.join("go.work"),
+        format!("go {go}\nuse ./app\n"),
+    )
+    .unwrap();
+    let other = if worker == "linux/arm64" {
+        "linux/amd64"
+    } else {
+        "linux/arm64"
+    };
+    for target in [worker.as_str(), other] {
+        let (project, actions) = worker_plan(&written, target);
+        let suffix = target.replace('/', "-");
+        let mut expected = vec![
+            "compile/std".to_string(),
+            "compile/std-unoptimized".to_string(),
+        ];
+        let name = if target == worker {
+            "compile/std".to_string()
+        } else {
+            let cross = format!("compile/std-{suffix}");
+            expected.push(cross.clone());
+            cross
+        };
+        let libraries: Vec<_> = project
+            .actions
+            .iter()
+            .filter(|a| a.name.starts_with("compile/std"))
+            .map(|a| a.name.clone())
+            .collect();
+        assert_eq!(libraries, expected);
+        for consumer in [
+            format!("compile-dependencies-{suffix}"),
+            format!("link-dependencies/std-{suffix}"),
+        ] {
+            let action = crate::go_command_tests::named(&actions, &consumer);
+            assert!(
+                action.inputs.contains(&Input::output(&name)),
+                "{consumer} needs {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_program_only_on_the_target_platform_has_no_missing_layers() {
+    let target_os = if cfg!(target_os = "macos") {
+        "linux"
+    } else {
+        "darwin"
+    };
+    let (_, project, actions) = dynamic_program(
+        "target-only",
+        &format!("{target_os}/arm64"),
+        &[(
+            &format!("app/cmd/demo/main_{target_os}.go"),
+            "package main\nfunc main() {}\n",
+        )],
+    );
+    crate::go_command_tests::named(&actions, &format!("package/demo-{target_os}-arm64"));
+    for action in &actions {
+        for input in &action.inputs {
+            if let Some(frontseat_plugin::wire::input::Kind::Output(name)) = &input.kind {
+                assert!(
+                    actions
+                        .iter()
+                        .chain(&project.actions)
+                        .any(|a| &a.name == name)
+                        || crate::vet_tests::producer(&actions, name).is_some(),
+                    "{} needs {name}",
+                    action.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn packaged_programs_are_linked_from_archives_on_dynamic_workers() {
+    let (written, project, mut actions) = dynamic_program(
+        "moving-worker",
+        "linux/arm64",
+        &[
+            (
+                "app/cmd/demo/main.go",
+                "package main\nimport \"example.com/app/lib\"\nimport \"runtime\"\nfunc main() { println(runtime.GOROOT(), lib.Value) }\n",
+            ),
+            ("app/lib/lib.go", "package lib\nconst Value = 42\n"),
+        ],
+    );
+    // Tool activation on the worker sets GOROOT after planning.
+    let go = crate::programs::go_command(&written.kept, "go")
+        .args(["env", "GOROOT"])
+        .output()
+        .unwrap();
+    assert!(go.status.success());
+    let goroot = String::from_utf8(go.stdout).unwrap();
+    let goroot = goroot.trim();
+    for action in actions.iter_mut().filter(|a| a.is_package()) {
+        action
+            .command
+            .as_mut()
+            .unwrap()
+            .environment
+            .insert("GOROOT".into(), goroot.into());
+    }
+    assert!(!actions
+        .iter()
+        .any(|a| a.name == "link-dependencies/linux-arm64"));
+    let archives = crate::go_command_tests::named(&actions, "link-dependencies/std-linux-arm64");
+    assert!(!archives.command.as_ref().unwrap().arguments[2].contains("$(dirname"));
+    let package = crate::go_command_tests::named(&actions, "package/demo-linux-arm64");
+    assert!(package.inputs.iter().all(|input| matches!(
+        &input.kind,
+        Some(frontseat_plugin::wire::input::Kind::Output(_))
+    )));
+    assert!(actions.iter().any(|a| a.name == "compile"));
+    let compile = crate::go_command_tests::named(&actions, "compile/cmd/demo@linux-arm64");
+    let library = crate::go_command_tests::named(&actions, "compile/lib@linux-arm64");
+    let runtime = "_go/linux-arm64/pkg/runtime.a";
+    assert!(compile.inputs.contains(&Input::output(runtime)));
+    assert!(!compile
+        .inputs
+        .contains(&Input::output("link-dependencies/linux-arm64")));
+    assert!(!library.inputs.iter().any(|i| matches!(
+        &i.kind,
+        Some(frontseat_plugin::wire::input::Kind::Output(_))
+    )));
+    assert!(!format!("{compile:?}").contains(written.root.to_str().unwrap()));
+    for action in ordered(&actions, &|name| {
+        name.starts_with("compile/")
+            || name.starts_with("link-dependencies/")
+            || name == package.name
+    }) {
+        let (ok, printed) = run_under(&actions, &written, &project, action, &|_| {});
+        assert!(ok, "{}: {printed}", action.name);
+    }
+    let binary = std::fs::read(
+        kept_of(&written)
+            .join(&package.name)
+            .join(&package.outputs[0].path),
+    )
+    .unwrap();
+    let bytes = String::from_utf8_lossy(&binary);
+    assert!(bytes.contains("example.com/app/cmd/demo/main.go"));
+    assert!(!bytes.contains(written.root.to_str().unwrap()));
+    assert!(!bytes.contains(goroot));
+}
 
 /// The module, its library, the module of the workspace it requires and
 /// the program of all of them and of a fetched module; and tests of the
@@ -76,7 +288,7 @@ impl Module {
                 "package p\n\nimport \"fmt\"\n\nfunc Logf(format string, args ...any) string { return fmt.Sprintf(format, args...) }\n",
             )],
         );
-        let plugin = TestPlugin::new(crate::served());
+        let plugin = crate::test_plugin();
         let context = plugin
             .context(Profile::Development)
             .tool("go", &go)
@@ -95,7 +307,13 @@ impl Module {
             ..crate::go_command_tests::handed_b()
         };
         assert!(plugin
-            .arrange(&written.host(), &context, "app", &[], &[handed])
+            .arrange(
+                &crate::prepared(written.host()),
+                &context,
+                "app",
+                &[],
+                &[handed]
+            )
             .answered()
             .files
             .is_empty());
@@ -163,9 +381,13 @@ impl Module {
     }
 
     fn run(&self, action: &Action) -> (bool, String) {
-        run_under(&self.written, &self.project, action, &|module| {
-            self.arrange(module)
-        })
+        run_under(
+            &self.actions,
+            &self.written,
+            &self.project,
+            action,
+            &|module| self.arrange(module),
+        )
     }
 
     /// The go command, as the module's actions are run, on the module
@@ -280,6 +502,21 @@ fn split(printed: &str) -> Vec<String> {
 #[test]
 fn a_program_built_apart_is_the_program_the_go_command_builds() {
     let module = Module::new("link-apart");
+    let std = module.action("link-dependencies/std-linux-arm64");
+    let modules = module.action("link-dependencies/linux-arm64");
+    assert_eq!(std.inputs, [Input::output("compile/std-linux-arm64")]);
+    assert_eq!(std.command.as_ref().unwrap().environment["GOWORK"], "off");
+    let package = module.action("package/v-linux-arm64");
+    for (owner, other, path) in [
+        (std, modules, "runtime"),
+        (modules, std, "example.com/p"),
+        (modules, std, "example.com/b"),
+    ] {
+        let archive = format!("_go/linux-arm64/pkg/{path}.a");
+        assert!(owner.outputs.iter().any(|o| o.path == archive));
+        assert!(!other.outputs.iter().any(|o| o.path == archive));
+        assert!(package.inputs.contains(&Input::output(&owner.name)));
+    }
     let names: Vec<&str> = module.actions.iter().map(|a| a.name.as_str()).collect();
     for expected in [
         "link/v",

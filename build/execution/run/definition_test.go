@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
+	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/cache"
 	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
 	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
@@ -39,7 +41,7 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 	testpins.Go(t, root)
 	grid := new(recoveringGrid)
 	actions := []plan.Action{}
-	for _, name := range []string{"excerpt", "full", "lint"} {
+	for _, name := range []string{"excerpt", "full", "lint", "provider"} {
 		group := pattern.Group{Patterns: []string{"input", "second", "other"}}
 		if name != "full" {
 			group.Takings = []pattern.Taking{{Within: pattern.Selection{{"**"}}, Excerpted: []string{"input", "second"}}}
@@ -50,6 +52,10 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 		}
 		actions = append(actions, plan.Action{Label: model.Label{Plugin: "x", Name: name}, Sources: []pattern.Group{group}, Declared: declared})
 	}
+	// The same three inputs handed to a different destination must
+	// participate in the same comparisons as the action's own sources.
+	actions[3].Sources = nil
+	actions[3].Handed = []plan.Handed{{Into: "deps", Patterns: []string{"input", "second", "other"}, Excerpted: []string{"input", "second"}}}
 	r := Runner{Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform(), Staging: new(Staging), Selection: checkedSelection(t, actions), Excerpts: firstLine{}}
 	keeper := new(source.Keeper)
 	second := "header\noriginal"
@@ -76,8 +82,8 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a.previous == nil || a.changed[0] != changed || !a.changed[1] || a.changed[2] != changed {
-			t.Fatalf("changed %v, want excerpt and lint=%v and full=true", a.changed, changed)
+		if a.previous == nil || a.changed[0] != changed || !a.changed[1] || a.changed[2] != changed || a.changed[3] != changed {
+			t.Fatalf("changed %v, want excerpt, lint and provider=%v and full=true", a.changed, changed)
 		}
 	}
 	check("imports\nnew", "plain", 0600, false)
@@ -106,7 +112,7 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 				}
 			}
 		}
-		want := 1
+		want := 2
 		if body == "modified\nlast" {
 			want = 0
 		}
@@ -123,4 +129,104 @@ func takeRunSnapshot(t *testing.T, keeper *source.Keeper, root string) *source.S
 		t.Fatal(err)
 	}
 	return s
+}
+
+type depfileGrid struct {
+	recoveringGrid
+	observation *execution.Observation
+	reads       int
+}
+
+const nativeReport = "obj/main: src/main shared/data\n"
+
+func (g *depfileGrid) Prepare(ctx context.Context, a execution.Action) (execution.Prepared, error) {
+	if a.Label != "//:x.compile" {
+		return g.recoveringGrid.Prepare(ctx, a)
+	}
+	return execution.Prepared{Key: a.Label, Execute: func(context.Context) (execution.Result, error) {
+		done := execution.Result{Observation: g.observation}
+		for _, out := range a.Outputs {
+			if out == "obj/main.d" {
+				done.Outputs = map[string]execution.Held{out: {Digest: execution.Digest{Hash: "1234", Size: int64(len(nativeReport))}}}
+			}
+		}
+		return done, nil
+	}}, nil
+}
+func (g *depfileGrid) Materialize(_ context.Context, _ execution.Held, into string) error {
+	g.reads++
+	return os.WriteFile(into, []byte(nativeReport), 0600)
+}
+
+func TestSuccessfulBuildKeepsCompilerInputsAcrossReplay(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worker=%t", worker), func(t *testing.T) { testConfirmedInputs(t, worker, true) })
+	}
+}
+func TestWorkerInputsSurviveReplayWithoutDepfiles(t *testing.T) { testConfirmedInputs(t, true, false) }
+func testConfirmedInputs(t *testing.T, worker, compiler bool) {
+	root := t.TempDir()
+	testpins.Go(t, root)
+	grid := new(depfileGrid)
+	if worker {
+		grid.observation = &execution.Observation{Files: map[string]execution.Entry{"src/main": {}, "shared/other": {}, "outside": {}}}
+	}
+	actions := []plan.Action{{Label: model.Label{Plugin: "x", Name: "compile"}, Sources: []pattern.Group{{Patterns: []string{"src/**", "shared/**"}}}, Declared: &pluginv1.Action{
+		Name: "compile", Command: &pluginv1.Command{Arguments: []string{"compile"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+		Depfiles: []*pluginv1.Depfile{{File: "obj/main.d", Target: "obj/main"}},
+	}}}
+	wantReads := 1
+	if !compiler {
+		actions[0].Declared.Depfiles = nil
+		wantReads = 0
+	}
+	r := Runner{Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform(), Staging: new(Staging), Selection: checkedSelection(t, actions)}
+	keeper := new(source.Keeper)
+	for _, name := range []string{"src/main", "shared/data", "shared/other"} {
+		at := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(at), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte("input"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	for range 2 {
+		if err := r.Run(t.Context(), takeRunSnapshot(t, keeper, root), actions, told(make(chan buildv1.Outcome, 1))); err != nil {
+			t.Fatal(err)
+		}
+		kept := r.Staging.last.Load().keys[0].confirmed
+		if !kept["src/main"] || kept["shared/data"] != compiler || kept["shared/other"] != worker || kept["outside"] {
+			t.Fatalf("kept %v", kept)
+		}
+		if grid.reads != wantReads {
+			t.Fatalf("read depfile %d times", grid.reads)
+		}
+	}
+}
+
+func TestOnlyStagedPrerequisitesOfTheRequestedTargetAreConfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		target      string
+		size        int64
+		reads, kept int
+	}{
+		{"obj/main", int64(len(nativeReport)), 1, 1},
+		{"obj/other", int64(len(nativeReport)), 1, 0},
+		{"obj/main", execution.DepfileLimit + 1, 0, 0},
+		{"obj/main", 0, 0, 0},
+	} {
+		grid := new(depfileGrid)
+		r := Runner{Answers: &cache.Remembering{Executor: grid}}
+		a := plan.Action{Declared: &pluginv1.Action{Depfiles: []*pluginv1.Depfile{{File: "obj/main.d", Target: tc.target}}}}
+		done := execution.Result{Outputs: map[string]execution.Held{}}
+		if tc.size > 0 {
+			done.Outputs["obj/main.d"] = execution.Held{Digest: execution.Digest{Hash: "1234", Size: tc.size}}
+		}
+		got, _ := r.confirmedInputs(t.Context(), a, done, []string{"src/main", "other"})
+		if grid.reads != tc.reads || len(got) != tc.kept || got["shared/data"] || got["other"] {
+			t.Fatalf("%v: reads=%d inputs=%v", tc, grid.reads, got)
+		}
+	}
 }

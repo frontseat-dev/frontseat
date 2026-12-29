@@ -57,6 +57,7 @@ func inputsOf(t testing.TB, paths ...string) (digest.Digest, []*uploadinfo.Entry
 			out.Directories = append(out.Directories, &repb.DirectoryNode{Name: name, Digest: made(child).ToProto()})
 		}
 		sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
+		sort.Slice(out.Symlinks, func(i, j int) bool { return out.Symlinks[i].Name < out.Symlinks[j].Name })
 		sort.Slice(out.Directories, func(i, j int) bool { return out.Directories[i].Name < out.Directories[j].Name })
 		entry, err := uploadinfo.EntryFromProto(out)
 		if err != nil {

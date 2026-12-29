@@ -1,9 +1,7 @@
 //go:build darwin && frontseat_observation
 
 // Run explicitly with go test -tags frontseat_observation ./build/grid/embedded.
-// This experiment mounts a private NFS volume using the local Buildbarn library.
-// It does not enable observation or cache reuse for production actions.
-package embedded_test
+package embedded
 
 import (
 	"context"
@@ -21,14 +19,11 @@ import (
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	v "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
-	conf "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/configuration"
-	pb "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/virtual"
 	"github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/program"
 	"github.com/buildbarn/bb-storage/pkg/util"
-	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 type group []program.Routine
@@ -41,16 +36,6 @@ type record struct {
 }
 
 func (r *record) note(s string) { r.mu.Lock(); defer r.mu.Unlock(); r.seen[s] = true }
-
-// Hide slots from crawlers. The daemon passes each child its private path directly.
-type mountRoot struct {
-	v.Directory
-	public v.Directory
-}
-
-func (m mountRoot) VirtualReadDir(c context.Context, cookie uint64, a v.AttributesMask, out v.DirectoryEntryReporter) v.Status {
-	return m.public.VirtualReadDir(c, cookie, a, out)
-}
 
 type directory struct {
 	v.Directory
@@ -101,12 +86,7 @@ func observeMount(t testing.TB, b *testing.B) (err error) {
 	if err = os.Mkdir(root, 0700); err != nil {
 		return err
 	}
-	cfg := pb.MountConfiguration{MountPath: root, Backend: &pb.MountConfiguration_Nfsv4{Nfsv4: &pb.NFSv4MountConfiguration{
-		OperatingSystem:   &pb.NFSv4MountConfiguration_Darwin{Darwin: &pb.NFSv4DarwinMountConfiguration{SocketPath: tmp + "/nfs"}},
-		EnforcedLeaseTime: durationpb.New(2 * time.Minute), AnnouncedLeaseTime: durationpb.New(time.Minute),
-	}}}
-	no := conf.NoAttributeCaching
-	m, h, err := conf.NewMountFromConfiguration(&cfg, "frontseat-probe", no, no, no, true)
+	m, h, err := newActionMount(root, tmp+"/nfs")
 	if err != nil {
 		return err
 	}
@@ -136,11 +116,7 @@ func observeMount(t testing.TB, b *testing.B) (err error) {
 		slots[id] = rand.Text()
 		dirs[path.MustNewComponent(slots[id])] = v.DirectoryChild{}.FromDirectory(h.New().AsStatelessDirectory(dir))
 	}
-	marker := path.MustNewComponent(".metadata_never_index")
-	empty := digest.MustNewDigest("", re.DigestFunction_SHA256, fmt.Sprintf("%x", sha256.Sum256(nil)), 0)
-	dirs[marker] = v.DirectoryChild{}.FromLeaf(h.New().AsLinkableLeaf(factory.LookupFile(empty, false, nil)))
-	public := v.NewStaticDirectory(v.CaseSensitiveComponentNormalizer, map[path.Component]v.DirectoryChild{marker: dirs[marker]})
-	dir := mountRoot{v.NewStaticDirectory(v.CaseSensitiveComponentNormalizer, dirs), public}
+	dir := volumeRoot(h, dirs)
 	var g group
 	defer func() {
 		ctx, cancel := context.WithCancel(context.Background())

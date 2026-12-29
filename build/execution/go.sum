@@ -8,6 +8,8 @@ github.com/bazelbuild/remote-apis-sdks v0.0.0-20261104145708-67e564a2db07 h1:hqw
 github.com/bazelbuild/remote-apis-sdks v0.0.0-20261104145708-67e564a2db07/go.mod h1:R1iVY5muD5wHF+uMlXkD9EzwcbNWa/7ld35ZleVoYrw=
 github.com/bmatcuk/doublestar/v4 v4.10.4 h1:oTKkRmRuOsKMqFe1AQazd9gGBFNEpOmgKp/xzB97dnA=
 github.com/bmatcuk/doublestar/v4 v4.10.4/go.mod h1:xBQ8jztBU6kakFMg+8WGxn0c6z1fTSPVIjEY1Wr7jzc=
+github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851 h1:icXh9EDFeGYmTCZcj+Lz43eUgMuRWZkla1ENhsbjwiA=
+github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
@@ -16,6 +18,8 @@ github.com/distribution/reference v0.6.0 h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5Qvfr
 github.com/distribution/reference v0.6.0/go.mod h1:BbU0aIcezP1/5jX/8MP0YiH4SdvB5Y4f/wlDRiLyi3E=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20261228162618-709f47fba494 h1:Z5AIEVG3o5d9XRJeAg+un9QqTX63dDr+Ebo9ihR0Ywo=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20261228162618-709f47fba494/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
 github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 h1:+zs/tPmkDkHx3U66DAb0lQFJrpS6731Oaa12ikc+DiI=
 github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376/go.mod h1:an3vInlBmSxCcxctByoQdvwPiA7DTK7jaaFDBTtu0ic=
 github.com/go-git/go-billy/v5 v5.9.2 h1:OXFSRyz4g20upsGDJgQG9Bak1l/ZEv8GHVYB52O71sE=

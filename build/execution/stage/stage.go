@@ -275,8 +275,10 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	// What the action is given of its own repository, once it is handed
 	// some where it is: each file once.
 	var given map[string]bool
-	// Only actions requesting dependency excerpts need additional selectors.
-	reduce := excerpts != nil && !action.IsShared() && slices.ContainsFunc(action.Handed, func(h plan.Handed) bool { return len(h.Excerpted) > 0 })
+	// Track full copies too when they can overlap an excerpt of our own.
+	reduce := len(action.Handed) != 0 && excerpts != nil && !action.IsShared() &&
+		(slices.ContainsFunc(action.Handed, func(h plan.Handed) bool { return len(h.Excerpted) > 0 }) ||
+			record != nil && pattern.AnyReduced(action.Sources))
 	var projections map[string]*providerSources
 	if reduce {
 		action.Sources = slices.Clip(action.Sources)
@@ -361,13 +363,31 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		}
 		placed := copies[at]
 		selection := plan.Action{Repository: provider.repository, Label: action.Label, Sources: provider.groups}
-		kept, cutFiles, err := projectSources(ctx, snapshot, excerpts, selection, snapshot.Paths[provider.repository], placed.Files, nil, nil, provider.root)
+		var same *Record
+		if provider.repository == action.Repository {
+			same = record
+		}
+		kept, cutFiles, err := projectSources(ctx, snapshot, excerpts, selection, snapshot.Paths[provider.repository], placed.Files, nil, same, provider.root)
 		if err != nil {
 			return execution.Action{}, err
 		}
 		placed.Files = kept
 		placed.Written = cutFiles
 		copies[at] = placed
+	}
+	// A projection is sufficient only if no destination also receives
+	// the full file. Resolve overlaps after staging every copy, in any order.
+	if record != nil && len(record.Inputs) != 0 && len(copies) != 0 {
+		for _, name := range inputs {
+			delete(record.Inputs, name)
+		}
+		for at, copy := range copies {
+			if provider := projections[at]; provider != nil && provider.repository == action.Repository {
+				for _, name := range copy.Files {
+					delete(record.Inputs, path.Join(provider.root, name))
+				}
+			}
+		}
 	}
 	for _, file := range action.Arranged {
 		// Above the project, a file is written for the workspace, and
@@ -538,14 +558,14 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		// action. One set again, by its plugin or anything else, is
 		// refused there.
 		bindings[1] = beside.Environment
-		runner = RunnerSandboxes
+		runner = execution.RunnerSandboxes
 	}
 	if runner != "" {
 		platform = make(map[string]string, len(provisioner.Platform)+1)
 		for k, v := range provisioner.Platform {
 			platform[k] = v
 		}
-		platform[RunnerProperty] = RunnerSandboxes
+		platform[execution.RunnerProperty] = execution.RunnerSandboxes
 	} else if network {
 		platform = execution.Reaching(provisioner.Platform)
 	}
@@ -597,11 +617,11 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	// so it is kept by all it is given, the whole repository where it is
 	// given that.
 	atRoot := provisioner.Root != "" && !network
-	observed := atRoot && action.Beside == nil
+	observed := !network && action.Beside == nil && provisioner.CanRecord()
 	if action.Beside != nil && namesRoot(provisioner.Root, arguments, environment, within) {
 		return execution.Action{}, fmt.Errorf("%s names the grid's root %s, and is a test given services, which runs in a build directory of its own: it is held to no root", action.Label, provisioner.Root)
 	}
-	if atRoot {
+	if observed {
 		platform = provisioner.Recorded()
 	}
 	// An action that generates source in place is sent to the workers
@@ -609,7 +629,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	// at the grid's root and record what it touches.
 	changes := action.Declared.GetChanges() != nil
 	if changes {
-		if !observed {
+		if !atRoot || !observed {
 			return execution.Action{}, fmt.Errorf("%s generates source in place, and runs where what it touches is not recorded: it reaches no network and runs at the grid's root, or not at all", action.Label)
 		}
 		platform = execution.Changing(platform)
@@ -647,7 +667,14 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	if record != nil {
 		identity = &record.Environment
 	}
-	staged, err = provisioner.UseRecording(ctx, staged, own, action.Declared.GetTools(), network, within, identity)
+	var selected map[string][]string
+	if files := action.Declared.GetSharedFetch().GetToolFiles(); len(files) != 0 {
+		selected = make(map[string][]string, len(files))
+		for tool, selection := range files {
+			selected[tool] = selection.GetPaths()
+		}
+	}
+	staged, err = provisioner.UseRecording(ctx, staged, own, action.Declared.GetTools(), network, within, selected, identity)
 	// The confiner is told the root where the action reaches no network
 	// (tools.Provisioner.Use), to run it nowhere else.
 	return staged, err
@@ -795,11 +822,6 @@ const (
 	SourceVariable = "FRONTSEAT_TEST_SRCDIR"
 	// RuntimeDirectory is masked from the consuming test's mounted view.
 	RuntimeDirectory = testservice.RuntimeDirectory
-	// RunnerProperty is the platform property a test with services is
-	// sent by, and RunnerSandboxes its value: the workers whose runner
-	// makes a runner sandbox for each action advertise it.
-	RunnerProperty  = "frontseat-runner"
-	RunnerSandboxes = "sandbox-v2"
 )
 
 // shadowed returns a place something handed sits at where a file the

@@ -32,132 +32,74 @@ pub(super) struct Required {
     pub(super) line: i32,
 }
 
-/// The directives the go command acts on by itself when it builds, and
-/// that change nothing of what a module is handed or what is fetched
-/// for it.
-const LEFT_TO_GO: &[&str] = &[
-    "go",
-    "toolchain",
-    "godebug",
-    "exclude",
-    "retract",
-    "tool",
-    "ignore",
-];
-
-/// One directive of a go.mod or a go.work, as the go command's files
-/// write them: one to a line, or several of one kind between brackets,
-/// with comments after two slashes. `text` is its line without them.
-pub(super) struct Directive<'a> {
-    pub(super) line: i32,
-    pub(super) directive: String,
-    pub(super) fields: Vec<&'a str>,
-    pub(super) text: &'a str,
-}
-
-/// The directives of a go.mod or a go.work, in order.
-pub(super) fn directives(raw: &str) -> Vec<Directive<'_>> {
-    let mut found = Vec::new();
-    let mut block: Option<String> = None;
-    for (index, line) in raw.lines().enumerate() {
-        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
-        let text = line.split("//").next().unwrap_or("");
-        let fields: Vec<&str> = text.split_whitespace().collect();
-        let (directive, rest) = match (&block, fields.as_slice()) {
-            (_, []) => continue,
-            (Some(_), [")"]) => {
-                block = None;
-                continue;
-            }
-            (Some(directive), rest) => (directive.clone(), rest.to_vec()),
-            (None, [directive, "("]) => {
-                block = Some(directive.to_string());
-                continue;
-            }
-            (None, [directive, rest @ ..]) => (directive.to_string(), rest.to_vec()),
-        };
-        found.push(Directive {
-            line: number,
-            directive,
-            fields: rest,
-            text,
-        });
-    }
-    found
-}
-
 impl Module {
-    /// Reads a go.mod: directives one to a line, or several of one kind
-    /// between brackets, with comments after two slashes.
-    ///
-    /// Unversioned filesystem replacements are verified against discovery
-    /// before the module is admitted. Other replacements remain unsupported.
-    pub(super) fn parse(file: &str, raw: &str) -> Result<Module, Error> {
-        let mut module = Module {
-            path: String::new(),
-            line: 0,
-            go: String::new(),
-            requires: Vec::new(),
-            replacements: Vec::new(),
+    /// The official Go parser resolves quoting and versions and reports
+    /// positions. Which replacements Frontseat can stage is plugin policy.
+    pub(super) fn parse(file: &str, data: &[u8]) -> Result<Self, Error> {
+        let invalid = || {
+            Error::invalid(
+                "unread-evaluation",
+                file,
+                "invalid modfile provider output",
+                "Rebuild the Go plugin.",
+            )
         };
-        for Directive {
-            line: number,
-            directive,
-            fields: rest,
-            text,
-        } in directives(raw)
-        {
-            let rest = rest.as_slice();
-            match (directive.as_str(), rest) {
-                ("go", [version]) => module.go = (*version).to_string(),
-                ("module", [path]) => {
-                    module.path = unquoted(path);
-                    module.line = number;
-                }
-                ("require", [path, version, ..]) => module.requires.push(Required {
-                    path: unquoted(path),
-                    version: unquoted(version),
-                    line: number,
-                }),
-                ("replace", [name, "=>", target])
-                    if local_module_path(name)
-                        && (*target == "."
-                            || *target == ".."
-                            || target.starts_with("./")
-                            || target.starts_with("../"))
-                        && !target.contains(['\\', '"', '`']) =>
-                {
-                    if module.replaces(name) {
-                        return Err(replacement_error(
-                            file,
-                            number,
-                            format!("multiple replacements for {name}"),
-                        ));
-                    }
-                    module
-                        .replacements
-                        .push(((*name).into(), (*target).into(), number));
-                }
-                ("replace", _) => {
-                    return Err(Error::not_served("directive", "only an unversioned replacement by a relative directory in this repository is supported")
-                        .at_line(file, number)
-                        .help("Name the module and its relative directory."));
-                }
-                (known, _) if LEFT_TO_GO.contains(&known) => {}
-                _ => {
-                    return Err(Error::not_served("directive", format!("the go.mod holds a line this plugin does not read: {}", text.trim()))
-                        .at_line(file, number)
-                        .help("A go.mod holds module, go, toolchain, godebug, require, exclude, retract, tool and ignore."));
-                }
-            }
-        }
-        if module.path.is_empty() {
+        let json: serde_json::Value = serde_json::from_slice(data).map_err(|_| invalid())?;
+        let line = |v: &serde_json::Value| {
+            v["Line"]
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(invalid)
+        };
+        let number = line(&json)?;
+        let error = json["Error"].as_str().ok_or_else(invalid)?;
+        if !error.is_empty() {
             return Err(Error::invalid(
                 "invalid-manifest",
                 file,
-                "the go.mod names no module",
-                "Add a module directive, e.g. `module example.com/hello`.",
-            ));
+                error,
+                "Correct the module as reported by Go.",
+            )
+            .at_line(file, number));
+        }
+        let mut module = Self {
+            path: json["Path"].as_str().ok_or_else(invalid)?.into(),
+            go: json["Go"].as_str().ok_or_else(invalid)?.into(),
+            line: number,
+            requires: Vec::new(),
+            replacements: Vec::new(),
+        };
+        for r in json["Require"].as_array().ok_or_else(invalid)? {
+            module.requires.push(Required {
+                path: r["Path"].as_str().ok_or_else(invalid)?.into(),
+                version: r["Version"].as_str().ok_or_else(invalid)?.into(),
+                line: line(r)?,
+            });
+        }
+        for r in json["Replace"].as_array().ok_or_else(invalid)? {
+            let name = r["Path"].as_str().ok_or_else(invalid)?;
+            let target = r["Target"].as_str().ok_or_else(invalid)?;
+            let number = line(r)?;
+            if r["Version"] != ""
+                || r["TargetVersion"] != ""
+                || !local_module_path(name)
+                || !(matches!(target, "." | "..")
+                    || target.starts_with("./")
+                    || target.starts_with("../"))
+                || target.contains(['\\', '\n', '\r', '\0'])
+            {
+                return Err(Error::not_served("directive","only an unversioned replacement by a relative directory in this repository is supported").at_line(file,number).help("Name the module and its relative directory."));
+            }
+            if module.replaces(name) {
+                return Err(replacement_error(
+                    file,
+                    number,
+                    format!("multiple replacements for {name}"),
+                ));
+            }
+            module
+                .replacements
+                .push((name.into(), target.into(), number));
         }
         Ok(module)
     }
@@ -166,9 +108,9 @@ impl Module {
         repo: &Repository,
         root: &str,
         file: &str,
-        raw: &str,
+        data: &[u8],
     ) -> Result<Self, Error> {
-        let module = Self::parse(file, raw)?;
+        let module = Self::parse(file, data)?;
         if module.replacements.is_empty() {
             return Ok(module);
         }
@@ -177,11 +119,9 @@ impl Module {
         let manifests = repo.glob("", &["**/go.mod", NOT_FIXTURES])?;
         // A replacement the repository's go.work replaces again is the
         // go.work's, and the go command passes by the module's.
-        let overridden = crate::work::of(repo, root)?
-            .map(|w| w.replaced)
-            .unwrap_or_default();
+        let workspace = crate::work::of(repo, root)?;
         for (name, relative, line) in &module.replacements {
-            if overridden.contains(name) {
+            if workspace.as_ref().is_some_and(|w| w.replaces(name)) {
                 continue;
             }
             let refuse = |why: &str| {
@@ -200,7 +140,7 @@ impl Module {
                 ));
             }
             let source = repo
-                .text(&target)?
+                .metadata(&target)?
                 .ok_or_else(|| refuse("the target go.mod is missing"))?;
             if Self::parse(&target, &source)?.path != *name {
                 return Err(refuse("the target go.mod declares a different module"));
@@ -232,13 +172,6 @@ fn replacement_error(file: &str, line: i32, why: String) -> Error {
         "Point the replacement at the named module’s go.mod inside this repository.",
     )
     .at_line(file, line)
-}
-
-/// A path as a go.mod writes one: bare, or as a Go string where it holds
-/// what a bare one may not.
-pub(super) fn unquoted(path: &str) -> String {
-    path.trim_matches(|quote| quote == '"' || quote == '`')
-        .to_string()
 }
 
 /// What a go.sum locks: each module at each version, with the lines of
@@ -682,7 +615,7 @@ mod tests {
     #[test]
     fn a_go_mod_says_what_the_module_is_and_what_it_requires() {
         let raw = "module \"example.com/hello\" // the module\n\ngo 1.27\ntoolchain go1.27.3\n\nrequire example.com/greet v0.0.0\n\nrequire (\n\tgithub.com/spf13/cobra v1.8.1\n\t\"github.com/spf13/pflag\" v1.0.5 // indirect\n)\n\nexclude (\n\texample.com/old v1.0.0\n)\n\nretract v0.1.0\n";
-        let module = Module::parse("hello/go.mod", raw).unwrap();
+        let module = Module::parse("hello/go.mod", &crate::parse_fixture(raw.as_bytes())).unwrap();
         assert_eq!(module.path, "example.com/hello");
         let required = |path: &str, version: &str, line| Required {
             path: path.into(),
@@ -707,7 +640,7 @@ mod tests {
             ("module example.com/hello\n\nrequire example.com/greet v0.0.0\n\nreplace example.com/greet v0.0.0 => ../greet\n", 5),
             ("module example.com/hello\n\nreplace (\n\texample.com/greet v0.0.0 => example.com/fork v1.0.0\n)\n", 4),
         ] {
-            let refused = Module::parse("hello/go.mod", raw).unwrap_err();
+            let refused = Module::parse("hello/go.mod", &crate::parse_fixture(raw.as_bytes())).unwrap_err();
             assert_eq!((refused.code, refused.reason.as_str(), refused.path.as_str(), refused.line), (Code::Unimplemented, "directive-not-served", "hello/go.mod", line));
         }
     }
@@ -716,13 +649,13 @@ mod tests {
     fn a_line_nobody_knows_is_refused_and_not_read_past() {
         let refused = Module::parse(
             "go.mod",
-            "module example.com/hello\n\nvendor example.com/greet\n",
+            &crate::parse_fixture(b"module example.com/hello\n\nvendor example.com/greet\n"),
         )
         .unwrap_err();
         assert_eq!(
             (refused.code, refused.reason.as_str(), refused.line),
-            (Code::Unimplemented, "directive-not-served", 3)
+            (Code::FailedPrecondition, "invalid-manifest", 3)
         );
-        assert!(refused.message.contains("vendor example.com/greet"));
+        assert!(refused.message.contains("vendor"));
     }
 }

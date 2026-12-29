@@ -60,4 +60,13 @@ func init() {
 	storage.Flags().StringVar(&state, "state", "", "private directory of the local cache")
 	storage.Flags().DurationVar(&idle, "idle", 0, "how long to wait after the last checkout disconnects")
 	daemonCmd.AddCommand(storage)
+	var directory string
+	action := &cobra.Command{
+		Use: "action", Hidden: true, Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return lifecycle.LaunchAction(cmd.Context(), directory)
+		},
+	}
+	action.Flags().StringVar(&directory, "directory", "", "private action directory")
+	daemonCmd.AddCommand(action)
 }

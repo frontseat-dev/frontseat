@@ -204,6 +204,39 @@ func workerGraph(module string) string {
 	return "//" + module + ":go.evaluate/graph/linux-" + testgrid.Architecture()
 }
 
+func TestAnImportEditDoesNotRelistAnIndependentWorkspaceModule(t *testing.T) {
+	t.Parallel()
+	workspace := twoModules(t)
+	write(t, workspace, "go.work", twoModuleWork)
+	build := askedOfEachBuild(t, workspace)
+	if first := build(); !slices.Contains(first, workerGraph("hello")) || !slices.Contains(first, workerGraph("other")) {
+		t.Fatalf("expected both workspace graphs, got %v", first)
+	}
+	write(t, workspace, "hello/main.go", "package main\nimport _ \"math/bits\"\nfunc main() {}\n")
+	if changed := build(); !slices.Contains(changed, workerGraph("hello")) || slices.Contains(changed, workerGraph("other")) {
+		t.Fatalf("only hello's graph should be listed again, got %v", changed)
+	}
+}
+
+// The scripted grid marks its Go graphs incomplete. The complete listing
+// must still track an imported provider after the first listing is cached.
+func TestAnExpandedWorkspaceGraphTracksAnImplicitProvider(t *testing.T) {
+	t.Parallel()
+	workspace := twoModules(t)
+	write(t, workspace, "go.work", twoModuleWork)
+	write(t, workspace, "hello/main.go", "package main\nimport _ \"example.com/other\"\nfunc main() {}\n")
+	write(t, workspace, "other/main.go", "package other\n")
+	build := askedOfEachBuild(t, workspace)
+	expanded := strings.Replace(workerGraph("hello"), "/graph/", "/expanded/", 1)
+	if first := build(); !slices.Contains(first, expanded) {
+		t.Fatalf("missing expanded listing in %v", first)
+	}
+	write(t, workspace, "other/main.go", "package other\nimport _ \"math/bits\"\n")
+	if changed := build(); !slices.Contains(changed, expanded) || slices.Contains(changed, workerGraph("hello")) {
+		t.Fatalf("expected the expanded hello listing alone to follow other, got %v", changed)
+	}
+}
+
 // A daemon keeps what the grid answered for an action. A run after the
 // first asks the grid only about the actions that are no longer what
 // they were: with nothing changed about none, and with a file changed

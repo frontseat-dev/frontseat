@@ -2,8 +2,8 @@ local common = import 'common.libsonnet';
 
 {
   predeclaredPlatformQueues: [
-    { platform: queue.platform, sizeClasses: [0] }
-    for queue in common.queues
+    { platform: platform, sizeClasses: [0] }
+    for platform in [queue.platform for queue in common.queues] + common.recordingPlatforms
   ],
   clientGrpcServers: [{
     listenAddresses: [':8982'],
@@ -37,5 +37,7 @@ local common = import 'common.libsonnet';
       },
     },
   },
-  platformQueueWithNoWorkersTimeout: '900s',
+  // All supported queues are predeclared. An unknown platform cannot
+  // become available when these workers reconnect after startup.
+  platformQueueWithNoWorkersTimeout: '0s',
 }

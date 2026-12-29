@@ -293,21 +293,13 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 		}
 	}
 	made.Lists(read.PluginDirectory, settings.Module)
-	// Settings identity includes the full SHA-256 of each named input.
+	// Settings identity includes every input by content. Executables
+	// use programID and other files use their SHA-256 digest.
 	digest := sha256.New()
 	said := func(name, hash string) {
 		fmt.Fprintf(digest, "%d:%s:%s\n", len(name), name, hash)
 	}
 	said("settings", told)
-	if path == "" {
-		if tool, err := exec.LookPath("mise"); err == nil && filepath.IsAbs(tool) {
-			hash, err := made.Read(tool, drain)
-			if err != nil {
-				return Loaded{}, err
-			}
-			said("mise "+tool, hash)
-		}
-	}
 	for _, plugin := range read.Plugins {
 		if err := part(plugin, "a plugin"); err != nil {
 			return Loaded{}, err
@@ -316,23 +308,23 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 	if err := part(program, "this program's own file"); err != nil {
 		return Loaded{}, err
 	}
-	// Each plugin, and this program's own file, is read whole, at once
-	// with the others: what each is is the hash of what was read, said
-	// in the order the settings name them. This program's own file is
-	// read once. The daemon also records a watch digest over the same
-	// stream (source.Looks.Consume). Only a daemon keeps the
-	// plugins' modules (made); a command reads each to its end and keeps
-	// nothing of it.
-	files := append(slices.Clone(read.Plugins), program)
+	// Plugins come first in the result arrays. Both executables use the
+	// same block digest, with watch data taken from the same read.
 	itself := len(read.Plugins)
+	files := append(slices.Clone(read.Plugins), program)
+	if path == "" {
+		if tool, err := exec.LookPath("mise"); err == nil && filepath.IsAbs(tool) {
+			files = append(files, tool)
+		}
+	}
 	hashes, modules, errs := make([]string, len(files)), make([][]byte, len(files)), make([]error, len(files))
 	at, readers := make(chan int), min(len(files), runtime.GOMAXPROCS(0))
 	var reading sync.WaitGroup
 	for range readers {
 		reading.Go(func() {
 			for i := range at {
-				if i == itself {
-					errs[i] = made.Consume(program, func(r io.Reader) (err error) {
+				if i >= itself {
+					errs[i] = made.Consume(files[i], func(r io.Reader) (err error) {
 						hashes[i], err = programID(r)
 						return err
 					})
@@ -348,14 +340,22 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 			}
 		})
 	}
-	// Start the executable first so its full read overlaps the plugin
-	// reads. Digest assembly and error reporting stay in settings order.
-	at <- itself
+	// Start large executables first. Keep digest assembly deterministic
+	// regardless of the order in which the readers finish.
+	for i := len(files) - 1; i >= itself; i-- {
+		at <- i
+	}
 	for i := range read.Plugins {
 		at <- i
 	}
 	close(at)
 	reading.Wait()
+	if mise := itself + 1; mise < len(files) {
+		if errs[mise] != nil {
+			return Loaded{}, fmt.Errorf("mise: %w", errs[mise])
+		}
+		said("mise "+files[mise], hashes[mise])
+	}
 	loaded := Loaded{Settings: read}
 	for i, plugin := range read.Plugins {
 		if errs[i] != nil {

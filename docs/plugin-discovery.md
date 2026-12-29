@@ -23,7 +23,7 @@ before a tool can run. Others are heuristics worth revisiting.
 | esbuild | esbuild bundles declared entries | Package metadata identifies the package. Arbitrary build scripts can choose entry points dynamically. |
 | gib | Jib builds the image | YAML and substitutions identify base images and layer inputs before the image pull. |
 | github | Host release metadata | The repository configuration enables publishing. |
-| go | Go lists packages, modules, environment and dependencies | Module and workspace files scope fetches. Import excerpts reduce evaluation inputs. Source directives identify generation. |
+| go | The bundled `x/mod/modfile` provider reports module paths, requirements, replacements and origin lines. `go work edit -json` reports workspace membership, replacements, Go version, toolchain and debug settings. Go lists packages, modules, environment and dependencies | The plugin reads checksum files to scope fetches before Go resolves the graph. Arrange preserves comments and quoting when relocating go.work paths, which the JSON omits. Import excerpts reduce evaluation inputs. Source directives identify generation. |
 | helm | Helm checks charts | Chart metadata, dependency locks, subcharts and values identify inputs and fetches. |
 | jest | Jest runs tests and reports JSON | Package and configuration markers locate the suite. |
 | maven | Maven evaluates the reactor and reports tests | POMs, parents, Maven settings and Tycho files establish bootstrap inputs. |

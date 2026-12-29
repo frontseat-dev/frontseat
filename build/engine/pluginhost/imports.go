@@ -34,12 +34,12 @@ const ReadAtMost = 4 << 20
 
 // Read is one thing a plugin read through the host during a call.
 type Read struct {
-	// Import is the import it came through: "read" or "glob".
+	// Import is the import it came through: "read", "metadata" or "glob".
 	Import string
 	// Argument is what was asked for: a path, or the patterns with a NUL
 	// between them.
 	Argument string
-	// Directory is the literal directory of a glob, empty for the root.
+	// Directory is the literal directory of a glob or the plugin for metadata.
 	Directory string
 	// Found is whether there was anything there.
 	Found bool
@@ -76,10 +76,28 @@ func Same(ctx context.Context, repository Known, reads []Read) (bool, error) {
 	return true, nil
 }
 
+// MetadataSource exposes only finished results of the named plugin.
+type MetadataSource interface {
+	Metadata(plugin, path string) ([]byte, bool)
+}
+
+func metadataRead(plugin, path string, content []byte, found bool) Read {
+	r := was("metadata", path, content, found)
+	r.Directory = plugin
+	return r
+}
+
 // Observe evaluates one recorded input using the same rules as Same.
 func Observe(ctx context.Context, repository Known, read Read) (Read, error) {
 	now := Read{Import: read.Import, Argument: read.Argument}
 	switch read.Import {
+	case "metadata":
+		source, ok := repository.(MetadataSource)
+		if !ok {
+			return Read{}, fmt.Errorf("metadata unavailable for %s", read.Argument)
+		}
+		data, found := source.Metadata(read.Directory, read.Argument)
+		return metadataRead(read.Directory, read.Argument, data, found), nil
 	case "read":
 		digest, found, err := repository.Digest(ctx, read.Argument)
 		if err != nil {
@@ -195,15 +213,16 @@ type callKey struct{}
 // is given an exchange and a frontseat_alloc of its own, so that nothing
 // the outer one is answering is written over (inImport counts them).
 type callState struct {
-	inherited map[Read]bool
-	plugin    *Plugin
-	source    Source
-	reads     []Read
-	err       error
-	alloc     api.Function
-	stack     [2]uint64
-	inImport  int
-	own       exchange
+	metadataPlugin *Plugin
+	inherited      map[Read]bool
+	plugin         *Plugin
+	source         Source
+	reads          []Read
+	err            error
+	alloc          api.Function
+	stack          [2]uint64
+	inImport       int
+	own            exchange
 }
 
 // exchange is what one import asks the host and is answered, the bytes
@@ -310,11 +329,38 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			case most > ReadAtMost:
 				return nil, fmt.Errorf("a read asks for %d bytes, more than the %d a plugin may take", most, ReadAtMost)
 			}
-			content, found, err := s.source.Read(ctx, req.GetPath())
-			if err != nil {
-				return nil, err
+			var content []byte
+			var found bool
+			var provider string
+			if req.GetMetadata() {
+				if s.metadataPlugin == nil {
+					return nil, fmt.Errorf("metadata is only available during Analyze, Plan, Shared and Arrange")
+				}
+				provider = s.metadataPlugin.embeddedFor(req.Path)
 			}
-			s.record("read", req.GetPath(), content, found)
+			if req.GetMetadata() && provider == "" {
+				source, ok := s.source.(MetadataSource)
+				if !ok {
+					return nil, fmt.Errorf("metadata unavailable for %s", req.Path)
+				}
+				name := s.metadataPlugin.Description.Name
+				content, found = source.Metadata(name, req.Path)
+				s.note(metadataRead(name, req.Path, content, found))
+			} else {
+				var err error
+				content, found, err = s.source.Read(ctx, req.Path)
+				if err != nil {
+					return nil, err
+				}
+				read := was("read", req.Path, content, found)
+				s.note(read)
+				if provider != "" && found && len(content) <= ReadAtMost {
+					content, err = s.metadataPlugin.resolveMetadata(ctx, provider, read.Digest, content)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", req.Path, err)
+					}
+				}
+			}
 			// What is larger than the plugin takes is said to be, and not
 			// copied into the module, whose memory it could fill.
 			answer := &x.readResponse

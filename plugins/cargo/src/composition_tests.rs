@@ -344,6 +344,13 @@ fn production_compiles_in_release() {
     let (_, plan) = planned("production", &valid(), &production, "hello");
     let compile = plan.actions.iter().find(|a| a.name == "compile").unwrap();
     assert!(argues(compile, "--release"));
+    assert_eq!(
+        compile.command.as_ref().unwrap().environment["CARGO_BUILD_DEP_INFO_BASEDIR"],
+        "../"
+    );
+    assert_eq!(compile.depfiles.len(), 1);
+    assert_eq!(compile.depfiles[0].file, ".frontseat-cargo/release/hello.d");
+    assert_eq!(compile.depfiles[0].target, ".frontseat-cargo/release/hello");
     let binaries = plan
         .actions
         .iter()
@@ -357,6 +364,16 @@ fn production_compiles_in_release() {
     );
     let (_, library) = planned("production-library", &valid(), &production, "greet");
     assert!(!library.actions.iter().any(Action::is_package));
+    let lib = library
+        .actions
+        .iter()
+        .find(|a| a.name == "compile")
+        .unwrap();
+    assert_eq!(lib.depfiles[0].file, ".frontseat-cargo/release/libgreet.d");
+    assert_eq!(
+        lib.depfiles[0].target,
+        ".frontseat-cargo/release/libgreet.rlib"
+    );
 }
 
 /// The fixture's lock with cfg-if from a git repository: a crate cargo
@@ -1379,4 +1396,30 @@ fn shipping_native_binaries_beside_wasm_examples_uses_the_native_compile() {
         .find(|a| a.name == "package/native")
         .unwrap();
     assert_eq!(package.inputs, [Input::output("compile/native")]);
+}
+
+#[test]
+fn cargo_metadata_binds_a_built_file_to_the_package() {
+    let files = valid()
+        .with(
+            "hello/Cargo.toml",
+            r#"[package]
+name = "hello"
+edition.workspace = true
+version.workspace = true
+
+[package.metadata.frontseat]
+artifacts = [{ manifest = "tool/go.mod", path = "tool/out/module.wasm" }]
+[dependencies]
+greet = { path = "../greet" }
+cfg-if = "1"
+"#,
+        )
+        .with("hello/tool/go.mod", "module example.org/tool\n");
+    let (_, plan) = planned("artifact", &files, &context(&[("rust", "1.99.1")]), "hello");
+    let interface = plan.replaced().unwrap();
+    assert!(interface
+        .requires
+        .iter()
+        .any(|r| r.coordinate == Some(Coordinate::file("hello/tool/out/module.wasm"))));
 }

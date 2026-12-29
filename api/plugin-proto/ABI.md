@@ -17,6 +17,35 @@ or host imports of its own.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
+ABI 57 adds `SharedFetch.tool_files`. A shared fetch command may select
+a nonempty list of distinct, exact regular file paths per declared tool,
+relative to its installation. Paths must be clean, use forward slashes
+and traverse no symlinks. Missing files fail staging. The full installation
+is used to resolve the environment. Tools without a selection remain whole.
+
+ABI 56 adds optional `Action.depfiles` for ordinary build actions. Each
+entry names a private file and a target relative to the project. An
+action declares at most 64 reports, read within 64 KiB in total. The tool
+writes a Make-style rule with repository-relative names. Frontseat treats
+the named prerequisites as positive evidence only. Missing, unsupported
+or oversized reports leave the declared dependencies in force.
+
+ABI 55 uses `MetadataProvider` for each literal filename. A provider declares
+either a tool with optional arguments and environment, or an embedded name.
+The latter selects one custom section named `frontseat.metadata.<name>`
+containing a WASI Preview 1 command exporting memory and `_start()`.
+The host sends up to 512 manifests from one repository on stdin without
+paths, filesystem access or imports beyond WASI. Each frame is a four-byte
+little-endian unsigned length followed by that many bytes. Stdout must
+contain one frame per input, in order. Each answer must depend only on
+its own input. The host validates the complete batch before caching any
+answer. Framed input and output are each limited to 4 MiB plus four bytes.
+If replies together exceed this limit the host splits the batch. A single
+oversized reply fails. Each batch gets a fresh instance, the plugin memory limit and
+a ten-second deadline. A trap, nonzero exit or interruption yields no answer.
+
+ABI 54 added `DescribeResponse.metadata` and `ReadRequest.metadata`. The host runs single-file queries with the declared tool environment before Analyze. Analyze itself has no execution capability.
+
 ABI 53 adds provider-relative `DependencyInput.excerpted` patterns.
 The consuming plugin excerpts matching dependency sources.
 
@@ -43,7 +72,7 @@ its inputs are unchanged. An older host could reuse a stale audit result.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 53. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 57. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |

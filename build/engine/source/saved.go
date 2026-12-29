@@ -109,21 +109,17 @@ func placed(directory string) (place, bool) {
 // is on such a file system saves nothing, and leaves what was saved
 // before it as it was: that is used again only by a daemon that finds
 // the repository where it was, on a file system it trusts, and of a
-// file that looks as it did then, as if no daemon had run between. A
-// keeper that never stopped is held to none of this: while its daemon
-// runs it goes by how a file looks on any file system, as it did before
-// anything was saved.
+// file that looks as it did then, as if no daemon had run between.
+// Live reads use the same trust check. A file on another device is
+// always read again and never saved.
 //
 // Not held, and for longer now than a daemon lives: a clock set back to
 // the very moment a file last changed, to what the disk can tell apart,
 // with the daemon started again once it is right again. A change that
 // does not show lasts until the file looks otherwise; what cures it is
 // deleting the saved file while no daemon runs, which restarting the
-// daemon used to do. Not held either: an overlay is trusted whatever
-// file system is beneath it, which cannot be asked from inside a
-// container; a repository is asked of where its own directory is, and
-// a directory within it that is another file system is taken to be as
-// the repository is; and a disk written through something that sets
+// daemon used to do. Also outside this model is a
+// disk written through something that sets
 // its change times, as its device itself may be by whoever holds it.
 // And the file is the daemon's user's to write, as is everything of its
 // state, so whatever runs as that user may plant in it what a file
@@ -150,14 +146,16 @@ func OpenKeeper(file, program string) *Keeper {
 // of its repositories is. The first run takes up what the daemon before
 // this one saved, as far as it is of this directory and of a repository
 // on a file system that dates a file's changes itself (OpenKeeper).
-func (k *Keeper) begin(root string, places map[string]place) {
+func (k *Keeper) begin(root string, places map[string]place, repositories map[string]*taken) {
 	now := k.clock().UnixNano()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	before := k.before
 	k.before, k.root, k.places = nil, root, places
-	if k.file != "" {
-		k.dated(places)
+	k.dated(places)
+	for name, t := range repositories {
+		at, known := places[name]
+		t.device, t.trusted = at.Device, known && k.dates[at]
 	}
 	if before == nil || before.Root != root || before.Saved > now {
 		return
@@ -167,7 +165,7 @@ func (k *Keeper) begin(root string, places map[string]place) {
 			continue
 		}
 		for rel, file := range was.Files {
-			as := looked{size: file.Size, written: file.Written, changed: file.Changed, file: file.File, mode: file.Mode}
+			as := looked{device: was.Place.Device, size: file.Size, written: file.Written, changed: file.Changed, file: file.File, mode: file.Mode}
 			if !settledBy(as, before.Saved) {
 				continue
 			}
@@ -227,8 +225,11 @@ func (k *Keeper) Save() error {
 		return nil
 	}
 	for at, file := range k.files {
+		if !file.settled {
+			continue
+		}
 		name, rel, there := k.within(at)
-		if _, trusted := s.Repositories[name]; !there || !trusted {
+		if repo, trusted := s.Repositories[name]; !there || !trusted || file.looked.device != repo.Place.Device {
 			continue
 		}
 		s.Repositories[name].Files[rel] = savedFile{

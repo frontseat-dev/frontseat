@@ -84,7 +84,7 @@ func projectSources(ctx context.Context, snapshot *source.Snapshot, excerpts pla
 	if written == nil {
 		written = make(map[string]execution.Written, len(files))
 	}
-	if record != nil {
+	if record != nil && record.Inputs == nil {
 		record.Inputs = make(Inputs, len(files))
 	}
 	for i := range files {

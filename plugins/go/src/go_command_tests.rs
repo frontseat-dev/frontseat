@@ -5,7 +5,6 @@
 //! to the same command run over the whole module.
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin_test::TestPlugin;
 use frontseat_plugin_test::Written;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -230,7 +229,7 @@ pub(super) fn whole(written: &Written, project: &Project) -> Vec<String> {
 #[test]
 fn a_program_is_named_wherever_the_go_command_would_install_it() {
     let written = crate::programs::written("gobin", HARD);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .platform("linux/arm64")
@@ -266,7 +265,7 @@ fn a_program_is_named_wherever_the_go_command_would_install_it() {
 #[test]
 fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
     let written = crate::programs::written("hard", HARD);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .platform("linux/arm64")
@@ -463,7 +462,7 @@ fn a_module_at_its_repositorys_root_is_planned_from_what_the_go_command_says() {
             "package main\n\nimport \"testing\"\n\nfunc TestTop(t *testing.T) {}\n",
         ),
     ];
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let beneath: Vec<(String, &str)> = TOP
         .iter()
@@ -514,7 +513,7 @@ fn what_is_embedded_from_beneath_a_dot_directory_is_given_to_what_reads_it() {
             ],
         )
     };
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let written = module("dotted", ".well-known/x.json");
     let (project, actions) = written.planned(&plugin, &context, "app");
@@ -568,7 +567,7 @@ fn alike_everywhere(written: &Written, project: &Project, actions: &[Action], na
 /// names to building alike over what they are given and over the whole
 /// module, and says what its compile is given.
 fn compiled_alike(written: &Written, names: &[&str]) -> Vec<String> {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let (project, actions) = written.planned(&plugin, &context, "app");
     alike_everywhere(written, &project, &actions, names);
@@ -681,7 +680,7 @@ fn a_module_hands_what_its_packages_embed_by_name_to_what_requires_it() {
             ("app/README.md", "no package reads me\n"),
         ],
     );
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Development);
     let (analyzed, answered) = written.answered_with(&plugin, &context, "app", &[]);
     assert!(analyzed.provides[0].files.is_empty());
@@ -788,7 +787,7 @@ fn built_with(
 }
 
 /// Runs what compiles what a module is built with, given the module
-/// that stands in for it and nothing else, over an empty build cache,
+/// that stands in for it and the standard packages used by the fixture,
 /// and says what the cache then holds.
 fn compiled_apart(
     written: &Written,
@@ -810,13 +809,32 @@ fn compiled_apart(
     }
     let cache = cache_of(written);
     let _ = std::fs::remove_dir_all(&cache);
-    let printed = written.run(project, layer, with);
-    assert!(
-        printed.status.success(),
-        "{}: {}",
-        layer.name,
-        String::from_utf8_lossy(&printed.stderr)
-    );
+    let compile = || {
+        let printed = written.run(project, layer, with);
+        assert!(
+            printed.status.success(),
+            "{}: {}",
+            layer.name,
+            String::from_utf8_lossy(&printed.stderr)
+        );
+    };
+    if layer
+        .inputs
+        .contains(&Input::output("~/built-with/external"))
+    {
+        // Seed only the standard packages needed by the fixture. Reuse
+        // the layer's go list so the target decides which ones exist.
+        let library = standin["packages"]
+            .lines()
+            .filter(|path| standard(path))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::remove_file(at.join("packages")).unwrap();
+        std::fs::write(at.join("external"), library).unwrap();
+        compile();
+        std::fs::write(at.join("external"), &standin["external"]).unwrap();
+    }
+    compile();
     left(&cache)
 }
 
@@ -1026,7 +1044,7 @@ fn hand(module: &Path, manifest: &str, source: &str) {
 /// A module planned as a production build has it, and where the
 /// go.work of its workspace is.
 fn planned_alone(written: &Written) -> (Project, Vec<Action>, std::path::PathBuf) {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, actions) = written.planned(&plugin, &context, "app");
     (project, actions, written.root.join("app/go.work"))
@@ -1114,7 +1132,7 @@ impl Through {
             let source = format!("package u\n\nconst V = \"{version}\"\n");
             fetched(&written, "example.com/u", version, &[("u.go", &source)]);
         }
-        let plugin = TestPlugin::new(crate::served());
+        let plugin = crate::test_plugin();
         let context = plugin
             .context(Profile::Development)
             .platform("linux/arm64")
@@ -1136,7 +1154,13 @@ impl Through {
             .tool("go", version.trim().trim_start_matches("go"));
         let handed = handed_b();
         let arranged = plugin
-            .arrange(&written.host(), &pinned, "app", &[], &[handed])
+            .arrange(
+                &crate::prepared(written.host()),
+                &pinned,
+                "app",
+                &[],
+                &[handed],
+            )
             .answered()
             .files;
         assert_eq!(arranged[0].path, "app/go.work");
@@ -1225,7 +1249,7 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
     );
     assert_eq!(
         standin.keys().collect::<Vec<_>>(),
-        ["go.mod", "go.sum", "packages"]
+        ["external", "go.mod", "go.sum", "packages"]
     );
 
     // A change to a function's body, in the module and in the module it
@@ -1432,6 +1456,120 @@ type Told<'a> = &'a [(&'a str, &'a str)];
 /// module is built with, in the action's home.
 fn built_in_workspace(written: &Written) -> String {
     std::fs::read_to_string(written.kept.join("home/built-with-workspace")).unwrap()
+}
+
+#[test]
+fn a_module_handed_after_evaluation_is_listed_in_the_arranged_workspace() {
+    let through = Through::new("graph-handoff");
+    let (_, actions) = crate::link_tests::worker_plan(&through.written, "linux/arm64");
+    through.stage(THROUGH[1].1, HANDED_SOURCE);
+    let list = named(&actions, "list-dependencies");
+    assert!(list
+        .command
+        .as_ref()
+        .unwrap()
+        .arguments
+        .iter()
+        .any(|a| a == "-deps"));
+    assert_eq!(
+        built_with(
+            &through.written,
+            &through.project,
+            &actions,
+            &through.with()
+        ),
+        built_with(
+            &through.written,
+            &through.project,
+            &through.actions,
+            &through.with()
+        )
+    );
+}
+
+#[test]
+fn the_worker_graph_supplies_the_same_dependencies_as_go_list() {
+    let through = Through::new("graph-list");
+    let written = &through.written;
+    let with = [("GOWORK", through.work.to_str().unwrap())];
+    let expected = built_with(written, &through.project, &through.actions, &with);
+    let sibling = written.repository.join("app/b");
+    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::write(sibling.join("go.mod"), HANDED_MANIFEST).unwrap();
+    std::fs::write(sibling.join("b.go"), HANDED_SOURCE).unwrap();
+    std::fs::rename(
+        written.repository.join("app/go.sum"),
+        sibling.join("go.sum"),
+    )
+    .unwrap();
+    std::fs::write(
+        written.repository.join("app/go.work"),
+        "go 1.24\nuse (\n .\n ./b\n)\nreplace example.com/b v0.0.0 => ./b\n",
+    )
+    .unwrap();
+    let (project, actions) = crate::link_tests::worker_plan(written, "linux/arm64");
+    let list = named(&actions, "list-dependencies");
+    assert!(!list
+        .command
+        .as_ref()
+        .unwrap()
+        .arguments
+        .iter()
+        .any(|a| a == "-deps"));
+    assert!(!list.inputs.contains(&Input::set(crate::inputs::IMPORTED)));
+    written.stage(&written.selected(&project, list));
+    let got = built_with(written, &project, &actions, &[]);
+
+    assert_eq!(built_in_workspace(written), "example.com/b\n");
+    assert!(got["external"].lines().any(|p| p == "example.com/t"));
+    assert!(!got["go.sum"].is_empty());
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn adding_a_standard_import_preserves_the_external_package_list() {
+    let through = Through::new("standard-import");
+    let read = |source: &str| {
+        through.stage(source, HANDED_SOURCE);
+        built_with(
+            &through.written,
+            &through.project,
+            &through.actions,
+            &through.with(),
+        )
+    };
+    let before = read(THROUGH[1].1);
+    let after = read(
+        &THROUGH[1]
+            .1
+            .replacen("import (", "import (\n _ \"encoding/ascii85\"", 1),
+    );
+    assert_ne!(before["packages"], after["packages"]);
+    assert_eq!(before["external"], after["external"]);
+    assert!(before["external"].lines().any(|p| p == "example.com/t"));
+    let layer = named(&through.actions, "compile-dependencies-linux-arm64");
+    assert!(layer
+        .inputs
+        .contains(&Input::output("~/built-with/external")));
+    assert!(!layer
+        .inputs
+        .contains(&Input::output("~/built-with/packages")));
+}
+
+#[test]
+fn workspace_listing_keeps_other_main_modules_and_excludes_the_consumer() {
+    let through = Through::new("workspace-main");
+    let written = &through.written;
+    std::fs::write(
+        &through.work,
+        format!(
+            "go 1.24\n\nuse (\n\t.\n\t./{HANDED}\n)\n\nreplace example.com/b v0.0.0 => ./{HANDED}\n"
+        ),
+    )
+    .unwrap();
+    let outside = built_with(written, &through.project, &through.actions, &through.with());
+    assert_eq!(built_in_workspace(written), "example.com/b\n");
+    assert!(outside["packages"].lines().any(|p| p == "example.com/t"));
 }
 
 /// Runs what compiles the packages of the workspace THROUGH is built
@@ -1654,7 +1792,7 @@ fn what_is_odd_of_a_module_fails_nothing_of_what_is_listed_and_compiled_apart() 
         ("tagged", LONE, "integration", vec!["encoding/hex"], vec![]),
     ] {
         let written = crate::programs::written(&format!("apart-{name}"), files);
-        let plugin = TestPlugin::new(crate::served());
+        let plugin = crate::test_plugin();
         let mut context = plugin.context(Profile::Production);
         if !tags.is_empty() {
             context = context.option(crate::plugin::TAGS, vec![tags.to_string()]);
@@ -1760,7 +1898,7 @@ fn elsewhere(written: &Written) -> std::path::PathBuf {
 /// another in each place.
 #[test]
 fn what_is_compiled_apart_is_the_same_wherever_the_go_command_and_the_modules_are() {
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let compiled = |place: &str, moved: bool, told: bool| {
         let written = crate::programs::written(place, FETCHES);
@@ -1948,7 +2086,7 @@ fn what_is_compiled_apart_is_loaded_with_the_modules_tags() {
         "v1.0.0",
         &[("t.go", "//go:build integration\n\npackage t\n")],
     );
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin
         .context(Profile::Production)
         .option(crate::plugin::TAGS, vec!["integration".to_string()]);
@@ -1986,7 +2124,7 @@ fn what_is_compiled_apart_is_loaded_with_the_modules_tags() {
 #[test]
 fn an_action_asked_for_a_module_that_was_not_fetched_looks_nowhere_for_it() {
     let written = crate::programs::written("not-fetched", FETCHES);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, actions) = written.planned(&plugin, &context, "app");
     written.stage(&whole(&written, &project));
@@ -2057,7 +2195,7 @@ fn ending(written: &Written) -> String {
 #[test]
 fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwise_is_not() {
     let written = crate::programs::written("passed-by", LONE);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, actions) = written.planned(&plugin, &context, "app");
     let path = ending(&written);
@@ -2169,6 +2307,89 @@ fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwis
     assert!(cache_of(&written).is_dir());
 }
 
+fn cache_case(name: &str) -> (Written, Project, Vec<Action>) {
+    let written = crate::programs::written(name, LONE);
+    let plugin = crate::test_plugin();
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    (written, project, actions)
+}
+
+fn fixed_date_entry(cache: &Path) -> std::path::PathBuf {
+    std::fs::create_dir_all(cache.join("00")).unwrap();
+    let entry = cache.join("00/package-d");
+    std::fs::File::create(&entry)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    entry
+}
+
+fn cache_inputs() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("packages".to_string(), "errors\n".to_string()),
+        (
+            "go.mod".to_string(),
+            "module frontseat.invalid/built-with\n\ngo 1.24\n".to_string(),
+        ),
+    ])
+}
+
+#[test]
+fn the_standard_library_keeps_entries_with_a_workers_fixed_time() {
+    let (written, project, _) = cache_case("standard-fixed-time");
+    written.stage(&[]);
+    let mut library = crate::actions::standard_library(Profile::Development, &[], &[]);
+    // Compile just one package. Model an entry written on the worker
+    // before Go closes the cache and decides whether to trim it.
+    let args = &mut library[0].command.as_mut().unwrap().arguments;
+    args.truncate(5);
+    args.extend(["sh", "-c", "exec go build -trimpath errors"].map(String::from));
+    let cache = cache_of(&written);
+    let entry = fixed_date_entry(&cache);
+    let ran = written.run(&project, &library[0], &[]);
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(entry.exists(), "Go trimmed the standard library cache");
+    assert!(
+        left(&cache).keys().any(|name| name.ends_with("-a")),
+        "Go produced no cache index entries: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(!cache.join("trim.txt").exists());
+}
+
+/// A recording worker may report the same modification time for every
+/// file, including newly written Go cache entries.
+#[test]
+fn cache_entries_are_normalized_even_with_a_fixed_modification_time() {
+    let (written, project, actions) = cache_case("fixed-cache-time");
+    let layer = named(&actions, "compile-dependencies");
+    let cache = compiled_apart(&written, &project, layer, &cache_inputs(), &[]);
+    let (name, expected) = cache.iter().find(|(name, _)| name.ends_with("-a")).unwrap();
+    let entry = cache_of(&written).join(name);
+    let mut bytes = expected.clone();
+    let timestamp = bytes.len() - 21;
+    bytes[timestamp..][..20].copy_from_slice(b" 1798465934000000000");
+    std::fs::write(&entry, bytes).unwrap();
+    std::fs::File::open(&entry)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    // No compilation should refresh this entry before normalization.
+    std::fs::write(standin_of(&written).join("packages"), "").unwrap();
+    let ran = written.run(&project, layer, &[]);
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(std::fs::read(entry).unwrap(), *expected);
+}
+
 /// An entry of the build cache that is not as the go command is known
 /// to write one, as another go command's may be, fails nothing: it is
 /// said, and no cache is left, so that the module's own actions compile
@@ -2176,61 +2397,43 @@ fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwis
 /// go command the test is given, which is left.
 #[test]
 fn a_cache_whose_entries_are_not_known_is_left_empty_and_fails_nothing() {
-    let written = crate::programs::written("unknown-entries", LONE);
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin.context(Profile::Production);
-    let (project, actions) = written.planned(&plugin, &context, "app");
+    let (written, project, actions) = cache_case("unknown-entries");
     let layer = named(&actions, "compile-dependencies");
-    let standin = BTreeMap::from([
-        ("packages".to_string(), "errors\n".to_string()),
-        (
-            "go.mod".to_string(),
-            "module frontseat.invalid/built-with\n\ngo 1.24\n".to_string(),
-        ),
-    ]);
+    let standin = cache_inputs();
     let cache = compiled_apart(&written, &project, layer, &standin, &[]);
     assert!(cache.len() > 10, "{}", cache.len());
 
-    written.stage(&[]);
-    let entries = cache_of(&written).join("00");
-    std::fs::create_dir_all(&entries).unwrap();
-    std::fs::write(
-        entries.join(format!("{}-a", "0".repeat(64))),
-        "v2 of another go command\n",
-    )
-    .unwrap();
-    let ran = written.run(&project, layer, &[]);
-    let printed = String::from_utf8_lossy(&ran.stderr).to_string();
-    assert!(ran.status.success(), "{printed}");
-    assert!(printed.contains("so none is left"), "{printed}");
-    assert!(cache_of(&written).is_dir());
-    assert_eq!(left(&cache_of(&written)).len(), 0);
+    let (name, valid) = cache.iter().find(|(name, _)| name.ends_with("-a")).unwrap();
+    let mut blank_time = valid.clone();
+    blank_time[valid.len() - 2] = b' ';
+    for malformed in [
+        b"v2 of another go command\n".to_vec(),
+        [valid.as_slice(), b"extra\n"].concat(),
+        blank_time,
+    ] {
+        written.stage(&[]);
+        std::fs::write(standin_of(&written).join("packages"), "").unwrap();
+        let entry = cache_of(&written).join(name);
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(entry, malformed).unwrap();
+        let ran = written.run(&project, layer, &[]);
+        let printed = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{printed}");
+        assert!(printed.contains("so none is left"), "{printed}");
+        assert!(cache_of(&written).is_dir());
+        assert!(left(&cache_of(&written)).is_empty());
+    }
 }
 
-/// The build cache is left where the action says it leaves it,
-/// wherever its repository's environment says the go command keeps
-/// one: what a repository's mise.toml sets is set after an action's
-/// own environment, so the go command of every action is told it, and
-/// an output that is not where it was said fails the action. Nothing
-/// is written where the repository said. The module's own actions,
-/// told the same, keep their cache where the repository says, as they
-/// do without one compiled apart, and pass. The control is told
-/// nothing, and leaves the same cache.
+/// A repository's mise environment is applied after the action's own.
+/// Producers and consumers must still agree on the staged cache path.
+/// The control leaves the same cache without repository settings.
 #[test]
 fn what_is_compiled_apart_is_left_where_it_says_whatever_the_repository_says_of_a_cache() {
-    let written = crate::programs::written("cache-said", LONE);
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin.context(Profile::Production);
-    let (project, actions) = written.planned(&plugin, &context, "app");
+    let (written, project, actions) = cache_case("cache-said");
     let layer = named(&actions, "compile-dependencies");
     assert_eq!(layer.outputs[0].path, "~/.cache/go-build/");
-    let standin = BTreeMap::from([
-        ("packages".to_string(), "errors\n".to_string()),
-        (
-            "go.mod".to_string(),
-            "module frontseat.invalid/built-with\n\ngo 1.24\n".to_string(),
-        ),
-    ]);
+    let standin = cache_inputs();
     let control = compiled_apart(&written, &project, layer, &standin, &[]);
     assert!(control.len() > 10, "{}", control.len());
     let said = written.kept.join("said");
@@ -2251,14 +2454,21 @@ fn what_is_compiled_apart_is_left_where_it_says_whatever_the_repository_says_of_
         let work = written.root.join("app/go.work");
         let told = [told[0], ("GOWORK", work.to_str().unwrap())];
         for consumer in ["lint", "compile"] {
+            let cache = cache_of(&written);
+            let entry = fixed_date_entry(&cache);
+            let _ = std::fs::remove_file(cache.join("trim.txt"));
             let ran = written.run(&project, named(&actions, consumer), &told);
             assert!(
                 ran.status.success(),
                 "{consumer} told {name}: {}",
                 String::from_utf8_lossy(&ran.stderr)
             );
+            assert!(entry.exists(), "{consumer} trimmed the staged cache");
+            assert!(
+                !said.exists(),
+                "{consumer} used {name} instead of the staged build cache"
+            );
         }
-        let _ = std::fs::remove_dir_all(&said);
     }
 }
 
@@ -2349,7 +2559,7 @@ fn a_fetched_package_that_imports_one_of_the_workspace_is_left_to_the_modules_ow
     let module = written.root.join("app");
     let work = module.join("go.work");
     let with = on_a_worker(&work);
-    let plugin = TestPlugin::new(crate::served());
+    let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, actions) = written.planned(&plugin, &context, "app");
     let stage = || {
@@ -2639,7 +2849,8 @@ fn a_module_that_vendors_is_built_from_its_vendor_directory() {
         let written = crate::programs::written(name, files);
         let (project, actions) = crate::vet_tests::planned(&written, &[]);
         let compile = named(&actions, "compile").clone();
-        let (built, printed) = crate::vet_tests::run_under(&written, &project, &compile, &|_| {});
+        let (built, printed) =
+            crate::vet_tests::run_under(&[], &written, &project, &compile, &|_| {});
         (project, actions, compile, built, printed)
     };
     let (project, actions, compile, built, printed) = plan(VENDORED, "vendored-built");
@@ -2807,11 +3018,11 @@ fn which_vendor_directory_the_go_command_builds_from() {
         let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
         let written =
             crate::programs::written(&format!("vendor-{}", case.replace(' ', "-")), &files);
-        let plugin = TestPlugin::new(crate::served());
+        let plugin = crate::test_plugin();
         let context = written.context(plugin.context(Profile::Production));
-        let host = written.host();
+        let host = crate::prepared(written.host());
         let repo = context.repository(&host);
-        let raw = repo.text("app/go.mod").unwrap().unwrap();
+        let raw = repo.metadata("app/go.mod").unwrap().unwrap();
         let parsed = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
         let workspace = crate::work::of(&repo, "app").unwrap();
         let said = crate::work::vendored(&repo, "app", &parsed, workspace.as_ref())

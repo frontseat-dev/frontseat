@@ -46,7 +46,11 @@ pub(super) const PROGRAMS: &str = "_go/bin/";
 /// built unoptimized does). `go tool link` tells it the GOROOT of the go
 /// command that runs it, whatever it was told; so it is started from
 /// where the go command keeps its tools, which that go command says.
-const LINKER: &str = "exec \"$(go env GOTOOLDIR)/link\" \"$@\"";
+// Tool activation may populate GOROOT after the action environment is set.
+// Locate the tool first, then clear the worker's path at the exec boundary.
+const LINKER: &str = r#"tools=$(go env GOTOOLDIR) || exit 1
+export GOROOT=
+exec "$tools/link" "$@""#;
 
 /// How many functions the compiler compiles at once (`-c`), which
 /// changes nothing of what it makes.
@@ -79,29 +83,45 @@ pub(super) struct Compiling<'a> {
 
 impl Compiling<'_> {
     pub(super) fn arguments(self) -> Vec<String> {
-        let mut arguments: Vec<String> = [
-            "go",
-            "tool",
-            "compile",
-            "-o",
-            &self.out,
-            "-trimpath",
-            &match &self.work {
+        // The compiler makes relative file names absolute before applying
+        // -trimpath. Only the executing worker knows that prefix.
+        let mut arguments = if self.dir.starts_with('/') {
+            let trim = match &self.work {
                 Some(work) => format!("{}=>{};{work}=>", self.dir, self.path),
                 None => format!("{}=>{}", self.dir, self.path),
-            },
-            "-p",
-            self.as_path,
-            &format!("-lang=go{}", self.lang),
-            "-complete",
-            "-buildid",
-            frontseat_plugin::placeholders::ACTION_ID,
-            "-goversion",
-            self.version,
-            AT_ONCE,
-        ]
-        .map(str::to_string)
-        .to_vec();
+            };
+            vec![
+                "go".into(),
+                "tool".into(),
+                "compile".into(),
+                "-o".into(),
+                self.out,
+                "-trimpath".into(),
+                trim,
+            ]
+        } else {
+            let script = r#"dir=$1; path=$2; shift 2
+exec go tool compile -trimpath "$PWD${dir:+/$dir}=>$path" "$@""#;
+            [
+                "sh", "-c", script, "compile", self.dir, self.path, "-o", &self.out,
+            ]
+            .map(str::to_string)
+            .to_vec()
+        };
+        arguments.extend(
+            [
+                "-p",
+                self.as_path,
+                &format!("-lang=go{}", self.lang),
+                "-complete",
+                "-buildid",
+                frontseat_plugin::placeholders::ACTION_ID,
+                "-goversion",
+                self.version,
+                AT_ONCE,
+            ]
+            .map(str::to_string),
+        );
         arguments.extend(self.flags.iter().map(|flag| flag.to_string()));
         arguments.extend(
             ["-nolocalimports", "-importcfg", &self.importcfg, "-pack"].map(str::to_string),
@@ -156,6 +176,14 @@ fn built_as(os: &str, arch: &str) -> Option<BuiltAs> {
     }
 }
 
+/// The standard library comes from the toolchain. Its archives can
+/// be prepared without staging the module graph or its download cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Standard,
+    Module,
+}
+
 /// What is built of a module's packages apart, for one platform.
 pub(super) struct Build {
     os: String,
@@ -172,7 +200,7 @@ pub(super) struct Build {
     units: BTreeMap<String, Unit>,
     /// Each package from outside the module the programs may be linked
     /// with: every one the listing names but the module's own.
-    outside: BTreeSet<String>,
+    outside: BTreeMap<String, Origin>,
     programs: Vec<Program>,
     /// The test program of each package of the module with tests, where
     /// the build is the one they are linked in.
@@ -221,7 +249,7 @@ impl Build {
             worker,
             native,
             units: BTreeMap::new(),
-            outside: BTreeSet::new(),
+            outside: BTreeMap::new(),
             programs: Vec::new(),
             tests: Vec::new(),
         }
@@ -255,8 +283,21 @@ impl Build {
         )
     }
 
-    fn dependencies(&self) -> String {
-        format!("{LINK_DEPENDENCIES}/{}", self.piece())
+    fn archive_groups(&self) -> impl Iterator<Item = (Origin, String)> + '_ {
+        [Origin::Standard, Origin::Module]
+            .into_iter()
+            .filter(|origin| self.outside.values().any(|value| value == origin))
+            .map(|origin| {
+                let prefix = if origin == Origin::Standard {
+                    "std-"
+                } else {
+                    ""
+                };
+                (
+                    origin,
+                    format!("{LINK_DEPENDENCIES}/{prefix}{}", self.piece()),
+                )
+            })
     }
 }
 
@@ -271,6 +312,10 @@ pub(super) struct Linked {
 }
 
 impl Linked {
+    pub(super) fn builds_worker(&self) -> bool {
+        self.builds.iter().any(|build| build.worker)
+    }
+
     /// The program for the worker of a name, by the action that links
     /// it, where one does.
     pub(super) fn linking(&self, name: &str) -> Option<String> {
@@ -335,7 +380,10 @@ pub(super) fn plan(
     asked: &Asked,
 ) -> Result<Result<Linked, Fallback>, Error> {
     let manifest = join(root, "go.mod");
-    if asked.vetted.is_none() {
+    // Without a stable root, vet and the worker build stay with the Go
+    // driver. A shipped binary can use its own graph and relative inputs.
+    let dynamic = repo.root().is_empty();
+    if asked.vetted.is_none() && !dynamic {
         return Ok(Err(Fallback::of("unvetted", manifest)));
     }
     if crate::work::of(repo, root)?.is_none() {
@@ -352,7 +400,10 @@ pub(super) fn plan(
     // Each graph a module's programs are linked from: its name, the
     // programs, whether unoptimized, and whether for the worker.
     type Wanted<'a> = (String, &'a [(String, String)], bool, bool);
-    let mut wanted: Vec<Wanted> = vec![(worker_graph.clone(), asked.programs, unoptimized, true)];
+    let mut wanted: Vec<Wanted> = Vec::new();
+    if !dynamic {
+        wanted.push((worker_graph.clone(), asked.programs, unoptimized, true));
+    }
     for shipped in asked.shipped.iter().filter(|s| !s.programs.is_empty()) {
         wanted.push((
             crate::graph::evaluation(&shipped.os, &shipped.arch),
@@ -360,6 +411,9 @@ pub(super) fn plan(
             false,
             false,
         ));
+    }
+    if wanted.is_empty() {
+        return Ok(Err(Fallback::of("no-program", manifest)));
     }
     for (name, programs, unoptimized, worker) in wanted {
         let admitted = match crate::graph::admit_of(repo, root, asked.module, asked.graphs, &name)?
@@ -393,7 +447,7 @@ pub(super) fn plan(
     // the go command's own flags whatever the profile, in the build of
     // that platform and those flags where there is one; where they
     // cannot be, they are built as today's actions build them.
-    let tested = if asked.tested.is_empty() {
+    let tested = if dynamic || asked.tested.is_empty() {
         false
     } else {
         let name = worker_graph;
@@ -423,7 +477,9 @@ pub(super) fn plan(
     let at_root = repo.root().trim_end_matches('/');
     Ok(Ok(Linked {
         tested,
-        at: if root.is_empty() {
+        at: if dynamic {
+            String::new()
+        } else if root.is_empty() {
             at_root.to_string()
         } else {
             join(at_root, root)
@@ -450,7 +506,8 @@ fn building(
         let found = admitted.graph.nodes.iter().find(|node| {
             plain(admitted, node)
                 && node.name == "main"
-                && crate::listed::within(repo, root, &manifest, &node.dir, "graph")
+                && node
+                    .directory(repo, root, &manifest)
                     .is_ok_and(|within| &within == directory)
         });
         let Some(node) = found else {
@@ -504,13 +561,22 @@ fn building(
 /// Each package from outside the module a program or a test may be
 /// linked with: every one the listing names but the module's own and
 /// `unsafe`, by its import path.
-fn outside<'a>(admitted: &'a Admitted<'a>) -> impl Iterator<Item = String> + 'a {
+fn outside<'a>(admitted: &'a Admitted<'a>) -> impl Iterator<Item = (String, Origin)> + 'a {
     admitted
         .graph
         .nodes
         .iter()
         .filter(|node| !admitted.own(node) && node.for_test.is_empty() && node.id != "unsafe")
-        .map(|node| node.id.clone())
+        .map(|node| {
+            (
+                node.id.clone(),
+                if node.standard {
+                    Origin::Standard
+                } else {
+                    Origin::Module
+                },
+            )
+        })
 }
 
 /// Whether a package of the listing is one of the module's own as it is
@@ -558,7 +624,7 @@ fn units(
         if !node.embed_files.is_empty() {
             return Ok(Err(Fallback::of("embeds", id)));
         }
-        let directory = crate::listed::within(repo, root, &manifest, &node.dir, "graph")?;
+        let directory = node.directory(repo, root, &manifest)?;
         let piece = if directory.is_empty() {
             "."
         } else {
@@ -625,8 +691,12 @@ fn units(
                 action,
                 kept,
                 reused,
+                dir: if repo.root().is_empty() {
+                    directory.clone()
+                } else {
+                    node.dir.clone()
+                },
                 directory,
-                dir: node.dir.clone(),
                 path: at,
                 // A program's package with its tests is compiled as a
                 // library (`load.TestPackagesFor`, `ForceLibrary`).
@@ -667,6 +737,12 @@ fn testmain(
     if !relative.starts_with(&format!("{}/", crate::graph::EVALUATED)) {
         return None;
     }
+    let expanded = crate::graph::expanded(evaluated);
+    let evaluated = if crate::graph::left(asked.evaluations, root, &expanded).is_some() {
+        &expanded
+    } else {
+        evaluated
+    };
     asked
         .evaluations
         .iter()
@@ -698,7 +774,8 @@ fn tests(
         let found = admitted.graph.nodes.iter().find(|node| {
             admitted.own(node)
                 && admitted.testmain(node)
-                && crate::listed::within(repo, root, &manifest, &node.dir, "graph")
+                && node
+                    .directory(repo, root, &manifest)
                     .is_ok_and(|within| &within == directory)
         });
         let Some(node) = found else {
@@ -883,7 +960,8 @@ const LAID_OUT: &str = concat!(
     "rm -rf \"$out/pkg\"; mkdir -p \"$out/pkg\"\n",
     "if [ ! -s \"$out/required\" ]; then exit 0; fi\n",
     "xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e -export \"$@\" -f '{{if .Export}}{{.ImportPath}} {{.Export}}{{end}}' < \"$out/required\" > \"$out/exported\"\n",
-    "while read -r ip file; do mkdir -p \"$(dirname \"$out/pkg/$ip\")\"; cp \"$file\" \"$out/pkg/$ip.a\"; done < \"$out/exported\"\n",
+    copy_package!(),
+    "while read -r ip file; do copy_package \"$file\" \"$out/pkg/$ip.a\"; done < \"$out/exported\"\n",
     "while read -r ip; do if [ ! -f \"$out/pkg/$ip.a\" ]; then echo \"$0: $ip, which a program of the module is linked with, was not compiled; the go command said:\" >&2; go list -e -export \"$@\" -f '{{.Error}}' \"$ip\" >&2 || true; exit 1; fi; done < \"$out/required\"\n",
     "rm -f \"$out/exported\" \"$GOCACHE/trim.txt\"\n",
 );
@@ -891,6 +969,10 @@ const LAID_OUT: &str = concat!(
 impl Linked {
     fn whole(&self, path: &str) -> String {
         join(&self.at, path)
+    }
+
+    fn archive(build: &Build, id: &str) -> String {
+        format!("{LINKED}/{}/pkg/{id}.a", build.piece())
     }
 
     /// Where what a build's package imports was compiled to, beneath the
@@ -901,7 +983,7 @@ impl Linked {
         }
         Some(match build.units.get(id) {
             Some(unit) => unit.kept.clone(),
-            None => format!("{LINKED}/{}/pkg/{id}.a", build.piece()),
+            None => Self::archive(build, id),
         })
     }
 
@@ -942,12 +1024,10 @@ impl Linked {
             if let Some(file) = Self::kept(build, id) {
                 let path = id.split(" [").next().unwrap_or(id);
                 importcfg.push_str(&format!("packagefile {path}={}\n", self.whole(&file)));
-            }
-            if let Some(imported) = build.units.get(id) {
-                inputs.push(Input::output(&imported.action));
+                let input = build.units.get(id).map_or(&file, |unit| &unit.action);
+                inputs.push(Input::output(input));
             }
         }
-        inputs.push(Input::output(build.dependencies()));
         let arguments = Compiling {
             out: self.whole(&unit.kept),
             dir: &dir,
@@ -997,7 +1077,10 @@ impl Linked {
             }
         };
         let mut importcfg = String::new();
-        let mut inputs = vec![Input::output(build.dependencies())];
+        let mut inputs: Vec<_> = build
+            .archive_groups()
+            .map(|(_, name)| Input::output(name))
+            .collect();
         // Each package of the module it is built of, by its import path:
         // of a test program, each built for its tests in place of the
         // package as it is built for none.
@@ -1016,7 +1099,7 @@ impl Linked {
             importcfg.push_str(&format!("packagefile {path}={}\n", self.whole(&unit.kept)));
             inputs.push(Input::output(&unit.action));
         }
-        for id in &build.outside {
+        for id in build.outside.keys() {
             if let Some(file) = Self::kept(build, id) {
                 importcfg.push_str(&format!("packagefile {id}={}\n", self.whole(&file)));
             }
@@ -1052,7 +1135,7 @@ impl Linked {
         arguments.push(self.whole(&main.unwrap_or_default()));
         // The go command links without a GOROOT, under -trimpath, so that
         // none is in the program (`LINKER`).
-        let mut action = Action::new(name, tool(arguments, build.platform()).env("GOROOT", ""))
+        let mut action = Action::new(name, tool(arguments, build.platform()))
             .tool("go")
             .inputs(inputs)
             .output(Output::required(out))
@@ -1078,57 +1161,67 @@ const TESTMAIN: &str = "_testmain.go";
 /// already; and a link of each program, versioned where `versioned`, the
 /// variables the `version` option sets, says any.
 pub(super) fn actions(
+    repo: &Repository,
     linked: &Linked,
-    layer: impl Fn(&Build) -> Input,
+    layer: impl Fn(&Build) -> Option<Input>,
     tags: &[String],
     versioned: &[String],
     given: impl Fn(Action) -> Action,
 ) -> Vec<Action> {
     let mut actions: Vec<Action> = Vec::new();
+    let mut planned = BTreeSet::new();
     for build in &linked.builds {
         // A build for the worker that is a build the module ships is
         // planned once.
-        if actions
-            .iter()
-            .any(|action| action.name == build.dependencies())
-        {
+        if !planned.insert(build.piece()) {
             for program in &build.programs {
                 actions.push(linked.link(build, program, versioned));
             }
             continue;
         }
-        let mut required: Vec<&str> = build.outside.iter().map(String::as_str).collect();
-        required.sort_unstable();
-        let mut required = required.join("\n");
-        if !required.is_empty() {
-            required.push('\n');
+        for (origin, name) in build.archive_groups() {
+            let ids = build
+                .outside
+                .iter()
+                .filter_map(|(id, kind)| (*kind == origin).then_some(id));
+            let at = format!("{LINKED}/{}", build.piece());
+            let mut arguments: Vec<String> = [
+                "sh",
+                "-c",
+                LAID_OUT,
+                &name,
+                &linked.whole(&at),
+                "-trimpath",
+                &format!("-tags={}", tags.join(",")),
+            ]
+            .map(str::to_string)
+            .to_vec();
+            if build.unoptimized {
+                arguments.push("-gcflags=all=-N -l".into());
+            }
+            let command = tool(arguments, build.platform())
+                .env("GOPROXY", "off")
+                .env("GOSUMDB", "off")
+                .env("GODEBUG", "goindex=0")
+                .env("MISE_GO_SET_GOBIN", "false");
+            let mut dependencies = match origin {
+                Origin::Standard => {
+                    let (_, platform, unoptimized) = build.layer();
+                    let std = crate::actions::std_input(repo, platform, unoptimized, tags);
+                    Action::new(name, command.env("GOWORK", "off"))
+                        .tool("go")
+                        .inputs(std)
+                }
+                Origin::Module => given(Action::new(name, command).tool("go")).inputs(layer(build)),
+            };
+            let mut required = String::new();
+            for id in ids {
+                required.push_str(id);
+                required.push('\n');
+                dependencies = dependencies.output(Output::required(Linked::archive(build, id)));
+            }
+            actions.push(dependencies.file(told(&format!("{at}/required"), required)));
         }
-        let at = format!("{LINKED}/{}", build.piece());
-        let mut arguments: Vec<String> = [
-            "sh",
-            "-c",
-            LAID_OUT,
-            &build.dependencies(),
-            &linked.whole(&at),
-            "-trimpath",
-            &format!("-tags={}", tags.join(",")),
-        ]
-        .map(str::to_string)
-        .to_vec();
-        if build.unoptimized {
-            arguments.push("-gcflags=all=-N -l".into());
-        }
-        let command = tool(arguments, build.platform())
-            .env("GOPROXY", "off")
-            .env("GOSUMDB", "off")
-            .env("GODEBUG", "goindex=0")
-            .env("MISE_GO_SET_GOBIN", "false");
-        actions.push(
-            given(Action::new(build.dependencies(), command).tool("go"))
-                .inputs([layer(build)])
-                .output(Output::required(format!("{at}/pkg/")))
-                .file(told(&format!("{at}/required"), required)),
-        );
         for unit in build.units.values() {
             if !unit.reused {
                 actions.push(linked.compile(build, unit));

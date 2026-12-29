@@ -172,3 +172,42 @@ func TestTheNamesAPluginStartsAreNamesEachSaidOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataRequiresOneCommandPerLiteralManifest(t *testing.T) {
+	good := &pluginv1.MetadataProvider{Filename: "go.mod", Tool: "go", Arguments: []string{"mod", "edit", "-json"}}
+	description := &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod"}, Metadata: []*pluginv1.MetadataProvider{good}}
+	if err := checkDescription(description); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []*pluginv1.MetadataProvider{good, nil, {Filename: "other", Tool: "go", Environment: map[string]string{"PATH": "."}}, {Filename: "*.mod", Tool: "go"}, {Filename: "../go.mod", Tool: "go"}, {Filename: "other", Tool: "../go"}, {Filename: "other", Tool: "go", Arguments: []string{"a\x00b"}}} {
+		description.Metadata = []*pluginv1.MetadataProvider{good, bad}
+		if err := checkDescription(description); err == nil || !strings.Contains(err.Error(), "metadata") {
+			t.Fatalf("accepted %v or wrong refusal: %v", bad, err)
+		}
+	}
+}
+
+func TestMetadataProviderIsEitherEmbeddedOrACommand(t *testing.T) {
+	d := &pluginv1.DescribeResponse{Name: "go"}
+	for _, q := range []*pluginv1.MetadataProvider{
+		{Filename: "go.mod", Embedded: "modfile"},
+		{Filename: "go.mod", Tool: "go"},
+	} {
+		d.Metadata = []*pluginv1.MetadataProvider{q}
+		if err := checkDescription(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []*pluginv1.MetadataProvider{
+		{Filename: "go.mod", Embedded: "../modfile"},
+		{Filename: "go.mod", Embedded: "modfile", Tool: "go"},
+		{Filename: "go.mod", Embedded: "modfile", Arguments: []string{"input"}},
+		{Filename: "go.mod", Embedded: "modfile", Environment: map[string]string{"A": "b"}},
+		{Filename: "go.mod"},
+	} {
+		d.Metadata = []*pluginv1.MetadataProvider{q}
+		if err := checkDescription(d); err == nil {
+			t.Fatalf("accepted %v", q)
+		}
+	}
+}

@@ -20,14 +20,27 @@ pub(super) const VERSION: &str = "version";
 
 impl Plugin for GoPlugin {
     fn shared(&self, repo: &Repository, key: &str) -> Result<Vec<u8>, Error> {
-        crate::work::workspace_sums(repo, key)
+        if key.rsplit('/').next() == Some("go.work") {
+            crate::work::workspace_members(repo, key)
+        } else {
+            crate::work::workspace_sums(repo, key)
+        }
     }
 
     fn describe(&self) -> Description {
         Description {
             name: "go".into(),
-            // Only a module manifest starts analysis. The SDK excludes testdata.
-            interests: vec!["**/go.mod".into()],
+            interests: vec!["**/go.mod".into(), "**/go.work".into()],
+            metadata: vec![
+                MetadataProvider::embedded("go.mod", "modfile"),
+                MetadataProvider {
+                    environment: std::collections::BTreeMap::from([
+                        ("GOTOOLCHAIN".into(), "local".into()),
+                        ("GOWORK".into(), "off".into()),
+                    ]),
+                    ..MetadataProvider::command("go.work", "go", &["work", "edit", "-json"])
+                },
+            ],
             options: vec![
                 // How long each action that runs tests may take, a
                 // package's tests or one shard of them, as the go
@@ -79,7 +92,6 @@ impl Plugin for GoPlugin {
         let mut files = Vec::new();
         let mut work = match crate::work::of(repo, root)? {
             Some(workspace) => {
-                let raw = repo.text(&workspace.work)?.unwrap_or_default();
                 let up = crate::work::up_to(root, workspace.directory());
                 if let Some(sum) = repo.text(&workspace.sum())? {
                     files.push(File {
@@ -88,7 +100,7 @@ impl Plugin for GoPlugin {
                         ..Default::default()
                     });
                 }
-                crate::work::rebased(&raw, &up)
+                crate::work::rebased(&workspace, &up)?
             }
             None => format!("go {}\n\nuse .\n", repo.pinned("go", &manifest)?),
         };
@@ -141,7 +153,7 @@ impl Plugin for GoPlugin {
         evaluations: &[Evaluation],
     ) -> Result<Plan, Error> {
         let manifest = join(root, "go.mod");
-        let Some(raw) = repo.text(&manifest)? else {
+        let Some(raw) = repo.metadata(&manifest)? else {
             return Ok(Plan::keep(Vec::new()));
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
@@ -157,6 +169,33 @@ impl Plugin for GoPlugin {
             crate::work::plain_flags(&manifest, &modules.goflags)?;
         }
         let graphs = crate::graph::Graphs::new(root, evaluations);
+        // A workspace can import a sibling without requiring it. Empty
+        // source placeholders then make go list -e report an incomplete
+        // graph. Never plan from that partial result.
+        if let Some(work) = workspace.as_ref().filter(|_| vendor.is_none()) {
+            let expand = graphs.expand(root, evaluations);
+            if !expand.is_empty() && !work.unrequired(repo, root, &module)?.is_empty() {
+                let mut further = Vec::new();
+                for name in expand {
+                    let Some(platform) = name.rsplit('/').next().and_then(|p| p.split_once('-'))
+                    else {
+                        continue;
+                    };
+                    let mut action = crate::graph::evaluate(
+                        repo,
+                        &module.path,
+                        Some(&work.work),
+                        platform,
+                        options.tags,
+                        &locked,
+                        Some(crate::graph::discovery(root)),
+                    )?;
+                    action.name = name;
+                    further.push(action);
+                }
+                return Ok(Plan::keep(further));
+            }
+        }
         let handing = Handing::of(
             &module,
             &locked,
@@ -232,8 +271,14 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
-        // Release all platform graphs before constructing the action list.
-        drop(graphs);
+        // Arrange adds replacements for modules handed by coordinate.
+        // Only a listing in that workspace can see their dependencies.
+        let dependencies = if handing.alone.is_empty() {
+            graphs.into_worker_dependencies(repo)
+        } else {
+            drop(graphs);
+            None
+        };
         // Where its listing named a file with a directive that `go
         // generate ./...` reaches, the one action that runs them all, which
         // only a build that generates keeps.
@@ -263,6 +308,7 @@ impl Plugin for GoPlugin {
                 fetched_whole: &fetched_whole,
                 work: &work,
                 vendored: vendor.is_some(),
+                dependencies: dependencies.as_deref(),
                 apart: apart.as_ref(),
                 linked: linked.as_ref(),
             },
@@ -294,8 +340,10 @@ impl Plugin for GoPlugin {
         }
         actions.extend(whole);
         actions.extend(match &linked {
-            Some(linked) => crate::programs::linked(&planned.programs, linked),
-            None => programs(&planned.programs),
+            Some(linked) if linked.builds_worker() => {
+                crate::programs::linked(&planned.programs, linked)
+            }
+            _ => programs(&planned.programs),
         });
         let mut provides = Vec::new();
         for package in actions.iter().filter(|a| a.is_package()) {
@@ -385,7 +433,7 @@ impl Plugin for GoPlugin {
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
         let manifest = join(root, "go.mod");
-        let Some(raw) = repo.text(&manifest)? else {
+        let Some(raw) = repo.metadata(&manifest)? else {
             return Ok(Analysis::default());
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
@@ -416,6 +464,7 @@ impl Plugin for GoPlugin {
         if listable && !shipped.contains(&crate::graph::vet_platform(repo)) {
             shipped.push(crate::graph::vet_platform(repo));
         }
+        shipped.retain(|&target| crate::actions::cross_target(repo, target).is_some());
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
             options.tags,
@@ -438,11 +487,6 @@ impl Plugin for GoPlugin {
         // packages they list are what its actions are narrowed by
         // (`crate::work::narrowed`): what an evaluation is not given, an
         // action is not either.
-        let fetched: Vec<String> = locked
-            .entries
-            .iter()
-            .flat_map(crate::actions::fetches_of)
-            .collect();
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
         // Those are built apart only where its repository has a
@@ -485,15 +529,24 @@ impl Plugin for GoPlugin {
                 &locked,
             ));
         }
+        let discovery = match &built_in {
+            _ if graphs.is_empty() => None,
+            Some(work) if vendor.is_none() => Some(crate::graph::scoped(
+                root,
+                &work.unrequired(repo, root, &module)?,
+            )),
+            Some(_) => Some(crate::graph::discovery(root)),
+            None => (!module.replacements.is_empty()).then(|| crate::graph::discovery(root)),
+        };
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
-                root,
+                &module.path,
                 workspace.as_deref(),
                 platform,
                 options.tags,
-                &fetched,
-                !module.replacements.is_empty(),
+                &locked,
+                discovery.clone(),
             )?);
         }
         let input_sets = input_sets(&nested);

@@ -29,7 +29,7 @@ input observation or service runners.
 ## Linux ARM64 dev container
 
 Start the [local Buildbarn grid](grid/buildbarn/README.md#start-and-connect)
-on the host first. Its Compose project provides the ARM64 runner image
+on the host first. Its Compose project provides the ARM64 toolchain image
 and network. If the grid is already running, leave it running.
 The default developer UID and GID are 1000. OrbStack maps the checkout
 to that user. On Linux hosts that preserve ownership, export
@@ -49,7 +49,12 @@ docker compose -f .devcontainer/compose.yaml exec dev bash
 ```
 
 The checkout is shared with the host. Linux volumes keep `dist/`,
-`target/`, tools and caches separate from macOS. Run `mise run build`
+`target/`, tools and caches separate from macOS. The container uses
+the Linux cache volume for temporary repositories so tests of hash
+reuse run on storage with reliable change times. Its mise configuration
+in `.devcontainer/config.toml` and `.devcontainer/mise.lock` supplies
+Git with support for `sparse-checkout check-rules`. Rebuild the dev
+container after changing either file. Run `mise run build`
 after changing the CLI or plugins. The CLI, daemon and workers all run on
 Linux ARM64. CI can reuse matching actions submitted to the same grid.
 The container reaches Buildbarn over its Compose network, so host port
@@ -59,3 +64,34 @@ and its cache running.
 The [configuration reference](docs/configuration.md) describes project
 settings. The [CLI reference](docs/command-line.md) explains action selection,
 watch mode and exit codes.
+
+## Linux recorder integration test
+
+In the Linux ARM64 dev container with the stock Compose grid running,
+compare fresh C and C++ compiles against the same commands with Frontseat's
+experimental recorder. The test uploads its own Linux test executable
+as an ordinary action input and retrieves the report as an output.
+It requires a worker that permits tracing a child process. The report
+is diagnostic only and cannot authorize a cache hit.
+
+Each repetition runs both orders for a small C program, a C program with
+256 extra headers and an optimized C++ program. The sample lines report
+worker execution time in nanoseconds, excluding transfers. The test
+compares predictions with fresh outputs after edits and checks that
+failures and oversized reports leave no usable access record.
+
+The same test runs a shell command that reads through a symlink it
+creates. Repeating the identical action must retrieve both the result and
+the recorder report from the ordinary REAPI action cache. Changing an
+unused sibling or adding the missing target changes the exact action key.
+Both actions must execute. The test checks the cached report's prediction
+against fresh unrecorded runs. Only adding the target changes the output.
+
+```sh
+bin=$(mktemp -d)/action.test
+CGO_ENABLED=0 go test -tags frontseat_observation -c -ldflags='-s -w' \
+  -o "$bin" ./build/grid/internal/action
+FRONTSEAT_TEST_GRID=frontend:8980 FRONTSEAT_TEST_COMPOSE=1 \
+  go test -tags frontseat_observation -count=10 -v ./build/execution/reapi \
+  -run '^TestRecorderTravelsAsAnActionInput$' -args -recorder-binary="$bin"
+```

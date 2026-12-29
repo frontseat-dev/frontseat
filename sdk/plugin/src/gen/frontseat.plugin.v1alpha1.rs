@@ -48,6 +48,10 @@ pub struct ReadRequest {
     /// with no content, and is never copied into the module. Zero is 4 MiB.
     #[prost(uint32, tag = "2")]
     pub most_bytes: u32,
+    /// Metadata reads this plugin's precomputed stdout for the exact path
+    /// in Analyze, Plan, Shared or Arrange. It never executes a command.
+    #[prost(bool, tag = "3")]
+    pub metadata: bool,
 }
 /// ReadResponse is a file of the repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -415,6 +419,33 @@ pub struct DescribeResponse {
     pub generator_configurations: ::prost::alloc::vec::Vec<
         ::prost::alloc::string::String,
     >,
+    /// Metadata commands run before Analyze for files selected by interests.
+    #[prost(message, repeated, tag = "9")]
+    pub metadata: ::prost::alloc::vec::Vec<MetadataProvider>,
+}
+/// MetadataProvider describes a deterministic, offline, single-file query.
+/// The host may batch invocations. Each must depend only on its named file.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MetadataProvider {
+    /// Filename is a literal basename, unique within a plugin.
+    #[prost(string, tag = "1")]
+    pub filename: ::prost::alloc::string::String,
+    /// Tool names a pinned executable.
+    #[prost(string, tag = "2")]
+    pub tool: ::prost::alloc::string::String,
+    /// Arguments precede the repository-relative file path.
+    #[prost(string, repeated, tag = "3")]
+    pub arguments: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Environment contains fixed tool settings for single-file discovery.
+    #[prost(btree_map = "string, string", tag = "4")]
+    pub environment: ::prost::alloc::collections::BTreeMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
+    /// Embedded names the frontseat.metadata.<name> WASI command section.
+    /// Mutually exclusive with tool, arguments and environment.
+    #[prost(string, tag = "5")]
+    pub embedded: ::prost::alloc::string::String,
 }
 /// ServiceRequest asks how a service of a name the plugin claims is
 /// started.
@@ -1093,6 +1124,10 @@ pub struct Action {
     /// Changes says the action generates source in place (Changes).
     #[prost(message, optional, tag = "21")]
     pub changes: ::core::option::Option<Changes>,
+    /// Depfiles are optional native dependency reports of a build.
+    /// They add evidence of reads and never remove declared inputs.
+    #[prost(message, repeated, tag = "22")]
+    pub depfiles: ::prost::alloc::vec::Vec<Depfile>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
@@ -1141,6 +1176,18 @@ pub mod action {
         #[prost(message, tag = "18")]
         SharedBuild(super::SharedBuild),
     }
+}
+/// Depfile identifies one target in a compiler's Make-style report.
+/// Both names are plain paths relative to the project. Inside the report
+/// the target and prerequisites are relative to the repository root.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Depfile {
+    /// File is collected privately, like a test report.
+    #[prost(string, tag = "1")]
+    pub file: ::prost::alloc::string::String,
+    /// Target names the rule whose inputs the build used.
+    #[prost(string, tag = "2")]
+    pub target: ::prost::alloc::string::String,
 }
 /// Changes says an action generates source in place, among the files of
 /// its project's directory as the checkout has it: a generator whose
@@ -1358,6 +1405,20 @@ pub struct SharedFetch {
     /// downloads has no command. A verified file needs no worker.
     #[prost(message, repeated, tag = "2")]
     pub downloads: ::prost::alloc::vec::Vec<Download>,
+    /// For a command, select regular files from named Action.tools after
+    /// resolving the environment. Unlisted tools are supplied whole.
+    #[prost(btree_map = "string, message", tag = "3")]
+    pub tool_files: ::prost::alloc::collections::BTreeMap<
+        ::prost::alloc::string::String,
+        ToolFiles,
+    >,
+}
+/// ToolFiles selects exact files relative to an installation root.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ToolFiles {
+    /// Nonempty, distinct, clean slash-separated paths. No symlinks.
+    #[prost(string, repeated, tag = "1")]
+    pub paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// SharedBuild is the kind of a step of a build that belongs to no
 /// project: one whose work is the same whichever project of the

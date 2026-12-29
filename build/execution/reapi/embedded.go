@@ -22,7 +22,8 @@ import (
 
 // LocalRunner runs a staged action on a trusted host on a cache miss.
 type LocalRunner interface {
-	Run(context.Context, *repb.Digest, *repb.Action, confine.Action) (*repb.ActionResult, error)
+	RecordsLocally() bool
+	Run(context.Context, *repb.Digest, *repb.Action, bool) (*repb.ActionResult, error)
 }
 
 // Embedded owns a private CAS and ActionCache connection. The storage
@@ -38,15 +39,26 @@ func Embedded(ctx context.Context, storage *grpc.ClientConn, runner LocalRunner)
 	return &Grid{client: c, local: runner, files: filemetadata.NewNoopCache()}, nil
 }
 
+// RecordsLocally allows staging to request observation without fixing
+// the action's working directory to a remote worker path.
+func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsLocally() }
+
 // RequiresPreparation ensures host tools are checked on in-memory hits.
 func (g *Grid) RequiresPreparation() bool { return g.local != nil }
 
 func (d *description) localAction(a execution.Action, request *repb.Action) error {
-	if a.Observed || a.Changes || len(a.Prepared) != 0 {
-		return fmt.Errorf("%s requires worker support for observation, in-place generation or services", a.Label)
+	version, record := a.Platform[execution.ObserveProperty]
+	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
+		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
+	}
+	if a.Changes || len(a.Prepared) != 0 {
+		return fmt.Errorf("%s requires worker support for in-place generation or services", a.Label)
 	}
 	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
 	for k, v := range a.Platform {
+		if k == execution.ObserveProperty {
+			continue
+		}
 		if k == execution.NetworkProperty && v == execution.Egress {
 			continue
 		}
@@ -54,6 +66,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action) erro
 			return fmt.Errorf("%s requires %s=%s, unavailable on the local host", a.Label, k, v)
 		}
 	}
+	var layout confine.Action
 	if len(a.Told) > 0 {
 		setup, err := confine.ReadAction(a.Told)
 		if err != nil {
@@ -62,7 +75,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action) erro
 		if setup.Root != "" {
 			return fmt.Errorf("%s requires a fixed worker root", a.Label)
 		}
-		d.setup = setup
+		layout = setup
 	}
 	// Separate host results from remote workers. The caller's context
 	// controls cancellation. Buildbarn also requires a finite timeout.
@@ -70,7 +83,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action) erro
 		return fmt.Errorf("%s has no executable", a.Label)
 	}
 	salt := "frontseat/local/" + runtime.GOOS + "/" + runtime.GOARCH
-	if host := hostExecutable(a, d.setup); host != "" {
+	if host := hostExecutable(a, layout); host != "" {
 		if _, err := process.LookPath(host); err != nil {
 			return fmt.Errorf("local executable: %w", err)
 		}
@@ -82,6 +95,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action) erro
 	}
 	request.Salt = []byte(salt)
 	request.Timeout = durationpb.New(time.Duration(1<<63 - 1))
+	d.record = record
 	d.request = request
 	return nil
 }

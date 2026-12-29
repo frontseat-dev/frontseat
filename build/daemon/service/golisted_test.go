@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -32,12 +33,26 @@ func asks(action execution.Action, tool, subcommand string) bool {
 	return false
 }
 
+// The two-module fixture used by the workspace invalidation tests.
+const twoModuleWork = "go 1.27\nuse (\n ./hello\n ./other\n)\n"
+
 // goListed answers an evaluation of the Go plugin, `go list` of a
 // module, as the go command would (pluginhosttest.GoAnswered), from the
 // files it was given, and says it read each of them: for a grid of a
 // test, where no go command runs. It is no such evaluation where it
 // says so.
 func goListed(action execution.Action) (execution.Result, bool, error) {
+	if asks(action, "go", "work") {
+		observation := &execution.Observation{Files: make(map[string]execution.Entry)}
+		files, err := given(action, "", observation, func(file string) bool { return file == "go.work" })
+		if err != nil {
+			return execution.Result{}, true, err
+		}
+		if files["go.work"] != twoModuleWork {
+			return execution.Result{}, true, fmt.Errorf("unexpected workspace fixture: %q", files["go.work"])
+		}
+		return execution.Result{Stdout: []byte(`{"Go":"1.27","Use":[{"DiskPath":"./hello"},{"DiskPath":"./other"}]}`), Observation: observation}, true, nil
+	}
 	if !listing(action) {
 		return execution.Result{}, false, nil
 	}

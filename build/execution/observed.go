@@ -26,10 +26,18 @@ const (
 	ObserveVersion  = "v1"
 )
 
-// HeldRoot is the one root every action that reaches no network runs at
-// on the grid: the worker's fixed action directory beneath its slot's
-// build directory (/slot/build), which the runner sandbox holds at /slot.
+// HeldRoot is the fixed root inside a Linux worker's slot.
 const HeldRoot = "/slot/build/action/root"
+
+// WorkerRoot is shared by planning, setup and validation of recorded reads.
+// macOS has a read-only system volume. Its native worker owns a private
+// mount beneath /private/tmp, the physical path returned by pwd -P.
+func WorkerRoot(platform map[string]string) string {
+	if strings.EqualFold(platform["OSFamily"], "darwin") {
+		return "/private/tmp/frontseat-grid.noindex/build/action/root"
+	}
+	return HeldRoot
+}
 
 // Recorded returns the platform of the workers that run an action at the
 // grid's root (HeldRoot) and record what it touches: platform with
@@ -112,7 +120,7 @@ func (o Observation) Holds(cone Cone) bool {
 // version of what recorded them, and nothing of what is staged for it.
 // It is Buildbarn's weak key of an action whose input root accesses
 // were recorded (doc/input_root_access_recording.md, bb-remote-execution
-// at frontseat/observe), of the action's command as the grid is sent it
+// at frontseat/recording), of the action's command as the grid is sent it
 // (Command), by SHA-256, and its platform (PlatformMessage).
 func WeakDigest(action Action, instance, recorder string) (Digest, error) {
 	command, err := proto.Marshal(action.Command())

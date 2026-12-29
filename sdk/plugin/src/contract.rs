@@ -287,6 +287,8 @@ pub struct Description {
     /// out every fixture ([`crate::repository::NOT_FIXTURES`]) to any it
     /// has, last.
     pub interests: Vec<String>,
+    /// Offline providers for individual manifests, run before analysis.
+    pub metadata: Vec<crate::wire::MetadataProvider>,
     /// Files that declare catalog entities, independent of project settings.
     pub catalog_interests: Vec<String>,
     /// The options it takes. A repository or an entity can set these and
@@ -786,4 +788,27 @@ pub(crate) fn no_release_strategy(kind: &str) -> Error {
 pub(crate) fn no_test_report() -> Error {
     Error::not_served("report", "this plugin reads no test report")
         .help("Only a plugin whose tests say where their runner reports reads the report.")
+}
+
+impl crate::MetadataProvider {
+    /// Read a manifest with an isolated WASI command bundled in this plugin.
+    #[must_use]
+    pub fn embedded(filename: &str, name: &str) -> Self {
+        Self {
+            filename: filename.into(),
+            embedded: name.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Run a pinned tool with the manifest path appended to its arguments.
+    #[must_use]
+    pub fn command(filename: &str, tool: &str, arguments: &[&str]) -> Self {
+        Self {
+            filename: filename.into(),
+            tool: tool.into(),
+            arguments: arguments.iter().map(|s| (*s).into()).collect(),
+            ..Self::default()
+        }
+    }
 }

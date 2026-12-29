@@ -15,7 +15,8 @@ import (
 // naming the file. The control is the same module of a go.mod at the
 // bound exactly, which is read.
 func TestAFileLargerThanAPluginTakesIsSaidToBeAndNotCopied(t *testing.T) {
-	t.Parallel()
+	// This exercises the full provider deadline under -race. Run it before
+	// the parallel tests, one of which launches this whole suite again.
 	plugin := load(t)
 	padded := func(size int) string {
 		return goMod + "//" + strings.Repeat("x", size-len(goMod)-3) + "\n"

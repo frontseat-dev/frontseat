@@ -28,6 +28,7 @@ type stagedPlan struct {
 }
 
 type stagedKey struct {
+	confirmed   map[string]bool
 	definition  cache.Definition
 	inputs      stage.Inputs
 	environment *tools.EnvironmentID
@@ -80,15 +81,24 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 		a.previous = old
 		if len(files) > 0 {
 			var edits stage.Edits
-			a.changed = runner.Selection.Readers(files, next.graph.Position, func(i int, repo, name string) bool {
-				action := &actions[i]
-				pos, ok := old.graph.Position(action.Label)
-				if !ok || runner.Excerpts == nil || !canReuse(*action) {
-					return true
-				}
-				key := &old.keys[pos]
-				return key.environment == nil || !edits.Record(i, action, key.inputs, repo, name)
-			})
+			a.changed = runner.Selection.Readers(files, next.graph.Position, plan.ReaderChecks{
+				Confirmed: func(i int, repo, name string) bool {
+					action := &actions[i]
+					if repo != action.Repository {
+						return false
+					}
+					pos, ok := old.graph.Position(action.Label)
+					return ok && old.keys[pos].confirmed[name]
+				},
+				Changed: func(i int, repo, name string) bool {
+					action := &actions[i]
+					pos, ok := old.graph.Position(action.Label)
+					if !ok || runner.Excerpts == nil || !canReuse(*action) {
+						return true
+					}
+					key := &old.keys[pos]
+					return key.environment == nil || !edits.Record(i, action, key.inputs, repo, name)
+				}})
 			a.changed = next.definitions.Invalidate(ctx, s, runner.Excerpts, edits, a.changed)
 		}
 	}
@@ -195,6 +205,7 @@ func (runner Runner) reuse(ctx context.Context, s *source.Snapshot, p *tools.Pro
 	definition := old.definition
 	result, hit := runner.Answers.ReuseRecording(ctx, &definition)
 	if hit {
+		key.confirmed = old.confirmed
 		key.environment, key.definition, key.inputs, key.reads = old.environment, definition, old.inputs, old.reads
 	}
 	return key, result, hit, nil

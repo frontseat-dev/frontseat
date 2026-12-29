@@ -15,8 +15,12 @@ use (
 	./build/execution
 	./build/daemon
 	./cli
+	./plugins/go/modfile
 	./specs
 )
+
+// The recorder fork tracks the Buildbarn release used by the grid.
+replace github.com/buildbarn/bb-remote-execution v0.0.0-20261223194455-1ff820109851 => github.com/frontseat-dev/bb-remote-execution v0.0.0-20261228162618-709f47fba494
 
 // Unpublished sibling modules resolve from this checkout.
 replace (
@@ -34,5 +38,6 @@ replace (
 	github.com/frontseat-dev/frontseat/build/execution v0.0.0 => ./build/execution
 	github.com/frontseat-dev/frontseat/build/daemon v0.0.0 => ./build/daemon
 	github.com/frontseat-dev/frontseat/cli v0.0.0 => ./cli
+	github.com/frontseat-dev/frontseat/plugins/go/modfile v0.0.0 => ./plugins/go/modfile
 	github.com/frontseat-dev/frontseat/specs v0.0.0 => ./specs
 )

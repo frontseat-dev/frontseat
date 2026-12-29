@@ -832,3 +832,29 @@ func TestNothingAnActionIsGivenReachesWhatStartsOrConfinesIt(t *testing.T) {
 		}
 	})
 }
+
+func TestSharedFetchUsesFilesUnderTheInstalledVersion(t *testing.T) {
+	p := &tools.Provisioner{Executor: reapitest.Dial(t), Platform: testgrid.Platform()}
+	defer p.Join()
+	root := t.TempDir()
+	testpins.Go(t, root)
+	action := execution.Action{Label: "fetch/probe", Root: root, Arguments: []string{"go", "env", "GOPROXY", "GOVERSION"}, Platform: execution.Reaching(p.Platform)}
+	named := []string{"go"}
+	selected, err := p.UseRecording(t.Context(), action, ".", named, true, nil, map[string][]string{"go": {"bin/go", "go.env"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := used(t, t.Context(), p, action, ".", named, true, nil)
+	if len(selected.Held) != 2 || len(whole.Held) != 1 {
+		t.Fatalf("selected %v, whole %v", selected.Held, whole.Held)
+	}
+	for at, file := range selected.Held {
+		if file.Directory || !(strings.HasSuffix(at, "/bin/go") && file.Executable || strings.HasSuffix(at, "/go.env") && !file.Executable) {
+			t.Fatalf("unexpected tool input %q: %v", at, file)
+		}
+	}
+	got, want := succeeded(t, p, selected), succeeded(t, p, whole)
+	if !bytes.Equal(got.Stdout, want.Stdout) || len(bytes.TrimSpace(got.Stdout)) == 0 {
+		t.Fatalf("selected %q, whole %q", got.Stdout, want.Stdout)
+	}
+}

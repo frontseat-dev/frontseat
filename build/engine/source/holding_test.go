@@ -29,7 +29,7 @@ func heldTree(t *testing.T) (write func(name, content string), take func() *sour
 	write("a.txt", "a")
 	write(".cfg/x", "xx")
 	write(".yarn/patches/p", "pp")
-	keeper := &source.Keeper{}
+	keeper := source.OnDatedStorage(new(source.Keeper))
 	tree := source.Tree{Root: dir, Paths: map[string]string{"r": "."}}
 	take = func() *source.Snapshot {
 		t.Helper()

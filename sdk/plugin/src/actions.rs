@@ -188,6 +188,22 @@ impl Action {
         self
     }
 
+    /// Collect native dependency evidence for one target after a build.
+    /// The file and target are project-relative. The tool writes the
+    /// target and its prerequisites relative to the repository root.
+    /// The first 64 reports fit the host's per-action collection budget.
+    #[must_use]
+    pub fn depfile(mut self, file: impl Into<String>, target: impl Into<String>) -> Self {
+        if self.depfiles.len() >= 64 {
+            return self;
+        }
+        self.depfiles.push(crate::wire::Depfile {
+            file: file.into(),
+            target: target.into(),
+        });
+        self
+    }
+
     /// The same action, as one that publishes what a release shipped:
     /// no build runs it, and a release does, where the daemon is, once
     /// its tags are pushed. `environment` names the variables of where
@@ -496,6 +512,24 @@ impl Action {
     pub fn files(mut self, files: impl IntoIterator<Item = File>) -> Self {
         self.files.extend(files);
         self
+    }
+
+    /// Declare a tool for a shared fetch and select the regular files it uses
+    /// relative to the installation. Other tools are supplied whole.
+    #[must_use]
+    pub fn fetch_tool_files(
+        mut self,
+        tool: impl Into<String>,
+        paths: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        let tool = tool.into();
+        self.shared().tool_files.insert(
+            tool.clone(),
+            crate::wire::ToolFiles {
+                paths: paths.into_iter().map(Into::into).collect(),
+            },
+        );
+        self.tool(tool)
     }
 
     /// The same shared fetch, bringing a download from outside.

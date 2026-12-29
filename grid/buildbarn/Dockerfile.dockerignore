@@ -1,9 +1,1 @@
 *
-!mise.toml
-!mise.lock
-!common/confine/**
-!build/grid/go.mod
-!build/grid/go.sum
-!build/grid/internal/action/**
-!build/grid/worker/**
-!build/grid/cmd/runner/**

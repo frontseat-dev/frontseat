@@ -116,6 +116,11 @@ type Config struct {
 	Made *source.Looks
 }
 
+// LaunchAction serves the embedded runner in its own process.
+func LaunchAction(ctx context.Context, directory string) error {
+	return embedded.Launch(ctx, directory)
+}
+
 // Embedded uses the storage connection for blobs and results only.
 // Commands run in the caller, never in the shared storage service.
 func Embedded(ctx context.Context, storage *grpc.ClientConn) (*reapi.Grid, error) {

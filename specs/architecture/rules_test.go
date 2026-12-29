@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 
+	gomodule "golang.org/x/mod/module"
+
 	"github.com/frontseat-dev/frontseat/internal/testing/testmodule"
 	"github.com/frontseat-dev/frontseat/specs/internal/generated"
 )
@@ -34,6 +36,7 @@ type policy struct {
 }
 
 var policies = []policy{
+	{"plugins/go/modfile/cmd/modfile", []string{}},
 
 	{"sdk/go/api/**", []string{"sdk/go/api/**"}},
 	{"sdk/go/entity", []string{"sdk/go/api/**"}},
@@ -105,10 +108,6 @@ var policies = []policy{
 	// from the contracts (api/buf.gen.runner.yaml): no API, the server's
 	// own.
 	{"common/runner/runnerapi/**", []string{"sdk/go/api/**"}},
-	// Buildbarn's record of what an observed action touched, generated
-	// from the copy of its proto (api/buf.gen.observe.yaml) for the
-	// daemon's grid client alone.
-	{"build/execution/reapi/recordapi/**", []string{}},
 	// How a List is cut into pages, and how a service refuses by name:
 	// shared by the services, and importing nothing of this repository.
 	{"core/page", nil},
@@ -133,7 +132,7 @@ var policies = []policy{
 	// How a grid that asks who a daemon is, is asked: one answer, for the
 	// grid's dial and its asset service's, and for nothing else.
 	{"build/execution/access", []string{}},
-	{"build/execution/reapi", []string{"core/telemetry", "build/execution", "build/execution/access", "build/execution/reapi/recordapi/**", "common/confine"}},
+	{"build/execution/reapi", []string{"core/telemetry", "build/execution", "build/execution/access", "common/confine"}},
 	{"build/execution/download", []string{"core/telemetry", "build/execution", "build/execution/access"}},
 	{"build/execution/tools", []string{"build/execution/cache", "core/telemetry", "build/execution", "build/engine/pins", "common/runner/testservice", "common/confine"}},
 	{"build/execution/tools/toolstest", []string{"build/execution"}},
@@ -169,8 +168,6 @@ var policies = []policy{
 	{"build/grid/internal/protocol", []string{}},
 	{"build/grid/storage", []string{"build/grid/internal/protocol"}},
 	{"build/grid/embedded", []string{"build/grid/internal/action", "build/grid/internal/protocol", "common/confine"}},
-	{"build/grid/worker", []string{"build/grid/internal/action", "common/confine"}},
-	{"build/grid/cmd/runner", []string{"build/grid/worker"}},
 	{"build/daemon/lifecycle", []string{"build/grid/storage", "build/daemon/service", "build/daemon/settings", "build/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/lockfile", "core/refusal", "core/telemetry"}},
 
 	{"specs/**", []string{"common/record", "common/record/manifest", "common/vcs/chosen", "sdk/go/buildclient", "sdk/go/api/**", "sdk/go/entity", "internal/testing/**", "core/telemetry", "specs/internal/**"}},
@@ -235,6 +232,43 @@ func owner(rules []policy, file string) *policy {
 	return found
 }
 
+const buildbarnExecution = "github.com/buildbarn/bb-remote-execution"
+const recordingFork = "github.com/frontseat-dev/bb-remote-execution"
+
+func TestRecordingSchemaIsSharedWithTheGrid(t *testing.T) {
+	t.Parallel()
+	const schema = buildbarnExecution + "/pkg/proto/inputrootaccess"
+	const client = "build/execution/reapi/observed.go"
+	if !permits(client, schema) || permits(client, buildbarnExecution+"/pkg/builder") || permits("cli/main.go", schema) {
+		t.Fatal("only the recording schema is shared with the REAPI client")
+	}
+	var selected struct {
+		Version string
+		Replace struct{ Path, Version string }
+	}
+	goJSON(t, repositoryRoot(t), &selected, "list", "-m", "-json", buildbarnExecution)
+	if !recordingReplacement(buildbarnExecution, selected.Version, selected.Replace.Path, selected.Replace.Version) {
+		t.Fatal("the selected Buildbarn version must resolve to the pinned recorder fork")
+	}
+}
+
+func recordingReplacement(original, base, replacement, revision string) bool {
+	return original == buildbarnExecution && replacement == recordingFork &&
+		gomodule.IsPseudoVersion(base) && gomodule.IsPseudoVersion(revision)
+}
+
+func TestOnlyPinnedRecorderReplacesAnExternalModule(t *testing.T) {
+	t.Parallel()
+	const version = "v0.0.0-20260101000000-abcdef012345"
+	if !recordingReplacement(buildbarnExecution, version, recordingFork, version) ||
+		recordingReplacement(buildbarnExecution, "", recordingFork, version) ||
+		recordingReplacement(buildbarnExecution, version, recordingFork, "") ||
+		recordingReplacement("example.com/other", version, recordingFork, version) ||
+		recordingReplacement(buildbarnExecution, version, "example.com/other", version) {
+		t.Fatal("only the version-specific recorder fork may replace an external module")
+	}
+}
+
 func TestOnlyGridImportsBuildbarn(t *testing.T) {
 	t.Parallel()
 	const library = "github.com/buildbarn/bb-storage/pkg/blobstore"
@@ -247,6 +281,9 @@ func TestOnlyGridImportsBuildbarn(t *testing.T) {
 }
 
 func permits(file, imported string) bool {
+	if imported == buildbarnExecution+"/pkg/proto/inputrootaccess" && filepath.ToSlash(filepath.Dir(file)) == "build/execution/reapi" {
+		return true
+	}
 	if beneath(imported, "github.com/buildbarn") {
 		return beneath(filepath.ToSlash(file), "build/grid")
 	}
@@ -521,10 +558,15 @@ func TestOnlyOnePackageNamesAVersionControlSystem(t *testing.T) {
 func workspaceModules(t *testing.T, root string) []string {
 	t.Helper()
 	work, used := readGoWork(t, root)
-	// What go.work replaces is each module it uses, by its own path, and
-	// nothing else: the two lists of it are held to each other.
+	// Each local module is replaced by its directory. The recorder is
+	// the only external replacement and both revisions must be pinned.
 	var replaced []string
+	fork := false
 	for _, each := range work.Replace {
+		if !fork && recordingReplacement(each.Old.Path, each.Old.Version, each.New.Path, each.New.Version) {
+			fork = true
+			continue
+		}
 		dir := filepath.ToSlash(filepath.Clean(each.New.Path))
 		if each.Old.Path != module+"/"+dir {
 			t.Errorf("go.work replaces %s with %s, which is not that module's directory", each.Old.Path, each.New.Path)
@@ -542,8 +584,8 @@ func workspaceModules(t *testing.T, root string) []string {
 type goWork struct {
 	Use     []struct{ DiskPath string }
 	Replace []struct {
-		Old struct{ Path string }
-		New struct{ Path string }
+		Old struct{ Path, Version string }
+		New struct{ Path, Version string }
 	}
 }
 
@@ -1298,6 +1340,7 @@ func TestEquallySpecificOwnersAreRejected(t *testing.T) {
 // module below to require one above is refused, and the code is cut
 // instead.
 var moduleOrder = []string{
+	"plugins/go/modfile",
 	"sdk/go",
 	// What a test of any module is helped by, and what every program is
 	// built on.

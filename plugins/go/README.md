@@ -21,7 +21,8 @@ built, enabled and tested is in `sdk/plugin/README.md`.
 |---|---|
 | `src/lib.rs` | Private module declarations and SDK `serve!` registration |
 | `src/plugin.rs` | Composition of the plugin methods; `arrange` writes a `go.work` only for what a module requires by its coordinate alone |
-| `src/manifest.rs` | `go.mod`, dependency origins, and archive/metadata entries from `go.sum` |
+| `modfile/cmd/modfile` | Parses one `go.mod` with Go's `x/mod/modfile` library, preserving source positions |
+| `src/manifest.rs` | Applies replacement policy to the provider result and reads archive and metadata entries from `go.sum` |
 | `src/inputs.rs` | Named source sets: what the go command is asked of, what a module is linted, compiled and tested from, and what a module that requires it is given |
 | `src/listed.rs` | The evaluations of a module (`go list`, offline, for each platform) and the reading of what they printed |
 | `src/actions.rs` | Go fetch, metadata, lint, format, compile and test actions, a test for each package that has any, run with a program built apart; the format check's fix; profile choices; the findings `report` reads |
@@ -70,7 +71,7 @@ encoding do not belong in a plugin.
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
 | Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches, the standard library compiled once for the repository (`compile/std…`, below), its evaluation of what it is built of, whole, for `linux/amd64` (`src/graph.rs`), given the whole repository, its own listed set and its fetches, each Go file but the module's own tests as far as its imports (`Excerpt`), and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
 | Plan | Declares what lists and what compiles the packages the module is built with (below), lint (or, for a module the graph admits, a lint of each package, `lint/<dir>`, vetting it apart, `src/vet.rs`), format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
-| Arrange | Writes nothing for a module of the repository, which is handed where its directory is (`{root}`). For what a module requires by its coordinate alone, which nothing locks, its go.mod does not replace and no go.work uses, writes a `go.work` replacing each by where it is handed: the repository's own go.work, its paths led from the module, with its go.work.sum beside it, where it has one; else one of the module alone for the pinned Go | Missing tool pin (`unpinned-tool`), where a go.work is written, or invalid handover is refused |
+| Arrange | Writes nothing for a module of the repository, which is handed where its directory is (`{root}`). For what a module requires by its coordinate alone, which nothing locks, its go.mod does not replace and no go.work uses, writes a `go.work` replacing each by where it is handed: a generated workspace from `go work edit -json`, with local paths rebased from the module and the original go.work.sum beside it, where it has one; else one of the module alone for the pinned Go | A missing tool pin (`unpinned-tool`) or invalid handover is refused. If Go omits `toolchain` or `godebug` from its JSON (before Go 1.27), Frontseat refuses to generate a workspace that would lose those settings. Builds using the original workspace keep them. |
 | Excerpt | Says what of a Go file the go command reads where it lists packages, as go/build's reader stops (`src/excerpt.rs`): as far as its imports, and what comments follow them; the whole file where it imports `embed`, says `//go:debug` anywhere or its header does not read. What lists the module and what it is built with (`listed`, `imported`) are given each Go file but a test so, so an edit that keeps a file's imports lists nothing again | A file that is not Go is answered whole; the differential spec holds the go command's listing of a module given its excerpts to its listing of the module given them whole (`src/excerpt_tests.rs`) |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines (of a `lint/…` check, its path whole, made relative to the module) and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
@@ -263,8 +264,7 @@ writes a list to its output and takes packages as arguments
 hands the go command the packages in as many runs as their names need,
 `cp`, `printf` and `sed`, which write the package vetted, `date`, which tells
 the go command of `compile-workspace` when it trimmed its cache, and
-what makes two runs' caches the same (below), `touch` among it, for the
-compile.
+`find`, `awk` and `rm` to normalize the compilation cache.
 
 Limits and costs, each measured 2026-12-09 with the go command this
 repository pins (1.27.3), for linux/amd64:
@@ -336,20 +336,18 @@ repository pins (1.27.3), for linux/amd64:
   served, are built with cgo and other flags, find nothing in this cache,
   and need one made so, of the packages the go command names with cgo.
 
-Two runs leave one cache. The go command writes into its cache when it
-compiled each package, and when the cache was last trimmed (745 of 1,303
-files of the cache of `net/http` differ between two runs; what was
-compiled is the same, byte for byte), so the shell of `compile-dependencies` then writes one time into every
-entry it wrote or used, and takes the other away, with `touch`, `find`,
-`sed`, `grep` and `rm`, and fails where one is not there. An entry of
-the cache `compile-workspace` is given is so already, and dated
-2000-01-01, as every file an action is given is: the shell rewrites
-only those dated after 2000-01-02, which the go command wrote or used
-there, and one rewritten again is the same. It then reads every entry,
-by one `grep -L`, and where one is not as the go command is known to
-write one, it leaves no cache:
-an action given the cache is then found kept wherever another run's was
-given. The go command reads that time for a test's result alone
+Go records when it compiled each package and when it last trimmed its cache.
+Go has no command to export a reproducible compilation cache. The shared
+script for the standard library, dependencies and workspace removes
+`trim.txt` and checks each index file against the v1 layout in
+`cmd/go/internal/cache`. It sets nonzero compilation timestamps to zero,
+leaving normalized entries and package archives untouched. The script
+checks file contents because a virtual filesystem can report the same
+modification time for both staged inputs and newly written files.
+If an entry has an unknown format, the action reports it and leaves an
+empty cache so consumers can compile from source.
+
+The go command reads that time for a test's result alone
 (Go 1.27.3, `src/cmd/go/internal/test/test.go:1979`), of which a build keeps none. The
 workers' image holds those and what the list needs as BusyBox's (frontseat-images,
 `images/buildbarn-runner/apko.yaml`); nothing in this repository reads

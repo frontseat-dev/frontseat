@@ -102,7 +102,7 @@ func TestSelectionReadersMapEditsToTheCurrentSchedule(t *testing.T) {
 	}
 	first, second := checked.Selection(), checked.Selection()
 	selectB := func(label model.Label) (int, bool) { return 0, label == b }
-	if got := first.Readers(Changes{"": {"a.cfg"}}, selectB, nil); len(got) != 0 {
+	if got := first.Readers(Changes{"": {"a.cfg"}}, selectB, ReaderChecks{}); len(got) != 0 {
 		t.Fatal(got)
 	}
 	original := first.Inputs().index
@@ -112,10 +112,10 @@ func TestSelectionReadersMapEditsToTheCurrentSchedule(t *testing.T) {
 		}
 		return 0, true
 	}
-	if got := second.Readers(Changes{"": {"a.cfg"}}, reverse, nil); len(got) != 1 || !got[1] {
+	if got := second.Readers(Changes{"": {"a.cfg"}}, reverse, ReaderChecks{}); len(got) != 1 || !got[1] {
 		t.Fatal(got)
 	}
-	if got := second.Readers(Changes{"": {"b.cfg"}}, selectB, nil); len(got) != 1 || !got[0] {
+	if got := second.Readers(Changes{"": {"b.cfg"}}, selectB, ReaderChecks{}); len(got) != 1 || !got[0] {
 		t.Fatal(got)
 	}
 	if original == nil || original != second.Inputs().index {
@@ -138,7 +138,7 @@ func TestReaderIndexNarrowsSharedDirectories(t *testing.T) {
 	}
 	index := IndexInputs(actions)
 	candidates := map[int]bool{}
-	got := index.readers(actions, Changes{"": {"app/src/a.go"}}, func(i int) (int, bool) { candidates[i] = true; return i, true }, nil)
+	got := index.readers(actions, Changes{"": {"app/src/a.go"}}, func(i int) (int, bool) { candidates[i] = true; return i, true }, ReaderChecks{})
 	if !maps.Equal(got, map[int]bool{0: true, 5: true, 7: true}) {
 		t.Fatal("readers", got)
 	}
@@ -205,11 +205,26 @@ func TestOverlappingReaderPrefixesVisitEachEditedFileOnce(t *testing.T) {
 		t.Error("indexed a file already covered by its group")
 	}
 	visits := map[string]int{}
-	changed := index.readers(actions, Changes{"": {"app/src/a", "app/src/b"}}, nil, func(_ int, _, file string) bool {
+	changed := index.readers(actions, Changes{"": {"app/src/a", "app/src/b"}}, nil, ReaderChecks{Changed: func(_ int, _, file string) bool {
 		visits[file]++
 		return file == "app/src/b"
-	})
+	}})
 	if !changed[0] || !maps.Equal(visits, map[string]int{"app/src/a": 1, "app/src/b": 1}) {
 		t.Fatalf("changed %v visits %v", changed, visits)
+	}
+}
+
+func TestConfirmedFullInputsSkipPatternAndProjectionChecks(t *testing.T) {
+	actions := []Action{{Sources: []pattern.Group{{Patterns: []string{"**"}}}}}
+	index := IndexInputs(actions)
+	for _, name := range []string{"reported", "other"} {
+		calls := 0
+		got := index.readers(actions, Changes{"": {name}}, nil, ReaderChecks{
+			Confirmed: func(_ int, _, file string) bool { return file == "reported" },
+			Changed:   func(int, string, string) bool { calls++; return true },
+		})
+		if !got[0] || (calls == 0) != (name == "reported") {
+			t.Fatalf("%s: %v checks=%d", name, got, calls)
+		}
 	}
 }

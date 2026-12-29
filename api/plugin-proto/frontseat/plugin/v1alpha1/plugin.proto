@@ -323,6 +323,24 @@ message DescribeResponse {
   // from it. Only a plugin that generates sources (generates_sources)
   // says any.
   repeated string generator_configurations = 8;
+  // Metadata commands run before Analyze for files selected by interests.
+  repeated MetadataProvider metadata = 9;
+}
+
+// MetadataProvider describes a deterministic, offline, single-file query.
+// The host may batch invocations. Each must depend only on its named file.
+message MetadataProvider {
+  // Filename is a literal basename, unique within a plugin.
+  string filename = 1;
+  // Tool names a pinned executable.
+  string tool = 2;
+  // Arguments precede the repository-relative file path.
+  repeated string arguments = 3;
+  // Environment contains fixed tool settings for single-file discovery.
+  map<string, string> environment = 4;
+  // Embedded names the frontseat.metadata.<name> WASI command section.
+  // Mutually exclusive with tool, arguments and environment.
+  string embedded = 5;
 }
 
 // ServiceRequest asks how a service of a name the plugin claims is
@@ -947,6 +965,19 @@ message Action {
   string platform = 20;
   // Changes says the action generates source in place (Changes).
   Changes changes = 21;
+  // Depfiles are optional native dependency reports of a build.
+  // They add evidence of reads and never remove declared inputs.
+  repeated Depfile depfiles = 22;
+}
+
+// Depfile identifies one target in a compiler's Make-style report.
+// Both names are plain paths relative to the project. Inside the report
+// the target and prerequisites are relative to the repository root.
+message Depfile {
+  // File is collected privately, like a test report.
+  string file = 1;
+  // Target names the rule whose inputs the build used.
+  string target = 2;
 }
 
 // Changes says an action generates source in place, among the files of
@@ -1153,6 +1184,15 @@ message SharedFetch {
   // lock says. Either way the action has no network. A shared fetch with
   // downloads has no command. A verified file needs no worker.
   repeated Download downloads = 2;
+  // For a command, select regular files from named Action.tools after
+  // resolving the environment. Unlisted tools are supplied whole.
+  map<string, ToolFiles> tool_files = 3;
+}
+
+// ToolFiles selects exact files relative to an installation root.
+message ToolFiles {
+  // Nonempty, distinct, clean slash-separated paths. No symlinks.
+  repeated string paths = 1;
 }
 
 // SharedBuild is the kind of a step of a build that belongs to no

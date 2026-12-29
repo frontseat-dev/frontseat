@@ -34,6 +34,14 @@ type sharedScope struct {
 	current *sharedInputs
 }
 
+func (s sharedSource) Metadata(plugin, file string) ([]byte, bool) {
+	view, ok := s.Source.(pluginhost.MetadataSource)
+	if !ok {
+		return nil, false
+	}
+	return view.Metadata(plugin, file)
+}
+
 type sharedSource struct {
 	pluginhost.Source
 	scope *sharedScope

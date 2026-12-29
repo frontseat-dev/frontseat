@@ -254,7 +254,7 @@ impl Written {
         root: &str,
         with: &[(&str, &str)],
     ) -> Result<(Project, Answer<wire::PlanResponse>), String> {
-        let host = self.host();
+        let host = plugin.prepare(self.host());
         let context = self.context(context.clone());
         let project =
             plugin.analyze(&host, &context, &[root]).answered().analyses[0].projects[0].clone();

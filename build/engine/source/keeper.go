@@ -151,7 +151,7 @@ func (k *Keeper) take(ctx context.Context, tree Tree, watched bool) (*Snapshot, 
 	// What the daemon before this one saved is taken up before what is
 	// no longer listed is let go, so that nothing saved outlives its
 	// file.
-	k.begin(root, places)
+	k.begin(root, places, s.repositories)
 	for _, t := range s.repositories {
 		k.only(t)
 	}
@@ -249,13 +249,17 @@ func lastBy(as looked, at int64) int64 {
 // was known of it, where it was read before it had settled, which
 // whoever read it says: it is so of the moment before the read.
 func (k *Keeper) keep(at string, found kept) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	if !found.settled {
-		delete(k.files, at)
-		k.dropContent(at)
+		k.forget(at)
 		return
 	}
+	k.record(at, found)
+}
+
+// A metadata-only record supports MayHaveChanged but never authorizes reuse.
+func (k *Keeper) record(at string, found kept) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.files == nil {
 		k.files = map[string]kept{}
 	}
@@ -299,14 +303,14 @@ type looked struct {
 	// anything of it last changed, in nanoseconds.
 	written, changed int64
 	// file is which file of the disk it is.
-	file uint64
-	mode fs.FileMode
+	device, file uint64
+	mode         fs.FileMode
 }
 
 // look returns how a file looks.
 func look(info fs.FileInfo) looked {
-	file, changed := identity(info)
-	return looked{size: info.Size(), written: info.ModTime().UnixNano(), changed: changed, file: file, mode: info.Mode()}
+	device, file, changed := identity(info)
+	return looked{size: info.Size(), written: info.ModTime().UnixNano(), changed: changed, device: device, file: file, mode: info.Mode()}
 }
 
 // unlooked is how a file looks that could not be looked at: unlike any

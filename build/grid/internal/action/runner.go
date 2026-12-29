@@ -1,12 +1,10 @@
-// Package action configures Buildbarn processes for both execution modes.
+// Package action manages process lifetimes for embedded execution.
 package action
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
@@ -39,15 +37,10 @@ func Open(root string) (*Directory, error) {
 	return &Directory{DirectoryCloser: dir, root: root, path: p}, nil
 }
 
-// Readiness uses the same root as actions and requires no action environment.
-func (d *Directory) Readiness() pb.RunnerServer {
-	return runner.NewLocalRunner(d.DirectoryCloser, d.path, runner.NewPlainCommandCreator(nil), true)
-}
-
 // Runner creates one process group per action.
-func (d *Directory) Runner(setup confine.Action) pb.RunnerClient {
-	b := &bridge{scratch: d.root, setup: setup}
-	b.RunnerServer = runner.NewLocalRunner(d.DirectoryCloser, d.path, b.groupCommand, setup.Home == "")
+func (d *Directory) Runner() pb.RunnerClient {
+	b := &bridge{scratch: d.root}
+	b.RunnerServer = runner.NewLocalRunner(d.DirectoryCloser, d.path, b.groupCommand, true)
 	return b
 }
 
@@ -58,15 +51,21 @@ func (b *bridge) groupCommand(ctx context.Context, args []string, root *path.Bui
 	}
 	b.command = cmd
 	cmd.Cancel = func() error { return confine.SignalGroup(cmd.Process.Pid, syscall.SIGKILL) }
+	if b.inputRoot != "" {
+		if err := b.attach(cmd); err != nil {
+			return nil, err
+		}
+	}
 	return cmd, nil
 }
 
 // bridge calls the provider's runner directly, without a runner socket.
 type bridge struct {
 	pb.RunnerServer
-	scratch string
-	setup   confine.Action
-	command *exec.Cmd
+	scratch   string
+	command   *exec.Cmd
+	inputRoot string
+	recording
 }
 
 func (b *bridge) Run(ctx context.Context, r *pb.RunRequest, _ ...grpc.CallOption) (*pb.RunResponse, error) {
@@ -77,54 +76,15 @@ func (b *bridge) Run(ctx context.Context, r *pb.RunRequest, _ ...grpc.CallOption
 			_ = cmd.Cancel()
 		}
 	}()
-	a := b.setup
-	if a.Home == "" {
-		return b.RunnerServer.Run(ctx, r)
-	}
-	root := filepath.Join(b.scratch, r.InputRootDirectory)
-	at, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	defer at.Close()
-	if err := a.ClearReports(root); err != nil {
-		return nil, err
-	}
-	for _, dir := range []string{a.Home, a.Temporary} {
-		if err := at.MkdirAll(dir, 0700); err != nil {
-			return nil, err
-		}
-	}
-	env := r.EnvironmentVariables
-	if env == nil {
-		env = map[string]*pb.StringTemplate{}
-		r.EnvironmentVariables = env
-	}
-	env["HOME"] = runner.NewPlainStringTemplate(filepath.Join(root, a.Home))
-	env["TMPDIR"] = runner.NewPlainStringTemplate(filepath.Join(root, a.Temporary))
-	for _, v := range a.Environment {
-		if v.Parts == nil {
-			delete(env, v.Name)
-		} else {
-			env[v.Name] = runner.NewPlainStringTemplate(strings.Join(v.Parts, root))
-		}
-	}
-	env["PWD"] = runner.NewPlainStringTemplate(filepath.Join(root, r.WorkingDirectory))
+	b.inputRoot = filepath.Join(b.scratch, r.InputRootDirectory)
 	res, err := b.RunnerServer.Run(ctx, r)
+	defer b.closeRecording()
 	if err != nil {
 		return nil, err
 	}
-	if a.SayRoot {
-		log := filepath.Join(b.scratch, r.StdoutPath)
-		out, err := os.ReadFile(log)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(log, append([]byte(root+"\n"), out...), 0600); err != nil {
-			return nil, err
-		}
+	if err := b.finish(ctx, res); err != nil {
+		return nil, err
 	}
-	res.ExitCode = int64(a.MarkNoTests(root, int(res.ExitCode)))
 	return res, nil
 }
 func (b *bridge) CheckReadiness(ctx context.Context, r *pb.CheckReadinessRequest, _ ...grpc.CallOption) (*emptypb.Empty, error) {

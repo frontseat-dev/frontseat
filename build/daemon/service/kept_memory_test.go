@@ -270,6 +270,23 @@ func (k *keeping) Prepare(ctx context.Context, action execution.Action) (executi
 	return keyed(ctx, k, k.Key, action)
 }
 
+// Files selected from an installed tool survive lose along with their tree.
+func (k *keeping) Find(_ context.Context, tree execution.Held, paths []string) (map[string]execution.Held, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !tree.Directory || !k.tools[tree.Digest.Hash] || !k.cas[tree.Digest.Hash] {
+		return nil, execution.ErrNotKept
+	}
+	found := make(map[string]execution.Held, len(paths))
+	for _, name := range paths {
+		sum := sha256.Sum256([]byte(tree.Digest.Hash + name))
+		hash := hex.EncodeToString(sum[:])
+		k.tools[hash], k.cas[hash] = true, true
+		found[name] = execution.Held{Digest: execution.Digest{Hash: hash, Size: 1}, Executable: strings.HasSuffix(name, "/bin/go")}
+	}
+	return found, nil
+}
+
 func (k *keeping) Execute(ctx context.Context, action execution.Action) (execution.Result, error) {
 	key := fmt.Sprint(action.Label, action.Arguments, action.Held)
 	if !strings.HasPrefix(action.Label, "mise install ") {
