@@ -53,3 +53,7 @@ func withMount(ctx context.Context, run mountedAction) (err error) {
 	})
 	return err
 }
+
+func (d *Runner) withActionMount(ctx context.Context, run mountedAction) error {
+	return withMount(ctx, run)
+}

@@ -2,7 +2,6 @@ package schedule
 
 import (
 	"context"
-	"fmt"
 	"runtime"
 	"sync"
 
@@ -97,11 +96,6 @@ func Compile(actions []plan.Action, previous *Graph) (*Graph, error) {
 	graph, err := plan.Dependencies(actions, nil)
 	if err != nil {
 		return nil, err
-	}
-	for i := range actions {
-		if pos, _ := graph.Position(actions[i].Label); pos != i {
-			return nil, fmt.Errorf("duplicate scheduled action %v", actions[i].Label)
-		}
 	}
 	return &Graph{Topology: graph}, nil
 }

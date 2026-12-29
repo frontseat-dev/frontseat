@@ -112,19 +112,62 @@ func TestFailedLaunchCannotReportNoTests(t *testing.T) {
 func TestLocalRecordingPlatformAllowsExactLookupOnly(t *testing.T) {
 	a := execution.Action{Arguments: []string{"./tool"}, Platform: execution.Recorded(nil)}
 	var d description
-	if err := d.localAction(a, &repb.Action{}); err != nil {
+	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err != nil {
 		t.Fatal(err)
 	}
 	if !d.record {
 		t.Fatal("exact-only action would eagerly stage the input tree")
 	}
 	a.Platform = execution.Reaching(a.Platform)
-	if err := d.localAction(a, &repb.Action{}); err == nil {
+	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err == nil {
 		t.Fatal("allowed network access on recording platform")
 	}
 	a.Platform = execution.Recorded(nil)
 	a.Platform[execution.ObserveProperty] = "unknown"
-	if err := d.localAction(a, &repb.Action{}); err == nil {
+	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err == nil {
 		t.Fatal("accepted unknown recording protocol")
+	}
+}
+
+func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
+	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const install = confine.MiseInstalls + "/compiler/1"
+	tree := func(hash string) execution.Held {
+		return execution.Held{Directory: true, Digest: execution.Digest{Hash: hash, Size: 7}}
+	}
+	a := execution.Action{Told: setup, Arguments: []string{"/bin/sh", "-c", `test "$#" = 1 && test "$1" = "--cas-tree=literal"`, "test", "--cas-tree=literal"}, Observed: true, Platform: execution.Recorded(map[string]string{"OSFamily": "darwin"}), Held: map[string]execution.Held{install: tree("one")}}
+	g := new(Grid)
+	cmd := g.wireCommand(a)
+	a.Held["out"] = tree("other")
+	if !proto.Equal(cmd, g.wireCommand(a)) {
+		t.Fatal("unrelated output changed command")
+	}
+	a.Held[install] = tree("two")
+	if proto.Equal(cmd, g.wireCommand(a)) {
+		t.Fatal("changed installation reused command")
+	}
+	staged, err := g.withSetup(a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".frontseat"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, setupFile), staged.Written[setupFile].Content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := g.wireCommand(a).Arguments
+	run := exec.CommandContext(t.Context(), args[0], args[1:]...)
+	run.Dir = root
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("argv: %v %s", err, out)
+	}
+	a.Platform["OSFamily"] = "linux"
+	if len(g.wireCommand(a).Arguments) != len(a.Arguments)+2 {
+		t.Fatal("marked Linux command")
 	}
 }

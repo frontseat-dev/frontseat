@@ -46,7 +46,7 @@ func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsL
 // RequiresPreparation ensures host tools are checked on in-memory hits.
 func (g *Grid) RequiresPreparation() bool { return g.local != nil }
 
-func (d *description) localAction(a execution.Action, request *repb.Action) error {
+func (d *description) localAction(a execution.Action, request *repb.Action, hosts *hostReads) error {
 	version, record := a.Platform[execution.ObserveProperty]
 	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
 		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
@@ -87,11 +87,14 @@ func (d *description) localAction(a execution.Action, request *repb.Action) erro
 		if _, err := process.LookPath(host); err != nil {
 			return fmt.Errorf("local executable: %w", err)
 		}
-		file, err := digest.NewFromFile(host)
+		hash, err := hosts.hash(host, func(path string) (string, error) {
+			file, err := digest.NewFromFile(path)
+			return file.Hash, err
+		})
 		if err != nil {
 			return fmt.Errorf("identify local executable %s: %w", host, err)
 		}
-		salt += ":" + file.Hash
+		salt += ":" + hash
 	}
 	request.Salt = []byte(salt)
 	request.Timeout = durationpb.New(time.Duration(1<<63 - 1))

@@ -359,7 +359,10 @@ func (rs *releases) opening(ctx context.Context, targets []string) (map[string][
 		return nil, graphFailure(err)
 	}
 	// What it runs is what its build runs: no test.
-	needed, _ := plan.Untested(production.Needed, production.Asked)
+	needed, _, err := plan.Untested(production.Needed, production.Asked)
+	if err != nil {
+		return nil, graphFailure(err)
+	}
 	return plan.Opened(needed), nil
 }
 

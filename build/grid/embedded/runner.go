@@ -32,6 +32,7 @@ import (
 // Runner executes trusted commands as the daemon user. Only content
 // and action results cross the storage socket.
 type Runner struct {
+	mounts      runnerMounts
 	recording   bool
 	chunks      blobstore.BlobAccess[*chunk.Chunk]
 	mappings    blobstore.BlobAccess[chunk.Mapping]

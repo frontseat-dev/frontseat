@@ -84,7 +84,11 @@ func TestAProducerARunThatWritesRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *te
 	first := inPlace("first")
 	second := inPlace("second", first.Label)
 	needed := []Action{first, second}
-	runs, kept := Writing(With(needed, []Action{second}), []Action{second})
+	selected, err := With(needed, []Action{second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, kept := Writing(selected, []Action{second})
 	if len(runs) != 2 || !runs[0].IsRefused() || !runs[1].IsRefused() || !kept[0].IsRefused() {
 		t.Errorf("a run that writes second, which needs first: runs %v; want both run refused", runs)
 	}
@@ -95,7 +99,11 @@ func TestAProducerARunThatWritesRunsBecauseAnotherNeedsItIsRefusedAsItRuns(t *te
 	if err != nil || len(read) != 2 || read[0].IsRefused() || read[1].IsRefused() {
 		t.Errorf("a run that writes nothing: runs %v, %v; want both run and neither refused", read, err)
 	}
-	runs, _ = Writing(With(needed, []Action{first}), []Action{first})
+	selected, err = With(needed, []Action{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, _ = Writing(selected, []Action{first})
 	if len(runs) != 1 || runs[0].IsRefused() {
 		t.Errorf("a run that writes first alone: runs %v; want it run and not refused", runs)
 	}

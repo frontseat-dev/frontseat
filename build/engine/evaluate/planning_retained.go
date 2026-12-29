@@ -127,14 +127,23 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	e := result.evaluation.copied()
 	e.Root = p.root
 	traced := &keptPlanning{left: map[model.Label][]string{}}
+	var closureErr error
 	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+		if closureErr != nil {
+			return nil
+		}
+		closure, err := plan.With(universe, evaluations)
+		if err != nil {
+			closureErr = err
+			return nil
+		}
 		left := evaluate(ctx, evaluations)
 		// What they needed of the rest, each once.
 		known := make(map[model.Label]bool, len(evaluations)+len(traced.needed))
 		for _, each := range slices.Concat(evaluations, traced.needed) {
 			known[each.Label] = true
 		}
-		for _, need := range plan.With(universe, evaluations) {
+		for _, need := range closure {
 			if !known[need.Label] {
 				known[need.Label] = true
 				traced.needed = append(traced.needed, need)
@@ -159,6 +168,9 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		planner.demand = requestedProjects(&e, targets)
 	}
 	reads, err := planner.planned(ctx)
+	if closureErr != nil {
+		return retainedResult{}, nil, false, closureErr
+	}
 	traced.scoped = planner.demand != nil
 	measured := answers.measured()
 	work.Asked += measured.Asked

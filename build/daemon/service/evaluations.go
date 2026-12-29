@@ -122,7 +122,10 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 			return &buildv1.Digest{Hash: hash, SizeBytes: int64(len(output))}
 		},
 	}
-	run := plan.With(actions, evaluations)
+	run, err := plan.With(actions, evaluations)
+	if err != nil {
+		return failAll(err)
+	}
 	// What runs on a platform the settings name no workers of is refused
 	// by name before anything of it runs, as a build's actions are.
 	if err := plan.Served(run, bs.platforms); err != nil {

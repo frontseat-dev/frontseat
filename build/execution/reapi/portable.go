@@ -32,10 +32,27 @@ func (g *Grid) wireAction(a execution.Action) execution.Action {
 		if wd := path.Clean(a.WorkingDirectory); wd != "." {
 			up = strings.Repeat("../", 1+strings.Count(wd, "/")) + setupFile
 		}
-		a.Arguments = append([]string{"/bin/sh", up}, a.Arguments...)
+		prefix := append([]string{"/bin/sh", up}, toolTrees(a)...)
+		a.Arguments = append(prefix, a.Arguments...)
 		a.Environment = nil
 	}
 	return a
+}
+
+// Darwin may reuse a cached executable without repeating adjacent lookups.
+// Bind every shared installation to both the exact and observed command keys.
+func toolTrees(a execution.Action) []string {
+	if !a.Observed || a.Changes || !strings.EqualFold(a.Platform["OSFamily"], "darwin") {
+		return nil
+	}
+	var trees []string
+	for _, at := range keys(a.Held) {
+		h := a.Held[at]
+		if h.Directory && strings.HasPrefix(at, confine.MiseInstalls+"/") {
+			trees = append(trees, fmt.Sprintf("--cas-tree=%s/%d:%s", h.Digest.Hash, h.Digest.Size, at))
+		}
+	}
+	return trees
 }
 
 // Shell syntax comes only from Frontseat. Pass argv unchanged and keep
@@ -58,6 +75,9 @@ PATH=/usr/bin:/bin
 export PATH
 root=$(cd -P "${0%/*}/.." && pwd -P)
 `)
+	if n := len(toolTrees(a)); n > 0 {
+		fmt.Fprintf(&b, "shift %d\n", n)
+	}
 	if setup.Root != "" {
 		fmt.Fprintf(&b, "test \"$root\" = %s || { echo 'unexpected fixed root' >&2; exit 1; }\n", literal(setup.Root))
 	}

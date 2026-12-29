@@ -34,6 +34,7 @@ func (g *Grid) CacheOutputs(open func(context.Context) (*grpc.ClientConn, error)
 }
 
 type outputCache struct {
+	uploads  uploads
 	disabled atomic.Bool
 	mu       sync.Mutex
 	open     func(context.Context) (*grpc.ClientConn, error)
@@ -117,7 +118,7 @@ func (c *copies) key(d digest.Digest) *re.Digest {
 
 func (c *copies) keep(ctx context.Context, entry *uploadinfo.Entry) {
 	c.attempt(ctx, func(local context.Context) error {
-		if _, _, err := c.client.UploadIfMissing(local, entry); err != nil {
+		if _, _, err := c.uploads.send(local, c.scope, c.client.UploadIfMissing, entry); err != nil {
 			return err
 		}
 		d := entry.Digest

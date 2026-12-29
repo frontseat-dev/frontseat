@@ -1,6 +1,7 @@
 package dice
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -31,5 +32,26 @@ func TestDeclaredEdgesPreserveOrderAndVisitEachConsumerOnce(t *testing.T) {
 	}
 	if got := graph.Affected(direct); !maps.Equal(got, map[int]bool{3: true, 2: true, 1: true, 0: true}) || len(direct) != 1 {
 		t.Fatal(got, direct)
+	}
+}
+
+func TestDeclaredCycleRejectsTheGraphBeforeScheduling(t *testing.T) {
+	for _, deps := range [][][]int{{{0}}, {{1}, {2}, {1}}} {
+		graph, err := Compile(len(deps), func(i int) (int, []int) { return i, deps[i] })
+		if graph != nil || !errors.Is(err, ErrCycle) {
+			t.Fatalf("cycle %v admitted: %v", deps, err)
+		}
+	}
+}
+
+func TestSelectionFollowsRootOrderAndOnlyVisitsReachableDeclarations(t *testing.T) {
+	names := []string{"a", "b", "shared", "unused"}
+	needs := [][]string{{"shared"}, {"shared"}, nil, {"missing"}}
+	got, err := SelectDeclarations(len(names), func(i int) (string, []string) { return names[i], needs[i] }, []string{"b", "a", "b"})
+	if err != nil || !slices.Equal(got, []int{2, 1, 0}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := SelectDeclarations(len(names), func(i int) (string, []string) { return names[i], needs[i] }, []string{"unused"}); err == nil {
+		t.Fatal("accepted missing dependency")
 	}
 }

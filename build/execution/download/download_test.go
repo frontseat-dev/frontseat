@@ -598,7 +598,8 @@ func TestTheAssetServiceIsAskedAsItsGridIs(t *testing.T) {
 
 	// A token the service does not admit: said as the grid's refusal is.
 	write("xxx.yyy.zzz\n")
-	_, err = client.Fetch(t.Context(), "https://example.com/two", sum)
+	// Reusing the very same URL must still authorize the new token.
+	_, err = client.Fetch(t.Context(), "https://example.com/one", sum)
 	if err == nil || grpcstatus.Code(err) != codes.Unauthenticated || !access.NotAdmitted(err) || !strings.Contains(err.Error(), "the asset service did not admit this daemon") || !strings.Contains(err.Error(), file) || strings.Contains(err.Error(), "xxx.yyy.zzz") {
 		t.Errorf("a token that is not admitted: %v", err)
 	}

@@ -5,15 +5,16 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/common/record"
+	"github.com/frontseat-dev/frontseat/dice"
 )
 
 // CheckedActions belongs to one immutable evaluation. Only its owner
 // can select the original actions. Requests receive their own copies and
 // an opaque Selection for filtering and staging.
 type CheckedActions struct {
-	actions   []Action
-	positions actionIndex
-	inputs    *DefinitionInputs
+	actions []Action
+	graph   *dice.Topology[model.Label]
+	inputs  *DefinitionInputs
 }
 
 // DefinitionInputs identifies the checked set without retaining its
@@ -24,10 +25,11 @@ type DefinitionInputs struct {
 }
 
 func NewCheckedActions(actions []Action) (*CheckedActions, error) {
-	if err := Check(actions); err != nil {
+	graph, err := checkedGraph(actions)
+	if err != nil {
 		return nil, err
 	}
-	return &CheckedActions{actions: actions, positions: indexActions(actions), inputs: new(DefinitionInputs)}, nil
+	return &CheckedActions{actions: actions, graph: graph, inputs: new(DefinitionInputs)}, nil
 }
 
 func (c *CheckedActions) Of(entities []record.Located, targets, only []string) ([]Action, []Action, error) {
@@ -35,7 +37,7 @@ func (c *CheckedActions) Of(entities []record.Located, targets, only []string) (
 	if err != nil {
 		return nil, nil, err
 	}
-	return c.positions.with(c.actions, asked), asked, nil
+	return selected(c.graph, c.actions, asked), asked, nil
 }
 
 // Each target selection needs its own filtered order.

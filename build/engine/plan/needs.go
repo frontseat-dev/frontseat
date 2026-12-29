@@ -15,63 +15,28 @@ import (
 // model.Mistake that stops a build before it starts, and names the
 // catalog file where one wrote the reference.
 func Check(actions []Action) error {
-	byLabel := map[string]Action{}
-	for _, action := range actions {
-		byLabel[action.Label.String()] = action
-	}
-	for _, action := range actions {
-		for _, need := range action.Needs {
-			if _, held := byLabel[need.String()]; !held {
-				repository, file := written(action)
-				return &model.Mistake{Repository: repository, File: file, Message: fmt.Sprintf("%s reads what %s leaves, which is not in the workspace", action.Label, need)}
+	_, err := checkedGraph(actions)
+	return err
+}
+
+func checkedGraph(actions []Action) (*dice.Topology[model.Label], error) {
+	graph, err := Dependencies(actions, nil)
+	switch cause := err.(type) {
+	case *dice.MissingProducer[model.Label]:
+		repo, file := written(actions[cause.Position])
+		return nil, &model.Mistake{Repository: repo, File: file, Message: fmt.Sprintf("%s reads what %s leaves, which is not in the workspace", cause.Consumer, cause.Producer)}
+	case dice.DependencyCycle:
+		labels := make([]string, len(cause))
+		var repo, file string
+		for i, pos := range cause {
+			labels[i] = actions[pos].Label.String()
+			if file == "" {
+				repo, file = written(actions[pos])
 			}
 		}
+		return nil, &model.Mistake{Repository: repo, File: file, Message: labels[0] + " reads what " + strings.Join(labels[1:], " leaves, which reads what ") + " leaves"}
 	}
-	// A walk along what each action needs. An action met again while it
-	// is still being walked is needed by something it needs.
-	const walking, walked = 1, 2
-	state := map[string]int{}
-	var along []string
-	var walk func(label string) error
-	walk = func(label string) error {
-		switch state[label] {
-		case walked:
-			return nil
-		case walking:
-			from := 0
-			for i, each := range along {
-				if each == label {
-					from = i
-				}
-			}
-			circle := append(append([]string{}, along[from:]...), label)
-			// The file is the first a reference of the circle was
-			// written in, whichever action the walk began at.
-			repository, file := "", ""
-			for _, each := range circle {
-				if repository, file = written(byLabel[each]); file != "" {
-					break
-				}
-			}
-			return &model.Mistake{Repository: repository, File: file, Message: circle[0] + " reads what " + strings.Join(circle[1:], " leaves, which reads what ") + " leaves"}
-		}
-		state[label] = walking
-		along = append(along, label)
-		for _, need := range byLabel[label].Needs {
-			if err := walk(need.String()); err != nil {
-				return err
-			}
-		}
-		along = along[:len(along)-1]
-		state[label] = walked
-		return nil
-	}
-	for _, action := range actions {
-		if err := walk(action.Label.String()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return graph, err
 }
 
 // written is the catalog file an action's references were written in,
@@ -85,62 +50,74 @@ func written(action Action) (repository, file string) {
 	return "", ""
 }
 
-// With returns the chosen actions and everything they need, each after
-// all it needs. The checked prerequisites must be in actions. Evaluation
-// roots may be supplied separately in chosen.
-func With(actions, chosen []Action) []Action {
-	return indexActions(actions).with(actions, chosen)
-}
-
-func (index actionIndex) with(actions, chosen []Action) []Action {
-	var out []Action
-	if len(chosen) > 0 {
-		out = make([]Action, 0, len(chosen))
+// selected uses the same checked dependencies for every request. Only
+// positions are retained. Each caller gets its own slice of action values.
+func selected(graph *dice.Topology[model.Label], actions, asked []Action) []Action {
+	if len(asked) == 0 {
+		return nil
 	}
-	add := index.walk(actions, func(a *Action) { out = append(out, *a) })
-	for i := range chosen {
-		add(&chosen[i])
+	roots := make([]int, len(asked))
+	for i := range asked {
+		roots[i], _ = graph.Position(asked[i].Label)
+	}
+	order := graph.Select(roots)
+	out := make([]Action, len(order))
+	for i, pos := range order {
+		out[i] = actions[pos]
 	}
 	return out
 }
 
-type actionIndex map[model.Label]int
-
-func indexActions(actions []Action) actionIndex {
-	index := make(actionIndex, len(actions))
-	for i := range actions {
-		index[actions[i].Label] = i
+// With returns the chosen actions and everything they need, each after
+// all it needs. The checked prerequisites must be in actions. Evaluation
+// roots may be supplied separately in chosen.
+func With(actions, chosen []Action) ([]Action, error) {
+	if len(chosen) == 0 {
+		return nil, nil
 	}
-	return index
+	roots := make([]model.Label, len(chosen))
+	for i := range chosen {
+		roots[i] = chosen[i].Label
+	}
+	all := declarations{chosen, actions}
+	order, err := dice.SelectDeclarations(len(chosen)+len(actions), all.edges, roots)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Action, len(order))
+	for i, pos := range order {
+		out[i] = *all.at(pos)
+	}
+	return out, nil
 }
 
-// walk returns a visitor shared by all roots. As in With, a root can
-// carry the caller's own copy of its declaration.
-func (index actionIndex) walk(actions []Action, visit func(*Action)) func(*Action) {
-	seen := make(map[model.Label]bool, len(actions))
-	var add func(*Action)
-	add = func(a *Action) {
-		if seen[a.Label] {
-			return
-		}
-		seen[a.Label] = true
-		for _, need := range a.Needs {
-			add(&actions[index[need]])
-		}
-		visit(a)
+type declarations struct{ roots, prerequisites []Action }
+
+func (d declarations) at(i int) *Action {
+	if i < len(d.roots) {
+		return &d.roots[i]
 	}
-	return add
+	return &d.prerequisites[i-len(d.roots)]
+}
+
+func (d declarations) edges(i int) (model.Label, []model.Label) {
+	a := d.at(i)
+	return a.Label, a.Needs
 }
 
 // Dependencies indexes roots followed by any separately supplied
-// prerequisites. An evaluation root takes precedence over a prerequisite
-// of the same name. A missing dependency yields no reusable topology.
+// prerequisites. A root may replace a prerequisite, never another root.
 func Dependencies(roots, prerequisites []Action) (*dice.Topology[model.Label], error) {
-	return dice.Compile(len(roots)+len(prerequisites), func(i int) (model.Label, []model.Label) {
-		if i < len(roots) {
-			return roots[i].Label, roots[i].Needs
+	all := declarations{roots, prerequisites}
+	graph, err := dice.Compile(len(roots)+len(prerequisites), all.edges)
+	if err != nil {
+		return nil, err
+	}
+	for i := range roots {
+		if pos, _ := graph.Position(roots[i].Label); pos != i {
+			repo, file := written(roots[i])
+			return nil, &model.Mistake{Repository: repo, File: file, Message: fmt.Sprintf("duplicate scheduled action %v", roots[i].Label)}
 		}
-		a := &prerequisites[i-len(roots)]
-		return a.Label, a.Needs
-	})
+	}
+	return graph, nil
 }

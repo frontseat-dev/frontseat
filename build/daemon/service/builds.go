@@ -607,7 +607,10 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			if len(checks) == 0 && r.filter != nil {
 				err = &model.Mistake{Message: "no matching rules for the selected targets and filters", Help: "use fs query rules to list the available rules"}
 			}
-			needed, asked = plan.With(needed, checks), checks
+			if err == nil {
+				needed, err = plan.With(needed, checks)
+				asked = checks
+			}
 		case err == nil && r.testsOnly:
 			needed, asked, err = plan.Tests(needed, asked, r.state.GetTargets())
 		case err == nil && r.generates && selected.PointedAt != nil && selected.PointedAt(r.state.GetTargets()) != nil:
@@ -618,12 +621,14 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 				err = selected.Unplanned(needed)
 			}
 		case err == nil:
-			needed, asked = selection.Untested(needed, asked)
+			needed, asked, err = selection.Untested(needed, asked)
 			// A build holds what generates in place that what it builds
 			// reads, once what it keeps is chosen: --only keeps what it
 			// names alone.
-			if len(r.only) == 0 && selected.Verify != nil {
-				if verified := selected.Verify(needed); len(verified) != len(needed) {
+			if err == nil && len(r.only) == 0 && selected.Verify != nil {
+				var verified []plan.Action
+				verified, err = selected.Verify(needed)
+				if err == nil && len(verified) != len(needed) {
 					needed = verified
 					if selected.Unplanned != nil {
 						err = selected.Unplanned(needed)

@@ -437,7 +437,8 @@ pub(super) fn plan(
         }
         lang = admitted.lang();
         version = admitted.version.clone();
-        let build = Build::new(os, arch, unoptimized, worker, worker);
+        let native = worker || crate::actions::cross_target(repo, (os, arch)).is_none();
+        let build = Build::new(os, arch, unoptimized, worker, native);
         match building(repo, root, asked, &admitted, programs, build)? {
             Ok(build) => builds.push(build),
             Err(fallback) => return Ok(Err(fallback)),

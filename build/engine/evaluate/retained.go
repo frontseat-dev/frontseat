@@ -101,12 +101,15 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 			out.unplanned = kept.evaluation.NeedsUnplanned
 			out.pointedAt = kept.evaluation.PointsAtUnplanned
 			actions := kept.evaluation.Actions
-			out.verify = func(selected []plan.Action) []plan.Action {
-				verified := plan.Verifying(actions, selected)
-				if len(verified) == len(selected) {
-					return selected
+			out.verify = func(selected []plan.Action) ([]plan.Action, error) {
+				verified, err := plan.Verifying(actions, selected)
+				if err != nil {
+					return nil, err
 				}
-				return plan.CloneActions(verified)
+				if len(verified) == len(selected) {
+					return selected, nil
+				}
+				return plan.CloneActions(verified), nil
 			}
 		}
 	default:

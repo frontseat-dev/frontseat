@@ -45,13 +45,17 @@ func (d *Runner) record(ctx context.Context, upload rcas.BlobUploader, execute e
 	const sector = 4096
 	files := pool.NewBlockDeviceBackedFilePool(scratch, pool.NewBitmapSectorAllocator(maxCachedBytes/sector), sector)
 
-	err = withMount(ctx, func(root string, dir virtual.PrepopulatedDirectory, handles virtual.StatefulHandleAllocator, owner virtual.DefaultAttributesSetter) error {
+	err = d.withActionMount(ctx, func(root string, dir virtual.PrepopulatedDirectory, handles virtual.StatefulHandleAllocator, owner virtual.DefaultAttributesSetter) error {
 		bd := builder.NewVirtualBuildDirectory(dir, d.directories, d.reads, upload,
 			virtual.NewHandleAllocatingSymlinkFactory(virtual.NewBaseSymlinkFactory(owner), handles.New(), path.LocalFormat),
 			virtual.NewHandleAllocatingCharacterDeviceFactory(virtual.BaseCharacterDeviceFactory, handles.New()),
 			handles, owner, clock.SystemClock)
 		var runErr error
-		result, runErr = execute(bd, launcher{root: root}, files, builder.WithInputRootAccessRecording())
+		options := []builder.LocalBuildExecutorOption{builder.WithInputRootAccessRecording()}
+		if d.mounts.shared != nil {
+			options = append(options, d.mounts.shared)
+		}
+		result, runErr = execute(bd, launcher{root: root}, files, options...)
 		return runErr
 	})
 	return result, err

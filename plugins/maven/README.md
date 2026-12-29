@@ -55,7 +55,8 @@ that lists it, or an aggregator beside it (`<module>../core</module>`)
 that a POM above lists.
 
 Every project declares `fetch/mojo-io@0.8.0`, a shared fetch of mojo-io's
-release archive by its URL and sha256, through the grid's asset service.
+release archive by its URL and SHA-256 through a worker or the configured
+Remote Asset service.
 
 Planned, a project declares, as mojo-io runs one project of a reactor
 (`mvn -o -pl <it and every project it needs> -am

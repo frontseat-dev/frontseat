@@ -3,6 +3,7 @@ package evaluate
 import (
 	"context"
 	"errors"
+	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	var ran [][]string
 	grid := func(ctx context.Context, src Source, universe, evaluations []plan.Action) map[model.Label]Evaluated {
 		var labels []string
-		for _, action := range plan.With(universe, evaluations) {
+		for _, action := range plantest.With(t, universe, evaluations) {
 			labels = append(labels, action.Label.String())
 		}
 		ran = append(ran, labels)

@@ -231,19 +231,28 @@ holds a workspace's manifest or a repository's `frontseat.yaml`, and is
 yours: one that another user owns is passed over, as git passes over a
 repository that is not its user's.
 
-## Locked npm archives
+## Verified dependency downloads
 
-For public npm tarballs with a SHA-512 integrity pin, Frontseat asks
-`grid.assets` to verify the archive against the lock. The grid still
-addresses the resulting file by SHA-256. npm and pnpm read that file
-during their normal fetch step and keep their own installation checks.
+By default a network-enabled worker fetches public npm tarballs pinned
+with SHA-512, crates.io archives pinned with SHA-256 and the Maven
+plugin’s pinned mojo-io release. The worker checks the bytes before
+publishing its sole output. Anyone running an external grid needs
+`/bin/sh`, `curl`, `wc`, `mv` and either `sha256sum` and `sha512sum` or
+`shasum` on the worker. npm, pnpm and Cargo keep their native lock checks.
 
-Without `grid.assets`, the daemon can fetch locked tarballs directly from
-`https://registry.npmjs.org/`. It rejects redirects and checks the
-integrity before uploading any bytes to the execution cache. Embedded
-storage remembers verified archives across daemon restarts. With an
-external execution service alone the daemon remembers them for its
-lifetime. A matching `grid.rewrites` entry requires `grid.assets`.
+For a private mirror, set `grid.rewrites` as shown above. Use a fixed
+HTTP or HTTPS host and put captures only in the path. Choose HTTPS for
+traffic outside an isolated network. The worker uses only the first
+matching route. Registry redirects are refused, and a failed mirror
+request never falls back to the public site. The public mojo-io release
+can redirect once to GitHub’s release asset host. Keep authentication at
+the mirror or network boundary. URLs containing credentials, queries or
+fragments cannot be worker inputs.
+
+When you configure `grid.assets`, the grid’s Remote Asset service fetches
+and verifies archives instead. It is required for downloads pinned only
+by byte ranges, including apko packages. The worker still verifies each
+locked range before keeping it.
 
 For a custom registry, set `npm_config_registry` or `PNPM_CONFIG_REGISTRY`
 in the repository's mise environment as appropriate for the package

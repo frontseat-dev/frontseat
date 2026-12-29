@@ -114,5 +114,6 @@ func Generators(needed, asked []Action, targets []string) (runs, producers []Act
 	if len(producers) == 0 {
 		return nil, nil, &NoGenerators{Targets: slices.Clone(targets)}
 	}
-	return With(needed, producers), producers, nil
+	runs, err = With(needed, producers)
+	return runs, producers, err
 }
