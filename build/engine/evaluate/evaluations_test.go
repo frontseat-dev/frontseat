@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
 	"maps"
 	"path"
 	"slices"
@@ -811,7 +812,7 @@ func TestTargetedPlanningResolvesCatalogInputsForReachedTests(t *testing.T) {
 		if err := p.run(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		got := labels(plan.With(out.Actions, plan.Reached(out.Actions, out.Entities, targets)))
+		got := labels(plantest.With(t, out.Actions, plan.Reached(out.Actions, out.Entities, targets)))
 		if slices.Contains(got, label("lib", "compile")) != (name == "test") || len(grid.rounds) != map[string]int{"test": 2, "compile": 1}[name] {
 			t.Fatalf("%s needs %v, evaluated %v", name, got, grid.labelled())
 		}

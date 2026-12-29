@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -39,7 +40,8 @@ func Tests(needed, asked []Action, targets []string) (runs, tests []Action, err 
 	if len(tests) == 0 {
 		return nil, nil, &NoTests{Targets: targets}
 	}
-	return With(needed, tests), tests, nil
+	runs, err = With(needed, tests)
+	return runs, tests, err
 }
 
 // Untested leaves out, of what a build was asked, the actions that run
@@ -52,7 +54,7 @@ func Tests(needed, asked []Action, targets []string) (runs, tests []Action, err 
 // it was asked or is of a project the build reads (Verifying): nothing
 // the build makes reads it, and it holds the checkout to what it
 // generates. needed holds all that asked needs.
-func Untested(needed, asked []Action) (runs, kept []Action) {
+func Untested(needed, asked []Action) (runs, kept []Action, err error) {
 	return (*Selection)(nil).Untested(needed, asked)
 }
 
@@ -65,11 +67,14 @@ type Selection struct {
 	order   buildOrder
 }
 
-type buildOrder struct{ runs, kept []int }
+type buildOrder struct {
+	runs, kept []int
+	err        error
+}
 
 // Untested shares only positions across requests with this selection.
 // A nil selection computes the order for this call alone.
-func (s *Selection) Untested(needed, asked []Action) ([]Action, []Action) {
+func (s *Selection) Untested(needed, asked []Action) ([]Action, []Action, error) {
 	var order buildOrder
 	if s == nil {
 		order = orderBuild(needed, asked)
@@ -87,13 +92,16 @@ func (s *Selection) Untested(needed, asked []Action) ([]Action, []Action) {
 		}
 		return out
 	}
-	return pick(order.runs), pick(order.kept)
+	return pick(order.runs), pick(order.kept), order.err
 }
 
 func orderBuild(needed, asked []Action) buildOrder {
-	index := indexActions(needed)
+	graph, err := Dependencies(needed, nil)
+	if err != nil {
+		return buildOrder{err: err}
+	}
 	var order buildOrder
-	add := index.walk(needed, func(a *Action) { order.runs = append(order.runs, index[a.Label]) })
+	var roots []int
 	seen := make([]bool, len(needed))
 	var keep func(int)
 	keep = func(i int) {
@@ -104,20 +112,25 @@ func orderBuild(needed, asked []Action) buildOrder {
 		action := &needed[i]
 		if !action.IsTest() {
 			order.kept = append(order.kept, i)
-			add(action)
+			roots = append(roots, i)
 			return
 		}
-		for _, need := range action.Needs {
-			keep(index[need])
+		for _, need := range graph.Needs(i) {
+			keep(need)
 		}
 	}
 	for i := range asked {
-		keep(index[asked[i].Label])
+		pos, ok := graph.Position(asked[i].Label)
+		if !ok {
+			return buildOrder{err: fmt.Errorf("unknown build root %s", asked[i].Label)}
+		}
+		keep(pos)
 	}
 	for i := range needed {
 		if needed[i].InPlace() && !seen[i] {
-			add(&needed[i])
+			roots = append(roots, i)
 		}
 	}
+	order.runs = graph.Select(roots)
 	return order
 }

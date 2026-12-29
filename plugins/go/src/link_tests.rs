@@ -65,7 +65,7 @@ pub(super) fn worker_plan(written: &Written, target: &str) -> (Project, Vec<Acti
 }
 
 #[test]
-fn shipping_for_the_worker_reuses_its_standard_library() {
+fn shipping_for_the_worker_reuses_its_standard_library_and_dependencies() {
     let written = crate::programs::written(
         "native-std",
         &[
@@ -108,10 +108,14 @@ fn shipping_for_the_worker_reuses_its_standard_library() {
             .map(|a| a.name.clone())
             .collect();
         assert_eq!(libraries, expected);
-        for consumer in [
-            format!("compile-dependencies-{suffix}"),
-            format!("link-dependencies/std-{suffix}"),
-        ] {
+        let target_layer = format!("compile-dependencies-{suffix}");
+        let dependencies = if target == worker {
+            assert!(!actions.iter().any(|a| a.name == target_layer));
+            "compile-dependencies".to_string()
+        } else {
+            target_layer
+        };
+        for consumer in [dependencies, format!("link-dependencies/std-{suffix}")] {
             let action = crate::go_command_tests::named(&actions, &consumer);
             assert!(
                 action.inputs.contains(&Input::output(&name)),

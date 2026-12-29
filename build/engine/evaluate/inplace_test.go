@@ -1,6 +1,7 @@
 package evaluate
 
 import (
+	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
 	"slices"
 	"strings"
 	"testing"
@@ -60,16 +61,16 @@ func TestOverlappingInPlaceProducersAreRefusedOnlyWhereOneRunThatWritesRunsBoth(
 		if one.IsRefused() || two.IsRefused() {
 			t.Errorf("%s: evaluated, one refused %v and two %v; want neither, which a build that does not run both is not failed for", c.name, one.Declared.GetRefusal(), two.Declared.GetRefusal())
 		}
-		_, kept := plan.Writing(plan.With(evaluated.Actions, []plan.Action{one, two}), []plan.Action{one, two})
+		_, kept := plan.Writing(plantest.With(t, evaluated.Actions, []plan.Action{one, two}), []plan.Action{one, two})
 		for _, action := range kept {
 			if !action.IsRefused() || !strings.Contains(action.Declared.GetRefusal().GetMessage(), c.says) {
 				t.Errorf("%s: a generate of both: %s refused %v; want it refused saying %q", c.name, action.Label, action.Declared.GetRefusal(), c.says)
 			}
 		}
-		if _, alone := plan.Writing(plan.With(evaluated.Actions, []plan.Action{one}), []plan.Action{one}); len(alone) != 1 || alone[0].IsRefused() {
+		if _, alone := plan.Writing(plantest.With(t, evaluated.Actions, []plan.Action{one}), []plan.Action{one}); len(alone) != 1 || alone[0].IsRefused() {
 			t.Errorf("%s: a run that writes one alone kept %v; want it kept and not refused", c.name, alone)
 		}
-		if read, _ := plan.Untested(plan.With(evaluated.Actions, []plan.Action{one, two}), []plan.Action{one, two}); slices.ContainsFunc(read, plan.Action.IsRefused) {
+		if read, _, err := plan.Untested(plantest.With(t, evaluated.Actions, []plan.Action{one, two}), []plan.Action{one, two}); err != nil || slices.ContainsFunc(read, plan.Action.IsRefused) {
 			t.Errorf("%s: a build that writes nothing refused one of them: %v", c.name, read)
 		}
 	}

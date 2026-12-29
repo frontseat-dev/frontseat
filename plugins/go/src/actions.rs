@@ -1247,11 +1247,16 @@ pub(super) fn actions(
         let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
         made.insert(COMPILE_DEPENDENCIES.to_string());
         plain = Some(given.clone());
+        // Native vet and packaging read the optimized worker cache, even
+        // when development binaries also need an unoptimized cache.
+        if cross_target(repo, crate::graph::vet_platform(repo)).is_none() {
+            apart_cache = plain.clone();
+        }
         debugged = Some(
             if repo.profile()? == Profile::Production
                 || linked.is_some_and(crate::link::Linked::builds_worker)
             {
-                given
+                given.clone()
             } else {
                 layer(
                     COMPILE_DEPENDENCIES_UNOPTIMIZED,
@@ -1273,6 +1278,10 @@ pub(super) fn actions(
         // alone is not found compiled, and its package compiles it.
         for Shipped { os, arch, programs } in shipped {
             if !programs.is_empty() {
+                if cross_target(repo, (os, arch)).is_none() {
+                    for_platform.push(given.clone());
+                    continue;
+                }
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
                 let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
                 if (os.as_str(), arch.as_str()) == crate::graph::vet_platform(repo) {

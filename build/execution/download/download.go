@@ -1,6 +1,5 @@
-// Package download brings what a URL names to the grid, checked by its
-// checksum, through the grid's asset service: the Remote Asset API, which
-// Bazel's remote downloader and Please's remote assets speak. The
+// Package download brings a locked archive to the grid through the
+// configured Remote Asset service or an exact-key worker action. The
 // service fetches a URL once, checks the checksum before it keeps anything,
 // puts the content in the grid's store and remembers the answer by URL
 // and checksum, so every repository and daemon of the grid shares one
@@ -83,7 +82,7 @@ type Fetcher interface {
 	Forget()
 }
 
-// Client is a client of one asset service.
+// Client shares download requests within one grid and registry configuration.
 type Client struct {
 	direct   *direct
 	conn     *grpc.ClientConn
@@ -227,7 +226,19 @@ func (c *Client) fetch(ctx context.Context, url, sum string, oldest *timestamppb
 	if err != nil {
 		return execution.Digest{}, err
 	}
-	key := url + "\x00" + sum
+	if c.direct != nil {
+		if err := allowed(url, proxied, sum); err != nil {
+			return execution.Digest{}, err
+		}
+	}
+	// The endpoint, trust roots and platform are fixed for this client.
+	// Aliases that resolve to the same route and pin share a flight only
+	// within the current authorization scope.
+	scope, err := c.access.TokenScope()
+	if err != nil {
+		return execution.Digest{}, err
+	}
+	key := scope + proxied + "\x00" + sum
 	c.mu.Lock()
 	digest, known := c.answered[key]
 	forgotten := c.forgotten
@@ -314,10 +325,7 @@ func (c *Client) ask(ctx context.Context, url, proxied, sum, key string, forgott
 	ctx, done := context.WithTimeout(access.Watch(asking), fetchWithin+time.Minute)
 	defer done()
 	if c.direct != nil {
-		if proxied != url {
-			return execution.Digest{}, fmt.Errorf("a registry rewrite requires grid.assets")
-		}
-		got, err := c.direct.fetch(ctx, proxied, sum)
+		got, err := c.direct.fetch(ctx, url, proxied, sum)
 		if err != nil {
 			return execution.Digest{}, err
 		}
@@ -351,6 +359,15 @@ func (c *Client) ask(ctx context.Context, url, proxied, sum, key string, forgott
 }
 
 func (c *Client) remember(key string, digest execution.Digest, forgotten int, oldest *timestamppb.Timestamp) (execution.Digest, error) {
+	// Both the worker and asset service may have read the token again
+	// while this caller waited for the result.
+	scope, err := c.access.TokenScope()
+	if err != nil {
+		return execution.Digest{}, err
+	}
+	if !strings.HasPrefix(key, scope) {
+		return execution.Digest{}, fmt.Errorf("grid credentials changed during download")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if oldest != nil || c.forgotten != forgotten {

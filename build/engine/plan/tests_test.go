@@ -56,7 +56,10 @@ func TestABuildRunsNoTestAndBuildsWhatEachNeeds(t *testing.T) {
 	lint := Action{Label: model.Label{Path: "app", Plugin: "go", Name: "lint"}, Declared: &pluginv1.Action{Name: "lint"}}
 	named := Action{Label: model.Label{Path: "docs", Plugin: "mk", Name: "test"}, Declared: &pluginv1.Action{Name: "test"}}
 
-	runs, kept := Untested([]Action{compile, tested, lint, named}, []Action{tested, lint, named})
+	runs, kept, selectionErr := Untested([]Action{compile, tested, lint, named}, []Action{tested, lint, named})
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	if labels(kept) != "//app:go.compile-tests //app:go.lint //docs:mk.test" {
 		t.Errorf("kept %s, want what is no test and what the test needs", labels(kept))
 	}
@@ -65,7 +68,10 @@ func TestABuildRunsNoTestAndBuildsWhatEachNeeds(t *testing.T) {
 	}
 
 	report := Action{Label: model.Label{Path: "app", Plugin: "cover", Name: "report"}, Declared: &pluginv1.Action{Name: "report"}, Needs: []model.Label{tested.Label}}
-	runs, _ = Untested([]Action{compile, tested, report}, []Action{tested, report})
+	runs, _, selectionErr = Untested([]Action{compile, tested, report}, []Action{tested, report})
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	if !strings.Contains(labels(runs), tested.Label.String()) {
 		t.Errorf("runs %s, want the test an action kept reads", labels(runs))
 	}
@@ -107,8 +113,14 @@ func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	if len(runs) != 1 {
 		t.Errorf("the selection of a's compile holds %v; want the compile alone, before it is filtered", runs)
 	}
-	built, kept := Untested(runs, asked)
-	built = Verifying(actions, built)
+	built, kept, selectionErr := Untested(runs, asked)
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
+	built, selectionErr = Verifying(actions, built)
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	var labels []string
 	for _, action := range built {
 		labels = append(labels, action.Label.String())
@@ -127,18 +139,27 @@ func TestRetainedBuildOrderUsesThisRequestsActions(t *testing.T) {
 	report := Action{Label: model.Label{Name: "report"}, Needs: []model.Label{test.Label}}
 	needed := []Action{report, test, compile}
 	selection := new(Selection)
-	first, _ := selection.Untested(needed, needed[1:2])
+	first, _, selectionErr := selection.Untested(needed, needed[1:2])
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	if len(first) != 1 || first[0].Label != compile.Label {
 		t.Fatal(labels(first))
 	}
 	next := CloneActions(needed)
 	first[0].Declared.Name = "changed by first request"
 	first[0].Label.Name = "changed"
-	runs, kept := selection.Untested(next, next[1:2])
+	runs, kept, selectionErr := selection.Untested(next, next[1:2])
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	if len(runs) != 1 || len(kept) != 1 || runs[0].Declared != next[2].Declared || kept[0].Declared != next[2].Declared || runs[0].Declared.Name != "compile" || runs[0].Label.Name != "compile" {
 		t.Fatal("retained actions escaped their request")
 	}
-	other, _ := new(Selection).Untested(next, next[:1])
+	other, _, selectionErr := new(Selection).Untested(next, next[:1])
+	if selectionErr != nil {
+		t.Fatal(selectionErr)
+	}
 	if labels(other) != labels([]Action{next[2], next[1], next[0]}) {
 		t.Fatal(labels(other))
 	}

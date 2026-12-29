@@ -2,6 +2,8 @@
 
 ## Daemon and shared packages
 
+Different lock URLs for one mirror file caused duplicate transfers, and rotating a grid token could reuse the previous answer. Validate each origin before sharing by effective route, pin and authorization scope. Check `TestDirectArchiveVerifiesBeforePublishing`, `TestWorkerDownloadChecksRouteBeforeCacheLookup`, `TestWorkerDownloadRechecksGridAuthorization` and `TestTheAssetServiceIsAskedAsItsGridIs`.
+
 Concurrent cache hits imported the same output tree repeatedly. Share one active import per grid and digest. `TestConcurrentImportsOfOneTreeShareTheWork` checks cancellation, independent trees and reuse after loss.
 
 Tool installs reread a whole output tree on daemon restart. Request both REAPI representations and use the root in the same instance until a loss. Verify repair from the tree with `TestWorkerStoredDirectoriesSurviveRestartAndRecoverAfterEviction` and command scope with `TestTheInstallOfAToolIsSentWhereTheNetworkIsReached`.

@@ -321,7 +321,8 @@ func distance(a, b string) int {
 // A target that names no action, or one that is no program, is a
 // model.Mistake that says what can be run.
 func Program(actions []Action, target string) (runs []Action, program Action, err error) {
-	if err := Check(actions); err != nil {
+	graph, err := checkedGraph(actions)
+	if err != nil {
 		return nil, Action{}, err
 	}
 	var programs []string
@@ -357,7 +358,7 @@ func Program(actions []Action, target string) (runs []Action, program Action, er
 	case !actions[found].IsProgram():
 		return nil, Action{}, &model.Mistake{Message: target + " is a step of a build, and no program", Help: helped("frontseat build "+target, offered(programs))}
 	}
-	return With(actions, []Action{actions[found]}), actions[found], nil
+	return selected(graph, actions, []Action{actions[found]}), actions[found], nil
 }
 
 // offeredAtMost is how many programs a mistake names.

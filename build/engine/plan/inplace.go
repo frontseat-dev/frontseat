@@ -23,9 +23,9 @@ import (
 // what it keeps is filtered (--only, tests, generators), and of no other.
 // actions are the workspace's; where none generates in place, runs is
 // returned as it is, at the cost of looking at each once.
-func Verifying(actions, runs []Action) []Action {
+func Verifying(actions, runs []Action) ([]Action, error) {
 	if !slices.ContainsFunc(actions, Action.InPlace) {
-		return runs
+		return runs, nil
 	}
 	for {
 		running := make(map[model.Label]bool, len(runs))
@@ -43,9 +43,13 @@ func Verifying(actions, runs []Action) []Action {
 			}
 		}
 		if len(more) == 0 {
-			return runs
+			return runs, nil
 		}
-		runs = With(actions, append(slices.Clone(runs), more...))
+		var err error
+		runs, err = With(actions, append(slices.Clone(runs), more...))
+		if err != nil {
+			return nil, err
+		}
 	}
 }
 

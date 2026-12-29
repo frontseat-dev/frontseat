@@ -535,6 +535,20 @@ func (c Config) Refused(who string, err error) error {
 	return fmt.Errorf("%s did not admit this daemon; %s: %w", who, by, err)
 }
 
+// TokenScope identifies credentials within one already configured connection.
+// It stays in memory, separate from worker action keys and command arguments.
+func (c Config) TokenScope() (string, error) {
+	if c.Token == "" {
+		return "", nil
+	}
+	token, err := read(c.Token)
+	if err != nil {
+		return "", &unsent{unread: err, answered: status.Error(codes.Unauthenticated, "grid token unavailable")}
+	}
+	scope := sha256.Sum256([]byte(token))
+	return string(scope[:]), nil
+}
+
 // CacheScope separates private copies of remote blobs when the trust
 // roots or token change. This is never sent to the provider.
 func (c Config) CacheScope() ([sha256.Size]byte, error) {

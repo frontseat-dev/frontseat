@@ -57,9 +57,15 @@ The runner still verifies output reuse.
 The graph can evaluate independent roots on bounded workers. Each worker
 resolves new dependencies inline and shares work already in flight. Plugin
 validation uses one ordered root so structural checks precede plugin calls.
-For declared action dependencies, evaluation and scheduling both use
-`dice.Topology`. Each action set has immutable edges. Retry attempts can
-reuse those edges while keeping results, queues and traces separate.
+DICE checks the declared action graph for missing producers and cycles
+before scheduling. A complete plan requires unique root labels. Evaluation
+can supply its own roots over a larger set of prerequisites. Only the
+reachable prerequisites need to resolve for a partial selection.
+
+Build, test, rule, generator and program selection follow DICE dependency
+order. Retries can reuse immutable edges while keeping results, queues and
+traces separate. The scheduler still owns execution and the action cache
+checks whether retained results remain available.
 
 ## Shared plugin computations
 

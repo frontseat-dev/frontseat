@@ -23,7 +23,7 @@ func names(actions []plan.Action) []string {
 
 func TestAnActionComesAfterAllItNeeds(t *testing.T) {
 	all := []plan.Action{needing("package", "compile", "notice"), needing("compile", "generate"), needing("generate"), needing("notice"), needing("lint")}
-	got := names(plan.With(all, all[:1]))
+	got := names(plantest.With(t, all, all[:1]))
 	want := []string{"generate", "compile", "notice", "package"}
 	if len(got) != len(want) {
 		t.Fatalf("With = %v, want %v", got, want)
@@ -37,7 +37,7 @@ func TestAnActionComesAfterAllItNeeds(t *testing.T) {
 
 func TestWhatIsNeededTwiceIsThereOnce(t *testing.T) {
 	all := []plan.Action{needing("a", "c"), needing("b", "c"), needing("c")}
-	if got := names(plan.With(all, all[:2])); len(got) != 3 {
+	if got := names(plantest.With(t, all, all[:2])); len(got) != 3 {
 		t.Fatalf("With = %v, want each action once", got)
 	}
 }
@@ -88,12 +88,27 @@ func TestAGraphWithNoMistakePasses(t *testing.T) {
 
 func TestEvaluationRootsCanBeSeparateFromTheirPrerequisites(t *testing.T) {
 	roots := []plan.Action{needing("a", "shared"), needing("b", "shared")}
-	got := names(plan.With([]plan.Action{needing("shared")}, roots))
+	got := names(plantest.With(t, []plan.Action{needing("shared")}, roots))
 	if !slices.Equal(got, []string{"shared", "a", "b"}) {
 		t.Errorf("shared dependency: %v", got)
 	}
-	got = names(plan.With(nil, []plan.Action{needing("a"), needing("b"), needing("a")}))
+	got = names(plantest.With(t, nil, []plan.Action{needing("a"), needing("b"), needing("a")}))
 	if !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("independent roots: %v", got)
+	}
+}
+
+func TestCompletePlanRequiresUniqueLabelsAndPartialPlanUsesItsOwnRoots(t *testing.T) {
+	full := []plan.Action{needing("compile", "old"), needing("old"), needing("new")}
+	replacement := needing("compile", "new")
+	if _, err := plan.NewCheckedActions(full); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.NewCheckedActions(append(full, replacement)); err == nil {
+		t.Fatal("ambiguous complete graph")
+	}
+	got := plantest.With(t, full, []plan.Action{needing("package", "compile"), replacement})
+	if !slices.Equal(names(got), []string{"new", "compile", "package"}) {
+		t.Fatal(names(got))
 	}
 }

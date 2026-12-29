@@ -27,7 +27,7 @@ type Rewrite = download.Rewrite
 // actions, and the grid's asset service, which fetches what a shared
 // fetch downloads: its address, and which proxy of the grid's stands in
 // for each public site a download names (download.Config). A daemon
-// without an asset service can fetch locked public npm archives directly.
+// without an asset service sends verified downloads to network workers.
 type Grid struct {
 	Address string
 	// Instance is the grid's instance the daemon's actions are looked up
@@ -151,7 +151,7 @@ func New(ctx context.Context, config Config) (*Daemon, error) {
 	if config.Grid.Assets != "" {
 		downloads, err = download.Dial(ctx, download.Config{Address: config.Grid.Assets, Instance: config.Grid.Instance, Rewrites: config.Grid.Rewrites, Access: config.Grid.access()})
 	} else {
-		downloads, err = download.Direct(grid, config.Grid.Rewrites)
+		downloads, err = download.Direct(grid, config.Platform, download.Config{Rewrites: config.Grid.Rewrites, Access: config.Grid.access()})
 	}
 	if err != nil {
 		grid.Close()

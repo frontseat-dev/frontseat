@@ -18,8 +18,8 @@ github.com/distribution/reference v0.6.0 h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5Qvfr
 github.com/distribution/reference v0.6.0/go.mod h1:BbU0aIcezP1/5jX/8MP0YiH4SdvB5Y4f/wlDRiLyi3E=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-github.com/frontseat-dev/bb-remote-execution v0.0.0-20261228162618-709f47fba494 h1:Z5AIEVG3o5d9XRJeAg+un9QqTX63dDr+Ebo9ihR0Ywo=
-github.com/frontseat-dev/bb-remote-execution v0.0.0-20261228162618-709f47fba494/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20261229082458-77d7d4997eec h1:L4uhe12QMu8UKUQNgGVMqhGa+Ih17d8bJfGCjmEX9zA=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20261229082458-77d7d4997eec/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
 github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 h1:+zs/tPmkDkHx3U66DAb0lQFJrpS6731Oaa12ikc+DiI=
 github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376/go.mod h1:an3vInlBmSxCcxctByoQdvwPiA7DTK7jaaFDBTtu0ic=
 github.com/go-git/go-billy/v5 v5.9.2 h1:OXFSRyz4g20upsGDJgQG9Bak1l/ZEv8GHVYB52O71sE=

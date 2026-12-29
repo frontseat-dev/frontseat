@@ -63,7 +63,7 @@ type BuildPlan struct {
 	// Verify is what a build runs of a selection it has filtered: the
 	// selection, and each action that generates in place that a project
 	// of it reads, with what that needs (plan.Verifying).
-	Verify func([]plan.Action) []plan.Action
+	Verify func([]plan.Action) ([]plan.Action, error)
 	Work   Work
 }
 
@@ -85,7 +85,7 @@ type projectionResult struct {
 	// could not be planned.
 	unplanned func([]plan.Action) error
 	pointedAt func([]string) error
-	verify    func([]plan.Action) []plan.Action
+	verify    func([]plan.Action) ([]plan.Action, error)
 }
 
 // selectedPlan contains the full execution payloads, asked roots and ownership

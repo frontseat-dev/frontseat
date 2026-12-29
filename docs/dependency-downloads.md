@@ -14,11 +14,19 @@ testing this property. A warm mirror can hide duplicate client downloads.
 - The grid can reuse an identical cacheable action across builds. Different
   actions that run package managers can still download the same bytes.
   Storing identical outputs by digest saves space after the transfer.
-- For downloads through the [asset client](../build/execution/download/download.go),
-  concurrent requests for the same URL and checksum share one answer in
-  that client. A request that missed the cache checks again before
-  contacting the asset service, in case another request just finished. A request with a freshness cutoff has separate rules.
-  Package managers making their own HTTP requests do not use this client.
+- Within one daemon, the [download client](../build/execution/download/download.go)
+  shares concurrent requests by effective URL, integrity pin and grid
+  credentials. Two lockfile URLs mapped to the same mirror file can
+  therefore share a transfer. Cancellation of one waiter leaves other
+  waiters running. A refresh has its own freshness cutoff.
+- Without `grid.assets`, a network worker verifies the archive in a
+  separate action. Its inputs include the chosen URL, algorithm and pin.
+  A new daemon can reuse the grid’s exact action result while the grid
+  retains the file. With `grid.assets`, the Remote Asset service owns that
+  cache. Independent daemons can still race on a cold miss.
+- Neither path intercepts HTTP traffic from native package managers.
+  [Registry routing](build-settings.md#verified-dependency-downloads)
+  explains which archives workers can fetch and how to use a mirror.
 
 ### Plugin audit
 
@@ -32,8 +40,8 @@ service startup and container runtime image caches have separate lifecycles.
 | [apko](../plugins/apko/src/actions.rs) | Locked APKs by architecture with verification of the locked parts | Different package locations or declarations |
 | [dotnet](../plugins/dotnet/src/plan.rs) | Exact hashed NuGet pins for eligible graphs using one worker feed | Project configurations, multiple sources, incomplete pins and extra runtime packs |
 | [maven](../plugins/maven/src/actions.rs) | Shared mojo-io release and one repository fetch per reactor | Separate reactors can resolve the same JARs and POMs |
-| [pnpm](../plugins/pnpm/src/actions.rs), [yarn](../plugins/yarn/src/actions.rs) | One fetch per workspace | Independent locks can fetch the same archive |
-| [npm](../plugins/npm/src/actions.rs) | One fetch per installation | Overlapping packages in different installations |
+| [pnpm](../plugins/pnpm/src/actions.rs), [npm](../plugins/npm/src/actions.rs) | Shared SHA-512 npm archives across locks, followed by native cache preparation | Custom registry and unsupported lock entries use the native manager |
+| [yarn](../plugins/yarn/src/actions.rs) | One fetch per workspace | Independent locks can fetch the same archive |
 | [uv](../plugins/uv/src/actions.rs) | Workspace resolution and cache preparation | Independent workspaces can download the same wheel |
 | [helm](../plugins/helm/src/actions.rs) | Chart-specific `repositories.yaml` prepared offline | Each chart fetches its own dependencies |
 | [gib](../plugins/gib/src/actions.rs) | A project fetch for a pinned base and platform | Other projects can pull the same base |

@@ -84,6 +84,8 @@ type Grid struct {
 	address string
 	disk    *outputCache
 	local   LocalRunner
+	hosts   hostReads
+	uploads uploads
 	client  *client.Client
 	// reads are the other instances an action is looked up in, in order,
 	// after the client's own.
@@ -195,6 +197,9 @@ func readable(ctx context.Context, c *client.Client, reads []string) error {
 
 // Close lets the grid go.
 func (g *Grid) Close() error {
+	if runner, ok := g.local.(io.Closer); ok {
+		return errors.Join(runner.Close(), g.client.Close())
+	}
 	if g.disk != nil && g.disk.client != nil {
 		return errors.Join(g.disk.client.Close(), g.client.Close())
 	}
@@ -369,7 +374,7 @@ func (g *Grid) described(ctx context.Context, prepared *execution.Action) (made 
 	}
 	act.CommandDigest = made.command.Digest.ToProto()
 	if g.local != nil {
-		if err := made.localAction(action, act); err != nil {
+		if err := made.localAction(action, act, &g.hosts); err != nil {
 			return description{}, err
 		}
 	}
@@ -399,7 +404,7 @@ func (g *Grid) Execute(ctx context.Context, action execution.Action) (execution.
 // sendInputs makes the action, command and input files available in storage.
 func (g *Grid) sendInputs(ctx context.Context, action execution.Action, made description) error {
 	sending, sent := telemetry.Start(ctx, "grid.send")
-	missing, moved, err := g.client.UploadIfMissing(sending, append(made.blobs, made.command, made.action)...)
+	missing, moved, err := g.upload(sending, append(made.blobs, made.command, made.action)...)
 	sent.SetAttributes(attribute.Int("missing", len(missing)), attribute.Int64("bytes", moved))
 	telemetry.End(sent, err)
 	if err != nil {
@@ -1504,7 +1509,7 @@ func (g *Grid) store(ctx context.Context, read digest.Digest) (digest.Digest, er
 		}
 		entries = append(entries, entry)
 	}
-	if _, _, err := g.client.UploadIfMissing(ctx, entries...); err != nil {
+	if _, _, err := g.upload(ctx, entries...); err != nil {
 		return digest.Digest{}, err
 	}
 	return root.Digest, nil

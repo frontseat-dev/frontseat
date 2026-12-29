@@ -110,3 +110,39 @@ func TestDarwinMountCancellationWithOpenDirectory(t *testing.T) {
 		t.Fatalf("mount directory %s still present on cancellation: %v", tmp, err)
 	}
 }
+
+func TestDarwinRunnerSharesOnlyTheVolume(t *testing.T) {
+	d := new(Runner)
+	defer d.Close()
+	var first string
+	run := func(root string, _ virtual.PrepopulatedDirectory, _ virtual.StatefulHandleAllocator, _ virtual.DefaultAttributesSetter) error {
+		if _, err := os.Stat(root); err != nil {
+			return err
+		}
+		if first == "" {
+			first = root
+			return nil
+		}
+		if first == root || filepath.Dir(first) != filepath.Dir(root) {
+			t.Errorf("expected private roots on one mount: %s and %s", first, root)
+		}
+		if _, err := os.Stat(first); !os.IsNotExist(err) {
+			t.Errorf("previous slot visible: %v", err)
+		}
+		if entries, err := os.ReadDir(filepath.Dir(root)); err != nil || len(entries) != 1 || entries[0].Name() != ".metadata_never_index" {
+			t.Errorf("volume listing %v: %v", entries, err)
+		}
+		return nil
+	}
+	for range 2 {
+		if err := d.withActionMount(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(first)); !os.IsNotExist(err) {
+		t.Errorf("mount remains: %v", err)
+	}
+}

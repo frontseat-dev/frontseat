@@ -3,6 +3,8 @@ package embedded
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -48,6 +50,83 @@ func TestRepeatedInputReadsShareStorageCallsWithinOneInstance(t *testing.T) {
 	}
 	if calls != (countedReads{2, 2, 2}) {
 		t.Fatalf("storage calls %+v, want one of each per instance", calls)
+	}
+}
+
+func TestSmallInputsAndToolChunksHaveSeparateEvictionLimits(t *testing.T) {
+	const small, large = 8192, 8193
+	for _, tc := range []struct{ size, other, slots int }{
+		{small, large, 4096},
+		{large, small, 192},
+	} {
+		var calls countedReads
+		chunks := cachedReads(cas.ReadInfo{ChunkBytesReader: &calls}).ChunkBytesReader
+		read := func(n, size int) {
+			t.Helper()
+			id := digest.MustNewDigest("", re.DigestFunction_SHA256, fmt.Sprintf("%064x", n), int64(size))
+			if _, err := chunks.Read(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(0, tc.other)
+		for i := 1; i <= tc.slots+1; i++ {
+			read(i, tc.size)
+		}
+		before := calls.chunks
+		read(0, tc.other)
+		read(2, tc.size)
+		if calls.chunks != before {
+			t.Fatalf("scan of %d-byte chunks evicted a retained input", tc.size)
+		}
+		read(1, tc.size)
+		if calls.chunks != before+1 {
+			t.Fatalf("oldest %d-byte input should have been evicted", tc.size)
+		}
+	}
+}
+
+func warmChunk(tb testing.TB) func() {
+	tb.Helper()
+	var calls countedReads
+	chunks := chunkReader(&calls, readCache[digest.Digest, []byte](1))
+	id := digest.MustNewFunction("", re.DigestFunction_SHA256).NewGenerator(3)
+	_, _ = id.Write([]byte("abc"))
+	key := id.Sum()
+	ctx := tb.Context()
+	read := func() {
+		data, err := chunks.Read(ctx, key)
+		if err != nil || string(data) != "abc" {
+			tb.Errorf("chunk %q, error %v", data, err)
+		}
+	}
+	read()
+	return read
+}
+
+func TestCachedChunkReadDoesNotAllocate(t *testing.T) {
+	if n := testing.AllocsPerRun(100, warmChunk(t)); n != 0 {
+		t.Fatalf("cached chunk allocated %v times per read", n)
+	}
+}
+
+func TestConcurrentCachedChunkReads(t *testing.T) {
+	read := warmChunk(t)
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for range 100 {
+				read()
+			}
+		})
+	}
+	group.Wait()
+}
+
+func BenchmarkCachedChunkRead(b *testing.B) {
+	read := warmChunk(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		read()
 	}
 }
 
