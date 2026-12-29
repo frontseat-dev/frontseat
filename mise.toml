@@ -86,14 +86,18 @@ run = [
   "go run ./specs/cmd/prepare-modules -dist dist/plugins",
 ]
 
-[tasks.start]
-description = "Start the optional local Buildbarn grid"
+[tasks."prepare:grid"]
+hide = true
 run = [
   "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o target/grid/ github.com/buildbarn/bb-remote-execution/cmd/bb_worker github.com/buildbarn/bb-remote-execution/cmd/bb_scheduler",
   "sh grid/buildbarn/capacity.sh",
   "for slot in observe observe-2 observe-3 observe-4 changes; do mkdir -p target/grid-mounts/$slot/build; done",
-  "docker compose -f grid/buildbarn/compose.yaml up --build -d",
 ]
+
+[tasks.start]
+description = "Start the optional local Buildbarn grid"
+depends = ["prepare:grid"]
+run = "docker compose -f grid/buildbarn/compose.yaml up --build -d"
 
 [tasks.stop]
 description = "Stop the local grid and keep its cache"
