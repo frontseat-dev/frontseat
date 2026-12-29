@@ -59,7 +59,9 @@ jobs:
           FRONTSEAT_TEST_ASSETS=127.0.0.1:8983 go test -timeout 30s -count=1 ./build/execution/download -run '^TestNothingPushesAnAssetToTheService$'
           FRONTSEAT_TEST_COMPOSE=1 FRONTSEAT_TEST_GRID=127.0.0.1:8980 go test -timeout 3m -count=1 ./build/execution/reapi
       - if: failure()
-        run: docker compose -f grid/buildbarn/compose.yaml logs --tail 50
+        run: |
+          docker compose -f grid/buildbarn/compose.yaml logs --tail 50
+          sudo journalctl -k --grep='apparmor="DENIED".*profile="frontseat-ci-recorder"' -n 15 || true
       - if: always()
         run: docker compose -f grid/buildbarn/compose.yaml down --volumes
 

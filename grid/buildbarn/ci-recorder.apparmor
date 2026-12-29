@@ -1,6 +1,7 @@
 # Only the recorder on an ephemeral Ubuntu CI host mounts input trees.
 profile frontseat-ci-recorder flags=(attach_disconnected,mediate_deleted) {
   network,
+  unix,
   signal,
   capability,
   /bb_worker mrix,
@@ -15,6 +16,10 @@ profile frontseat-ci-recorder flags=(attach_disconnected,mediate_deleted) {
   /host.json r,
   /config/** r,
   /sockets/** rw,
+  # The same socket is bound at /worker/runner in each runner. A
+  # disconnected volume can be resolved relative to its own root.
+  /worker/runner rw,
+  /runner rw,
   /backing/ rw,
   /backing/** rwk,
   /slots/** rw,
