@@ -12,7 +12,3 @@ jobs:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
       - run: mise run check
-        env:
-          # Keep race-instrumented suites from competing for CPU during
-          # the same provider deadlines that apply to a production build.
-          GOFLAGS: -p=1 -parallel=1

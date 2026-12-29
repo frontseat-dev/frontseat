@@ -116,6 +116,11 @@ run = [{task = "check:static"}, {task = "test"}]
 hide = true
 run = "cd sdk/go && GOWORK=off go mod tidy -diff"
 
+[tasks."check:provider"]
+hide = true
+# Exercise the full manifest under the production provider deadline.
+run = "go test -race=false -count=1 -run '^TestGoMetadataAtTheReadLimit$' ./build/engine/pluginhost"
+
 [tasks."check:go"]
 depends = ["prepare:go-sdk"]
 run = '''
@@ -125,6 +130,7 @@ modules=$(go list -m | sed 's|$|/...|')
 go vet $modules
 artifacts=$(go run ./specs/cmd/prepare-modules)
 export FRONTSEAT_TEST_ARTIFACTS="$artifacts"
+mise run check:provider
 if [ -n "${FRONTSEAT_TEST_GRID:-}" ]; then
   # Run checkout scenarios alone. Their individual limits include a 30m
   # self-build and a 45m self-test, longer than Go's default package timeout.
