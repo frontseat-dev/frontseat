@@ -26,13 +26,15 @@ pub(super) fn written(name: &str, files: &[(&str, &str)]) -> frontseat_plugin_te
 /// is held to here.
 #[cfg(test)]
 fn as_planned(kept: &std::path::Path, program: &str) -> std::process::Command {
+    let home = kept.join("home");
+    std::fs::create_dir_all(&home).unwrap();
     let mut go = std::process::Command::new(program);
     go.env("GOTOOLCHAIN", "local")
         .env_remove("GOWORK")
         .env_remove("GOPROXY")
         .env_remove("GOBIN")
         .env_remove("GOFLAGS")
-        .env("HOME", kept.join("home"))
+        .env("HOME", home)
         .env_remove("GOCACHE")
         .env_remove("XDG_CACHE_HOME")
         .env("GOPATH", kept.join("path"));
@@ -191,6 +193,17 @@ fn program(name: &str, at: &str, by: String) -> Action {
 mod tests {
     use super::{offered, programs, test_named};
     use frontseat_plugin::Input;
+
+    #[test]
+    fn a_shell_can_write_to_its_home_before_go_runs() {
+        let workspace = super::written("fresh-home", &[]);
+        let status = super::as_planned(&workspace.kept, "sh")
+            .args(["-c", r#": > "$HOME/told""#])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(workspace.kept.join("home/told").is_file());
+    }
 
     #[test]
     fn the_tests_a_file_declares_are_read_by_name() {
