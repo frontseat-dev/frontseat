@@ -107,7 +107,13 @@ run = [{task = "check:go"}, {task = "check:rust"}]
 description = "Check contracts, formatting, Go and Rust"
 run = [{task = "check:static"}, {task = "test"}]
 
+[tasks."prepare:go-sdk"]
+# The offline SDK spec also needs the modules used by its dependencies' tests.
+hide = true
+run = "cd sdk/go && GOWORK=off go mod tidy -diff"
+
 [tasks."check:go"]
+depends = ["prepare:go-sdk"]
 run = '''
 set -eu
 export FRONTSEAT_TEST_SRCDIR="$PWD"
