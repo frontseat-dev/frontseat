@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrClosed reports a request made after Close.
@@ -14,6 +15,7 @@ var ErrClosed = errors.New("dice transaction closed")
 // Engine owns the latest graph. Readers of one snapshot can share its workers.
 // Older versions are reachable only through their live transactions.
 type Engine[I any] struct {
+	cleared *atomic.Bool // shared by every snapshot between clears
 	mu      sync.Mutex
 	graph   *Graph[dependency[I], any]
 	active  *snapshot[I]
@@ -117,7 +119,7 @@ func (u *TransactionUpdater[I]) Commit(ctx context.Context) (*Transaction[I], er
 			g.expire()
 			prior = g.nodes[k]
 		}
-		if prior != nil && k.equal(prior.value, v.value) {
+		if prior != nil && !prior.paged && k.equal(prior.value, v.value) {
 			// Replacing a computed value must still sever its old reads.
 			if !prior.dirty && prior.asserted != nil {
 				delete(u.supplied, k)
@@ -142,10 +144,14 @@ func (u *TransactionUpdater[I]) Commit(ctx context.Context) (*Transaction[I], er
 		e.readers++
 		epoch = e.epoch
 	}
+	g.invalidations.commit(u.changed)
 	g.invalidate(u.changed)
 	r := revision[dependency[I], any]{graph: g, pending: u.supplied}
 	r.commit()
-	active := &snapshot[I]{history: history, base: ctx, input: u.input, graph: g}
+	if e.cleared == nil {
+		e.cleared = new(atomic.Bool)
+	}
+	active := &snapshot[I]{history: history, base: ctx, input: u.input, graph: g, cleared: e.cleared}
 	if g == e.graph {
 		e.active = active
 	}
@@ -205,6 +211,7 @@ type Transaction[I any] struct {
 // Workers belong to a snapshot and can outlive the view that started them.
 // The engine lock protects views and latest. Each view cancels independently.
 type snapshot[I any] struct {
+	cleared *atomic.Bool
 	history *publication[dependency[I], any]
 	base    context.Context
 	views   int
@@ -286,22 +293,25 @@ func ComputeMany[I, T any, K Key[I, T]](tx *Transaction[I], keys []K, limit int)
 func (tx *Transaction[I]) evaluate(ctx context.Context, roots []dependency[I], limit int) ([]any, error) {
 	tx.life.RLock()
 	defer tx.life.RUnlock()
-	if tx.snapshot == nil {
-		return nil, ErrClosed
+	if err := tx.status(); err != nil {
+		return nil, err
 	}
 	g := tx.graph
 	if err := g.enter(ctx); err != nil {
 		return nil, err
 	}
 	defer g.leave()
-	return tx.evaluateLocked(ctx, roots, limit)
-}
-
-func (tx *Transaction[I]) evaluateLocked(ctx context.Context, roots []dependency[I], limit int) ([]any, error) {
-	return tx.graph.evaluate(ctx, nil, roots, limit, tx.compute)
+	values, err := g.evaluate(ctx, nil, roots, limit, tx.compute)
+	if stale := tx.status(); stale != nil {
+		return nil, stale
+	}
+	return values, err
 }
 
 func (s *snapshot[I]) compute(ctx context.Context, key dependency[I], reads *reads[dependency[I], any]) (any, error) {
+	if s.cleared.Load() {
+		return nil, ErrCleared
+	}
 	if h, previous := s.history.find(key); previous != nil {
 		if v, ok := previous.published(key); ok {
 			match, err := s.validateLate(h, previous, reads, v.deps)

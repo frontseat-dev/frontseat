@@ -53,6 +53,7 @@ type keptPlanning struct {
 	ran                   []plan.Action
 	needed                []plan.Action
 	inputs                *plan.RootInputs
+	projections           plan.ProjectionChecks
 	failed                bool
 	plans                 *planGraph
 	// rested are the answers it was planned with: what is kept rests on
@@ -70,6 +71,17 @@ type keptPlanning struct {
 	// gives every evaluation what it gave it then, so none is run again
 	// for it; nil, each is run again as it was given.
 	held any
+}
+
+func (k *keptPlanning) remember(label model.Label, result Evaluated) {
+	if result.Projections == nil {
+		delete(k.projections, label)
+		return
+	}
+	if k.projections == nil {
+		k.projections = make(plan.ProjectionChecks)
+	}
+	k.projections[label] = result.Projections
 }
 
 // hold keeps what the source holds now as what the evaluations were
@@ -154,6 +166,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 				traced.retried = true
 			}
 			traced.ran = append(traced.ran, evaluation)
+			traced.remember(evaluation.Label, left[evaluation.Label])
 			value := digestsOf(left[evaluation.Label])
 			traced.failed = traced.failed || len(value) == 0
 			outputs[evaluation.Label] = value
@@ -285,8 +298,9 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 	changes := k.affected(ctx, src)
 	var outputs evaluationOutputs
 	again := changes.again
+	var left map[model.Label]Evaluated
 	if len(again) > 0 {
-		_, left, _ := grid.run(ctx, src, k.needed, again)
+		_, left, _ = grid.run(ctx, src, k.needed, again)
 		if err := snapshotError(again, left); err != nil {
 			return false, err
 		}
@@ -327,6 +341,9 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 		return false, err
 	}
 	// Publish the replacements only once every affected call has passed.
+	for _, evaluation := range again {
+		k.remember(evaluation.Label, left[evaluation.Label])
+	}
 	for call, value := range used {
 		k.rested[call.slot] = value
 		call.reads = value.reads

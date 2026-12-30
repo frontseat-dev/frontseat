@@ -255,6 +255,41 @@ func (f *failedCut) Excerpt(context.Context, string, []plan.Whole, func(string) 
 	return nil, fmt.Errorf("cannot excerpt")
 }
 
+func TestEvaluationReadersShareOneProjectionProbe(t *testing.T) {
+	const file = "app/edited.go"
+	s := sourcetest.Taken(t, map[string]string{file: "package p\nfunc edited() {}"})
+	roots := []plan.Action{listing(), listing()}
+	checks := make(plan.ProjectionChecks)
+	var probes int
+	for i, name := range []string{"first", "second"} {
+		roots[i].Label.Name = name
+		baseline := Inputs{file: valueOf(execution.Written{Content: []byte("package p\n")})}
+		checks[roots[i].Label] = baseline.Check(cutting{&probes})
+	}
+	index, err := plan.IndexRoots(roots, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	affected := func(files ...string) []plan.Action {
+		return index.Affected(t.Context(), s, plan.Changes{"": files}, roots, nil, checks)
+	}
+	if got := affected(file); len(got) != 0 || probes != 1 {
+		t.Fatalf("equal edit staged %d roots and probed %d files, want 0 and 1", len(got), probes)
+	}
+	for _, names := range [][]string{{file, "app/go.mod"}, {"app/go.mod", file}} {
+		if got := affected(names...); len(got) != 2 || probes != 1 {
+			t.Fatalf("mixed edit %v staged %d roots, probes now %d, want 2 and 1", names, len(got), probes)
+		}
+	}
+	// One reader restaged against a different excerpt. The next batch
+	// must still compare the other reader with its original input.
+	checks[roots[0].Label] = Inputs{file: valueOf(execution.Written{Content: []byte("package q\n")})}.Check(cutting{&probes})
+	s = sourcetest.Taken(t, map[string]string{file: "package q\n"})
+	if got := affected(file); len(got) != 1 || got[0].Label != roots[1].Label || probes != 2 {
+		t.Fatalf("different baselines staged %d roots with %d cumulative probes, want only second and 2", len(got), probes)
+	}
+}
+
 func TestFailedExcerptInvalidatesEveryReaderWithOneProbe(t *testing.T) {
 	const name = "app/edited.go"
 	s := sourcetest.Taken(t, map[string]string{name: "package p"})

@@ -18,3 +18,5 @@ jobs:
       - if: matrix.suite == 'go'
         run: mise run check:static
       - run: mise run check:${{ matrix.suite }}
+      - if: matrix.suite == 'go'
+        run: bash dice/compare/compare.sh

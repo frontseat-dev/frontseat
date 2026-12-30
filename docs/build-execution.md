@@ -291,8 +291,17 @@ still have separate transactions because they advance independently.
 Planning selects each round's prerequisites once with DICE. The daemon
 checks worker availability and executes that selection. Retained planning
 records the same selection for subsequent edits.
-Evaluation roots and their prerequisites share one input index. DICE
-follows reverse edges from direct readers and returns affected roots in
+Evaluation roots and their prerequisites share one input index. Before
+following reverse edges, DICE compares changed excerpts with the bytes
+and executable mode actually staged for each evaluation. One plugin
+request serves all readers of the same changed file. A whole-file edit,
+an unavailable excerpt or missing evidence requires staging. For example,
+a Go function-body edit can leave the module listing unchanged while the
+compiler still sees the new body. Adding an import stages the listing
+again. See `TestEvaluationReadersShareOneProjectionProbe` and
+`TestAnEditStagesOnlyTheEvaluationsOfItsModule`.
+
+DICE follows reverse edges from direct readers and returns affected roots in
 declaration order. The grid runs those evaluations together. Each result
 is a dependency of the build or query plan, even when its plugin read no
 files. DICE takes the output digests and evidence of local requirements
@@ -450,7 +459,7 @@ advanced the graph revision.
 | `dice_tests/src/general.rs` · `test_dice_recompute_doesnt_reuse_wrong_deps` | `TestBuck2EqualAnswersFromDifferentProviders` | Two versions return 100 from different providers. The intervening version must return 300. |
 | `dice_tests/src/general.rs` · `dropped_dep_does_not_leave_stale_rdep_edge` | `TestBuck2DroppedDependencyLeavesNoReverseEdge` | The consumer stays clean when a dropped input changes and reads its new value when selected again. |
 | `dice_tests/src/linear_recompute.rs` · `test_linear_recompute_tracks_deps` | `TestBuck2LinearReadRetainsEveryDependency` | Editing the middle of 100 inputs changes the sum and recomputes one intermediate. The earlier snapshot keeps its answer. |
-| `dice_tests/src/projection/smoke.rs` and `dice_tests/src/projection/concurrent.rs` | `TestBuck2PropertyProjection` | A typed intermediate key selects one field. Identical, unrelated and relevant edits produce different execution traces. Repeated requests share work. This exercises the behavior through Go keys. Buck2's opaque handle API remains outside this test. |
+| `dice_tests/src/projection/smoke.rs` and `dice_tests/src/projection/concurrent.rs` | `TestBuck2PropertyProjection` and `TestBuck2ProjectionReuseAfterReacquiringBase` | An opaque base exposes one field through a projection. Identical, unrelated and relevant edits produce different execution traces. Repeated requests share work. |
 | `dice_core/src/tests/commit.rs` · `a_change_closes_its_transitive_dependents_only` | `TestBuck2ChangeClosesOnlyTransitiveConsumers` | Inspect every key in the edited chain and an independent key before requesting the new answer. |
 | `dice_core/src/tests/commit.rs` · `batched_changes_close_overlapping_dependents_only` | `TestBuck2BatchedChangesOverlap` | Checks simultaneous input edits, shared readers and an unaffected branch. |
 | `dice_core/src/tests/commit.rs` · `asserting_the_current_revision_mints_no_version` and `a_commit_with_no_effective_change_returns_the_head` | `TestBuck2UnchangedAssertionsPreserveRevision` | Empty and equal assertions preserve the graph revision. Both a real edit and a later restoration advance it. |
@@ -514,9 +523,24 @@ go test ./dice -run '^$' -fuzz '^FuzzLateComputedReads$' -fuzztime=30s -parallel
 go test ./dice -run '^$' -fuzz '^FuzzProductReuse$' -fuzztime=30s -parallel=4
 ```
 
-These are behavioral ports. The suite runs Go alone. Rust borrow lifetimes,
-legacy demos, destructive engine clearing, opaque reads, invalidation
-events and paging in `dice_tests` have no direct port here. The graph
+The Go tests port individual behaviors. For example,
+`TestBuck2ExplicitFileChangeAndInjectedEncoding` follows Buck2's file demo
+through an unreported write, explicit invalidation and an encoding change.
+The [unit test inventory](../dice/compare/unit-tests.md) tracks the
+correspondence with the pinned Rust suite. Run
+`bash dice/compare/compare.sh` to replay the shared scenarios in Go.
+Pass the path to a clean Buck2 checkout at the revision in
+`dice/compare/buck2.rev` to compare both engines. The DICE comparison
+workflow runs on relevant pull requests and can be dispatched manually.
+
+The [core comparison](../dice/compare/core-tests.md) covers selected cases
+of branching and invalidation. The Go references in
+`TestBuck2ComputeResultsOutliveContextBorrows` stay usable across two
+joins and a sequential read. Rust's compile-time lifetime rules have no
+Go equivalent. The Go runtime supports opaque reads, clearing, opt-in
+invalidation paths and opt-in paging. Normal builds use opaque projections
+to compare staged excerpts. They keep DICE values in memory and leave
+invalidation diagnostics disabled. The graph
 fork test uses an open transaction. Arbitrary branching from
 retired historical versions, Buck2's certificate resolution and pin counts
 remain outside these checks. Frontseat tests the observable result of
