@@ -287,12 +287,19 @@ func TestRetainedChangesAgreeWithFreshEvaluation(t *testing.T) {
 
 func TestRetainedChangedSnapshotIsRefusedThenFreshOneSucceeds(t *testing.T) {
 	root, p, files := warmRetained(t, 1)
+	// A snapshot identical to the warm one can reuse its answer without
+	// opening go.mod. Give the listing a distinct size so validation must
+	// read the file, then change its size again before that read.
+	retainedWrite(t, root, "m0000/go.mod", "module example.com/intermediate\n\ngo 1.27\n")
 	old := retainedTake(t, files, root)
 	retainedWrite(t, root, "m0000/go.mod", "module example.com/changed\n\ngo 1.27\n")
 	_, err := p.run(t.Context(), old, typev1.Profile_PROFILE_DEVELOPMENT, nil)
 	var changed *source.Changed
 	if !errors.As(err, &changed) {
 		t.Fatalf("changed snapshot: %v", err)
+	}
+	if changed.Path != "m0000/go.mod" {
+		t.Fatalf("unexpected changed file: %v", changed)
 	}
 	retainedOracle(t, p, files, root, typev1.Profile_PROFILE_DEVELOPMENT, nil)
 }
