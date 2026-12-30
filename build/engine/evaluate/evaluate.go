@@ -452,6 +452,8 @@ func evaluateWithMetadata(ctx context.Context, src Source, plugins []*pluginhost
 type assembly struct {
 	metadata metadataIndex
 	deferred *deferredTests
+	// Projects whose interfaces planning withheld have no actions to arrange.
+	withheld map[model.ProjectRef]bool
 	rules    map[string]map[string]buildv1.RulePolicy
 	profile  typev1.Profile
 	pinned   map[string]pinned
@@ -1107,7 +1109,7 @@ func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plug
 }
 
 // handFrom arranges the actions and evaluations that include selects. A nil
-// selection includes every action during final assembly. An evaluation is
+// selection considers every action during final assembly. An evaluation is
 // handed what its project's Analyze requires, of the projects as
 // analysis found them (assembly.analyzed), whatever its Plan says since.
 func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation, include func(int) bool) (*graph.Graph, error) {
@@ -1165,7 +1167,11 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		if i >= len(out.Actions) {
 			inGraph, of = analyzedGraph, analyzedProjects
 		}
-		project := of[model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)]
+		ref := model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)
+		if i < len(out.Actions) && a.withheld[ref] {
+			continue
+		}
+		project := of[ref]
 		dependencies := pluginhost.Dependencies(action.Declared.GetInputs())
 		if len(dependencies) == 0 {
 			continue

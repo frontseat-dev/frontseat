@@ -325,7 +325,7 @@ func (p *planner) run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fresh, err := p.fresh()
+		fresh, err := p.fresh(nil)
 		if err != nil {
 			return err
 		}
@@ -562,7 +562,7 @@ func (p *planner) encoded(declared *pluginv1.Action) []byte {
 // and what each action given the whole repository is given; with what
 // each reads of the others resolved. A project an evaluation covers that
 // is not planned provides and requires nothing: only its Plan says.
-func (p *planner) fresh() (*Evaluation, error) {
+func (p *planner) fresh(withheld map[model.ProjectRef]bool) (*Evaluation, error) {
 	e := p.st.analyzed.copied()
 	// Each project planned so far is taken out where analysis found it,
 	// with what analysis declared of it, and admitted again as its Plan
@@ -672,6 +672,9 @@ func (p *planner) fresh() (*Evaluation, error) {
 	for i := range e.Projects {
 		if ref := e.Projects[i].Ref(); p.plans[ref] == nil && len(covering(ref)) > 0 {
 			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
+			if withheld != nil {
+				withheld[ref] = true
+			}
 		}
 	}
 	// Resolve indexes actions by label. Check before an evaluation
@@ -972,7 +975,12 @@ func (p *planner) declaredFurther(ref model.ProjectRef, covering []covers, answe
 // evaluation failed, where a query listed it, with why; and the whole
 // assembled.
 func (p *planner) finish(ctx context.Context) error {
-	e, err := p.fresh()
+	a := *p.st.assembly
+	a.withheld = make(map[model.ProjectRef]bool)
+	for ref := range p.failed {
+		a.withheld[ref] = true
+	}
+	e, err := p.fresh(a.withheld)
 	if err != nil {
 		return err
 	}
@@ -987,7 +995,6 @@ func (p *planner) finish(ctx context.Context) error {
 	if err := distinct(labels, e.Evaluations); err != nil {
 		return err
 	}
-	a := *p.st.assembly
 	if p.demand != nil && len(a.tests) > 0 {
 		d := &deferredTests{targets: p.targets, pending: map[model.Label]bool{}}
 		for _, evaluation := range e.Evaluations {
@@ -1000,7 +1007,7 @@ func (p *planner) finish(ctx context.Context) error {
 	if err := assemble(ctx, p.src, p.plugins, p.answers, &a, labels, e); err != nil {
 		return err
 	}
-	if a.deferred != nil && a.deferred.reached(e) {
+	if a.deferred != nil && a.deferred.reached(e, p.demand) {
 		return errDeferredTest
 	}
 	e.ExecutionPlatform = p.out.ExecutionPlatform

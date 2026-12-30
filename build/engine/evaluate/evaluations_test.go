@@ -825,38 +825,63 @@ func TestAPlanMayDeclareFurtherEvaluationsForFourRounds(t *testing.T) {
 }
 
 func TestTargetedPlanningResolvesCatalogInputsForReachedTests(t *testing.T) {
-	for _, name := range []string{"compile", "test"} {
-		src := workspaceOf(map[string]string{
-			"frontseat.yaml":        "plugins: {evaluating: {}, backstage: {}}\n",
-			"app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    test:\n      inputs: ['//lib:evaluating.compile']\n",
-		})
-		plugins := []*pluginhost.Plugin{loadedPlugin(t, "backstage"), {Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
-		fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true), dotnet("lib", "Lib", true)}}, asked: &[]*pluginv1.PlanRequest{}, plan: func(req *pluginv1.PlanRequest) *pluginv1.PlanResponse {
-			answer := compiles(req)
-			if req.GetRoot() == "app" {
-				test := compile("app", nil)
-				test.Name = "test"
-				test.Outputs = nil
-				test.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
-				answer.Actions = append(answer.Actions, test)
+	for _, producer := range []string{"compile", "check", "package"} {
+		for _, name := range []string{"compile", "test"} {
+			lib := dotnet("lib", "Lib", producer != "package")
+			tools := built("extra", "Tools")
+			if producer == "package" {
+				tools = dotnet("extra", "Tools", true)
 			}
-			return answer
-		}}
-		out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")}}
-		p := newPlanner(src, plugins, fake, &out, grid.run)
-		targets := []string{"//app:evaluating." + name}
-		p.targets = targets
-		p.demand = requestedProjects(&out, targets)
-		if err := p.run(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		got := labels(plantest.With(t, out.Actions, plan.Reached(out.Actions, out.Entities, targets)))
-		if slices.Contains(got, label("lib", "compile")) != (name == "test") || len(grid.rounds) != map[string]int{"test": 2, "compile": 1}[name] {
-			t.Fatalf("%s needs %v, evaluated %v", name, got, grid.labelled())
+			if producer != "compile" {
+				lib.Requires = needs(requires("lib", "Tools", false))
+				check := compile("lib", nil, pluginhost.DependencyInput(coordinate("Tools"), "deps/{name}"))
+				check.Name = producer
+				check.Outputs = []*pluginv1.Output{{Path: "checked/"}}
+				lib.Actions = append(lib.Actions, check)
+			}
+			src := workspaceOf(map[string]string{
+				"frontseat.yaml":        "plugins: {evaluating: {}, backstage: {}}\n",
+				"app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    test:\n      inputs: ['//lib:evaluating." + producer + "']\n",
+			})
+			plugins := []*pluginhost.Plugin{loadedPlugin(t, "backstage"), {Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
+			fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true), lib, tools}}, asked: &[]*pluginv1.PlanRequest{}, plan: func(req *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+				answer := compiles(req)
+				if req.GetRoot() == "extra" {
+					builtTools := built("extra", "Tools")
+					answer.Actions = builtTools.Actions[1:]
+					replaced(answer).Provides = builtTools.Provides
+				}
+				if req.GetRoot() == "lib" {
+					replaced(answer).Requires = lib.Requires
+				}
+				if req.GetRoot() == "app" {
+					test := compile("app", nil)
+					test.Name = "test"
+					test.Outputs = nil
+					test.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
+					answer.Actions = append(answer.Actions, test)
+				}
+				return answer
+			}}
+			out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}"), label("extra", "evaluate"): evaluatedOf("{}")}}
+			p := newPlanner(src, plugins, fake, &out, grid.run)
+			targets := []string{"//app:evaluating." + name}
+			p.targets = targets
+			p.demand = requestedProjects(&out, targets)
+			if err := p.run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := labels(plantest.With(t, out.Actions, plan.Reached(out.Actions, out.Entities, targets)))
+			if producer != "compile" && name == "test" && !slices.Contains(got, label("extra", "compile")) {
+				t.Fatalf("missing producer dependency in %v rounds %v", got, grid.labelled())
+			}
+			if slices.Contains(got, label("lib", producer)) != (name == "test") || len(grid.rounds) != map[string]int{"test": 2, "compile": 1}[name] {
+				t.Fatalf("%s needs %v, evaluated %v", name, got, grid.labelled())
+			}
 		}
 	}
 }
