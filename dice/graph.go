@@ -26,15 +26,16 @@ type Read[K comparable, V any] func(K) (V, error)
 type Graph[K comparable, V any] struct {
 	// Publication and snapshot creation exclude each other. Key execution
 	// holds only the per-snapshot gate, so a new version can start meanwhile.
-	publish   sync.Mutex
-	late      *publication[K, V]
-	owner     *ownership
-	gate      chan struct{}
-	equal     func(K, V, V) bool
-	nodes     map[K]*node[K, V]
-	transient map[K]struct{} // directly temporary keys only
-	shared    bool           // another snapshot may still read this index
-	revision  uint64
+	invalidations *invalidations[K]
+	publish       sync.Mutex
+	late          *publication[K, V]
+	owner         *ownership
+	gate          chan struct{}
+	equal         func(K, V, V) bool
+	nodes         map[K]*node[K, V]
+	transient     map[K]struct{} // directly temporary keys only
+	shared        bool           // another snapshot may still read this index
+	revision      uint64
 }
 
 // New constructs a graph. Equal values must be interchangeable for all consumers.
@@ -59,6 +60,7 @@ func (g *Graph[K, V]) fork(late *publication[K, V]) *Graph[K, V] {
 	}
 	next := newGraph(g.equal)
 	next.nodes = g.nodes
+	next.invalidations = g.invalidations.fork()
 	next.transient = maps.Clone(g.transient)
 	g.shared, next.shared = true, true
 	next.revision = g.revision
@@ -100,8 +102,8 @@ type node[K comparable, V any] struct {
 	// users maps each consumer to its first read of this node.
 	users map[K]int
 	// Half-open range of reads that could have changed since validation.
-	first, last               int
-	dirty, force, sharedUsers bool
+	first, last                      int
+	dirty, force, sharedUsers, paged bool
 }
 
 // Value changes and invalidation only read reverse edges. Copy them
@@ -323,7 +325,15 @@ func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
 			}
 		}
 		if same {
-			return &n.result, nil
+			if !n.paged {
+				return &n.result, nil
+			}
+			if v, ok := n.hydrate(r.ctx); ok {
+				return v, nil
+			}
+			if err := r.ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	next := &result[K, V]{changed: r.number}
@@ -339,7 +349,7 @@ func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
 		return nil, reads.failed
 	}
 	next.value = value
-	if n != nil && !next.transient && r.graph.equal(k, n.value, value) {
+	if n != nil && !n.paged && !next.transient && r.graph.equal(k, n.value, value) {
 		// Keep the resident instance and revision, but publish the
 		// dependencies read by this computation.
 		next.value = n.value
@@ -379,7 +389,7 @@ func (g *Graph[K, V]) install(k K, v *result[K, V]) {
 		g.late.record(k)
 	}
 	n.verified = g.revision
-	n.force, n.dirty = false, false
+	n.force, n.dirty, n.paged = false, false, false
 	if validated {
 		return
 	}
@@ -457,6 +467,7 @@ func (g *Graph[K, V]) retain(ctx context.Context, roots []K) error {
 		}
 	}
 	g.nodes = live
+	g.pruneInvalidations()
 	g.shared = false
 	for key, n := range live {
 		for k := range n.users {

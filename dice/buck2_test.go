@@ -1,7 +1,10 @@
 package dice
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +38,58 @@ func expectValue[K Key[*inputs, int]](t *testing.T, tx *Transaction[*inputs], ke
 	if err != nil || got != want {
 		t.Fatalf("key %v returned %d, %v, want %d", key, got, err, want)
 	}
+}
+
+type encodedFile string
+
+const (
+	utf8Encoding = iota
+	asciiEncoding
+)
+
+func (encodedFile) Equal(a, b string) bool { return a == b }
+
+func (f encodedFile) Compute(c *Computations[*inputs]) (string, error) {
+	encoding, err := Compute(c, layer{0, 0})
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(string(f))
+	if encoding == asciiEncoding {
+		return strings.ReplaceAll(string(data), ":-)", "smile"), err
+	}
+	return string(data), err
+}
+
+// legacy/demo.rs, demo. The file is external and the encoding is injected.
+func TestBuck2ExplicitFileChangeAndInjectedEncoding(t *testing.T) {
+	e := NewEngine[*inputs]()
+	file := encodedFile(filepath.Join(t.TempDir(), "message"))
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(string(file), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(want string) {
+		t.Helper()
+		tx := inject(t, e)
+		defer tx.Close()
+		if got, err := Compute(tx, file); err != nil || got != want {
+			t.Fatalf("read %q, %v, want %q", got, err, want)
+		}
+	}
+	inject(t, e, utf8Encoding).Close()
+	write(":-)")
+	read(":-)")
+	write("hello :-)")
+	read(":-)")
+	u := e.Updater(new(inputs))
+	Changed(u, file)
+	commitSnapshot(t, u).Close()
+	read("hello :-)")
+	inject(t, e, asciiEncoding).Close()
+	read("hello smile")
 }
 
 // multiversion.rs, test_a_multiversion_bug. All commits precede all reads.
@@ -189,6 +244,63 @@ func TestBuck2DroppedDependencyLeavesNoReverseEdge(t *testing.T) {
 	expectValue(t, inject(t, e, 1), key, 1000)
 }
 
+// compute_borrows.rs. Keep the pointers returned by both joins alive
+// across another read from the same computations context.
+type borrowedLeaf uint32
+
+func (k borrowedLeaf) Compute(*Computations[*inputs]) (*uint32, error) {
+	v := uint32(k)
+	return &v, nil
+}
+func (borrowedLeaf) Equal(a, b *uint32) bool { return *a == *b }
+
+type borrowedRow uint32
+
+func (i borrowedRow) Compute(c *Computations[*inputs]) ([]*uint32, error) {
+	base := borrowedLeaf(100 * i)
+	return ComputeJoin(c, []borrowedLeaf{base + 1, base + 2})
+}
+func (borrowedRow) Equal(a, b []*uint32) bool {
+	return slices.EqualFunc(a, b, borrowedLeaf(0).Equal)
+}
+
+type borrowedSum struct{}
+
+func (borrowedSum) Equal(a, b uint32) bool { return a == b }
+func (borrowedSum) Compute(c *Computations[*inputs]) (uint32, error) {
+	refs, err := ComputeJoin(c, []borrowedLeaf{1, 2, 3})
+	if err != nil {
+		return 0, err
+	}
+	nested, err := ComputeJoin(c, []borrowedRow{1, 2})
+	if err != nil {
+		return 0, err
+	}
+	last, err := Compute(c, borrowedLeaf(1000))
+	if err != nil {
+		return 0, err
+	}
+	sum := *last
+	for _, ref := range refs {
+		sum += *ref
+	}
+	for _, row := range nested {
+		for _, ref := range row {
+			sum += *ref
+		}
+	}
+	return sum, nil
+}
+
+func TestBuck2ComputeResultsOutliveContextBorrows(t *testing.T) {
+	tx := commitSnapshot(t, NewEngine[*inputs]().Updater(new(inputs)))
+	got, err := ComputeMany(tx, []borrowedSum{{}}, 4)
+	const want = 1 + 2 + 3 + 101 + 102 + 201 + 202 + 1000
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("sum got %v, %v want %d", got, err, want)
+	}
+}
+
 type property int
 
 const (
@@ -204,36 +316,61 @@ type settings struct {
 
 func (property) Equal(a, b [2]string) bool { return a == b }
 func (k property) Compute(c *Computations[*settings]) ([2]string, error) {
-	c.Input.ran = append(c.Input.ran, k)
+	defer func() { c.Input.ran = append(c.Input.ran, k) }()
 	if k == config {
 		return [2]string{c.Input.x, c.Input.y}, nil
 	}
-	v, err := Compute(c, k-1)
-	if k == field {
-		v[1] = ""
-	} else {
-		v[0] = "<" + v[0] + ">"
+	v, err := readField(c)
+	if err != nil {
+		return [2]string{}, err
 	}
-	return v, err
+	return [2]string{"<" + v[0] + ">", ""}, nil
 }
 
-// projection/smoke.rs and projection/concurrent.rs. A typed intermediate
-// key is Frontseat's projection. Count entries even on repeated requests.
+type firstField struct{}
+
+func (firstField) Project(v [2]string, in *settings) [2]string {
+	in.ran = append(in.ran, field)
+	return [2]string{v[0], ""}
+}
+func (firstField) Equal(a, b [2]string) bool { return a == b }
+
+func readField(c reader[*settings]) ([2]string, error) {
+	base, err := ComputeOpaque(c, config)
+	if err != nil {
+		return [2]string{}, err
+	}
+	return Projection(c, base, firstField{})
+}
+
+func changedSettings(t *testing.T, e *Engine[*settings], in *settings) *Transaction[*settings] {
+	t.Helper()
+	u := e.Updater(in)
+	Changed(u, config)
+	tx, err := u.Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+// projection/smoke.rs and legacy/projection.rs. Track completion order.
 func TestBuck2PropertyProjection(t *testing.T) {
 	e := NewEngine[*settings]()
 	check := func(x, y string, projectFirst bool, want ...property) {
 		t.Helper()
 		in := &settings{x: x, y: y}
-		u := e.Updater(in)
-		Changed(u, config)
-		tx, err := u.Commit(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		tx := changedSettings(t, e, in)
 		defer tx.Close()
 		read := func(k property, expected string) {
 			t.Helper()
-			v, err := Compute(tx, k)
+			var v [2]string
+			var err error
+			if k == field {
+				v, err = readField(tx)
+			} else {
+				v, err = Compute(tx, k)
+			}
 			if err != nil || v != [2]string{expected, ""} {
 				t.Fatalf("property %d got %v, %v", k, v, err)
 			}
@@ -248,11 +385,67 @@ func TestBuck2PropertyProjection(t *testing.T) {
 			t.Fatalf("settings %q/%q ran %v want %v", x, y, in.ran, want)
 		}
 	}
-	check("X", "", false, consumer, field, config)
+	check("X", "", false, config, field, consumer)
 	check("X", "", false, config)
 	check("X", "Y", false, config, field)
 	check("X", "Z", true, config, field)
 	check("Q", "Z", true, config, field, consumer)
+}
+
+// projection/concurrent.rs requests the same property twice, reacquires
+// the base and requests it again, all within one transaction.
+func TestBuck2ProjectionReuseAfterReacquiringBase(t *testing.T) {
+	in := &settings{x: "X", y: "Y"}
+	tx, err := NewEngine[*settings]().Updater(in).Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	for _, requests := range []int{2, 1} {
+		base, err := ComputeOpaque(tx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range requests {
+			v, err := Projection(tx, base, firstField{})
+			if err != nil || v != [2]string{"X", ""} {
+				t.Fatalf("projection got %v, %v", v, err)
+			}
+			if !slices.Equal(in.ran, []property{config, field}) {
+				t.Fatalf("repeated projection ran %v", in.ran)
+			}
+		}
+	}
+}
+
+// projection_sync_and_then_recompute_incremental_reuses_key. An injected
+// edit leaves the selected field unchanged. Read the field before its user.
+func TestBuck2ProjectionBeforeConsumerAfterInjection(t *testing.T) {
+	e := NewEngine[*settings]()
+	for _, y := range []string{"1", "9999"} {
+		in := new(settings)
+		u := e.Updater(in)
+		base := [2]string{"1", y}
+		ChangedTo(u, config, base)
+		tx, err := u.Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Close()
+		want := []property{field, consumer}
+		if y == "9999" {
+			if v, err := readField(tx); err != nil || v != [2]string{"1", ""} {
+				t.Fatalf("projection got %v, %v", v, err)
+			}
+			want = []property{field}
+		}
+		if v, err := Compute(tx, consumer); err != nil || v != [2]string{"<1>", ""} {
+			t.Fatalf("consumer got %v, %v", v, err)
+		}
+		if !slices.Equal(in.ran, want) {
+			t.Fatalf("base %v ran %v want %v", base, in.ran, want)
+		}
+	}
 }
 
 // commit.rs, asserting_the_current_revision_mints_no_version and

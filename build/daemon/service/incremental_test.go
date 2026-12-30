@@ -579,9 +579,17 @@ func TestAnEditStagesOnlyTheEvaluationsOfItsModule(t *testing.T) {
 	for i, module := range []string{"hello", "other", "hello"} {
 		write(t, workspace, module+"/main.go", "package main\n\nfunc main(){println("+fmt.Sprint(i)+")}\n")
 		time.Sleep(30 * time.Millisecond)
-		if n := actions(); n != warm+1 {
-			t.Fatalf("%s edited, got %d actions, want %d", module, n, warm+1)
+		if n := actions(); n != warm {
+			t.Errorf("%s body edited, got %d actions, want %d", module, n, warm)
 		}
+	}
+	write(t, workspace, "hello/main.go", "package main\n\nimport \"fmt\"\n\nfunc main(){fmt.Println(1)}\n")
+	if n := actions(); n != warm+1 {
+		t.Fatalf("import added, got %d actions, want %d", n, warm+1)
+	}
+	write(t, workspace, "hello/main.go", "package main\n\nfunc main() {}\n")
+	if n := actions(); n != warm+1 {
+		t.Fatalf("import removed, got %d actions, want %d", n, warm+1)
 	}
 }
 

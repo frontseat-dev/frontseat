@@ -53,9 +53,10 @@ func (bs *builds) sharedTools() *tools.Shared {
 
 // evaluationEnded is how an evaluation ended on the grid, as the runner says it.
 type evaluationEnded struct {
-	result *buildv1.ActionResult
-	done   execution.Result
-	left   map[string]execution.Held
+	projections plan.ProjectionCheck
+	result      *buildv1.ActionResult
+	done        execution.Result
+	left        map[string]execution.Held
 }
 
 // evaluations runs a workspace's evaluations on the grid, as a run runs
@@ -96,10 +97,10 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, run, eva
 	runner := runexec.Runner{
 		Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Platforms: bs.platforms, Kept: bs.tools,
 		Tools: held, Excerpts: bs.excerpts,
-		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done execution.Result, left map[string]execution.Held) {
+		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done execution.Result, left map[string]execution.Held, projections plan.ProjectionCheck) {
 			mu.Lock()
 			defer mu.Unlock()
-			ended[action.Label] = evaluationEnded{result: result, done: done, left: left}
+			ended[action.Label] = evaluationEnded{result: result, done: done, left: left, projections: projections}
 		},
 	}
 	quiet := runexec.Events{
@@ -132,6 +133,7 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, run, eva
 	}
 	for _, evaluation := range evaluations {
 		evaluated := bs.evaluated(ctx, runner, snapshot.Tree, evaluation, ended[evaluation.Label])
+		evaluated.Projections = ended[evaluation.Label].projections
 		if _, ran := ended[evaluation.Label]; !ran {
 			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
 			for _, need := range evaluation.Needs {

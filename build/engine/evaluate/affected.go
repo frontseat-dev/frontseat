@@ -39,6 +39,6 @@ func (k *keptPlanning) affected(ctx context.Context, src Source) evaluationChang
 		}
 		k.inputs = inputs
 	}
-	again := k.inputs.Affected(files, k.ran, k.needed)
+	again := k.inputs.Affected(ctx, s, files, k.ran, k.needed, k.projections)
 	return evaluationChanges{again: again, files: files}
 }

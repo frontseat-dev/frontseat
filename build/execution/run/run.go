@@ -146,7 +146,7 @@ type Runner struct {
 	// the worker saw it touch) and what it left, by where each thing sits
 	// in the workspace: what its project is planned from. Nil, nobody is
 	// told.
-	Evaluated func(action plan.Action, result *buildv1.ActionResult, done execution.Result, left map[string]execution.Held)
+	Evaluated func(action plan.Action, result *buildv1.ActionResult, done execution.Result, left map[string]execution.Held, projections plan.ProjectionCheck)
 	// Excerpts says what of a file an action is given as its excerpt its
 	// tool reads (stage.Of). Nil, every file is given whole.
 	Excerpts plan.Excerpter
@@ -676,6 +676,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	}
 	var done execution.Result
 	var key *stagedKey
+	var evidence *stage.Record
 	var staged execution.Action
 	// answered is whether the grid answered: with what a worker did for
 	// this run, or with what it kept. An action that could not be staged,
@@ -713,9 +714,10 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		if answered {
 			done.ExitCode = stage.Ended(action, done)
 		} else {
-			var evidence *stage.Record
 			if key != nil {
 				evidence, record = new(stage.Record), &key.definition
+			} else if runner.Evaluated != nil && action.Declared.GetEvaluate() != nil && canReuse(action) {
+				evidence = new(stage.Record)
 			}
 			staged, err = stage.OfRecording(ctx, snapshot, runner.Excerpts, action, held, runner.Downloads, needs, evidence)
 			if key != nil {
@@ -853,7 +855,11 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		runner.Packaged(action, left)
 	}
 	if runner.Evaluated != nil && action.Declared.GetEvaluate() != nil {
-		runner.Evaluated(action, result, done, left)
+		var projections plan.ProjectionCheck
+		if evidence != nil && evidence.Environment != nil {
+			projections = evidence.Inputs.Check(runner.Excerpts)
+		}
+		runner.Evaluated(action, result, done, left, projections)
 	}
 	// DICE validates the selection and its inputs. The cache group pins the
 	// same exit code and printed bytes. Only a clean report with no further

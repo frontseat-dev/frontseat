@@ -31,9 +31,10 @@ const EvaluationRounds = 4
 // Evaluated is what an evaluation left: the bytes of its one file, whole,
 // and their sha256, as the grid holds the file by; or why it failed.
 type Evaluated struct {
-	Content []byte
-	SHA256  string
-	Failed  error
+	Projections plan.ProjectionCheck
+	Content     []byte
+	SHA256      string
+	Failed      error
 	// Unrun says it failed for want of the grid, not of its tool: it did
 	// not run, or the grid kept no record of what it touched. That is no
 	// mistake of the plugin's, and fails the build as the grid's.

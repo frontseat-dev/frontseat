@@ -18,6 +18,56 @@ import (
 // files, placeholders and files written by the action have no entry.
 type Inputs map[string]inputValue
 
+// Check retains the staged excerpts, never the source snapshot or runner.
+func (inputs Inputs) Check(excerpts plan.Excerpter) plan.ProjectionCheck {
+	if len(inputs) == 0 || excerpts == nil {
+		return nil
+	}
+	return &projectionCheck{inputs, excerpts}
+}
+
+type projectionCheck struct {
+	inputs   Inputs
+	excerpts plan.Excerpter
+}
+
+// All evaluations of a plan share the daemon's excerpter and one DICE
+// graph. The factory retains neither the first root nor any snapshot.
+func (c *projectionCheck) NewComparison() func() plan.ProjectionBatch {
+	excerpts := c.excerpts
+	graph := new(Definitions)
+	return func() plan.ProjectionBatch {
+		return &evaluationBatch{graph: graph, excerpts: excerpts}
+	}
+}
+
+type evaluationBatch struct {
+	graph    *Definitions
+	excerpts plan.Excerpter
+	edits    Edits
+}
+
+func (b *evaluationBatch) Record(i int, a *plan.Action, check plan.ProjectionCheck, repo, name string) bool {
+	c, ok := check.(*projectionCheck)
+	return ok && b.edits.Record(i, a, c.inputs, repo, name)
+}
+
+func (b *evaluationBatch) Resolve(ctx context.Context, src plan.InputSource, direct map[int]bool) map[int]bool {
+	snapshot, ok := src.(*source.Snapshot)
+	if !ok {
+		if direct == nil {
+			direct = make(map[int]bool)
+		}
+		for i := range b.edits {
+			direct[i] = true
+		}
+		return direct
+	}
+	comparison, changed := b.graph.Begin(ctx, snapshot, b.excerpts, b.edits, direct)
+	comparison.Close()
+	return changed
+}
+
 type inputValue struct {
 	digest     [sha256.Size]byte
 	executable bool
@@ -214,19 +264,15 @@ func (k inputKey) Compute(ctx *dice.Computations[*batch]) (Inputs, error) {
 	return values, nil
 }
 
-type projectionKey struct {
-	input inputKey
-	name  string
-}
+type projectionKey string
 type projection struct {
 	value     inputValue
 	available bool
 }
 
-func (k projectionKey) Compute(ctx *dice.Computations[*batch]) (projection, error) {
-	values, err := dice.Compute(ctx, k.input)
-	value, ok := values[k.name]
-	return projection{value, ok}, err
+func (k projectionKey) Project(values Inputs, _ *batch) projection {
+	value, ok := values[string(k)]
+	return projection{value, ok}
 }
 func (projectionKey) Equal(a, b projection) bool { return a == b }
 
@@ -244,8 +290,12 @@ func (k actionDefinitionKey) Compute(c *dice.Computations[*batch]) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	base, err := dice.ComputeOpaque(c, d.input)
+	if err != nil {
+		return false, err
+	}
 	for name, want := range d.want {
-		got, err := dice.Compute(c, projectionKey{d.input, name})
+		got, err := dice.Projection(c, base, projectionKey(name))
 		if err != nil || !got.available || got.value != want {
 			return false, err
 		}

@@ -23,10 +23,13 @@ func ComputeContext[I, T any, K Key[I, T]](ctx context.Context, tx *Transaction[
 	tx.life.RLock()
 	defer tx.life.RUnlock()
 	var zero T
-	if tx.snapshot == nil {
-		return zero, ErrClosed
+	if err := tx.status(); err != nil {
+		return zero, err
 	}
 	v, err := tx.request(ctx, tx.ctx, nil, query[I, T, K]{k})
+	if stale := tx.status(); stale != nil {
+		return zero, stale
+	}
 	if err != nil {
 		return zero, err
 	}

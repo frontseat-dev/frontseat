@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"context"
 	"sync"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
@@ -69,6 +70,8 @@ type Latest[T any] = dice.Latest[T]
 type RootInputs struct {
 	graph *dice.Topology[model.Label]
 	index *InputIndex
+	once  sync.Once
+	batch func() ProjectionBatch
 }
 
 func IndexRoots(roots, prerequisites []Action) (*RootInputs, error) {
@@ -79,8 +82,42 @@ func IndexRoots(roots, prerequisites []Action) (*RootInputs, error) {
 	return &RootInputs{graph: graph, index: indexInputs(declarations{roots, prerequisites})}, nil
 }
 
-func (in *RootInputs) Affected(files Changes, roots, prerequisites []Action) []Action {
-	direct := in.index.readers(declarations{roots, prerequisites}, files, nil, ReaderChecks{})
+// ProjectionCheck holds evidence from staging. All roots of one selection
+// share a comparison, so a plugin sees a changed file only once.
+type ProjectionCheck interface {
+	NewComparison() func() ProjectionBatch
+}
+
+type ProjectionChecks map[model.Label]ProjectionCheck
+
+// ProjectionBatch collects only the paths the reader index matched.
+// Record returns false for full inputs, which invalidate the root directly.
+type ProjectionBatch interface {
+	Record(int, *Action, ProjectionCheck, string, string) bool
+	Resolve(context.Context, InputSource, map[int]bool) map[int]bool
+}
+
+func (in *RootInputs) Affected(ctx context.Context, src InputSource, files Changes, roots, prerequisites []Action, checks ProjectionChecks) []Action {
+	var batch ProjectionBatch
+	direct := in.index.readers(declarations{roots, prerequisites}, files, nil, ReaderChecks{
+		Changed: func(i int, repo, name string) bool {
+			if i >= len(roots) {
+				return true
+			}
+			check := checks[roots[i].Label]
+			if check == nil {
+				return true
+			}
+			if batch == nil {
+				in.once.Do(func() { in.batch = check.NewComparison() })
+				batch = in.batch()
+			}
+			return !batch.Record(i, &roots[i], check, repo, name)
+		},
+	})
+	if batch != nil {
+		direct = batch.Resolve(ctx, src, direct)
+	}
 	var again []Action
 	for _, i := range in.graph.AffectedRoots(direct, len(roots)) {
 		again = append(again, roots[i])
