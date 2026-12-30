@@ -14,7 +14,7 @@ type equalOutput func(int, map[string]execution.Held)
 
 func successful(end Ending) bool { return end.Outcome == Passed && end.Err == nil }
 
-func sameOutputs(a, b Ending) bool { return successful(b) && maps.Equal(a.Left, b.Left) }
+func sameOutputs(a, b Ending) bool { return maps.Equal(a.Left, b.Left) }
 
 func (a *attempt) compute(i int) Ending {
 	ctx := a.ctx
@@ -31,10 +31,7 @@ func (a *attempt) compute(i int) Ending {
 	if err := ctx.Err(); err != nil {
 		return Ending{Outcome: Errored, Err: err}
 	}
-	end := a.runner.Run(ctx, a.actions[i], handed)
-	// Only this evaluation can compare against its own snapshot.
-	end.Unchanged = false
-	return end
+	return a.runner.Run(ctx, a.actions[i], handed)
 }
 
 func (a *attempt) handed(i int) ([]Handed, error) {
@@ -48,7 +45,7 @@ func (a *attempt) handed(i int) ([]Handed, error) {
 			if handed == nil {
 				handed = make([]Handed, 0, len(a.Needs(i)))
 			}
-			handed = append(handed, Handed{From: a.actions[j].Label, Left: end.Left, Unchanged: end.Unchanged})
+			handed = append(handed, Handed{From: a.actions[j].Label, Left: end.Left, Unchanged: a.Unchanged(j)})
 		}
 	}
 	return handed, nil

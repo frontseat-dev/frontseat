@@ -251,12 +251,31 @@ each plugin needs and compares each selected excerpt independently.
 Each attempt rechecks the requested batches, including previously failed
 ones. A plugin can use its content cache to answer unchanged requests.
 Only active transactions hold the snapshot and plugin callbacks.
-A replayed producer needs no output comparison. When a successful producer
-runs again, its DICE action key compares the complete output map once.
+A replayed producer needs no output comparison. When a producer runs again,
+DICE checks success before comparing the complete output map. A failure
+blocks consumers even if the producer returned the previous bytes. Each
+worker returns a resolution bound to its evaluation and action position.
+DICE publishes the value and its reuse decision together before releasing
+consumers. Only the current evaluation can attest that a producer is
+unchanged. The runner returns the outcome, outputs and any error.
+See `TestDeclaredEqualityCannotResurrectFailedProducer` and
+`TestDeclaredPublicationRequiresItsOwnResolution`.
 Equal outputs keep the previous immutable map and the new execution record.
 Consumers can then skip output selection while still checking their own
 environment and cache entries. `TestOnlyReadersOfChangedOutputsLeaveReplay`
 covers equal outputs, a partial change, eviction and a failed producer.
+
+The following source comparisons informed that boundary.
+
+| Checkout | Relevant implementation | Frontseat decision |
+|---|---|---|
+| Buck2 `903bfd7a61` | [DICE’s value.rs](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice/src/value.rs) compares valid values. | Check validity before equality. |
+| Bazel `94776af184` | Skyframe's `NodeEntry.java` tracks verified dependencies. | Keep verification on the graph. |
+| Pants `511d4a7de5` | `src/rust/graph/src/entry.rs` tracks consumed generations. | Scope reuse to a particular baseline. |
+| Please `1419d4aa2f` | `src/build/build_step.go` handles cache lookup and failure reporting. | Keep executor diagnostics separate from equality. |
+| Nx `995f5ba0f9` | `packages/nx/src/tasks-runner/task-orchestrator.ts` tracks cache results. | Only accept verified replay answers. |
+| moon `97113e0783` | `crates/action-pipeline/src/action_pipeline.rs` distinguishes aborted jobs from failures. | Keep blocked consumers distinct from failed producers. |
+| bob `b7a57f2f9b` | `bob/builder.go` delegates execution and propagates errors. | Let the runner report the outcome. |
 
 For changed or unverified output sets, each consumer supplies its selected
 paths with both the expected and current values, including absence. Equal

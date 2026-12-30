@@ -27,25 +27,25 @@ func TestDeclaredEvaluationReleasesEachConsumerOnce(t *testing.T) {
 		e.Start(release)
 		check(1, 2)
 		if failure {
-			e.Publish(1, -1, release)
+			e.Publish(1, e.Result(1, -1), release)
 			check(3)
 			if j, blocked := e.BlockedBy(3); !blocked || j != 1 {
 				t.Fatal(j, blocked)
 			}
-			e.Publish(3, -2, release)
+			e.Publish(3, e.Result(3, -2), release)
 			check(4)
-			e.Publish(2, 30, release)
+			e.Publish(2, e.Result(2, 30), release)
 			check(5)
 		} else {
-			e.Publish(2, 30, release)
+			e.Publish(2, e.Result(2, 30), release)
 			check(5)
-			e.Publish(1, 20, release)
+			e.Publish(1, e.Result(1, 20), release)
 			check(3)
 			if _, blocked := e.BlockedBy(3); blocked {
 				t.Fatal("previous failure leaked")
 			}
 		}
-		e.Publish(5, e.Value(0)+e.Value(2), release)
+		e.Publish(5, e.Result(5, e.Value(0)+e.Value(2)), release)
 		check(6)
 		if !e.Complete(5) || e.Value(5) != 40 || e.Complete(6) {
 			t.Fatal("wrong publication")
@@ -64,11 +64,11 @@ func TestDeclaredFailureUsesFirstFailedDependencyInReadOrder(t *testing.T) {
 	release := func(i int) { ready = append(ready, i) }
 	e.Start(release)
 	ready = nil
-	e.Publish(1, false, release)
+	e.Publish(1, e.Result(1, false), release)
 	if len(ready) != 0 {
 		t.Fatal("consumer released before earlier producer")
 	}
-	e.Publish(0, false, release)
+	e.Publish(0, e.Result(0, false), release)
 	if j, blocked := e.BlockedBy(2); !blocked || j != 0 || !slices.Equal(ready, []int{2}) {
 		t.Fatal(j, blocked, ready)
 	}
@@ -98,7 +98,7 @@ func TestDeclaredValidityIsDecidedOncePerProducer(t *testing.T) {
 		}
 		e.Start(release)
 		if !seed {
-			e.Publish(0, 1, release)
+			e.Publish(0, e.Result(0, 1), release)
 		}
 		if checked != 1 || released != n {
 			t.Fatalf("seed %t: checked %d times, released %d", seed, checked, released)
@@ -115,11 +115,12 @@ func TestDeclaredSnapshotsKeepOnlySuccessfulValuesAcrossBranches(t *testing.T) {
 		t.Helper()
 		e := NewEvaluation(g, func(v int) bool { return v > 0 })
 		e.Start(func(int) {})
-		v, same := e.Resolve(0, old, func(int) int { return next }, func(a, b int) bool { return a == b })
+		resultOfKey := e.Resolve(0, old, func(int) int { return next }, func(a, b int) bool { return a == b })
+		v, same := resultOfKey.Value(), resultOfKey.Unchanged()
 		if same != want || v != next {
 			t.Fatalf("value=%d same=%v want %d %v", v, same, next, want)
 		}
-		e.Publish(0, v, func(int) {})
+		e.Publish(0, resultOfKey, func(int) {})
 		return e.Snapshot()
 	}
 	base := branch(nil, 1, false)
@@ -129,4 +130,71 @@ func TestDeclaredSnapshotsKeepOnlySuccessfulValuesAcrossBranches(t *testing.T) {
 	other := branch(base, 2, false)
 	branch(other, 2, true)
 	branch(base, 1, true)
+}
+
+func TestDeclaredEqualityCannotResurrectFailedProducer(t *testing.T) {
+	g, err := Compile(2, func(i int) (int, []int) {
+		if i == 1 {
+			return i, []int{0}
+		}
+		return i, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		output string
+		passed bool
+	}
+	valid := func(r result) bool { return r.passed }
+	base := NewEvaluation(g, valid)
+	base.Seed(0, result{"lib", true})
+	old := base.Snapshot()
+	for _, passed := range []bool{true, false} {
+		e := NewEvaluation(g, valid)
+		e.Start(func(int) {})
+		next := result{"lib", passed}
+		resultOfKey := e.Resolve(0, old, func(int) result { return next }, func(a, b result) bool { return a.output == b.output })
+		got, same := resultOfKey.Value(), resultOfKey.Unchanged()
+		if got != next || same != passed {
+			t.Fatalf("produced %+v, resolved %+v, equal=%v", next, got, same)
+		}
+		e.Publish(0, resultOfKey, func(int) {})
+		if _, blocked := e.BlockedBy(1); blocked == passed {
+			t.Fatalf("passed=%v blocked=%v", passed, blocked)
+		}
+	}
+}
+
+func TestDeclaredPublicationRequiresItsOwnResolution(t *testing.T) {
+	g, err := Compile(2, func(i int) (int, []int) { return i, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []string{"own", "foreign", "other key"} {
+		t.Run(tc, func(t *testing.T) {
+			e := NewEvaluation(g, func(v int) bool { return v > 0 })
+			e.Start(func(int) {})
+			r := e.Replay(0, 1)
+			i := 0
+			switch tc {
+			case "foreign":
+				other := NewEvaluation(g, func(int) bool { return true })
+				other.Start(func(int) {})
+				r = other.Replay(0, -1)
+			case "other key":
+				i = 1
+			}
+			defer func() {
+				if tc == "own" {
+					if recover() != nil || !e.Unchanged(i) || e.Value(i) != 1 {
+						t.Fatal("own replay rejected")
+					}
+				} else if recover() == nil || e.Complete(i) {
+					t.Fatal("unrelated resolution published")
+				}
+			}()
+			e.Publish(i, r, func(int) {})
+		})
+	}
 }
