@@ -92,6 +92,8 @@ var policies = []policy{
 	// its shape alone, for whoever writes it and whoever reads it.
 	{"common/record/buildfile", []string{"common/record/records"}},
 	// What a test service is held to: one check, for the daemon and the grid's runner.
+	{"common/runner/cmd/frontseat-services", []string{"common/runner/runnerapi/**", "common/runner/testservice", "sdk/go/api/**", "sdk/go/entity"}},
+	{"common/runner/cmd/frontseat-services-bridge", []string{"common/confine"}},
 	{"common/runner/testservice", []string{"sdk/go/api/**", "sdk/go/entity", "core/image", "core/plain"}},
 	// The service reads the directory and delegates actions to execution.
 	{"build/daemon/service", []string{"build/execution/cache", "sdk/go/rules", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "core/poll", "build/engine/pluginapi/**", "build/execution/publish", "build/execution/tools", "core/telemetry", "build/daemon/service", "build/engine/evaluate", "build/engine/graph", "build/engine/plan", "build/engine/release", "build/engine/source", "build/execution", "build/execution/access", "build/execution/download", "build/execution/program", "build/execution/run", "build/engine/history", "build/engine/model", "build/engine/wire", "build/engine/pluginhost", "common/record", "common/vcs", "build/daemon/directory", "common/record/manifest", "core/page", "core/refusal"}},

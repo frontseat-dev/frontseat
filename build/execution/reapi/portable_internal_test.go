@@ -171,3 +171,20 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 		t.Fatal("marked Linux command")
 	}
 }
+
+func TestEmbeddedServiceUsesBuildbarnWithPortableSetup(t *testing.T) {
+	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := execution.Action{Arguments: []string{"./test"}, Told: setup, Platform: map[string]string{execution.RunnerProperty: execution.RunnerSandboxes}}
+	g := Grid{local: serviceRunner{}}
+	if !g.portable(a) || new(Grid).portable(a) {
+		t.Fatal("only the embedded test needs local setup")
+	}
+	if g.wireAction(a).PlatformMessage().GetProperties()[0].Value != execution.RunnerSandboxes {
+		t.Fatal("lost sandbox platform")
+	}
+}
+
+type serviceRunner struct{ LocalRunner }

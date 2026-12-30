@@ -37,7 +37,40 @@ Restarting the daemon clears these candidates. The storage service
 flushes exact results to disk on clean shutdown. Abrupt termination can
 lose recent entries. Actions with inputs overlapping their outputs use
 only the exact cache locally. Fixed roots, in-place generators and
-service tests require a compatible remote worker.
+tests of prepared service programs require a compatible remote worker.
+
+### Local container services
+
+An embedded test can use [container Resources](configuration.md) with
+digest-pinned images. Keep `frontseat-services` and its static Linux
+`frontseat-services-bridge` beside `frontseat`. The bridge must match the
+Linux container architecture. The repository's `mise run build` builds all
+three for the host CPU. Ordinary builds and unit tests need neither helper.
+
+The companion uses the Docker Engine API over a local Unix socket. It
+resolves the current Docker context with `docker context inspect`, including
+OrbStack contexts. An explicit `DOCKER_CONTEXT` takes precedence over
+`DOCKER_HOST`. With only `DOCKER_HOST` set, the companion uses it directly,
+so a compatible socket can be selected without installing the Docker CLI.
+Without either a context client or an explicit host it uses the default
+local socket. Restart the daemon after changing its environment. Pre-pull
+private images into the selected engine using your registry credentials.
+The companion can pull public images directly.
+
+On a cache miss Buildbarn stages the test. Each service starts as a
+non-root container with an isolated network namespace. The runner
+connects dependencies through private socket volumes and checks readiness
+in dependency order. The test runs as the local user and reaches its
+declared ports on IPv4 loopback. Treat the machine as trusted. Other local
+programs can reach these ports while the test runs. Tests sharing a port
+wait up to a minute for it. An unrelated program occupying that port can
+prevent the test from starting.
+
+The runner removes containers and anonymous volumes when the test finishes
+or is cancelled. Images remain in the engine. A cache hit starts no
+containers. For browser tests, declare a browser Resource and connect to
+the exported endpoint as in the [Playwright example](../plugins/playwright/README.md).
+The runner does not install a browser into the test's home directory.
 
 ### Local worker resources
 

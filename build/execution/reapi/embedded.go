@@ -23,7 +23,7 @@ import (
 // LocalRunner runs a staged action on a trusted host on a cache miss.
 type LocalRunner interface {
 	RecordsLocally() bool
-	Run(context.Context, *repb.Digest, *repb.Action, bool, int64, int64) (*repb.ActionResult, error)
+	Run(context.Context, *repb.Digest, *repb.Action, bool, bool, int64, int64) (*repb.ActionResult, error)
 }
 
 // Embedded owns a private CAS and ActionCache connection. The storage
@@ -51,11 +51,17 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
 		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
 	}
-	if a.Changes || len(a.Prepared) != 0 {
-		return fmt.Errorf("%s requires worker support for in-place generation or services", a.Label)
+	if len(a.Prepared) != 0 {
+		return fmt.Errorf("%s runs prepared service programs and requires a compatible remote worker", a.Label)
+	}
+	if a.Changes {
+		return fmt.Errorf("%s requires worker support for in-place generation", a.Label)
 	}
 	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
 	for k, v := range a.Platform {
+		if k == execution.RunnerProperty && v == execution.RunnerSandboxes && a.Told != nil && !record {
+			continue
+		}
 		if k == execution.ObserveProperty {
 			continue
 		}
@@ -95,6 +101,19 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 			return fmt.Errorf("identify local executable %s: %w", host, err)
 		}
 		salt += ":" + hash
+	}
+	if a.Platform[execution.RunnerProperty] == execution.RunnerSandboxes {
+		helper, err := confine.Services()
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.Label, err)
+		}
+		for _, path := range []string{helper, helper + "-bridge"} {
+			file, err := digest.NewFromFile(path)
+			if err != nil {
+				return fmt.Errorf("identify service runner: %w", err)
+			}
+			salt += ":" + file.Hash
+		}
 	}
 	request.Salt = []byte(salt)
 	request.Timeout = durationpb.New(time.Duration(1<<63 - 1))

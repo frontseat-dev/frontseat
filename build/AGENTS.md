@@ -286,6 +286,12 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+The embedded worker refused tests declaring container Resources before
+Buildbarn could start them. Keep local test setup separate from remote
+setup and tie container lifetime to the staged Buildbarn run. Covered by
+`TestEmbeddedServiceUsesBuildbarnWithPortableSetup`,
+`TestServiceRunnerFollowsBuildbarnRun` and `TestContainerResource`.
+
 | The mistake | The check |
 |---|---|
 | A trace had no dependency links between action spans, and skipped actions had none. | Compare span links with the API's planned dependencies through a real build with cache hits, execution and a failed prerequisite. |

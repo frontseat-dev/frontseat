@@ -81,6 +81,8 @@ CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS = { value = "{% if tools['http:rust-std-was
 description = "Build the CLI and WebAssembly plugins"
 run = [
   "mkdir -p dist/bin",
+  "go build -ldflags='-s -w' -o dist/bin/frontseat-services ./common/runner/cmd/frontseat-services",
+  "CGO_ENABLED=0 GOOS=linux go build -ldflags='-s -w' -o dist/bin/frontseat-services-bridge ./common/runner/cmd/frontseat-services-bridge",
   "go build -ldflags='-s -w' -o dist/bin/frontseat ./cli/cmd/frontseat",
   'test "$(readlink dist/bin/fs)" = frontseat || { test ! -e dist/bin/fs && ln -s frontseat dist/bin/fs; }',
   "go run ./specs/cmd/prepare-modules -dist dist/plugins",

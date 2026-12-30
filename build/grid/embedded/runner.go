@@ -69,7 +69,7 @@ func (d *Runner) RecordsLocally() bool { return d.recording }
 type executeAction func(builder.BuildDirectory, pb.RunnerClient, pool.FilePool, ...builder.LocalBuildExecutorOption) (*re.ActionResult, error)
 
 // Run gives each action a fresh working tree, including on a forced rerun.
-func (d *Runner) Run(ctx context.Context, key *re.Digest, act *re.Action, observed bool, cpu, memory int64) (*re.ActionResult, error) {
+func (d *Runner) Run(ctx context.Context, key *re.Digest, act *re.Action, observed, services bool, cpu, memory int64) (*re.ActionResult, error) {
 	ctx, free, err := d.capacity.Reserve(ctx, d.storage, protocol.Resources{CPU: cpu, Memory: memory})
 	if err != nil {
 		return nil, err
@@ -115,7 +115,9 @@ func (d *Runner) Run(ctx context.Context, key *re.Digest, act *re.Action, observ
 	}
 	defer dir.Close()
 	local := dir.Runner()
-
+	if services {
+		local = &serviceRunner{RunnerClient: local, root: root}
+	}
 	bd := builder.NewNaiveBuildDirectory(dir, d.directories, files, d.fetches, upload)
 	return execute(bd, local, nil)
 }
