@@ -90,6 +90,73 @@ containers. For browser tests, declare a browser Resource and connect to
 the exported endpoint as in the [Playwright example](../plugins/playwright/README.md).
 The runner does not install a browser into the test's home directory.
 
+### Testing a native macOS application
+
+Run the test on a Mac. Let the test framework launch the application
+under test and give it the endpoints Frontseat exports for its services.
+This keeps a macOS executable on macOS and gives its dependencies the
+same container lifecycle as other integration tests.
+
+For example, suppose a Swift command-line app called `native-app` reads
+`BASE_URL`, requests the page and prints its contents. The following
+Component and Resource belong in the root catalog of a Playwright project
+with the Backstage and container plugins enabled.
+
+```yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: native-client}
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  dependsOn: [resource:backend]
+  frontseat:
+    test:
+      inputs: [native-app]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata: {name: backend}
+spec:
+  type: service
+  owner: team
+  frontseat:
+    service:
+      as: container
+      image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      arguments: [sh, -ec, "echo hello > /tmp/index.html && exec httpd -f -p 7000 -h /tmp"]
+      ports: {http: 7000}
+      ready: [{http: {port: http, path: /, body: hello}}]
+      exports: {BASE_URL: "http://{host}:{port.http}"}
+      writable: [/tmp]
+```
+
+The test starts the app with the environment it received. This example
+uses Playwright as the test framework without starting a browser.
+
+```ts
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+
+test('native client reads the backend', () => {
+  expect(process.platform).toBe('darwin');
+  const output = execFileSync('./native-app', {
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  expect(output).toContain('hello');
+});
+```
+
+With the executable in the project root, run
+`frontseat test //:playwright.test`. The executable is a declared test
+input, so changing its contents invalidates the test result. If a build
+action produces the application, declare that action's output as a
+[test input](configuration.md#test) and launch it from its staged path.
+For a long-running app, the framework must wait for readiness and stop
+the app during teardown, including when an assertion fails.
+
 ### Local worker resources
 
 With no settings file, the embedded worker reserves one Go execution slot
