@@ -190,23 +190,31 @@ func Check(l *typev1.Service) error {
 	if _, err := image.Read(l.GetImage()); err != nil {
 		return fmt.Errorf("service.image %v", err)
 	}
-	return endpoints(l)
+	return endpoints(l, true)
 }
 
 // Program checks runtime metadata for a prepared program. Its command and
 // compatible image come from preparation, never an image entrypoint override.
 func Program(l *typev1.Service) error {
+	if len(l.GetPorts()) == 0 {
+		return errors.New("service names no port")
+	}
+	return Application(l)
+}
+
+// Application also allows a window or other program checked only by command.
+func Application(l *typev1.Service) error {
 	if err := Shaped(l); err != nil {
 		return err
 	}
 	if l.GetImage() != "" || len(l.GetArguments()) != 0 {
 		return errors.New("a service that is a program names no image or arguments; its program supplies the command")
 	}
-	return endpoints(l)
+	return endpoints(l, false)
 }
 
-func endpoints(l *typev1.Service) error {
-	if len(l.GetPorts()) == 0 {
+func endpoints(l *typev1.Service, requirePort bool) error {
+	if requirePort && len(l.GetPorts()) == 0 {
 		return errors.New("service names no port")
 	}
 	if len(l.GetReady()) == 0 {

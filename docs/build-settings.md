@@ -93,7 +93,7 @@ The runner does not install a browser into the test's home directory.
 ### Testing a native macOS application
 
 Declare the application under test in the Component's `catalog-info.yaml`.
-The embedded worker starts its service containers, gives their exported
+The embedded or native grid worker starts its service containers, gives their exported
 endpoints to the application, and waits for the application to be ready
 before starting the test. It stops the application and removes the containers
 when the attempt ends. A standalone application needs no container engine.
@@ -156,8 +156,75 @@ test('the worker started the native app', async ({ request }) => {
 Run `frontseat test //:playwright.test` on the Mac. The application runs as
 the worker's user, with the same access to the host as the test. Use trusted
 programs. The worker expects an executable for its own OS and CPU. This
-example assumes you have already compiled it. The remote grid currently
-refuses `test.application`. Supporting services still run in Linux containers.
+example assumes you have already compiled it. For remote execution, attach a [native worker](../grid/buildbarn/README.md#native-test-workers)
+of the matching OS and CPU. Supporting services still run in Linux containers.
+
+### Readiness and liveness
+
+An HTTP server might accept connections before it can serve requests.
+Use a readiness check to delay the test and dependent services. Add
+liveness checks when a running process might stop serving during the test.
+
+```yaml
+# Under spec.frontseat.service or spec.frontseat.test.application
+ports: {http: 8080}
+readiness:
+  checks:
+    - http: {port: http, path: /ready}
+  periodSeconds: 2
+  timeoutSeconds: 1
+  failureThreshold: 30
+liveness:
+  checks:
+    - http: {port: http, path: /live}
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+```
+
+The first readiness round starts immediately. Liveness starts one period
+after the test is released. A round runs its checks in order under one
+deadline. All must pass in that round. A successful round clears the
+failure count. A failed readiness threshold prevents startup. A failed
+liveness threshold stops the attempt and names the service and check.
+Frontseat never restarts a dependency during a test.
+
+Each block needs a nonempty `checks` list. The defaults for
+`periodSeconds`, `timeoutSeconds` and `failureThreshold` are 10, 10 and 3.
+Each takes a whole number from 1 to 3600. Periods are measured between
+round starts. A slow round finishes before the next starts. Existing
+`ready` and `ready-timeout` remain available together or with `liveness`.
+Choose either that startup syntax or `readiness`.
+
+### Testing a window
+
+A GUI application can use a command without opening a port. Here the
+program stages its own executable, which also accepts a mode that checks
+a window in the running app. The check exits zero once the window is
+visible. Supply the check with the program's inputs. The test framework
+drives the UI after readiness.
+
+```yaml
+# Under spec.frontseat
+actions:
+  serve:
+    kind: program
+    command: [bin/native-app]
+    inputs: [bin/native-app]
+test:
+  application:
+    program: ":custom.serve"
+    readiness:
+      checks: [{command: [bin/native-app, --check]}]
+      periodSeconds: 1
+      timeoutSeconds: 3
+      failureThreshold: 5
+```
+
+Use an interactive desktop session with the permissions your automation
+needs. Keep the app in the foreground process group. Launching through
+a desktop opener that exits immediately ends the attempt. The worker
+does not install a GUI driver or grant accessibility permissions.
 
 ### Local worker resources
 

@@ -53,6 +53,22 @@ message RunnerService {
   RunnerProgram program = 4;
   // Routes are the ports of other services this service may reach.
   repeated RunnerRoute routes = 5;
+  // Readiness applies to the service's existing ready checks.
+  ProbePolicy readiness = 6;
+  // Liveness continues until the attempt ends.
+  ProbePolicy liveness = 7;
+  // Live checks run in order under one shared deadline.
+  repeated frontseat.type.v1alpha1.ServiceReady live_checks = 8;
+}
+
+// ProbePolicy bounds one round and consecutive failed rounds.
+message ProbePolicy {
+  // Minimum interval between round starts.
+  int32 period_seconds = 1;
+  // Maximum time for all checks in one round.
+  int32 timeout_seconds = 2;
+  // Consecutive failed rounds that end the attempt.
+  int32 failure_threshold = 3;
 }
 
 // RunnerRoute is one port of one service that a test or another service

@@ -39,11 +39,11 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 	}
 	programs := map[string]execution.Action{}
 	var image string
-	if worker, ok := runner.Executor.(interface{ ServiceImage() string }); ok {
-		image = worker.ServiceImage()
+	if worker, ok := runner.Executor.(interface{ ServiceImage(bool) string }); ok {
+		image = worker.ServiceImage(stage.NativeWorker(&description, staged.Platform))
 	}
 	if description.Application != nil && image == "" {
-		return execution.Action{}, fmt.Errorf("test.application needs a worker with native application support; use the embedded worker")
+		return execution.Action{}, fmt.Errorf("test.application needs a worker with native application support")
 	}
 	for _, service := range stage.RuntimeEntries(&description) {
 		program, found := action.Beside.Programs[service.GetName()]

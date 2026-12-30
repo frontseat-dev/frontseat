@@ -34,7 +34,20 @@ func TestNativeApplicationHasItsOwnRootWithoutAnImage(t *testing.T) {
 	d := &runnerv1.RunnerSandbox{Application: &runnerv1.RunnerService{Name: "application", Service: &typev1.Service{}}}
 	programs := map[string]execution.Action{"application": {Arguments: []string{"bin/app"}, Told: setup}}
 	result, err := Runtimes(execution.Action{}, d, programs)
+	if result.Platform[execution.RunnerProperty] != "native-v1" {
+		t.Fatal("an old worker can silently ignore test.application")
+	}
 	if err != nil || d.Application.Program == nil || d.Application.Program.Image != "" || result.Prepared[RuntimeDirectory+"/application"].Told == nil {
 		t.Fatalf("application: %v %v", d, err)
+	}
+}
+
+func TestDarwinServiceUsesNativeQueue(t *testing.T) {
+	for _, os := range []string{"linux", "darwin"} {
+		a := execution.Action{Platform: map[string]string{"OSFamily": os, execution.RunnerProperty: execution.RunnerSandboxes}}
+		r, err := Runtimes(a, &runnerv1.RunnerSandbox{Services: []*runnerv1.RunnerService{{Name: "backend"}}}, nil)
+		if err != nil || (r.Platform[execution.RunnerProperty] == execution.RunnerNative) != (os == "darwin") {
+			t.Errorf("%s: %v %v", os, r.Platform, err)
+		}
 	}
 }

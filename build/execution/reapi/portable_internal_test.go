@@ -182,9 +182,18 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 
 type serviceRunner struct{ LocalRunner }
 
-func TestOnlyEmbeddedWorkersSupplyTheLocalServiceImage(t *testing.T) {
+func TestNativeAndEmbeddedWorkersSupplyTheLocalServiceImage(t *testing.T) {
 	local := Grid{local: serviceRunner{}}
-	if local.ServiceImage() == "" || new(Grid).ServiceImage() != "" {
+	if local.ServiceImage(false) == "" || new(Grid).ServiceImage(false) != "" || new(Grid).ServiceImage(true) != local.ServiceImage(true) {
 		t.Fatal("incorrect service image selection")
+	}
+}
+
+func TestNativeWorkerUsesPortableTestSetup(t *testing.T) {
+	a := execution.Action{Arguments: []string{"test"}, Told: []byte("setup"), Platform: map[string]string{execution.RunnerProperty: "native-v1"}, Prepared: map[string]execution.Action{"app": {}}}
+	for _, g := range []*Grid{{}, {local: serviceRunner{}}} {
+		if !g.portable(a) || g.wireAction(a).Arguments[0] != "/bin/sh" {
+			t.Fatal("native worker received a bare test command")
+		}
 	}
 }

@@ -286,6 +286,19 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+- Native tests need an explicit worker queue, the same staged command on
+  both paths and a private build directory. A timed-out command must end
+  before another probe starts. Report exhausted probes as failed
+  preconditions so the client never retries the entire test. Held by `TestDarwinServiceUsesNativeQueue`,
+  `TestNativeWorkerUsesPortableTestSetup`,
+  `TestNativeWorkerRejectsInputOutsideItsBuildDirectory`,
+  `TestWindowReadinessNeedsNoPort`, `TestProbeBlocks`,
+  `TestNativeWindowProbeUsesApplicationEnvironment`,
+  `TestReadinessRequiresAllChecksInOneRound`,
+  `TestLivenessCountsConsecutiveFailures`,
+  `TestProbeFailureReachesTheClientWithoutAnExitStatus` and
+  `TestTimedOutCommandCannotOverlapTheNextRound`.
+
 - The embedded worker starts the Component's `test.application` in its own
   root, preserving the program alias. Its ports and service routes share
   reservations until cleanup, including when the daemon disconnects.
@@ -301,7 +314,7 @@ Embedded tests previously refused prepared services. Use a private
 Linux volume for each program, check its image and API, and mount only
 the granted endpoint sockets. Validate all grants before sharing a
 listener. Check links through the prepared root. Covered by
-`TestOnlyEmbeddedWorkersSupplyTheLocalServiceImage`,
+`TestNativeAndEmbeddedWorkersSupplyTheLocalServiceImage`,
 `TestPreparedServiceRunsInItsOwnContainer`,
 `TestProgramRequiresItsOwnRootImageAndAPI`,
 `TestOnlyTheGrantedServiceSocketIsMounted`,

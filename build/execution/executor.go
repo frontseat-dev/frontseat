@@ -95,6 +95,8 @@ const (
 	// makes a runner sandbox for each action advertise it.
 	RunnerProperty  = "frontseat-runner"
 	RunnerSandboxes = "sandbox-v2"
+	// RunnerNative selects a trusted worker that supervises a native program.
+	RunnerNative    = "native-v1"
 	NetworkProperty = "network"
 	Egress          = "egress"
 )

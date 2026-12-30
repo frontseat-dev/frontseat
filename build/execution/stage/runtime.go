@@ -28,6 +28,12 @@ func RuntimeEntries(d *runnerv1.RunnerSandbox) []*runnerv1.RunnerService {
 // directory. Each retains ordinary REAPI input composition and collision
 // checks; the complete closure is included in the action's key.
 func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, programs map[string]execution.Action) (execution.Action, error) {
+	if NativeWorker(description, action.Platform) {
+		platform := make(map[string]string, len(action.Platform)+1)
+		maps.Copy(platform, action.Platform)
+		platform[execution.RunnerProperty] = execution.RunnerNative
+		action.Platform = platform
+	}
 	if action.Prepared == nil {
 		action.Prepared = map[string]execution.Action{}
 	}
@@ -74,4 +80,9 @@ func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, prog
 	}
 	action.Written = put(action.Written, RunnerSandbox, execution.Written{Content: encoded})
 	return action, nil
+}
+
+// NativeWorker prevents an older runner from ignoring required health checks.
+func NativeWorker(d *runnerv1.RunnerSandbox, platform map[string]string) bool {
+	return platform["OSFamily"] == "darwin" || d.Application != nil || slices.ContainsFunc(d.Services, func(s *runnerv1.RunnerService) bool { return s.GetReadiness() != nil || s.GetLiveness() != nil })
 }

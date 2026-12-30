@@ -129,3 +129,11 @@ func TestEndpointSelection(t *testing.T) {
 		t.Fatal("remote engine accepted")
 	}
 }
+
+func TestTimedOutCommandCannotOverlapTheNextRound(t *testing.T) {
+	p := fixture()
+	r := p.Services[0]
+	r.Readiness = &runnerv1.ProbePolicy{PeriodSeconds: 2, TimeoutSeconds: 1, FailureThreshold: 2}
+	r.Service.Ready = []*typev1.ServiceReady{{Check: &typev1.ServiceReady_Command{Command: &typev1.ServiceCommandReady{Arguments: []string{"sh", "-ec", `if test -f /tmp/first; then ! kill -0 "$(cat /tmp/first)" 2>/dev/null; else echo $$ > /tmp/first; exec sleep 30; fi`}}}}}
+	runFixture(t, p)
+}

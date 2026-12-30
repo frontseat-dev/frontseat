@@ -40,9 +40,9 @@ func Embedded(ctx context.Context, storage *grpc.ClientConn, runner LocalRunner)
 }
 
 // ServiceImage uses the same pinned Debian base as grid/buildbarn/Dockerfile.
-// Remote workers already provide their preparation image in the platform.
-func (g *Grid) ServiceImage() string {
-	if g.local == nil {
+// Legacy sandbox workers supply their own image through the platform.
+func (g *Grid) ServiceImage(native bool) string {
+	if g.local == nil && !native {
 		return ""
 	}
 	return "docker://docker.io/library/buildpack-deps:bookworm-scm@sha256:f72a59dae9cb6862c944362ab93ec2d99cda8d2b8dbbabfb4b0b8a2ae832ebae"
@@ -55,12 +55,16 @@ func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsL
 // RequiresPreparation ensures host tools are checked on in-memory hits.
 func (g *Grid) RequiresPreparation() bool { return g.local != nil }
 
+func servicePlatform(value string) bool {
+	return value == execution.RunnerSandboxes || value == execution.RunnerNative
+}
+
 func (d *description) localAction(a execution.Action, request *repb.Action, hosts *hostReads) error {
 	version, record := a.Platform[execution.ObserveProperty]
 	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
 		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
 	}
-	if len(a.Prepared) != 0 && (a.Platform[execution.RunnerProperty] != execution.RunnerSandboxes || a.Told == nil) {
+	if len(a.Prepared) != 0 && (!servicePlatform(a.Platform[execution.RunnerProperty]) || a.Told == nil) {
 		return fmt.Errorf("%s runs prepared service programs and requires a compatible remote worker", a.Label)
 	}
 	if a.Changes {
@@ -68,7 +72,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 	}
 	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
 	for k, v := range a.Platform {
-		if k == execution.RunnerProperty && v == execution.RunnerSandboxes && a.Told != nil && !record {
+		if k == execution.RunnerProperty && servicePlatform(v) && a.Told != nil && !record {
 			continue
 		}
 		if k == execution.ObserveProperty {
@@ -111,7 +115,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 		}
 		salt += ":" + hash
 	}
-	if a.Platform[execution.RunnerProperty] == execution.RunnerSandboxes {
+	if servicePlatform(a.Platform[execution.RunnerProperty]) {
 		helper, err := confine.Services()
 		if err != nil {
 			return fmt.Errorf("%s: %w", a.Label, err)

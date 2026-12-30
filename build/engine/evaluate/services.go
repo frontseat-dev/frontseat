@@ -327,7 +327,13 @@ func besideOf(component entity.Ref, file manifest, declared map[entity.Ref][]ent
 				said.Environment[name] = bindings[name]
 			}
 		}
-		for _, ready := range said.Ready {
+		live := cloneChecks(l.LiveChecks)
+		if len(live) > 0 {
+			if err := testservice.Application(&typev1.Service{Ports: said.Ports, Ready: live}); err != nil {
+				return nil, nil, l.Mistake(fmt.Errorf("liveness: %w", err))
+			}
+		}
+		for _, ready := range append(slices.Clone(said.Ready), live...) {
 			arguments := ready.GetCommand().GetArguments()
 			for i, argument := range arguments {
 				if arguments[i], err = fill(argument); err != nil {
@@ -338,7 +344,7 @@ func besideOf(component entity.Ref, file manifest, declared map[entity.Ref][]ent
 		if said.Timeout == nil {
 			said.Timeout = durationpb.New(defaultReady)
 		}
-		sandbox.Services = append(sandbox.Services, &runnerv1.RunnerService{Name: names[ref], Entity: ref.String(), Service: said, Routes: routes})
+		sandbox.Services = append(sandbox.Services, &runnerv1.RunnerService{Name: names[ref], Entity: ref.String(), Service: said, Routes: routes, Readiness: probePolicy(l.Readiness), Liveness: probePolicy(l.Liveness), LiveChecks: live})
 	}
 	routes, environment, endpoints, err := directRoutes(component, declared, services, apis, names)
 	if err != nil {
@@ -609,8 +615,22 @@ func addApplication(given *plan.Beside, app config.Service) error {
 		}
 		said.Environment[key] = given.Environment[key]
 	}
-	sandbox.Application = &runnerv1.RunnerService{Name: "application", Entity: app.Entity.String(), Service: said}
+	sandbox.Application = &runnerv1.RunnerService{Name: "application", Entity: app.Entity.String(), Service: said, Readiness: probePolicy(app.Readiness), Liveness: probePolicy(app.Liveness), LiveChecks: cloneChecks(app.LiveChecks)}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&sandbox)
 	given.Sandbox = data
 	return err
+}
+
+func probePolicy(p *config.Probe) *runnerv1.ProbePolicy {
+	if p == nil {
+		return nil
+	}
+	return &runnerv1.ProbePolicy{PeriodSeconds: p.PeriodSeconds, TimeoutSeconds: p.TimeoutSeconds, FailureThreshold: p.FailureThreshold}
+}
+func cloneChecks(checks []*typev1.ServiceReady) []*typev1.ServiceReady {
+	var out []*typev1.ServiceReady
+	for _, c := range checks {
+		out = append(out, proto.Clone(c).(*typev1.ServiceReady))
+	}
+	return out
 }

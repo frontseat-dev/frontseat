@@ -4,12 +4,15 @@ package servicebridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"regexp"
+	"syscall"
 	"time"
 
 	"github.com/frontseat-dev/frontseat/common/confine"
@@ -29,8 +32,28 @@ func Run() {
 		}
 		return
 	}
-	if len(args) == 4 && args[0] == "probe" {
-		if !Probe(context.Background(), args[1], args[2], args[3]) {
+	if len(args) >= 3 && args[0] == "bounded" {
+		limit, err := time.ParseDuration(args[1])
+		if err != nil || limit <= 0 {
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		cmd := exec.Command(args[2], args[3:]...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if ok, _ := Command(ctx, cmd); !ok {
+			os.Exit(1)
+		}
+		return
+	}
+	if (len(args) == 4 || len(args) == 5) && args[0] == "probe" {
+		limit := 2 * time.Second
+		if len(args) == 5 {
+			limit, _ = time.ParseDuration(args[4])
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		if !Probe(ctx, args[1], args[2], args[3]) {
 			os.Exit(1)
 		}
 		return
@@ -44,10 +67,9 @@ func Run() {
 
 // Probe checks the same loopback endpoint in the container or on the test worker.
 func Probe(ctx context.Context, addr, path, body string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
+
 	if path == "" {
-		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", addr)
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return false
 		}
@@ -73,4 +95,35 @@ func Probe(ctx context.Context, addr, path, body string) bool {
 	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	match, e := regexp.Match(body, data)
 	return err == nil && e == nil && match
+}
+
+// Command reaps the entire probe group on completion or timeout. Closing
+// the engine exec stream alone would leave the command in the container.
+func Command(ctx context.Context, cmd *exec.Cmd) (bool, error) {
+	var err error
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err = cmd.Start(); err != nil {
+		return false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		if e := confine.SignalGroup(cmd.Process.Pid, syscall.SIGKILL); e != nil {
+			return false, e
+		}
+		<-done
+		return false, ctx.Err()
+	}
+	if e := confine.SignalGroup(cmd.Process.Pid, syscall.SIGKILL); e != nil {
+		return false, e
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return false, nil
+	}
+	return err == nil, err
 }

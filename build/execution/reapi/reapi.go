@@ -519,7 +519,7 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 		}
 		running, ran := telemetry.Start(ctx, "grid.run")
 		if g.local != nil {
-			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.record, action.Platform[execution.RunnerProperty] == execution.RunnerSandboxes, action.CPU, action.MemoryBytes)
+			done, err = g.local.Run(running, actionEntry.Digest.ToProto(), made.request, made.record, servicePlatform(action.Platform[execution.RunnerProperty]), action.CPU, action.MemoryBytes)
 		} else {
 			// Scheduling hints belong to Execute alone. Neither the command
 			// nor its platform should change when estimates are adjusted.

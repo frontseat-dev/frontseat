@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -65,16 +66,7 @@ func TestNativeApplicationReadinessAndCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			root := r.Program.Root
-			if err := os.MkdirAll(root+"/.frontseat", 0755); err != nil {
-				t.Fatal(err)
-			}
-			setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp", Environment: []confine.Variable{{Name: "TEST_APP_PORT", Parts: []string{strconv.Itoa(port)}}, {Name: "MODE", Parts: []string{mode}}}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(root+"/"+confine.ActionFile, setup, 0644); err != nil {
-				t.Fatal(err)
-			}
+			stageApplicationEnv(t, root, []confine.Variable{{Name: "TEST_APP_PORT", Parts: []string{strconv.Itoa(port)}}, {Name: "MODE", Parts: []string{mode}}})
 			exe, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
@@ -209,5 +201,50 @@ func TestNativeApplicationCannotListenOnARoutedPort(t *testing.T) {
 	app.Service.Ports["http"] = d.Routes[0].LocalPort
 	if validate(d) == nil {
 		t.Fatal("accepted a routed port")
+	}
+}
+
+func TestNativeWindowProbeUsesApplicationEnvironment(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageApplicationEnv(t, root, []confine.Variable{{Name: "WINDOW", Parts: []string{"visible"}}})
+	for _, tc := range []struct {
+		script string
+		ok     bool
+	}{
+		{`test "$WINDOW" = visible`, true},
+		{"exit 1", false},
+		{"sleep 20", false},
+	} {
+		limit := 10 * time.Second
+		if tc.script == "sleep 20" {
+			limit = 300 * time.Millisecond
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
+		if err := os.WriteFile(root+"/probe", []byte("#!/bin/sh\n"+tc.script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := commandProbe(ctx, root, ".", []string{"./probe"})
+		cancel()
+		if got != tc.ok || (tc.ok && err != nil) {
+			t.Fatalf("%s: %v %v", tc.script, got, err)
+		}
+	}
+}
+
+func stageApplicationEnv(t *testing.T, root string, env []confine.Variable) {
+	t.Helper()
+	file := filepath.Join(root, confine.ActionFile)
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp", Environment: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, setup, 0644); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -113,6 +114,10 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 	}
 	for _, service := range plan.Services {
 		if err := s.start(ctx, service); err != nil {
+			var failure probeFailure
+			if errors.As(err, &failure) {
+				fmt.Fprintf(os.Stdout, "%c%s", confine.ProbeFailed, failure.Error())
+			}
 			if errors.Is(err, errDarwin) {
 				_, _ = os.Stdout.Write([]byte{confine.ServiceDarwin})
 			}
@@ -133,7 +138,12 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 			defer func() { err = errors.Join(err, app.close()) }()
 		}
 		if err != nil {
-			_, _ = os.Stdout.Write([]byte{confine.ApplicationFailed})
+			var failure probeFailure
+			if errors.As(err, &failure) {
+				fmt.Fprintf(os.Stdout, "%c%s", confine.ProbeFailed, failure.Error())
+			} else {
+				_, _ = os.Stdout.Write([]byte{confine.ApplicationFailed})
+			}
 			return fmt.Errorf("start test.application: %w", err)
 		}
 		exited = app.done
@@ -146,12 +156,42 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 	if _, err := os.Stdout.Write([]byte{confine.ServiceReady}); err != nil {
 		return err
 	}
+	live, stopLive := context.WithCancel(ctx)
+	var watches sync.WaitGroup
+	defer func() { stopLive(); watches.Wait() }()
+	unhealthy := make(chan error, 1)
+	watch := func(r *runnerv1.RunnerService, run probe) {
+		if r.Liveness == nil {
+			return
+		}
+		watches.Go(func() {
+			err := rounds(live, r.Entity, "liveness", r.Liveness, r.LiveChecks, run)
+			if live.Err() == nil {
+				select {
+				case unhealthy <- err:
+				default:
+				}
+			}
+		})
+	}
+	for _, r := range plan.Services {
+		watch(r, s.containerProbe(r, s.services[r.Name].id))
+	}
+	if app != nil {
+		watch(plan.Application, app.probe(plan.Application))
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-unhealthy:
+			var failure probeFailure
+			if errors.As(err, &failure) {
+				fmt.Fprint(os.Stdout, failure.Error())
+			}
+			return err
 		case <-exited:
 			return app.exited()
 		case err := <-s.failed:

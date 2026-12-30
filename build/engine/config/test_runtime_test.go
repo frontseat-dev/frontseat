@@ -75,3 +75,38 @@ func TestNativeTestApplicationSelectsAProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowReadinessNeedsNoPort(t *testing.T) {
+	for _, tc := range []struct {
+		ready string
+		ok    bool
+	}{
+		{"command: [bin/ui, check-window]", true},
+		{"port: missing", false},
+		{"command: []", false},
+	} {
+		_, err := config.Read(t.Context(), "repo", runtimeCatalog("      application: {program: ':custom.ui', ready: [{"+tc.ready+"}]}\n"))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.ready, err)
+		}
+	}
+}
+
+func TestProbeBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		probe string
+		ok    bool
+	}{
+		{"readiness: {checks: [{command: [bin/check]}], periodSeconds: 1, timeoutSeconds: 2, failureThreshold: 3}, liveness: {checks: [{command: [bin/live]}]}", true},
+		{"readiness: {checks: [{command: [bin/check]}]}, ready: [{command: [other]}]", false},
+		{"readiness: {checks: [{command: [bin/check]}], periodSeconds: 0}", false},
+		{"ready: [{command: [bin/check]}], liveness: {checks: [{port: missing}]}", false},
+		{"ready: [{command: [bin/check]}], liveness: {checks: []}", false},
+		{"ready: [{command: [bin/check]}], liveness: {checks: [{command: [bin/check]}], typo: 5}", false},
+	} {
+		_, err := config.Read(t.Context(), "repo", runtimeCatalog("      application: {program: ':custom.ui', "+tc.probe+"}\n"))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.probe, err)
+		}
+	}
+}

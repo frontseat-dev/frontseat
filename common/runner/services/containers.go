@@ -20,7 +20,7 @@ import (
 	"github.com/moby/moby/client"
 
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
-	"github.com/frontseat-dev/frontseat/common/runner/testservice"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 const BridgePath = "/frontseat/bridge"
@@ -187,44 +187,40 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 		}
 	}
 	s.services[r.Name] = instance{id, volumes, spec.Ports}
-	ctx, cancel = context.WithTimeout(ctx, spec.Timeout.AsDuration())
-	defer cancel()
-	for _, check := range spec.Ready {
+	return awaitReady(ctx, r, s.containerProbe(r, id))
+}
+func (s *session) containerProbe(r *runnerv1.RunnerService, id string) probe {
+	var previous string
+	return func(ctx context.Context, check *typev1.ServiceReady) (bool, error) {
+		if previous != "" {
+			state, err := s.cli.ExecInspect(ctx, previous, client.ExecInspectOptions{})
+			if err != nil || state.Running {
+				return false, err
+			}
+			previous = ""
+		}
+		deadline, _ := ctx.Deadline()
+		limit := time.Until(deadline).String()
 		cmd := check.GetCommand().GetArguments()
 		if len(cmd) > 0 && r.Program != nil {
 			cmd = programCommand(r.Program, cmd, false)
 		}
 		if len(cmd) == 0 {
-			h := check.GetHttp()
-			path := h.GetPath()
-			if h != nil && path == "" {
-				path = "/"
-			}
-			cmd = []string{BridgePath, "probe", loopback(spec.Ports[testservice.PortOf(check)]), path, h.GetBody()}
+			addr, path, body := endpoint(r, check)
+			cmd = []string{BridgePath, "probe", addr, path, body, limit}
+		} else {
+			cmd = append([]string{BridgePath, "bounded", limit}, cmd...)
 		}
-		for {
-			ok, err := s.probe(ctx, id, cmd)
-			if err != nil {
-				return err
-			}
-			if ok {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("readiness: %w", ctx.Err())
-			case <-time.After(150 * time.Millisecond):
-			}
-		}
+		return s.probe(ctx, id, cmd, &previous)
 	}
-	return nil
 }
 
-func (s *session) probe(ctx context.Context, id string, cmd []string) (bool, error) {
+func (s *session) probe(ctx context.Context, id string, cmd []string, previous *string) (bool, error) {
 	exec, err := s.cli.ExecCreate(ctx, id, client.ExecCreateOptions{Cmd: cmd, AttachStdout: true})
 	if err != nil {
 		return false, err
 	}
+	*previous = exec.ID
 	conn, err := s.cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return false, err
@@ -236,6 +232,9 @@ func (s *session) probe(ctx context.Context, id string, cmd []string) (bool, err
 		return false, err
 	}
 	result, err := s.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
+	if err == nil && !result.Running {
+		*previous = ""
+	}
 	return !result.Running && result.ExitCode == 0, err
 }
 

@@ -62,6 +62,9 @@ func validate(d *runnerv1.RunnerSandbox) error {
 			return fmt.Errorf("service %s: %w", s.GetName(), err)
 		}
 		s.Routes = listeners(s.Routes)
+		if err := validatePolicies(s); err != nil {
+			return err
+		}
 		before[s.GetName()] = s
 	}
 	if err := checkRoutes(d.GetRoutes(), before, d.GetApplication().GetService().GetPorts()); err != nil {
@@ -79,17 +82,16 @@ func validate(d *runnerv1.RunnerSandbox) error {
 			len(p.Arguments) == 0 || p.Arguments[0] == "" {
 			return fmt.Errorf("invalid native test application")
 		}
-		if err := testservice.Program(app.Service); err != nil {
+		if err := testservice.Application(app.Service); err != nil {
+			return err
+		}
+		if err := validatePolicies(app); err != nil {
 			return err
 		}
 		if app.Service.GetTimeout().AsDuration() <= 0 || len(app.Service.Environment) > 0 || len(app.Service.Writable) > 0 || app.Service.User != "" || len(app.Service.Apis) > 0 || len(app.Service.Exports) > 0 {
 			return fmt.Errorf("invalid application settings")
 		}
-		for _, check := range app.Service.Ready {
-			if check.GetCommand() != nil {
-				return fmt.Errorf("unsupported application readiness check")
-			}
-		}
+
 	}
 	d.Routes = listeners(d.Routes)
 	return nil

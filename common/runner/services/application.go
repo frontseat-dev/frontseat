@@ -19,6 +19,7 @@ import (
 	"github.com/frontseat-dev/frontseat/common/runner/servicebridge"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/core/lockfile"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 // The application is a peer of the test. Its prepared root lives beside
@@ -95,30 +96,31 @@ func startApplication(ctx context.Context, r *runnerv1.RunnerService) (*applicat
 	}
 	a.cmd = cmd
 	go func() { a.result = cmd.Wait(); close(a.done) }()
-	ready, cancel := context.WithTimeout(ctx, r.Service.Timeout.AsDuration())
+	ready, cancel := context.WithCancel(ctx)
 	defer cancel()
-	for _, check := range r.Service.Ready {
-		http := check.GetHttp()
-		path := http.GetPath()
-		if http != nil && path == "" {
-			path = "/"
+	go func() {
+		select {
+		case <-a.done:
+			cancel()
+		case <-ready.Done():
 		}
-		addr := loopback(r.Service.Ports[testservice.PortOf(check)])
-		for !servicebridge.Probe(ready, addr, path, http.GetBody()) {
-			select {
-			case <-a.done:
-				return a, a.exited()
-			case <-ready.Done():
-				return a, fmt.Errorf("test application readiness at %s: %w", addr, ready.Err())
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	}
+	}()
+	err = awaitReady(ready, r, a.probe(r))
 	select {
 	case <-a.done:
 		return a, a.exited()
 	default:
-		return a, ctx.Err()
+		return a, err
+	}
+}
+
+func (a *application) probe(r *runnerv1.RunnerService) probe {
+	return func(ctx context.Context, check *typev1.ServiceReady) (bool, error) {
+		if c := check.GetCommand(); c != nil {
+			return commandProbe(ctx, filepath.Join(a.dir, "root"), r.Program.Directory, c.Arguments)
+		}
+		addr, path, body := endpoint(r, check)
+		return servicebridge.Probe(ctx, addr, path, body), nil
 	}
 }
 
@@ -159,4 +161,16 @@ func holdPorts(ctx context.Context, dir string, d *runnerv1.RunnerSandbox) (func
 		}
 	}
 	return release, nil
+}
+
+// Every attempt uses the program's staged root and a separate process group.
+func commandProbe(ctx context.Context, root, dir string, args []string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	cmd, err := confine.NativeApplication(root, dir, args)
+	if err != nil {
+		return false, err
+	}
+	return servicebridge.Command(ctx, cmd)
 }

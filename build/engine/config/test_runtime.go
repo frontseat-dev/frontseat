@@ -48,19 +48,14 @@ func readTestRuntime(file place, directory string, ref entity.Ref, node *yaml.No
 			}
 			for j := 0; j < len(said.Content); j += 2 {
 				switch said.Content[j].Value {
-				case "program", "ports", "ready", "ready-timeout", "environment":
+				case "program", "ports", "ready", "ready-timeout", "environment", "readiness", "liveness":
 				default:
 					return wrong(said.Content[j].Line, "test.application takes no key %s", said.Content[j].Value)
 				}
 			}
-			app, err := readService(file, directory, ref, said)
+			app, err := readProgramOrService(file, directory, ref, said, testservice.Application)
 			if err != nil {
 				return TestRuntime{}, err
-			}
-			for _, check := range app.Said.Ready {
-				if check.GetCommand() != nil {
-					return wrong(said.Line, "test.application readiness checks use http or port")
-				}
 			}
 			out.Application = &app
 		case "inputs", "tools":

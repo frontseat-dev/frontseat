@@ -43,7 +43,9 @@ type Service struct {
 	// Said is what is said of it, in the one shape a service has: what
 	// was written beside As, as it is read here; and, once the plugin
 	// that claims As has answered, the whole of it.
-	Said *typev1.Service
+	Said                *typev1.Service
+	Readiness, Liveness *Probe
+	LiveChecks          []*typev1.ServiceReady
 }
 
 // Mistake is a mistake in what is said of the service, where it is
@@ -55,6 +57,8 @@ func (service Service) Mistake(err error) *model.Mistake {
 // serviceValues is what each key of a service takes, as a mistake says
 // it; a key it does not hold is refused, with the keys it holds.
 var serviceValues = map[string]string{
+	"readiness":     "checks and their startup policy",
+	"liveness":      "checks and their runtime policy",
 	"as":            "a name: what a plugin of the repository starts",
 	"endpoints":     "names, each with an address of {host} and one of its ports",
 	"program":       "an action reference naming one program",
@@ -183,6 +187,9 @@ func apiOf(written, namespace string) (entity.Ref, error) {
 // (testservice.Shaped). A key written to say nothing is refused: what is
 // written is kept by the plugin as it is, and nothing cannot be kept.
 func readService(file place, directory string, ref entity.Ref, node *yaml.Node) (Service, error) {
+	return readProgramOrService(file, directory, ref, node, testservice.Program)
+}
+func readProgramOrService(file place, directory string, ref entity.Ref, node *yaml.Node, validate func(*typev1.Service) error) (Service, error) {
 	mistake := func(line int, format string, a ...any) (Service, error) {
 		return Service{}, file.at(line, format, a...)
 	}
@@ -280,6 +287,20 @@ func readService(file place, directory string, ref entity.Ref, node *yaml.Node) 
 				}
 			}
 			nothing = ready == 0
+		case "readiness", "liveness":
+			policy, items, err := readProbe(val)
+			if err != nil {
+				return mistake(key.Line, "service.%s: %v", key.Value, err)
+			}
+			checks = items
+			if key.Value == "readiness" {
+				if len(said.Ready) > 0 || said.Timeout != nil {
+					return mistake(key.Line, "readiness cannot be combined with ready or ready-timeout")
+				}
+				service.Readiness = policy
+			} else {
+				service.Liveness = policy
+			}
 		case "ready":
 			if written {
 				checks, read = readReady(val)
@@ -323,6 +344,9 @@ func readService(file place, directory string, ref entity.Ref, node *yaml.Node) 
 		if key.Value == "apis" {
 			said.Apis = apis
 		}
+		if service.Readiness != nil && (key.Value == "ready" || key.Value == "ready-timeout") {
+			return mistake(key.Line, "readiness cannot be combined with ready or ready-timeout")
+		}
 		if key.Value == "ready-timeout" {
 			said.Timeout = durationpb.New(ready)
 		}
@@ -338,7 +362,16 @@ func readService(file place, directory string, ref entity.Ref, node *yaml.Node) 
 			default:
 				return mistake(key.Line, "service.ready[%d] is one of port, http or command", n)
 			}
-			said.Ready = append(said.Ready, check)
+			if key.Value == "liveness" {
+				service.LiveChecks = append(service.LiveChecks, check)
+			} else {
+				said.Ready = append(said.Ready, check)
+			}
+		}
+	}
+	if service.Program != "" && len(service.LiveChecks) > 0 {
+		if err := testservice.Application(&typev1.Service{Ports: said.Ports, Ready: service.LiveChecks}); err != nil {
+			return mistake(node.Line, "liveness: %v", err)
 		}
 	}
 	// Who says how it is started is named: nothing is started by a form
@@ -362,7 +395,7 @@ func readService(file place, directory string, ref entity.Ref, node *yaml.Node) 
 		if _, err := model.ParseReference("", directory, service.Program); err != nil {
 			return Service{}, service.Mistake(err)
 		}
-		if err := testservice.Program(said); err != nil {
+		if err := validate(said); err != nil {
 			return Service{}, service.Mistake(err)
 		}
 	}
@@ -370,4 +403,44 @@ func readService(file place, directory string, ref entity.Ref, node *yaml.Node) 
 		return Service{}, service.Mistake(err)
 	}
 	return service, nil
+}
+
+// Probe controls repeated checks independently of the provider plugin.
+type Probe struct{ PeriodSeconds, TimeoutSeconds, FailureThreshold int32 }
+
+func readProbe(n *yaml.Node) (*Probe, []ready, error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, nil, errors.New("expected a map")
+	}
+	p := &Probe{PeriodSeconds: 10, TimeoutSeconds: 10, FailureThreshold: 3}
+	var checks []ready
+	for i := 0; i < len(n.Content); i += 2 {
+		key, v := n.Content[i].Value, n.Content[i+1]
+		if key == "checks" {
+			var ok bool
+			checks, ok = readReady(v)
+			if !ok {
+				return nil, nil, errors.New("invalid checks")
+			}
+			continue
+		}
+		x, ok := whole[int32](v)
+		if !ok || x < 1 || x > 3600 {
+			return nil, nil, errors.New(key + " must be an integer from 1 to 3600")
+		}
+		switch key {
+		case "periodSeconds":
+			p.PeriodSeconds = x
+		case "timeoutSeconds":
+			p.TimeoutSeconds = x
+		case "failureThreshold":
+			p.FailureThreshold = x
+		default:
+			return nil, nil, errors.New("unknown probe setting " + key)
+		}
+	}
+	if len(checks) == 0 {
+		return nil, nil, errors.New("checks must be a nonempty list")
+	}
+	return p, checks, nil
 }
