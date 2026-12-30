@@ -50,7 +50,23 @@ if (!offline && process.env.HOME && fs.existsSync(require("node:path").join(proc
     // a default project pnpmfile. The global registration owns the module.
     args.splice(index, 1, "--config.global-pnpmfile=" + hook, "--config.pnpmfile=" + hook);
 }
-const ran = spawnSync("pnpm", [...args, "--config.registry=" + url.href], { stdio: "inherit" });
+// The macOS recorder can give identical executables the same file identity.
+// pnpm's standalone binary switches to dlx when macOS names it pnpx.
+// Use the pinned distribution's entry module with the staged Node instead.
+function command() {
+    if (process.platform === "darwin") {
+        const path = require("node:path");
+        for (const dir of process.env.PATH.split(path.delimiter)) {
+            if (!fs.existsSync(path.join(dir, "pnpm"))) continue;
+            const entry = path.join(dir, "dist/pnpm.mjs");
+            if (fs.existsSync(entry)) return [process.execPath, entry];
+            break;
+        }
+    }
+    return ["pnpm"];
+}
+const [program, ...prefix] = command();
+const ran = spawnSync(program, [...prefix, ...args, "--config.registry=" + url.href], { stdio: "inherit" });
 if (ran.error) throw ran.error;
 if (ran.signal) process.kill(process.pid, ran.signal);
 if (ran.status !== 0) process.exit(ran.status);

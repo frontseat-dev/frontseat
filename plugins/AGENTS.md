@@ -82,6 +82,10 @@ On standard REAPI the worker reports no file reads. Maven confirms each upstream
 
 ## The plugins
 
+On macOS, identical pnpm and pnpx executables could start an install as
+pnpx. Use the staged distribution’s pnpm entry module where present.
+The standalone alias case in `plugins/pnpm/registry.test.cjs` checks this.
+
 | The mistake | The check |
 |---|---|
 | A Backstage install that locked @swc/core 1.16.13 built, and every test failed on the workers with "Failed to load native binding": 1.16.12 to 1.16.16 cache their native addon only beneath directories each of which is root's or the user's own, which a worker's sandbox shows as another's, and the opt-out the plugin sets came in 1.16.17. | The Backstage plugin refuses such a lock by name, at its line, with the upgrade (`a_lock_of_an_swc_that_cannot_load_on_a_worker_is_refused`, its controls 1.15.41, 1.16.17 and 1.16.22). |
