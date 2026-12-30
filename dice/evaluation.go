@@ -19,9 +19,11 @@ const (
 	ready
 	blocked
 	succeeded
+	reused
 	failed
 )
 
+// NewEvaluation takes a validity predicate that may run concurrently on workers.
 func NewEvaluation[K comparable, V any](g *Topology[K], valid func(V) bool) *Evaluation[K, V] {
 	n := len(g.needs)
 	return &Evaluation[K, V]{Topology: g, valid: valid, values: make([]V, n), next: make([]int, n), state: make([]phase, n)}
@@ -33,7 +35,7 @@ func (e *Evaluation[K, V]) Seed(i int, value V) {
 	if e.state[i] != waiting || !e.valid(value) {
 		panic("dice: invalid declared seed")
 	}
-	e.values[i], e.state[i] = value, succeeded
+	e.values[i], e.state[i] = value, reused
 }
 
 // Start releases roots and computations whose prerequisites were seeded.
@@ -44,7 +46,7 @@ func (e *Evaluation[K, V]) Start(release func(int)) {
 }
 
 func (e *Evaluation[K, V]) Complete(i int) bool {
-	return e.state[i] == succeeded || e.state[i] == failed
+	return e.state[i].successful() || e.state[i] == failed
 }
 
 // Value returns the immutable result of a completed computation.
@@ -59,15 +61,52 @@ func (e *Evaluation[K, V]) BlockedBy(i int) (int, bool) {
 	return e.needs[i][e.next[i]], true
 }
 
+func (p phase) successful() bool { return p == succeeded || p == reused }
+
+// Unchanged is relative to this evaluation's baseline. It never travels
+// with a value copied into another evaluation.
+func (e *Evaluation[K, V]) Unchanged(i int) bool { return e.state[i] == reused }
+
+// Resolution carries the worker's decision to the dispatcher. Keeping it
+// outside the graph until publication lets other prerequisites finish concurrently.
+type Resolution[V any] struct {
+	slot  *phase
+	value V
+	state phase
+}
+
+func (r Resolution[V]) Value() V        { return r.value }
+func (r Resolution[V]) Unchanged() bool { return r.state == reused }
+
+// Result validates a fresh computation before any equality comparison.
+func (e *Evaluation[K, V]) Result(i int, value V) Resolution[V] {
+	if !e.valid(value) {
+		return Resolution[V]{&e.state[i], value, failed}
+	}
+	return Resolution[V]{&e.state[i], value, succeeded}
+}
+
+// Replay accepts a previously verified cache answer for a released key.
+func (e *Evaluation[K, V]) Replay(i int, value V) Resolution[V] {
+	r := e.Result(i, value)
+	if r.state == succeeded {
+		r.state = reused
+	}
+	return r
+}
+
 // Publish makes a released computation's result visible to consumers.
 // Failures release blocked consumers for reporting without running them.
-func (e *Evaluation[K, V]) Publish(i int, value V, release func(int)) {
+func (e *Evaluation[K, V]) Publish(i int, result Resolution[V], release func(int)) {
+	if result.slot != &e.state[i] {
+		panic("dice: resolution belongs to another evaluation or key")
+	}
 	if e.state[i] != ready && e.state[i] != blocked {
 		panic("dice: publication without release")
 	}
-	e.values[i] = value
-	if e.state[i] == ready && e.valid(value) {
-		e.state[i] = succeeded
+	e.values[i] = result.value
+	if e.state[i] == ready && result.state.successful() {
+		e.state[i] = result.state
 	} else {
 		e.state[i] = failed
 	}
@@ -112,7 +151,7 @@ type Snapshot[K comparable, V any] struct {
 func (e *Evaluation[K, V]) Snapshot() *Snapshot[K, V] {
 	var zero V
 	for i, state := range e.state {
-		if state != succeeded {
+		if !state.successful() {
 			e.values[i] = zero
 		}
 	}
@@ -123,16 +162,17 @@ func (e *Evaluation[K, V]) Snapshot() *Snapshot[K, V] {
 // dependencies have already been evaluated in declared order. The previous
 // result can establish equality only after this worker obtains a new value.
 // The caller publishes the result before releasing its consumers.
-func (e *Evaluation[K, V]) Resolve(i int, previous *Snapshot[K, V], compute func(int) V, equal func(V, V) bool) (V, bool) {
+func (e *Evaluation[K, V]) Resolve(i int, previous *Snapshot[K, V], compute func(int) V, equal func(V, V) bool) Resolution[V] {
 	if e.Complete(i) {
-		return e.values[i], false
+		return Resolution[V]{&e.state[i], e.values[i], e.state[i]}
 	}
 	if e.state[i] != ready {
 		panic("dice: computation without release")
 	}
-	value := compute(i)
-	if previous != nil && previous.graph == e.Topology && previous.state[i] == succeeded && equal(previous.values[i], value) {
-		return previous.values[i], true
+	result := e.Result(i, compute(i))
+	if result.state == succeeded && previous != nil && previous.graph == e.Topology &&
+		previous.state[i].successful() && equal(previous.values[i], result.value) {
+		return Resolution[V]{&e.state[i], previous.values[i], reused}
 	}
-	return value, false
+	return result
 }

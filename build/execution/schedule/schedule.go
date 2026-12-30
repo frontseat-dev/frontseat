@@ -31,10 +31,8 @@ const (
 // Ending is how an action ended and what it left, each thing by where it
 // sits in the workspace.
 type Ending struct {
-	// Unchanged proves equality with the previous successful output set.
-	Unchanged bool
-	Outcome   Outcome
-	Left      map[string]execution.Held
+	Outcome Outcome
+	Left    map[string]execution.Held
 	// Err explains an execution error; an unsuccessful tool exit has an outcome
 	// but need not have a transport or staging error.
 	Err error
@@ -180,7 +178,7 @@ func (g *Graph) RunRetained(ctx context.Context, actions []plan.Action, atOnce i
 		if a.tasks != nil {
 			task = a.tasks[i]
 		}
-		end := Ending{Outcome: Passed, Left: replay(task, i, offset), Unchanged: true}
+		end := Ending{Outcome: Passed, Left: replay(task, i, offset)}
 		a.Seed(i, end)
 		if a.tasks != nil {
 			endTask(task, end)
@@ -260,7 +258,7 @@ func (a *attempt) work(i int) {
 			replayed, hit := a.replayEdge(j)
 			a.mu.Lock()
 			if hit {
-				pending = a.publish(j, replayed, pending)
+				pending = a.publish(j, a.Replay(j, replayed), pending)
 			} else {
 				a.enqueue(j)
 			}
@@ -280,7 +278,7 @@ func (a *attempt) work(i int) {
 
 // publish advances consumers under mu. The worker owns every newly
 // ready candidate until it publishes a hit or enqueues a miss.
-func (a *attempt) publish(i int, end Ending, pending []int) []int {
+func (a *attempt) publish(i int, end dice.Resolution[Ending], pending []int) []int {
 	a.Publish(i, end, func(j int) {
 		if _, blocked := a.BlockedBy(j); blocked {
 			a.skips = append(a.skips, j)
@@ -298,7 +296,7 @@ func (a *attempt) replayEdge(i int) (Ending, bool) {
 	if a.tasks != nil {
 		ctx = a.tasks[i]
 	}
-	unchanged := a.DependenciesMatch(i, func(j int) bool { return a.Value(j).Unchanged })
+	unchanged := a.DependenciesMatch(i, a.Unchanged)
 	var handed []Handed
 	if !unchanged {
 		var err error
@@ -314,21 +312,22 @@ func (a *attempt) replayEdge(i int) (Ending, bool) {
 	if !ok {
 		return Ending{}, false
 	}
-	end := Ending{Outcome: Passed, Left: left, Unchanged: true}
+	end := Ending{Outcome: Passed, Left: left}
 	if a.tasks != nil {
 		endTask(ctx, end)
 	}
 	return end, true
 }
 
-func (a *attempt) run(i int) (end Ending) {
+func (a *attempt) run(i int) (result dice.Resolution[Ending]) {
+	var end Ending
 	ctx := a.ctx
 	if a.tasks != nil {
 		ctx = a.tasks[i]
-		defer func() { endTask(ctx, end) }()
+		defer func() { endTask(ctx, result.Value()) }()
 	}
 	if ctx.Err() != nil {
-		return end
+		return a.Result(i, end)
 	}
 	if j, blocked := a.BlockedBy(i); blocked {
 		outcome := a.Value(j).Outcome
@@ -336,14 +335,11 @@ func (a *attempt) run(i int) (end Ending) {
 			end.Outcome = Skipped
 			a.runner.Skip(a.actions[i], a.actions[j].Label, outcome)
 		}
-		return end
+		return a.Result(i, end)
 	}
-	end, same := a.Resolve(i, a.history, a.compute, sameOutputs)
-	if same {
-		end.Unchanged = true
+	result = a.Resolve(i, a.history, a.compute, sameOutputs)
+	if result.Unchanged() && a.equal != nil {
+		a.equal(i, result.Value().Left)
 	}
-	if same && a.equal != nil {
-		a.equal(i, end.Left)
-	}
-	return end
+	return result
 }

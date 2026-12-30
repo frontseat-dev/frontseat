@@ -19,13 +19,13 @@ func TestActionKeySharesSuccessAndRetriesFailure(t *testing.T) {
 	r := &recorder{fails: map[string]bool{"compile": true}}
 	a := &attempt{ctx: t.Context(), runner: r, actions: actions, Evaluation: dice.NewEvaluation(g.Topology, successful)}
 	a.Start(func(int) {})
-	if successful(a.run(0)) {
+	if successful(a.run(0).Value()) {
 		t.Fatal("failure admitted as a successful key")
 	}
 	delete(r.fails, "compile")
 	a.Publish(0, a.run(0), func(int) {})
 	a.Publish(1, a.run(1), func(int) {})
-	if !successful(a.run(1)) {
+	if !successful(a.run(1).Value()) {
 		t.Fatal("published result lost")
 	}
 	if got := sorted(r.ran); got != "compile; compile; package out/compile" {
@@ -40,13 +40,13 @@ func TestActionKeyOnlyAcceptsSuccessfulPublishedResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &attempt{ctx: t.Context(), actions: actions, runner: new(recorder), Evaluation: dice.NewEvaluation(g.Topology, successful)}
-	a.Seed(1, Ending{Outcome: Passed, Unchanged: true})
+	a.Seed(1, Ending{Outcome: Passed})
 	a.Start(func(int) {})
-	a.Publish(0, Ending{Outcome: Failed}, func(int) {})
-	if successful(a.run(0)) {
+	a.Publish(0, a.Result(0, Ending{Outcome: Failed}), func(int) {})
+	if successful(a.run(0).Value()) {
 		t.Fatal("already reported failure returned as a success")
 	}
-	if v := a.run(1); !v.Unchanged || !successful(v) {
+	if v := a.run(1); !v.Unchanged() || !successful(v.Value()) {
 		t.Fatal("verified action reran", v)
 	}
 }
@@ -104,7 +104,7 @@ func TestRetainedActionsCutOffEqualOutputAfterReexecution(t *testing.T) {
 type staleRunner struct{ instant }
 
 func (staleRunner) Run(context.Context, plan.Action, []Handed) Ending {
-	return Ending{Outcome: Passed, Unchanged: true}
+	return Ending{Outcome: Passed}
 }
 
 func TestRunnerCannotClaimOutputEquality(t *testing.T) {
@@ -115,7 +115,7 @@ func TestRunnerCannotClaimOutputEquality(t *testing.T) {
 	}
 	a := &attempt{ctx: t.Context(), runner: staleRunner{}, actions: actions, Evaluation: dice.NewEvaluation(g.Topology, successful)}
 	a.Start(func(int) {})
-	if got := a.run(0); !successful(got) || got.Unchanged {
+	if got := a.run(0); !successful(got.Value()) || got.Unchanged() {
 		t.Fatal(got)
 	}
 }
