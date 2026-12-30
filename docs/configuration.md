@@ -455,6 +455,7 @@ one of the two is written.
 | `environment` | both | map of name to text | `{}` | Variables it is started with, filled in as `arguments` is. |
 | `ports` | both | map of name to whole number | the plugin's | The ports it listens on, 1 to 65535, each under a name of lower-case letters, digits and dashes. At least one. |
 | `ready` | both | list of checks | the plugin's | When it is ready. At least one check, each one of `port: <name>`, `http: {port, path, body}` (`body` a regular expression) or `command: [...]`, whose arguments are filled in as `arguments` is. |
+| `setup` | both | one command or container | absent | Runs once after readiness, before consumers start. See [service setup](build-settings.md#service-setup). |
 | `readiness` | both | probe block | absent | Require all checks in one startup round. Replaces `ready` and `ready-timeout`. |
 | `liveness` | both | probe block | absent | Stop a running test on consecutive failed rounds. See [probe timing and examples](build-settings.md#readiness-and-liveness). |
 | `ready-timeout` | both | a length of time, as Go writes one (`90s`, `2m`, `1h`) | `2m` | How long it is given to be ready. In whole seconds, more than zero, at most `1h`. |

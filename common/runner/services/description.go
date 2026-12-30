@@ -62,6 +62,12 @@ func validate(d *runnerv1.RunnerSandbox) error {
 			return fmt.Errorf("service %s: %w", s.GetName(), err)
 		}
 		s.Routes = listeners(s.Routes)
+		if setup := s.Setup; setup != nil {
+			declared := testservice.Setup{Image: setup.Image, Ports: setup.Ports, Command: setup.Command, Arguments: setup.Arguments, TimeoutSeconds: setup.TimeoutSeconds}
+			if err := declared.Check(s.Service); err != nil {
+				return fmt.Errorf("service %s setup: %w", s.Name, err)
+			}
+		}
 		if err := validatePolicies(s); err != nil {
 			return err
 		}
@@ -71,6 +77,9 @@ func validate(d *runnerv1.RunnerSandbox) error {
 		return err
 	}
 	if app := d.Application; app != nil {
+		if app.Setup != nil {
+			return fmt.Errorf("setup belongs to a supporting service")
+		}
 		p := app.Program
 		ref, err := entity.Parse(app.Entity)
 		if err != nil || ref.Kind != "component" || ref.String() != app.Entity || app.Name != "application" || before[app.Name] != nil || len(app.Routes) > 0 {

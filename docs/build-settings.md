@@ -196,6 +196,52 @@ round starts. A slow round finishes before the next starts. Existing
 `ready` and `ready-timeout` remain available together or with `liveness`.
 Choose either that startup syntax or `readiness`.
 
+### Service setup
+
+Use `spec.frontseat.service.setup` for a one-time operation such as seeding
+a database. The worker runs setup once per service in an uncached test
+attempt, after the service is ready and before starting its consumers.
+A cache hit starts nothing. A new attempt starts with a fresh service.
+Keep probes free of side effects because they run repeatedly.
+
+If the service image includes the tool and fixtures, give it an argument
+list. The executable runs inside the service container as the service user.
+This example assumes the database image contains the SQL file.
+
+```yaml
+setup:
+  command: [psql, -v, ON_ERROR_STOP=1, -f, /fixtures/users.sql]
+  timeoutSeconds: 30
+```
+
+For a separate tool, specify a digest-pinned image and the names of
+the service ports it needs. This example reads a page from a service
+whose port is named `http`. Replace the image and arguments with your
+migration tool when seeding data.
+
+```yaml
+setup:
+  container:
+    image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    ports: [http]
+    arguments: [wget, -qO-, "http://{host}:{port.http}/"]
+  timeoutSeconds: 30
+```
+
+The setup container keeps its image entrypoint. Optional `arguments`
+replace the image's default arguments. It receives only the named service
+ports on loopback and has its own temporary directory at `/tmp`. It runs
+as UID 10001 with a read-only root and does not inherit the service's
+environment, files or dependency routes. It must exit successfully before
+the test proceeds. The worker removes it and its private volumes.
+
+Choose exactly one mode. The timeout defaults to 30 seconds and accepts
+whole seconds from 1 to 3600. A nonzero exit or timeout fails the attempt
+without retrying setup. The error identifies the service and mode and
+omits arguments and output. The worker removes containers on failure and
+cancellation. Changes to external systems need their own cleanup strategy.
+On the grid, setup requires a [native-v2 worker](../grid/buildbarn/README.md#native-test-workers).
+
 ### Testing a window
 
 A GUI application can use a command without opening a port. Here the

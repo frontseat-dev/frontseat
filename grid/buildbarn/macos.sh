@@ -46,11 +46,11 @@ JSON
   "$bin/bb_runner" "$root/$slot.json" &
   pids="$pids $!"
 done
-(cd "$root" && exec -a frontseat:native-runner "$cli") &
+(cd "$root" && exec -a frontseat:native-runner-v2 "$cli") &
 native_pid=$!
 pids="$pids $native_pid"
 while [[ ! -S "$root/services.sock" ]]; do
-  kill -0 "$native_pid" || exit 1
+  kill -0 "$native_pid" || { echo "Native runner unavailable. Run mise run build from this checkout." >&2; exit 1; }
   sleep 0.1
 done
 "$bin/bb_worker" "$root/macos.jsonnet" &

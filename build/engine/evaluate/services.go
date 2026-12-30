@@ -344,7 +344,11 @@ func besideOf(component entity.Ref, file manifest, declared map[entity.Ref][]ent
 		if said.Timeout == nil {
 			said.Timeout = durationpb.New(defaultReady)
 		}
-		sandbox.Services = append(sandbox.Services, &runnerv1.RunnerService{Name: names[ref], Entity: ref.String(), Service: said, Routes: routes, Readiness: probePolicy(l.Readiness), Liveness: probePolicy(l.Liveness), LiveChecks: live})
+		setup, err := serviceSetup(l, fill)
+		if err != nil {
+			return nil, nil, l.Mistake(fmt.Errorf("service.setup: %w", err))
+		}
+		sandbox.Services = append(sandbox.Services, &runnerv1.RunnerService{Setup: setup, Name: names[ref], Entity: ref.String(), Service: said, Routes: routes, Readiness: probePolicy(l.Readiness), Liveness: probePolicy(l.Liveness), LiveChecks: live})
 	}
 	routes, environment, endpoints, err := directRoutes(component, declared, services, apis, names)
 	if err != nil {
@@ -633,4 +637,34 @@ func cloneChecks(checks []*typev1.ServiceReady) []*typev1.ServiceReady {
 		out = append(out, proto.Clone(c).(*typev1.ServiceReady))
 	}
 	return out
+}
+
+func serviceSetup(l config.Service, fill func(string) (string, error)) (*runnerv1.RunnerSetup, error) {
+	s := l.Setup
+	if s == nil {
+		return nil, nil
+	}
+	if err := s.Check(l.Said); err != nil {
+		return nil, err
+	}
+	setup := &runnerv1.RunnerSetup{Image: s.Image, Ports: slices.Clone(s.Ports), TimeoutSeconds: s.TimeoutSeconds, Command: slices.Clone(s.Command), Arguments: slices.Clone(s.Arguments)}
+	args := setup.Command
+	if setup.Image != "" {
+		args = setup.Arguments
+		// Only the selected ports of the owning service are mounted.
+		owner := l
+		owner.Said = &typev1.Service{Ports: map[string]int32{}}
+		for _, port := range setup.Ports {
+			owner.Said.Ports[port] = l.Said.Ports[port]
+		}
+		fill = routedFiller(l.Entity, map[entity.Ref]config.Service{l.Entity: owner}, nil, nil, false)
+	}
+	for i, arg := range args {
+		value, err := fill(arg)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = value
+	}
+	return setup, nil
 }

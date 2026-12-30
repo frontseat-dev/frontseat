@@ -46,6 +46,7 @@ type Service struct {
 	Said                *typev1.Service
 	Readiness, Liveness *Probe
 	LiveChecks          []*typev1.ServiceReady
+	Setup               *testservice.Setup
 }
 
 // Mistake is a mistake in what is said of the service, where it is
@@ -57,6 +58,7 @@ func (service Service) Mistake(err error) *model.Mistake {
 // serviceValues is what each key of a service takes, as a mistake says
 // it; a key it does not hold is refused, with the keys it holds.
 var serviceValues = map[string]string{
+	"setup":         "a command or container to run after readiness",
 	"readiness":     "checks and their startup policy",
 	"liveness":      "checks and their runtime policy",
 	"as":            "a name: what a plugin of the repository starts",
@@ -287,6 +289,12 @@ func readProgramOrService(file place, directory string, ref entity.Ref, node *ya
 				}
 			}
 			nothing = ready == 0
+		case "setup":
+			setup, err := readSetup(val)
+			if err != nil {
+				return mistake(key.Line, "service.setup: %v", err)
+			}
+			service.Setup = setup
 		case "readiness", "liveness":
 			policy, items, err := readProbe(val)
 			if err != nil {
@@ -443,4 +451,49 @@ func readProbe(n *yaml.Node) (*Probe, []ready, error) {
 		return nil, nil, errors.New("checks must be a nonempty list")
 	}
 	return p, checks, nil
+}
+
+func readSetup(n *yaml.Node) (*testservice.Setup, error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, errors.New("expected a map")
+	}
+	s := &testservice.Setup{TimeoutSeconds: 30}
+	for i := 0; i < len(n.Content); i += 2 {
+		key, v := n.Content[i].Value, n.Content[i+1]
+		switch key {
+		case "timeoutSeconds":
+			s.TimeoutSeconds, _ = whole[int32](v)
+		case "command":
+			s.Command, _ = textList(v)
+			if len(s.Command) == 0 {
+				return nil, errors.New("command must be a nonempty list of strings")
+			}
+		case "container":
+			if v.Kind != yaml.MappingNode {
+				return nil, errors.New("container must be a map")
+			}
+			for j := 0; j < len(v.Content); j += 2 {
+				field, value := v.Content[j].Value, v.Content[j+1]
+				switch field {
+				case "image":
+					s.Image, _ = text(value)
+				case "arguments":
+					s.Arguments, _ = textList(value)
+					if len(s.Arguments) == 0 {
+						return nil, errors.New("container.arguments must be a nonempty list of strings")
+					}
+				case "ports":
+					s.Ports, _ = textList(value)
+				default:
+					return nil, errors.New("unknown container key " + field)
+				}
+			}
+			if s.Image == "" {
+				return nil, errors.New("container needs an image")
+			}
+		default:
+			return nil, errors.New("unknown setup key " + key)
+		}
+	}
+	return s, s.Check(nil)
 }

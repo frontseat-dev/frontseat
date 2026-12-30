@@ -60,7 +60,7 @@ func socketDirectory(port int32) string { return fmt.Sprintf("/frontseat/routes/
 
 func loopback(port int32) string { return fmt.Sprintf("127.0.0.1:%d", port) }
 
-func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
+func (s *session) launch(ctx context.Context, r *runnerv1.RunnerService) (string, error) {
 	spec := r.Service
 	image := spec.Image
 	if r.Program != nil {
@@ -70,14 +70,14 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	if err != nil {
 		pull, err := s.cli.ImagePull(ctx, image, client.ImagePullOptions{})
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err = pull.Wait(ctx); err != nil {
-			return err
+			return "", err
 		}
 		img, err = s.cli.ImageInspect(ctx, image)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	// Isolate each service. Only declared dependencies have their socket
@@ -104,7 +104,7 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 		dir := fmt.Sprintf("/frontseat/routes/in-%d", route.LocalPort)
 		source := s.services[route.Service].volumes[route.Port]
 		if source == "" {
-			return fmt.Errorf("missing socket volume for %s/%s", route.Service, route.Port)
+			return "", fmt.Errorf("missing socket volume for %s/%s", route.Service, route.Port)
 		}
 		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeVolume, Source: source, Target: dir, ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}})
 		cfg.Cmd = append(cfg.Cmd, "tcp", loopback(route.LocalPort), "unix", dir+"/socket/out")
@@ -116,13 +116,13 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	} else {
 		command := spec.Arguments
 		if img.Config == nil {
-			return errors.New("service image has no configuration")
+			return "", errors.New("service image has no configuration")
 		}
 		if len(command) == 0 {
 			command = img.Config.Cmd
 		}
 		if len(command) == 0 && len(img.Config.Entrypoint) == 0 {
-			return errors.New("service image has no command")
+			return "", errors.New("service image has no command")
 		}
 
 		cfg.Cmd = append(cfg.Cmd, img.Config.Entrypoint...)
@@ -131,7 +131,7 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	// Once create is submitted, wait for its response even after cancellation.
 	// A lost response can still have created an anonymous volume and container.
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	name := "frontseat-" + rand.Text()
 	cfg.Labels = map[string]string{"dev.frontseat.attempt": name}
@@ -145,32 +145,41 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 		if e == nil && found.Container.Config != nil && found.Container.Config.Labels["dev.frontseat.attempt"] == name {
 			s.ids = append(s.ids, found.Container.ID)
 		}
-		return err
+		return "", err
 	}
 	id := created.ID
 	s.ids = append(s.ids, id)
 	_, err = s.cli.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/frontseat", Content: bytes.NewReader(s.archive)})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if r.Program != nil {
 		if err := s.upload(ctx, id, r.Program); err != nil {
-			return err
+			return "", err
 		}
 	}
 	socketArchive, err := bridgeArchive(nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, port := range ports {
 		_, err = s.cli.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: socketDirectory(port), Content: bytes.NewReader(socketArchive)})
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	if _, err := s.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
+	id, err := s.launch(ctx, r)
+	if err != nil {
 		return err
 	}
+	spec := r.Service
 	state, err := s.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return err
@@ -187,7 +196,13 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 		}
 	}
 	s.services[r.Name] = instance{id, volumes, spec.Ports}
-	return awaitReady(ctx, r, s.containerProbe(r, id))
+	if err := awaitReady(ctx, r, s.containerProbe(r, id)); err != nil {
+		return err
+	}
+	if r.Setup == nil {
+		return nil
+	}
+	return s.setup(ctx, r, id)
 }
 func (s *session) containerProbe(r *runnerv1.RunnerService, id string) probe {
 	var previous string
@@ -231,11 +246,23 @@ func (s *session) probe(ctx context.Context, id string, cmd []string, previous *
 	if _, err := io.Copy(io.Discard, conn.Reader); err != nil {
 		return false, err
 	}
-	result, err := s.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
-	if err == nil && !result.Running {
-		*previous = ""
+	// An attached stream may end before the engine publishes the exit
+	// status. Wait for the same exec ID, never replay a setup command.
+	for {
+		result, err := s.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
+		if err != nil {
+			return false, err
+		}
+		if !result.Running {
+			*previous = ""
+			return result.ExitCode == 0, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
-	return !result.Running && result.ExitCode == 0, err
 }
 
 // Reserve consumer ports in ascending order before starting providers.

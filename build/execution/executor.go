@@ -96,7 +96,9 @@ const (
 	RunnerProperty  = "frontseat-runner"
 	RunnerSandboxes = "sandbox-v2"
 	// RunnerNative selects a trusted worker that supervises a native program.
-	RunnerNative    = "native-v1"
+	RunnerNative = "native-v1"
+	// RunnerSetup requires a worker that executes service setup before consumers.
+	RunnerSetup     = "native-v2"
 	NetworkProperty = "network"
 	Egress          = "egress"
 )

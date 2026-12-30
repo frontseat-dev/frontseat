@@ -15,7 +15,7 @@ import (
 )
 
 // NativeRunnerProcess is the private worker entry point used by the grid launcher.
-const NativeRunnerProcess = "frontseat:native-runner"
+const NativeRunnerProcess = "frontseat:native-runner-v2"
 
 // ServeNative connects the same per-attempt runner to bb_worker over its
 // private Unix socket. Only trusted single-user workers should opt in.

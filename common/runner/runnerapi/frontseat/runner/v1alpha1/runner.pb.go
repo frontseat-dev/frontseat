@@ -132,7 +132,9 @@ type RunnerService struct {
 	// Liveness continues until the attempt ends.
 	Liveness *ProbePolicy `protobuf:"bytes,7,opt,name=liveness,proto3" json:"liveness,omitempty"`
 	// Live checks run in order under one shared deadline.
-	LiveChecks    []*v1alpha1.ServiceReady `protobuf:"bytes,8,rep,name=live_checks,json=liveChecks,proto3" json:"live_checks,omitempty"`
+	LiveChecks []*v1alpha1.ServiceReady `protobuf:"bytes,8,rep,name=live_checks,json=liveChecks,proto3" json:"live_checks,omitempty"`
+	// Setup runs once after readiness and before this service is consumed.
+	Setup         *RunnerSetup `protobuf:"bytes,9,opt,name=setup,proto3" json:"setup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -223,6 +225,95 @@ func (x *RunnerService) GetLiveChecks() []*v1alpha1.ServiceReady {
 	return nil
 }
 
+func (x *RunnerService) GetSetup() *RunnerSetup {
+	if x != nil {
+		return x.Setup
+	}
+	return nil
+}
+
+// RunnerSetup selects either a command in the service or a one-shot image.
+type RunnerSetup struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Command is an argument vector executed inside the ready service.
+	Command []string `protobuf:"bytes,1,rep,name=command,proto3" json:"command,omitempty"`
+	// Image is a digest-pinned image for a separate setup container.
+	Image string `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
+	// Arguments replace the setup image's default arguments.
+	Arguments []string `protobuf:"bytes,3,rep,name=arguments,proto3" json:"arguments,omitempty"`
+	// Ports name the only service ports reachable by the setup image.
+	Ports []string `protobuf:"bytes,4,rep,name=ports,proto3" json:"ports,omitempty"`
+	// Timeout in seconds for this single attempt.
+	TimeoutSeconds int32 `protobuf:"varint,5,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RunnerSetup) Reset() {
+	*x = RunnerSetup{}
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunnerSetup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunnerSetup) ProtoMessage() {}
+
+func (x *RunnerSetup) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunnerSetup.ProtoReflect.Descriptor instead.
+func (*RunnerSetup) Descriptor() ([]byte, []int) {
+	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RunnerSetup) GetCommand() []string {
+	if x != nil {
+		return x.Command
+	}
+	return nil
+}
+
+func (x *RunnerSetup) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *RunnerSetup) GetArguments() []string {
+	if x != nil {
+		return x.Arguments
+	}
+	return nil
+}
+
+func (x *RunnerSetup) GetPorts() []string {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+func (x *RunnerSetup) GetTimeoutSeconds() int32 {
+	if x != nil {
+		return x.TimeoutSeconds
+	}
+	return 0
+}
+
 // ProbePolicy bounds one round and consecutive failed rounds.
 type ProbePolicy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -238,7 +329,7 @@ type ProbePolicy struct {
 
 func (x *ProbePolicy) Reset() {
 	*x = ProbePolicy{}
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[2]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -250,7 +341,7 @@ func (x *ProbePolicy) String() string {
 func (*ProbePolicy) ProtoMessage() {}
 
 func (x *ProbePolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[2]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -263,7 +354,7 @@ func (x *ProbePolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbePolicy.ProtoReflect.Descriptor instead.
 func (*ProbePolicy) Descriptor() ([]byte, []int) {
-	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{2}
+	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ProbePolicy) GetPeriodSeconds() int32 {
@@ -310,7 +401,7 @@ type RunnerRoute struct {
 
 func (x *RunnerRoute) Reset() {
 	*x = RunnerRoute{}
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[3]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -322,7 +413,7 @@ func (x *RunnerRoute) String() string {
 func (*RunnerRoute) ProtoMessage() {}
 
 func (x *RunnerRoute) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[3]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -335,7 +426,7 @@ func (x *RunnerRoute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunnerRoute.ProtoReflect.Descriptor instead.
 func (*RunnerRoute) Descriptor() ([]byte, []int) {
-	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{3}
+	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RunnerRoute) GetService() string {
@@ -394,7 +485,7 @@ type RunnerProgram struct {
 
 func (x *RunnerProgram) Reset() {
 	*x = RunnerProgram{}
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[4]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -406,7 +497,7 @@ func (x *RunnerProgram) String() string {
 func (*RunnerProgram) ProtoMessage() {}
 
 func (x *RunnerProgram) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[4]
+	mi := &file_frontseat_runner_v1alpha1_runner_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -419,7 +510,7 @@ func (x *RunnerProgram) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunnerProgram.ProtoReflect.Descriptor instead.
 func (*RunnerProgram) Descriptor() ([]byte, []int) {
-	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{4}
+	return file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RunnerProgram) GetRoot() string {
@@ -465,7 +556,7 @@ const file_frontseat_runner_v1alpha1_runner_proto_rawDesc = "" +
 	"\rRunnerSandbox\x12D\n" +
 	"\bservices\x18\x01 \x03(\v2(.frontseat.runner.v1alpha1.RunnerServiceR\bservices\x12>\n" +
 	"\x06routes\x18\x02 \x03(\v2&.frontseat.runner.v1alpha1.RunnerRouteR\x06routes\x12J\n" +
-	"\vapplication\x18\x03 \x01(\v2(.frontseat.runner.v1alpha1.RunnerServiceR\vapplication\"\xcd\x03\n" +
+	"\vapplication\x18\x03 \x01(\v2(.frontseat.runner.v1alpha1.RunnerServiceR\vapplication\"\x8b\x04\n" +
 	"\rRunnerService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12:\n" +
 	"\aservice\x18\x02 \x01(\v2 .frontseat.type.v1alpha1.ServiceR\aservice\x12\x16\n" +
@@ -475,7 +566,14 @@ const file_frontseat_runner_v1alpha1_runner_proto_rawDesc = "" +
 	"\treadiness\x18\x06 \x01(\v2&.frontseat.runner.v1alpha1.ProbePolicyR\treadiness\x12B\n" +
 	"\bliveness\x18\a \x01(\v2&.frontseat.runner.v1alpha1.ProbePolicyR\bliveness\x12F\n" +
 	"\vlive_checks\x18\b \x03(\v2%.frontseat.type.v1alpha1.ServiceReadyR\n" +
-	"liveChecks\"\x8a\x01\n" +
+	"liveChecks\x12<\n" +
+	"\x05setup\x18\t \x01(\v2&.frontseat.runner.v1alpha1.RunnerSetupR\x05setup\"\x9a\x01\n" +
+	"\vRunnerSetup\x12\x18\n" +
+	"\acommand\x18\x01 \x03(\tR\acommand\x12\x14\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1c\n" +
+	"\targuments\x18\x03 \x03(\tR\targuments\x12\x14\n" +
+	"\x05ports\x18\x04 \x03(\tR\x05ports\x12'\n" +
+	"\x0ftimeout_seconds\x18\x05 \x01(\x05R\x0etimeoutSeconds\"\x8a\x01\n" +
 	"\vProbePolicy\x12%\n" +
 	"\x0eperiod_seconds\x18\x01 \x01(\x05R\rperiodSeconds\x12'\n" +
 	"\x0ftimeout_seconds\x18\x02 \x01(\x05R\x0etimeoutSeconds\x12+\n" +
@@ -509,33 +607,35 @@ func file_frontseat_runner_v1alpha1_runner_proto_rawDescGZIP() []byte {
 	return file_frontseat_runner_v1alpha1_runner_proto_rawDescData
 }
 
-var file_frontseat_runner_v1alpha1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_frontseat_runner_v1alpha1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_frontseat_runner_v1alpha1_runner_proto_goTypes = []any{
 	(*RunnerSandbox)(nil),         // 0: frontseat.runner.v1alpha1.RunnerSandbox
 	(*RunnerService)(nil),         // 1: frontseat.runner.v1alpha1.RunnerService
-	(*ProbePolicy)(nil),           // 2: frontseat.runner.v1alpha1.ProbePolicy
-	(*RunnerRoute)(nil),           // 3: frontseat.runner.v1alpha1.RunnerRoute
-	(*RunnerProgram)(nil),         // 4: frontseat.runner.v1alpha1.RunnerProgram
-	nil,                           // 5: frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
-	(*v1alpha1.Service)(nil),      // 6: frontseat.type.v1alpha1.Service
-	(*v1alpha1.ServiceReady)(nil), // 7: frontseat.type.v1alpha1.ServiceReady
+	(*RunnerSetup)(nil),           // 2: frontseat.runner.v1alpha1.RunnerSetup
+	(*ProbePolicy)(nil),           // 3: frontseat.runner.v1alpha1.ProbePolicy
+	(*RunnerRoute)(nil),           // 4: frontseat.runner.v1alpha1.RunnerRoute
+	(*RunnerProgram)(nil),         // 5: frontseat.runner.v1alpha1.RunnerProgram
+	nil,                           // 6: frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
+	(*v1alpha1.Service)(nil),      // 7: frontseat.type.v1alpha1.Service
+	(*v1alpha1.ServiceReady)(nil), // 8: frontseat.type.v1alpha1.ServiceReady
 }
 var file_frontseat_runner_v1alpha1_runner_proto_depIdxs = []int32{
 	1,  // 0: frontseat.runner.v1alpha1.RunnerSandbox.services:type_name -> frontseat.runner.v1alpha1.RunnerService
-	3,  // 1: frontseat.runner.v1alpha1.RunnerSandbox.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
+	4,  // 1: frontseat.runner.v1alpha1.RunnerSandbox.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
 	1,  // 2: frontseat.runner.v1alpha1.RunnerSandbox.application:type_name -> frontseat.runner.v1alpha1.RunnerService
-	6,  // 3: frontseat.runner.v1alpha1.RunnerService.service:type_name -> frontseat.type.v1alpha1.Service
-	4,  // 4: frontseat.runner.v1alpha1.RunnerService.program:type_name -> frontseat.runner.v1alpha1.RunnerProgram
-	3,  // 5: frontseat.runner.v1alpha1.RunnerService.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
-	2,  // 6: frontseat.runner.v1alpha1.RunnerService.readiness:type_name -> frontseat.runner.v1alpha1.ProbePolicy
-	2,  // 7: frontseat.runner.v1alpha1.RunnerService.liveness:type_name -> frontseat.runner.v1alpha1.ProbePolicy
-	7,  // 8: frontseat.runner.v1alpha1.RunnerService.live_checks:type_name -> frontseat.type.v1alpha1.ServiceReady
-	5,  // 9: frontseat.runner.v1alpha1.RunnerProgram.platform:type_name -> frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	7,  // 3: frontseat.runner.v1alpha1.RunnerService.service:type_name -> frontseat.type.v1alpha1.Service
+	5,  // 4: frontseat.runner.v1alpha1.RunnerService.program:type_name -> frontseat.runner.v1alpha1.RunnerProgram
+	4,  // 5: frontseat.runner.v1alpha1.RunnerService.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
+	3,  // 6: frontseat.runner.v1alpha1.RunnerService.readiness:type_name -> frontseat.runner.v1alpha1.ProbePolicy
+	3,  // 7: frontseat.runner.v1alpha1.RunnerService.liveness:type_name -> frontseat.runner.v1alpha1.ProbePolicy
+	8,  // 8: frontseat.runner.v1alpha1.RunnerService.live_checks:type_name -> frontseat.type.v1alpha1.ServiceReady
+	2,  // 9: frontseat.runner.v1alpha1.RunnerService.setup:type_name -> frontseat.runner.v1alpha1.RunnerSetup
+	6,  // 10: frontseat.runner.v1alpha1.RunnerProgram.platform:type_name -> frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_runner_v1alpha1_runner_proto_init() }
@@ -549,7 +649,7 @@ func file_frontseat_runner_v1alpha1_runner_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_runner_v1alpha1_runner_proto_rawDesc), len(file_frontseat_runner_v1alpha1_runner_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

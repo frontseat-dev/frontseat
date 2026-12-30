@@ -270,3 +270,27 @@ func TestOneWordIsOneThingInOneShape(t *testing.T) {
 		t.Errorf("control, inherit-environment: %v, %v", read, err)
 	}
 }
+
+func TestServiceSetupSelectsOneMode(t *testing.T) {
+	image := "docker.io/library/busybox@sha256:" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		setup string
+		ok    bool
+	}{
+		{"command: [seed, users]", true},
+		{"container: {image: " + image + ", ports: [sql], arguments: [seed]}, timeoutSeconds: 30", true},
+		{"command: []", false},
+		{"command: [seed], timeoutSeconds: 0", false},
+		{"command: [seed], container: {image: " + image + ", ports: [sql]}", false},
+		{"container: {image: " + image + "}", false},
+		{"container: {image: busybox, ports: [sql]}", false},
+		{"container: {image: " + image + ", ports: [sql], privileged: true}", false},
+		{"container: {image: " + image + ", ports: [sql, sql]}", false},
+		{"command: [seed], retries: 3", false},
+	} {
+		_, err := config.Read(t.Context(), "repo", resourceWith("      as: postgres\n      setup: {"+tc.setup+"}\n"))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.setup, err)
+		}
+	}
+}

@@ -59,6 +59,22 @@ message RunnerService {
   ProbePolicy liveness = 7;
   // Live checks run in order under one shared deadline.
   repeated frontseat.type.v1alpha1.ServiceReady live_checks = 8;
+  // Setup runs once after readiness and before this service is consumed.
+  RunnerSetup setup = 9;
+}
+
+// RunnerSetup selects either a command in the service or a one-shot image.
+message RunnerSetup {
+  // Command is an argument vector executed inside the ready service.
+  repeated string command = 1;
+  // Image is a digest-pinned image for a separate setup container.
+  string image = 2;
+  // Arguments replace the setup image's default arguments.
+  repeated string arguments = 3;
+  // Ports name the only service ports reachable by the setup image.
+  repeated string ports = 4;
+  // Timeout in seconds for this single attempt.
+  int32 timeout_seconds = 5;
 }
 
 // ProbePolicy bounds one round and consecutive failed rounds.

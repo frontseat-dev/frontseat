@@ -286,6 +286,15 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+- A service with setup requires a setup-capable worker. Run its command
+  once after readiness, waiting for the original exec ID to finish. Give
+  a separate setup image only the requested service ports and keep it in
+  the attempt's cleanup budget until removal succeeds. Held by
+  `TestServiceSetupSelectsOneMode`, `TestSetupArgumentsUseOnlyGrantedPorts`,
+  `TestSetupRequiresCapableWorker`, `TestInvalidSetupIsRejectedBeforeLaunch`,
+  `TestOneTimeSetup`, `TestFailedSetupBlocksConsumers` and
+  `TestCancelledSetupRetainsCleanupOwnership`.
+
 - Native tests need an explicit worker queue, the same staged command on
   both paths and a private build directory. A timed-out command must end
   before another probe starts. Report exhausted probes as failed

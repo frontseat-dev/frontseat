@@ -32,6 +32,9 @@ func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, prog
 		platform := make(map[string]string, len(action.Platform)+1)
 		maps.Copy(platform, action.Platform)
 		platform[execution.RunnerProperty] = execution.RunnerNative
+		if hasSetup(description) {
+			platform[execution.RunnerProperty] = execution.RunnerSetup
+		}
 		action.Platform = platform
 	}
 	if action.Prepared == nil {
@@ -84,5 +87,9 @@ func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, prog
 
 // NativeWorker prevents an older runner from ignoring required health checks.
 func NativeWorker(d *runnerv1.RunnerSandbox, platform map[string]string) bool {
-	return platform["OSFamily"] == "darwin" || d.Application != nil || slices.ContainsFunc(d.Services, func(s *runnerv1.RunnerService) bool { return s.GetReadiness() != nil || s.GetLiveness() != nil })
+	return hasSetup(d) || platform["OSFamily"] == "darwin" || d.Application != nil || slices.ContainsFunc(d.Services, func(s *runnerv1.RunnerService) bool { return s.GetReadiness() != nil || s.GetLiveness() != nil })
+}
+
+func hasSetup(d *runnerv1.RunnerSandbox) bool {
+	return slices.ContainsFunc(d.Services, func(s *runnerv1.RunnerService) bool { return s.GetSetup() != nil })
 }

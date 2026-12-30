@@ -56,7 +56,7 @@ func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsL
 func (g *Grid) RequiresPreparation() bool { return g.local != nil }
 
 func servicePlatform(value string) bool {
-	return value == execution.RunnerSandboxes || value == execution.RunnerNative
+	return value == execution.RunnerSandboxes || value == execution.RunnerNative || value == execution.RunnerSetup
 }
 
 func (d *description) localAction(a execution.Action, request *repb.Action, hosts *hostReads) error {

@@ -51,3 +51,13 @@ func TestDarwinServiceUsesNativeQueue(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupRequiresCapableWorker(t *testing.T) {
+	d := &runnerv1.RunnerSandbox{Services: []*runnerv1.RunnerService{{Name: "db", Setup: &runnerv1.RunnerSetup{Command: []string{"seed"}}}}}
+	for _, os := range []string{"darwin", "linux"} {
+		result, err := Runtimes(execution.Action{Platform: map[string]string{"OSFamily": os}}, d, nil)
+		if err != nil || result.Platform[execution.RunnerProperty] != "native-v2" {
+			t.Fatalf("%s: %v %v", os, result.Platform, err)
+		}
+	}
+}

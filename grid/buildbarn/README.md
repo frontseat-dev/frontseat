@@ -173,7 +173,7 @@ Press Ctrl-C to disconnect the worker and unmount its private volume.
 
 **Only use this on a trusted, single-user machine.** Anyone able to submit
 jobs to the local grid can execute commands under your macOS account.
-All four queues have the host's network access. Recording tracks reads
+All native queues have the host's network access. Recording tracks reads
 within the action root. It provides no security isolation. Stop the worker
 before allowing untrusted grid clients.
 
@@ -204,7 +204,11 @@ action at a time and has no in-place generation queue.
 The Mac launcher starts Frontseat from `dist/bin` as a Buildbarn runner
 and registers `frontseat-runner=native-v1` with the host OS and ISA.
 This queue handles Darwin service tests, native applications and the
-new probe blocks. Other service tests keep the existing `sandbox-v2`
+new probe blocks. A second queue, `frontseat-runner=native-v2`, handles
+[service setup](../../docs/build-settings.md#service-setup) on the same
+runner socket. Only advertise it with a setup-capable executable. The Mac
+launcher uses the versioned runner entry point to check this before
+registering. Other service tests keep the existing `sandbox-v2`
 queue. A worker must explicitly advertise the requested platform.
 Old workers cannot silently ignore lifecycle requirements.
 
@@ -217,7 +221,7 @@ directory in `cli` and `root` respectively.
 umask 077
 mkdir -p "$root/native"
 cd "$root"
-exec -a frontseat:native-runner "$cli"
+exec -a frontseat:native-runner-v2 "$cli"
 ```
 
 Configure a native build directory at `$root/native` in `bb_worker`.
