@@ -21,6 +21,9 @@ if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.p
     !/^https?:\/\//i.test(value) || /[?#\s\\]/.test(value)) {
     throw new Error("pnpm requires an HTTP(S) registry without credentials, query or fragment");
 }
+// The macOS recorder mounts the action on NFS. Open pnpm's seeded SQLite
+// index as immutable there, without WAL or shared-memory sidecars.
+if (offline && process.platform === "darwin") args.push("--config.frozen-store=true");
 // mise pins the CLI. Only the online install checks for a newer pnpm.
 if (!offline && args[0] === "install") args.push("--config.update-notifier=false");
 // pnpm delegates to its local tarball reader with the original SRI and

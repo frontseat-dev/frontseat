@@ -54,6 +54,17 @@ test("invalid registries fail before pnpm runs without printing secrets", t => {
     assert.equal(run({}, "--offline").status, 1);
 });
 
+test("macOS reads the fetched SQLite store without creating WAL files during offline install", t => {
+    const run = fixture(t);
+    const option = "--config.frozen-store=true";
+    const online = run({}, "--ignore-scripts");
+    assert.equal(online.status, 0, online.stderr);
+    assert.ok(!online.stdout.includes(option));
+    const offline = run({}, "--offline", "--frozen-lockfile");
+    assert.equal(offline.status, 0, offline.stderr);
+    assert.equal(offline.stdout.split("\n").includes(option), process.platform === "darwin");
+});
+
 test("a macOS standalone pnpm uses its own module even when its binary aliases pnpx", t => {
     const cwd = fs.mkdtempSync(join(tmpdir(), "pnpm-alias-"));
     t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));

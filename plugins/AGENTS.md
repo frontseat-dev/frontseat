@@ -82,6 +82,11 @@ On standard REAPI the worker reports no file reads. Maven confirms each upstream
 
 ## The plugins
 
+The macOS recorder’s NFS mount could not open SQLite WAL files for an
+offline pnpm install. Keep the fetched store immutable during that step.
+The offline store case in `plugins/pnpm/registry.test.cjs` checks both
+phases and `plugins/pnpm/store.test.cjs` installs from a seeded store.
+
 On macOS, identical pnpm and pnpx executables could start an install as
 pnpx. Use the staged distribution’s pnpm entry module where present.
 The standalone alias case in `plugins/pnpm/registry.test.cjs` checks this.
