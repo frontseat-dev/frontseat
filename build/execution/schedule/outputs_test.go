@@ -11,7 +11,18 @@ import (
 	"github.com/frontseat-dev/frontseat/dice"
 )
 
+func transaction(t testing.TB) func() *dice.Transaction[struct{}] {
+	t.Helper()
+	tx, err := dice.NewEngine[struct{}]().Updater(struct{}{}).Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tx.Close)
+	return func() *dice.Transaction[struct{}] { return tx }
+}
+
 func TestOutputObservationsSurviveShortCircuit(t *testing.T) {
+	tx := transaction(t)
 	edge := func(path, hash string) Handed {
 		return Handed{Left: map[string]execution.Held{path: {Digest: execution.Digest{Hash: hash}}}}
 	}
@@ -21,27 +32,26 @@ func TestOutputObservationsSurviveShortCircuit(t *testing.T) {
 		path, hash string
 		present    bool
 	}{{"second", "changed", true}, {"renamed", "b", false}} {
-		if reads.Matches(t.Context(), []Handed{edge("first", "different"), edge(step.path, step.hash)}) {
+		current := []Handed{edge("first", "different"), edge(step.path, step.hash)}
+		if MatchOutputs(t.Context(), reads, current, tx) {
 			t.Fatal("accepted a changed first edge")
 		}
-		// The first mismatch stops consumption. The second observation must
-		// already be in the graph, even without another producer lookup.
-		tx, err := reads.engine.Updater(outputRevision{}).Commit(t.Context())
-		if err != nil {
-			t.Fatal(err)
+		paths, ok := observations[struct{}](reads, current)
+		if !ok || len(paths) != 2 {
+			t.Fatal(paths)
 		}
-		got, err := dice.Compute(tx, outputPath{1, "second"})
-		tx.Close()
-		if err != nil || got.present != step.present || got.present && got.held.Digest.Hash != step.hash {
-			t.Fatalf("second observation = %+v, %v", got, err)
+		got := paths[1]
+		if got.path != "second" || got.present != step.present || got.present && got.got.Digest.Hash != step.hash {
+			t.Fatal(got)
 		}
-		if !reads.Matches(t.Context(), baseline) {
+		if !MatchOutputs(t.Context(), reads, baseline, tx) {
 			t.Fatal("restored output failed to match")
 		}
 	}
 }
 
 func BenchmarkOutputReadsSelectedPaths(b *testing.B) {
+	tx := transaction(b)
 	files := map[string]execution.Held{}
 	for i := range 19 {
 		files[fmt.Sprint(i)] = execution.Held{Digest: execution.Digest{Hash: fmt.Sprint(i)}}
@@ -50,18 +60,19 @@ func BenchmarkOutputReadsSelectedPaths(b *testing.B) {
 	reads := NewOutputReads(edges)
 	b.ReportAllocs()
 	for b.Loop() {
-		if !reads.Matches(b.Context(), edges) {
+		if !MatchOutputs(b.Context(), reads, edges, tx) {
 			b.Fatal("equal outputs rejected")
 		}
 	}
 }
 
 func TestOutputEdgesRequireIdenticalPlacementAndMetadata(t *testing.T) {
+	tx := transaction(t)
 	edge := func() Handed {
 		return Handed{From: model.Label{Name: "compile"}, Left: map[string]execution.Held{"lib": {Digest: execution.Digest{Hash: "a", Size: 1}}}}
 	}
 	old := []Handed{edge()}
-	if !NewOutputReads(old).Matches(t.Context(), []Handed{edge()}) {
+	if !MatchOutputs(t.Context(), NewOutputReads(old), []Handed{edge()}, tx) {
 		t.Fatal("identical values differed")
 	}
 	for _, change := range []string{"producer", "placed", "path", "hash", "size", "executable", "directory", "absent"} {
@@ -90,7 +101,7 @@ func TestOutputEdgesRequireIdenticalPlacementAndMetadata(t *testing.T) {
 				e.Left[path] = h
 			}
 			next := []Handed{e}
-			if NewOutputReads(old).Matches(t.Context(), next) || NewOutputReads(next).Matches(t.Context(), old) {
+			if MatchOutputs(t.Context(), NewOutputReads(old), next, tx) || MatchOutputs(t.Context(), NewOutputReads(next), old, tx) {
 				t.Fatal("changed output matched")
 			}
 		})
@@ -98,6 +109,7 @@ func TestOutputEdgesRequireIdenticalPlacementAndMetadata(t *testing.T) {
 }
 
 func TestOutputRevisionsFollowEachSelectedPath(t *testing.T) {
+	tx := transaction(t)
 	edges := func(a, b string) []Handed {
 		return []Handed{{From: model.Label{Name: "compile"}, Left: map[string]execution.Held{
 			"a": {Digest: execution.Digest{Hash: a}},
@@ -105,30 +117,26 @@ func TestOutputRevisionsFollowEachSelectedPath(t *testing.T) {
 		}}}
 	}
 	reads := NewOutputReads(edges("1", "2"))
-	if reads.engine != nil {
-		t.Fatal("cold action allocated a graph")
-	}
 	for _, step := range []struct {
 		a, b  string
 		match bool
 	}{
 		{"1", "2", true}, {"3", "2", false}, {"1", "4", false}, {"1", "2", true},
 	} {
-		before := reads.engine
-		if reads.Matches(t.Context(), edges(step.a, step.b)) != step.match || reads.engine == nil || before != nil && reads.engine != before {
+		if MatchOutputs(t.Context(), reads, edges(step.a, step.b), tx) != step.match {
 			t.Fatalf("wrong revision for %+v", step)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if reads.Matches(ctx, edges("1", "2")) || !reads.Matches(t.Context(), edges("1", "2")) {
+	if MatchOutputs(ctx, reads, edges("1", "2"), tx) || !MatchOutputs(t.Context(), reads, edges("1", "2"), tx) {
 		t.Fatal("cancelled comparison affected reuse")
 	}
 	for i := range 12 {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			t.Parallel()
 			a := fmt.Sprint(i % 2)
-			if reads.Matches(t.Context(), edges(a, "2")) != (a == "1") {
+			if MatchOutputs(t.Context(), reads, edges(a, "2"), tx) != (a == "1") {
 				t.Fatal("another comparison supplied this result")
 			}
 		})
@@ -136,6 +144,7 @@ func TestOutputRevisionsFollowEachSelectedPath(t *testing.T) {
 }
 
 func BenchmarkOutputReadsMixedJoin(b *testing.B) {
+	tx := transaction(b)
 	edges := make([]Handed, 512)
 	for i := range edges {
 		name := fmt.Sprint(i)
@@ -144,11 +153,11 @@ func BenchmarkOutputReadsMixedJoin(b *testing.B) {
 	reads := NewOutputReads(edges)
 	current := slices.Clone(edges)
 	for i := range current {
-		current[i].Replayed = i != 0
+		current[i].Unchanged = i != 0
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if !reads.Matches(b.Context(), current) {
+		if !MatchOutputs(b.Context(), reads, current, tx) {
 			b.Fatal("equal outputs rejected")
 		}
 	}

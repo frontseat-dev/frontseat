@@ -8,6 +8,7 @@ import (
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
@@ -72,7 +73,13 @@ func daemonOver(b testing.TB, workspace string) (clients, *tracetest.SpanRecorde
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	b.Cleanup(func() { _ = provider.Shutdown(b.Context()) })
-	return serveAs(b, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: traceSignals(b, provider)}), recorder
+	config := thousandConfig(workspace)
+	config.Telemetry = traceSignals(b, provider)
+	return serveAs(b, config), recorder
+}
+
+func thousandConfig(workspace string) configuration {
+	return configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}}
 }
 
 // buildPassing builds the workspace and holds the run to having passed.
@@ -98,6 +105,38 @@ func report(b *testing.B, recorder *tracetest.SpanRecorder, from, runs int) {
 	b.ReportMetric(float64(count["outputs_reused"])/float64(runs), "outputs-reused/op")
 	b.ReportMetric(float64(count["edge_replayed"])/float64(runs), "edge-replayed/op")
 	b.ReportMetric(float64(count["stage"])/float64(runs), "staged/op")
+}
+
+func TestCleanChecksReplayWithTheirDependencies(t *testing.T) {
+	root := t.TempDir()
+	testpins.Go(t, root)
+	write(t, root, "app/go.mod", "module example.com/app\n\ngo 1.27\n")
+	write(t, root, "app/main.go", "package main\nfunc main() {}\n")
+	settled(t, root)
+	c, spans := daemonOver(t, root)
+	buildPassing(t, c)
+	from := len(spans.Ended())
+	buildPassing(t, c)
+	checks := map[string]bool{"//app:go.lint": false, "//app:go.format": false}
+	for _, span := range spans.Ended()[from:] {
+		name, replayed := "", false
+		for _, attr := range span.Attributes() {
+			switch attr.Key {
+			case semconv.CICDPipelineTaskNameKey:
+				name = attr.Value.AsString()
+			case "frontseat.action.replayed":
+				replayed = attr.Value.AsBool()
+			}
+		}
+		if _, ok := checks[name]; ok {
+			checks[name] = replayed
+		}
+	}
+	for label, replayed := range checks {
+		if !replayed {
+			t.Errorf("%s did not reuse its clean report", label)
+		}
+	}
 }
 
 // BenchmarkAThousandModulesFirst is the first build of a daemon: every
@@ -137,6 +176,19 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 	c, recorder := daemonOver(b, workspace)
 	buildPassing(b, c)
 	from := len(recorder.Ended())
+	benchmarkModuleEdit(b, workspace, c)
+	report(b, recorder, from, b.N)
+}
+
+// Measure the same edit without recording a span per action.
+func BenchmarkAThousandModulesOneFileChangedUntraced(b *testing.B) {
+	workspace := thousand(b)
+	c := serveAs(b, thousandConfig(workspace))
+	buildPassing(b, c)
+	benchmarkModuleEdit(b, workspace, c)
+}
+
+func benchmarkModuleEdit(b *testing.B, workspace string, c clients) {
 	edit := 0
 	for b.Loop() {
 		b.StopTimer()
@@ -145,7 +197,6 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 		b.StartTimer()
 		buildPassing(b, c)
 	}
-	report(b, recorder, from, b.N)
 }
 
 // Measured 2026-11-06 on an Apple M4 Max, three runs of `go test -run

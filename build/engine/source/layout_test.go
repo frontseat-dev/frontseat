@@ -4,11 +4,26 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestScanWorkersRespectDirectoryAndProcessorLimits(t *testing.T) {
+	limit := 16
+	if runtime.GOOS == "darwin" {
+		limit = 4
+	}
+	for _, tc := range []struct{ dirs, procs, want int }{
+		{0, 16, 0}, {2, 16, 2}, {1000, 2, 2}, {1000, 16, limit},
+	} {
+		if got := scanWorkers(tc.dirs, tc.procs); got != tc.want {
+			t.Errorf("%d directories on %d processors got %d workers, want %d", tc.dirs, tc.procs, got, tc.want)
+		}
+	}
+}
 
 func TestLayoutReadsMetadataFromOpenedDirectory(t *testing.T) {
 	root := t.TempDir()

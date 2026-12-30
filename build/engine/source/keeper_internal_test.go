@@ -130,6 +130,7 @@ func TestWhatIsKnownOfAFileThatIsGoneIsLetGo(t *testing.T) {
 // been written: the run after reads it again, and what was written in
 // that moment is seen. Once the moment has passed it is kept.
 func TestWhatAFileJustWrittenHeldIsNotKept(t *testing.T) {
+	UseDatedStorage(t)
 	for name, c := range map[string]struct {
 		since time.Duration
 		kept  bool

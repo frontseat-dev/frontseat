@@ -19,7 +19,12 @@ type readerLink struct{ action, next int }
 type inputPath struct{ repository, name string }
 
 func IndexInputs(actions []Action) *InputIndex {
-	index := &InputIndex{byPath: make(map[inputPath]int, len(actions)), links: make([]readerLink, 0, len(actions))}
+	return indexInputs(declarations{roots: actions})
+}
+
+func indexInputs(actions declarations) *InputIndex {
+	n := len(actions.roots) + len(actions.prerequisites)
+	index := &InputIndex{byPath: make(map[inputPath]int, n), links: make([]readerLink, 0, n)}
 	add := func(repo, name string, i int) {
 		key := inputPath{repo, name}
 		head := index.byPath[key]
@@ -53,8 +58,8 @@ func IndexInputs(actions []Action) *InputIndex {
 			}
 		}
 	}
-	for i := range actions {
-		a := &actions[i]
+	for i := range n {
+		a := actions.at(i)
 		for _, g := range a.Sources {
 			group(a.Repository, g.Directory, g.Patterns, i)
 		}
@@ -72,7 +77,7 @@ func IndexInputs(actions []Action) *InputIndex {
 // rules. Include the path itself because "dir/**" may also match "dir".
 // Changes from a snapshot are canonical repository-relative names.
 func (index *InputIndex) Readers(actions []Action, files Changes) map[int]bool {
-	return index.readers(actions, files, nil, ReaderChecks{})
+	return index.readers(declarations{roots: actions}, files, nil, ReaderChecks{})
 }
 
 // ReaderChecks is scoped to one comparison. Confirmed identifies a
@@ -84,7 +89,7 @@ type ReaderChecks struct {
 }
 
 // A deferred input must not hide another edit that requires the full action.
-func (index *InputIndex) readers(actions []Action, files Changes, position func(int) (int, bool), checks ReaderChecks) map[int]bool {
+func (index *InputIndex) readers(actions declarations, files Changes, position func(int) (int, bool), checks ReaderChecks) map[int]bool {
 	var readers map[int]bool
 	for repo, names := range files {
 		for j, name := range names {
@@ -111,7 +116,7 @@ func (index *InputIndex) readers(actions []Action, files Changes, position func(
 						continue
 					}
 					if checks.Confirmed == nil || !checks.Confirmed(pos, repo, names[j]) {
-						if !one.Reads(actions[i]) {
+						if !one.Reads(*actions.at(i)) {
 							continue
 						}
 						if checks.Changed != nil && !checks.Changed(pos, repo, names[j]) {

@@ -48,6 +48,78 @@ func wide(actions, needs, huge int) []plan.Action {
 	return out
 }
 
+func TestRetainedPlanReusesContentsAcrossAttempts(t *testing.T) {
+	actions := wide(3, 2, -1)
+	actions[1].Declared.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
+	roots := rootLabels(actions[:1])
+	store := opened(t, t.TempDir())
+	first := begun(t, store, "build_0123456789ab")
+	second := begun(t, store, "build_0123456789ac")
+	bs, selection := new(builds), new(plan.Selection)
+	var versions plan.Versions
+	firstCtx := versions.Next().Bind(t.Context())
+	late := versions.Next().Bind(t.Context())
+	secondCtx := versions.Next().Bind(t.Context())
+	bs.planned(firstCtx, first, selection, actions, actions, roots)
+	if got := bs.retainedActions(selection); len(got) != len(actions) || &got[0] != &actions[0] {
+		t.Fatal("did not retain the ordinary build closure")
+	}
+	if bs.retainedActions(nil) != nil || bs.retainedActions(new(plan.Selection)) != nil {
+		t.Fatal("shared actions across selections")
+	}
+	bs.planned(secondCtx, second, selection, actions, actions, roots)
+	second.startOver("//a:b", "evicted")
+	bs.planned(secondCtx, second, selection, actions, actions, roots)
+	a, b, c := first.events[0], second.events[0], second.events[2]
+	if a == b || b == c || b.Sequence != 1 || c.Sequence != 3 || a.Time == b.Time {
+		t.Fatal("attempts shared event state")
+	}
+	if !second.tests[actions[1].Label.String()] || len(second.actions()) != len(actions) {
+		t.Fatal("missing test or labels after retry")
+	}
+	if a.GetPlanned() != b.GetPlanned() || b.GetPlanned() != c.GetPlanned() {
+		t.Fatal("rebuilt the same selection's planned payload")
+	}
+	other := new(plan.Selection)
+	changed := rootLabels(actions[1:2])
+	bs.planned(late, second, other, actions, actions, changed)
+	if bs.retainedActions(selection) == nil || !slices.Equal(second.events[len(second.events)-1].GetPlanned().Roots, changed) {
+		t.Fatal("a late request must see its own roots and preserve the newer report")
+	}
+	bs.planned(versions.Next().Bind(t.Context()), first, other, actions, actions, changed)
+	if bs.retainedActions(selection) != nil {
+		t.Fatal("kept the previous selection after replacement")
+	}
+	if got := first.events[1].GetPlanned().Roots; !slices.Equal(got, changed) {
+		t.Fatalf("new selection reused old roots %v", got)
+	}
+	bs.planned(t.Context(), first, nil, nil, actions, roots)
+	if got := first.events[2].GetPlanned().Roots; !slices.Equal(got, roots) {
+		t.Fatalf("unretained plan reused roots %v", got)
+	}
+	if !slices.Equal(a.GetPlanned().Roots, roots) {
+		t.Fatal("replacing selection changed earlier event")
+	}
+}
+
+func TestApplyingAPlanDoesNotCopyEveryLabel(t *testing.T) {
+	allocations := func(n int) float64 {
+		part := &buildv1.BuildEvent_Planned{Actions: make([]*buildv1.BuildEvent_PlannedAction, n)}
+		event := &buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: part}}
+		r := &build{state: &buildv1.Build{Counts: &buildv1.Counts{}}}
+		return testing.AllocsPerRun(10, func() {
+			r.events = r.events[:0]
+			r.apply(event)
+			if int(r.state.Counts.Total) != n || len(r.planParts) != 1 || r.planParts[0] != part {
+				t.Fatal("expected the original plan part and its actual action count")
+			}
+		})
+	}
+	if small, large := allocations(1), allocations(10000); large > small {
+		t.Fatalf("applying a single part grew from %.0f to %.0f allocations", small, large)
+	}
+}
+
 // streamed are the events of a run a daemon kept, read back by the
 // daemon after it and asked for by a client as Connect makes one, which
 // reads no message over 4 MiB; and the size of each response.
@@ -56,7 +128,7 @@ func streamed(t *testing.T, actions []plan.Action, roots int) ([]*buildv1.BuildE
 	dir, id := filepath.Join(t.TempDir(), "runs"), "build_0123456789ab"
 	kept := opened(t, dir)
 	r := begun(t, kept, id)
-	r.planned(actions, actions[:roots])
+	new(builds).planned(t.Context(), r, nil, nil, actions, rootLabels(actions[:roots]))
 	r.finish(time.Now(), exitSuccess, nil, false)
 	if r.lost != nil {
 		t.Fatal(r.lost)
@@ -224,12 +296,12 @@ func TestAPlanInPartsMadeAgainIsThePlanAfterAStartOver(t *testing.T) {
 	t.Parallel()
 	r := begun(t, opened(t, t.TempDir()), "build_0123456789ab")
 	first, second := wide(400, 250, -1), wide(3, 3, -1)
-	r.planned(first, nil)
+	new(builds).planned(t.Context(), r, nil, nil, first, nil)
 	if got := len(r.actions()); got != len(first) || r.state.GetCounts().GetTotal() != int32(len(first)) {
 		t.Fatalf("the build has %d actions of %d, want the %d of its plan", got, r.state.GetCounts().GetTotal(), len(first))
 	}
 	r.startOver("//a:b", "the grid let it go")
-	r.planned(second, nil)
+	new(builds).planned(t.Context(), r, nil, nil, second, nil)
 	if got := len(r.actions()); got != len(second) || r.state.GetCounts().GetTotal() != int32(len(second)) {
 		t.Errorf("the build has %d actions of %d after starting over, want the %d of its plan", got, r.state.GetCounts().GetTotal(), len(second))
 	}

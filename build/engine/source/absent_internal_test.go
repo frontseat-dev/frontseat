@@ -4,8 +4,93 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 )
+
+func TestNamedEditsRequireUnchangedListings(t *testing.T) {
+	tree, _ := one(t)
+	k := &Keeper{now: later}
+	ctx := t.Context()
+	dir := filepath.Join(tree.Root, ".settings")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const name = ".settings/optional"
+	at := filepath.Join(tree.Root, name)
+	if err := os.WriteFile(at, []byte("initial"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	first := take(t, k, tree)
+	if _, found, err := first.Digest(ctx, "", name); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	read := first.Holding()
+	if _, err := first.Within(ctx, "", ".", []string{".settings/**"}); err != nil {
+		t.Fatal(err)
+	}
+	listed := first.Holding()
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	next := take(t, k, tree)
+	if changes, ok := next.InputChanges(ctx, read); !ok || !slices.Equal(changes[""], []string{name}) {
+		t.Fatal(changes, ok)
+	}
+	if _, ok := next.InputChanges(ctx, listed); ok {
+		t.Fatal("removal changed a glob and requires full validation")
+	}
+}
+
+func TestMissingChildrenAreCheckedAfterTheDirectoryScan(t *testing.T) {
+	for _, kind := range []string{"directory", "escaping link"} {
+		t.Run(kind, func(t *testing.T) {
+			tree, _ := one(t)
+			parent := filepath.Join(tree.Root, "module")
+			if err := os.Mkdir(parent, 0755); err != nil {
+				t.Fatal(err)
+			}
+			k := new(Keeper)
+			first := take(t, k, tree)
+			// Every worker gets siblings, including the one checking b.
+			names := []string{"module/a", "module/b", "module/c"}
+			for i := range 3 * runtime.GOMAXPROCS(0) {
+				names = append(names, fmt.Sprintf("module/z%d", i))
+			}
+			for _, name := range names {
+				if _, found, err := first.Digest(t.Context(), "", name); err != nil || found {
+					t.Fatal(name, found, err)
+				}
+			}
+			held := first.Holding()
+			if !take(t, k, tree).Holds(t.Context(), held) {
+				t.Fatal("unchanged missing children rejected")
+			}
+			next := take(t, k, tree)
+			at := filepath.Join(parent, "b")
+			if kind == "directory" {
+				if err := os.Mkdir(at, 0755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(t.TempDir(), at); err != nil {
+				t.Fatal(err)
+			}
+			if next.Holds(t.Context(), held) {
+				t.Fatal("accepted a stale miss")
+			}
+			if !next.repositories[""].absent["module/a"] {
+				t.Fatal("lost a miss before the failed lookup")
+			}
+			if _, _, err := next.Digest(t.Context(), "", "module/b"); err == nil {
+				t.Fatal("lookup error hidden")
+			}
+			if next.repositories[""].absent["module/c"] {
+				t.Fatal("published a miss past the failed lookup")
+			}
+		})
+	}
+}
 
 func TestMissingPathsAreRecheckedAndWatchedInOrder(t *testing.T) {
 	tree, _ := one(t)

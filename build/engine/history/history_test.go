@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // begun is a store of runs in a directory of the test's own, a run, and
@@ -89,6 +91,127 @@ func TestEventsAreWrittenTogether(t *testing.T) {
 	if err != nil || len(read.Events) != 100 {
 		t.Errorf("the record holds %d events once the run has ended, err %v; want the hundred", len(read.Events), err)
 	}
+}
+
+func TestEventEncodingReusesSpaceAndPreservesRecordBoundaries(t *testing.T) {
+	store, made, record := begun(t)
+	defer record.Close()
+	event := &buildv1.BuildEvent{Event: &buildv1.BuildEvent_ActionStarted_{
+		ActionStarted: &buildv1.BuildEvent_ActionStarted{Label: "//example:go.compile"},
+	}}
+	if allocs := testing.AllocsPerRun(100, func() {
+		event.Sequence++
+		if err := record.Event(event); err != nil {
+			t.Fatal(err)
+		}
+	}); allocs != 0 {
+		t.Fatalf("encoding a small event allocated %.0f times", allocs)
+	}
+	first := int(event.Sequence)
+	sizes := []int{0, 127, 128, 511, 512, 16384, 70000, 1}
+	for _, size := range sizes {
+		event.Sequence++
+		event.GetActionStarted().Label = strings.Repeat("x", size)
+		if err := record.Event(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := record.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := store.one(made.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Record.Close()
+	if len(read.Events) != first+len(sizes) {
+		t.Fatalf("unexpected record after large message, read %d events", len(read.Events))
+	}
+	for i, size := range sizes {
+		event.Sequence = int64(first + i + 1)
+		event.GetActionStarted().Label = strings.Repeat("x", size)
+		if !proto.Equal(read.Events[first+i], event) {
+			t.Fatalf("event with label size %d changed", size)
+		}
+	}
+}
+
+func reopened(t *testing.T, store *Store, id string, want ...*buildv1.BuildEvent) *Record {
+	t.Helper()
+	read, err := store.one(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := read.Record.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if len(read.Events) != len(want) {
+		t.Fatal(read.Events)
+	}
+	for i, event := range want {
+		if !proto.Equal(read.Events[i], event) {
+			t.Fatalf("event %d: %v", i, read.Events[i])
+		}
+	}
+	if read.Record.events != nil {
+		t.Fatal("reading history allocated a writer")
+	}
+	return read.Record
+}
+
+func TestHistoryAllocatesAWriterOnlyWhenAppending(t *testing.T) {
+	store, made, record := begun(t)
+	if record.events != nil {
+		t.Fatal("opened a writer before any event")
+	}
+	var events []*buildv1.BuildEvent
+	for i := range 2 {
+		if err := record.Written(); err != nil {
+			t.Fatal(err)
+		}
+		event := &buildv1.BuildEvent{Sequence: int64(i + 1)}
+		if err := record.Event(event); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if record.events != nil {
+			t.Fatal("closed build retained its write buffer")
+		}
+		if err := record.Event(event); err == nil {
+			t.Fatal("closed record accepted another event")
+		}
+		if err := record.Written(); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Close(); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+		record = reopened(t, store, made.GetId(), events...)
+	}
+}
+
+func TestCloseKeepsCompleteEventsBeforeAnEncodingFailure(t *testing.T) {
+	store, made, record := begun(t)
+	first := &buildv1.BuildEvent{Sequence: 1}
+	if err := record.Event(first); err != nil {
+		t.Fatal(err)
+	}
+	invalid := &buildv1.BuildEvent{Sequence: 2, Event: &buildv1.BuildEvent_ActionStarted_{
+		ActionStarted: &buildv1.BuildEvent_ActionStarted{Label: "\xff"},
+	}}
+	failed := record.Event(invalid)
+	if failed == nil {
+		t.Fatal("encoded an invalid UTF-8 label")
+	}
+	if err := record.Close(); !errors.Is(err, failed) {
+		t.Fatalf("close lost encoding error: %v", err)
+	}
+	reopened(t, store, made.GetId(), first)
 }
 
 // An actual failed file proves the storage boundary; build's fake tests only

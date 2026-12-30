@@ -10,6 +10,20 @@ import (
 	"testing"
 )
 
+// UseDatedStorage supplies fixtures that need a filesystem that advances change times and
+// enforces Unix permissions. A Linux worker can provide a virtual input
+// tree as TMPDIR. Use native scratch space for these tests alone.
+func UseDatedStorage(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		if _, dated := fileSystemOf(os.TempDir()); !dated {
+			if fs, ok := fileSystemOf("/dev/shm"); ok && fs == "tmpfs" {
+				t.Setenv("TMPDIR", "/dev/shm")
+			}
+		}
+	}
+}
+
 // dating is a file system that dates a file's changes itself, exfat one
 // that is known not to, and unnamed one the system does not name.
 func dating(string) (string, bool)  { return "apfs", true }
@@ -277,17 +291,8 @@ func TestLiveReadsOnUndatedFilesystems(t *testing.T) {
 			if changes, err := watch.reread(t.Context(), watch); err != nil || len(changes) != 0 {
 				t.Fatalf("unchanged watch %v %v", changes, err)
 			}
-			if err := os.WriteFile(file, []byte("new text"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			info, err := os.Stat(file)
-			if err != nil {
-				t.Fatal(err)
-			}
 			repo := a.repositories[""]
-			prior := repo.held["file"]
-			prior.looked = look(info)
-			repo.held["file"], repo.listed["file"] = prior, prior.looked
+			prior := rewriteWithMatchingMetadata(t, file, repo)
 			at := filepath.Join(repo.directory, "file")
 			k.keep(at, prior)
 			k.rememberContent(at, prior.held.hash, old)
@@ -299,7 +304,21 @@ func TestLiveReadsOnUndatedFilesystems(t *testing.T) {
 				t.Errorf("stale bytes %q %v", data, err)
 			}
 			b := snapshot()
-			if b.Holds(t.Context(), a.Holding()) {
+			// An earlier phase only listed this file. Its matching metadata
+			// cannot discharge another phase's content dependency.
+			delete(repo.held, "file")
+			listing := a.Holding()
+			repo.held["file"] = prior
+			read := a.Holding()
+			// A successful recheck still cannot certify future metadata.
+			if !b.Holds(t.Context(), listing) || b.Holds(t.Context(), read) {
+				t.Fatal("matching metadata hid a content change")
+			}
+			b = snapshot()
+			if !b.Holds(t.Context(), listing) {
+				t.Fatal("identical listing rejected")
+			}
+			if b.Holds(t.Context(), read) {
 				t.Error("held stale plan")
 			}
 			want, _, _, err := take(t, &Keeper{}, tree).File(file)
@@ -349,4 +368,20 @@ func OnDatedStorage(k *Keeper) *Keeper {
 func OnUndatedStorage(k *Keeper) *Keeper {
 	k.fileSystem = unnamed
 	return k
+}
+
+// Simulate a filesystem reporting the same metadata across a rewrite.
+func rewriteWithMatchingMetadata(t *testing.T, file string, repo *taken) kept {
+	t.Helper()
+	if err := os.WriteFile(file, []byte("new text"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := repo.held["file"]
+	prior.looked = look(info)
+	repo.held["file"], repo.listed["file"] = prior, prior.looked
+	return prior
 }

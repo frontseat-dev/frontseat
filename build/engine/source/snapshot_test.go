@@ -143,7 +143,10 @@ func TestAFileOutsideTheRepositoryIsNotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := taken(t, tree)
-	for _, path := range []string{"../outside", "inside/../../outside", filepath.Join(filepath.Dir(tree.Root), "outside"), "link"} {
+	if _, found, err := run.Read(t.Context(), "", ".frontseat/inside"); err != nil || found {
+		t.Fatalf("closed local file: found %v, error %v", found, err)
+	}
+	for _, path := range []string{"../outside", "../.frontseat/outside", "/.frontseat/outside", "inside/../../outside", filepath.Join(filepath.Dir(tree.Root), "outside"), "link"} {
 		content, found, err := run.Read(context.Background(), "", path)
 		if err == nil {
 			t.Errorf("%s: read %q, found %v, and no error; want it refused", path, content, found)

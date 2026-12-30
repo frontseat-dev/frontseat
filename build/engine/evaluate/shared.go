@@ -32,6 +32,7 @@ type sharedScope struct {
 	ctx     context.Context
 	mu      sync.Mutex
 	current *sharedInputs
+	closed  bool
 }
 
 func (s sharedSource) Metadata(plugin, file string) ([]byte, bool) {
@@ -47,14 +48,13 @@ type sharedSource struct {
 	scope *sharedScope
 }
 
-// A transaction only serves this snapshot. Drop it once retained payloads
+// An engine only serves this snapshot. Drop it once retained payloads
 // reach the Wasm memory budget. Active readers can finish using their values.
 type sharedInputs struct {
-	tx      *dice.Transaction[*sharedInputs]
-	source  pluginhost.Source
-	scope   *sharedScope
-	bytes   int64
-	readers int // protected by scope.mu
+	engine *dice.Engine[*sharedInputs]
+	source pluginhost.Source
+	scope  *sharedScope
+	bytes  int64
 }
 
 type sharedKey struct {
@@ -69,17 +69,16 @@ func (k sharedKey) Compute(ctx *dice.Computations[*sharedInputs]) (pluginhost.Sh
 		return pluginhost.SharedValue{}, err
 	}
 	// Include fixed overhead for empty keys, values and observations.
-	in.bytes += int64(len(k.key) + len(result.Value) + 256)
+	size := int64(len(k.key) + len(result.Value) + 256)
 	for _, read := range result.Reads {
-		in.bytes += int64(96 + len(read.Directory) + len(read.Argument) + len(read.Digest))
+		size += int64(96 + len(read.Directory) + len(read.Argument) + len(read.Digest))
 	}
-	if in.bytes >= 256<<20 {
-		in.scope.mu.Lock()
-		if in.scope.current == in {
-			in.scope.current = nil
-		}
-		in.scope.mu.Unlock()
+	in.scope.mu.Lock()
+	in.bytes += size
+	if in.bytes >= 256<<20 && in.scope.current == in {
+		in.scope.current = nil
 	}
+	in.scope.mu.Unlock()
 	return result, nil
 }
 
@@ -93,40 +92,32 @@ func (s sharedSource) Compute(ctx context.Context, p *pluginhost.Plugin, key str
 	}
 	scope := s.scope
 	scope.mu.Lock()
+	if scope.closed {
+		scope.mu.Unlock()
+		return pluginhost.SharedValue{}, dice.ErrClosed
+	}
 	if scope.current == nil {
-		in := &sharedInputs{source: s.Source, scope: scope}
-		tx, err := dice.NewEngine[*sharedInputs]().Updater(in).Commit(scope.ctx)
-		if err != nil {
-			scope.mu.Unlock()
-			return pluginhost.SharedValue{}, err
-		}
-		in.tx = tx
-		scope.current = in
+		scope.current = &sharedInputs{engine: dice.NewEngine[*sharedInputs](), source: s.Source, scope: scope}
 	}
 	in := scope.current
-	in.readers++
 	scope.mu.Unlock()
-	v, err := dice.ComputeContext(ctx, in.tx, sharedKey{p, key})
-	scope.mu.Lock()
-	in.readers--
-	retired := scope.current != in && in.readers == 0
-	scope.mu.Unlock()
-	if retired {
-		in.tx.Close()
+
+	// Each caller owns a view. DICE shares workers and keeps them alive
+	// until the last waiter leaves, even if the scope retires meanwhile.
+	tx, err := in.engine.Updater(in).Commit(scope.ctx)
+	if err != nil {
+		return pluginhost.SharedValue{}, err
 	}
-	return v, err
+	defer tx.Close()
+	return dice.ComputeContext(ctx, tx, sharedKey{p, key})
 }
 
 // Retire this scope without cancelling readers already using it.
 func (s *sharedScope) close() {
 	s.mu.Lock()
-	in := s.current
+	s.closed = true
 	s.current = nil
-	idle := in != nil && in.readers == 0
 	s.mu.Unlock()
-	if idle {
-		in.tx.Close()
-	}
 }
 
 func closeScopes[K comparable](scopes map[K]*sharedScope) {

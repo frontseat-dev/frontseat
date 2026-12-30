@@ -180,3 +180,38 @@ func (s shape) prime(b *testing.B, limit int) (*Engine[shape], *Transaction[shap
 	s.check(b, tx, 0, limit)
 	return e, tx
 }
+
+func TestRestorationComparesOneRevisionOnceAcrossReaders(t *testing.T) {
+	s := shape{name: "wide", width: 1000, depth: 1, fanIn: 1, inputs: 1}
+	e := NewEngine[shape]()
+	commit := func(value uint64) *Transaction[shape] {
+		t.Helper()
+		tx, err := s.update(e, value).Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	tx := commit(0)
+	s.check(t, tx, 0, 4)
+	tx.Close()
+	commit(1).Close()
+	comparisons := 0
+	equal := e.graph.equal
+	e.graph.equal = func(k dependency[shape], a, b any) bool {
+		comparisons++
+		return equal(k, a, b)
+	}
+	commit(2).Close()
+	if comparisons != 1 {
+		t.Fatalf("compared the same historical input %d times", comparisons)
+	}
+	tx = commit(0)
+	CloseRetaining(tx, shapeKey{-1, 0})
+	comparisons = 0
+	commit(3).Close()
+	commit(4).Close()
+	if comparisons != 0 {
+		t.Fatalf("searched history after pruning all readers")
+	}
+}

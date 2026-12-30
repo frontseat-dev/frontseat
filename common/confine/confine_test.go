@@ -954,6 +954,9 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root removes and writes what a read-only directory holds: these cases are of a user who is not root")
 		}
+		// Exercise permission enforcement on the confiner's filesystem.
+		// An action's virtual input mount may ignore chmod.
+		t.Setenv("TMPDIR", Temporaries)
 		readOnly := func(t *testing.T) string {
 			t.Helper()
 			root := actionRoot(t)
@@ -1121,6 +1124,9 @@ func gone(pid int) bool {
 // does one just made, which its confiner may not hold yet, and anything
 // not named as the confiner names its own.
 func TestATemporaryDirectoryAKilledActionLeftIsSweptAndARunningOnesIsNot(t *testing.T) {
+	// Sweep uses the worker's temporary filesystem. The action mount
+	// may acknowledge Chtimes without preserving the supplied time.
+	t.Setenv("TMPDIR", Temporaries)
 	dir := t.TempDir()
 	for _, name := range []string{TemporaryPrefix + "killed", TemporaryPrefix + "running", TemporaryPrefix + "just-made", "somebody-else"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {

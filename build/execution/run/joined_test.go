@@ -24,7 +24,7 @@ func told(finished chan<- buildv1.Outcome) Events {
 	return Events{
 		Planned:   func() {},
 		Restarted: func(string, string) {},
-		Started:   func(plan.Action) {},
+		Started:   func(string) {},
 		Finished:  func(result *buildv1.ActionResult) { finished <- result.GetOutcome() },
 		Entity:    func(string) *typev1.EntityRef { return nil },
 		Print:     func([]byte) *buildv1.Digest { return nil },

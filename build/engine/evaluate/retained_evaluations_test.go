@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -203,6 +204,18 @@ func TestABuildOfOnlyAnEvaluationIsRefusedAsNoActions(t *testing.T) {
 	}
 }
 
+type planDigestProbe struct {
+	*source.Snapshot
+	digests int
+}
+
+func (s *planDigestProbe) Digest(ctx context.Context, repo, path string) (string, bool, error) {
+	if path == "lib/evaluating.txt" {
+		s.digests++
+	}
+	return s.Snapshot.Digest(ctx, repo, path)
+}
+
 func TestRetainedPlanGraphRechecksThePluginThatReadTheEditedManifest(t *testing.T) {
 	plugins, root := evaluatingRoot(t)
 	retainedWrite(t, root, "lib/evaluating.txt", "build first.txt\n")
@@ -224,18 +237,48 @@ func TestRetainedPlanGraphRechecksThePluginThatReadTheEditedManifest(t *testing.
 	if kept == nil || kept.plans == nil || len(kept.ran) != 2 || kept.scoped {
 		t.Fatal("Plan discovered a provider but did not expand to both projects")
 	}
+	// Another call can own the same answer. Replacing the current call
+	// must leave the other owner's slot alone.
+	call := kept.plans.calls[kept.plans.refs[0]]
+	shared := kept.rested[call.slot]
+	kept.rested = append(kept.rested, shared)
+	slots := len(kept.rested)
 	check := func(want int) {
 		t.Helper()
 		work := new(Work)
-		ok, err := kept.holds(t.Context(), retainedTake(t, files, root), grid, plugins, engine.answers, work)
+		src := &planDigestProbe{Snapshot: retainedTake(t, files, root)}
+		ok, err := kept.holds(t.Context(), src, grid, plugins, engine.answers, work)
 		if !ok || err != nil || work.Asked != want {
 			t.Fatalf("held=%v work=%+v err=%v, want %d Plan calls", ok, work, err, want)
 		}
+		if want == 1 && src.digests != 1 {
+			t.Errorf("Plan validation checked %d digests for the edit, want 1", src.digests)
+		}
+		if len(kept.rested) != slots || kept.rested[slots-1] != shared {
+			t.Fatal("Plan validation appended an answer or replaced another owner's answer")
+		}
 	}
 	check(0)
-	retainedWrite(t, root, "lib/evaluating.txt", "build first.txt\n\n")
-	check(1)
-	check(0)
+	for i := 2; i <= 4; i++ {
+		retainedWrite(t, root, "lib/evaluating.txt", "build first.txt"+strings.Repeat("\n", i))
+		check(1)
+		check(0)
+	}
+	// Require evidence the plugin cannot supply. The answer has already
+	// entered the cache when validation rejects it. Retry with the real
+	// requirements and use the independently verified replacement.
+	before := slices.Clone(kept.rested)
+	retainedWrite(t, root, "lib/evaluating.txt", "build first.txt\n")
+	manifests := call.manifests
+	call.manifests = []string{"missing"}
+	if ok, err := kept.holds(t.Context(), retainedTake(t, files, root), grid, plugins, engine.answers, new(Work)); ok || err != nil || !slices.Equal(before, kept.rested) {
+		t.Fatalf("rejected Plan changed retained answers, held=%v err=%v", ok, err)
+	}
+	call.manifests = manifests
+	work := new(Work)
+	if ok, err := kept.holds(t.Context(), retainedTake(t, files, root), grid, plugins, engine.answers, work); !ok || err != nil || work.Again != 1 || kept.rested[call.slot] == before[call.slot] {
+		t.Fatalf("retry failed to reuse a verified alternate, held=%v err=%v work=%+v", ok, err, work)
+	}
 }
 
 func TestNewEvaluationDiscardsBothPreviousPlansBeforeSelection(t *testing.T) {

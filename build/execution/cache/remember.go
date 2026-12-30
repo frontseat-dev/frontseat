@@ -95,8 +95,9 @@ type Remembering struct {
 // definedAt is the key an action's definition was made ready as, and
 // when.
 type definedAt struct {
-	key answerKey
-	at  time.Time
+	since uint64
+	key   answerKey
+	at    time.Time
 }
 
 // vouchWithin is how long the grid is waited for to vouch for itself.
@@ -135,6 +136,7 @@ type mergedAt struct {
 // with it (unprinted), and is brought again by its digest
 // (Result.StdoutHeld).
 type remembered struct {
+	since     uint64
 	result    execution.Result
 	at        time.Time
 	unprinted bool
@@ -622,6 +624,7 @@ func (r *Remembering) ExecuteRecording(ctx context.Context, action execution.Act
 	if r.answers[answered] != nil {
 		r.revision++
 	}
+	keeping.since = r.revision
 	r.answers[answered] = &keeping
 	if known {
 		if r.defined == nil {
@@ -711,10 +714,15 @@ func (r *Remembering) define(defined definition, key answerKey, asked uint64) {
 // bind is called under mu. Refreshing the same binding leaves any
 // earlier expiry conservative.
 func (r *Remembering) bind(defined definition, key answerKey, at time.Time) {
-	if old, ok := r.defined[defined]; ok && old.key != key {
+	if old, ok := r.defined[defined]; ok {
+		if old.key == key {
+			old.at = at
+			r.defined[defined] = old
+			return
+		}
 		r.revision++
 	}
-	r.defined[defined] = definedAt{key: key, at: at}
+	r.defined[defined] = definedAt{key: key, at: at, since: r.revision}
 }
 
 // cachedAgain is an answer kept from an earlier execution, and of no

@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
 	"time"
+	"weak"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
@@ -92,6 +94,8 @@ type builds struct {
 	// was asked about before is not asked about again.
 	answered *cache.Remembering
 	staging  runexec.Staging
+	reporter *runexec.CheckReporter
+	lastPlan plan.Latest[planReport]
 	// platform is what an action asks of the workers that run it.
 	platform map[string]string
 	// platforms are what an action that says the platform it runs on
@@ -204,6 +208,7 @@ func newBuilds(held *directory.Directory, plugins []*pluginhost.Plugin, executor
 		return nil, err
 	}
 	rs := &builds{workspace: held, plugins: plugins, executor: executor, downloads: downloads, answered: &cache.Remembering{Executor: executor}, platform: platform, telemetry: signals, history: keptHistory, files: &source.Keeper{}, answers: &evaluate.Answers{}, excerpts: &evaluate.Excerpts{Plugins: plugins}, byID: map[string]*build{}, tools: tools, now: now, every: lookEvery}
+	rs.reporter = runexec.NewCheckReporter(rs.report)
 	before, err := keptHistory.All()
 	if err != nil {
 		keptHistory.Release()
@@ -230,7 +235,6 @@ func recorded(kept history.Read, clock func() time.Time) *build {
 	r := &build{
 		clock:   clock,
 		cancel:  func() {},
-		changed: make(chan struct{}),
 		done:    make(chan struct{}),
 		state:   kept.Made,
 		results: map[string]*buildv1.ActionResult{},
@@ -409,7 +413,6 @@ func (bs *builds) create(parent context.Context, profile typev1.Profile, targets
 		fix:       fix,
 		tests:     map[string]bool{},
 		cancel:    cancel,
-		changed:   make(chan struct{}),
 		done:      make(chan struct{}),
 		state: &buildv1.Build{
 			Id:         id,
@@ -559,11 +562,14 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		return exitInternal, err, ctx.Err() != nil
 	}
 	r.reading(func(of *read) { of.snapshot = snapshot })
+	ctx, finishValidation := snapshot.WithValidation(ctx)
+	defer finishValidation()
 	// What a repository or an entity says of how it is built, what its
 	// actions need and what the build was pointed at are their authors' to
 	// get right: a mistake in any fails the build before anything runs,
 	// as a mistake in the source does.
 	var needed, asked []plan.Action
+	var roots []string
 	// Where the build's tools are is asked of the grid once, by whichever
 	// of its evaluations and actions needs a tool first, and held for the
 	// rest of the build, and kept for the builds after it with what the
@@ -573,20 +579,32 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	defer held.Join()
 	evaluating := withTools(ctx, held)
 	var selection *plan.Selection
+	var closure []plan.Action
 	if r.running == nil {
 		var selected evaluate.BuildPlan
 		// A build that generates is refused for a project that could not
 		// be planned only where a producer it keeps, or what one needs,
 		// reaches it (below); any other build where what it points at does.
-		plans := bs.evaluation.Build
+		plans := bs.evaluation.Untested
 		if r.generates {
 			plans = bs.evaluation.Generating
+		} else if r.testsOnly || ruleOperation(r.operation) {
+			plans = bs.evaluation.Build
 		}
 		selected, err = plans(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 		if err == nil {
+			ctx = selected.Version.Bind(ctx)
+			roots = selected.Roots
 			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
 			if !r.fix && !r.generates && !r.testsOnly && r.released == nil && !ruleOperation(r.operation) {
 				selection = selected.Selection
+			}
+			if selected.CloneUntested != nil {
+				closure = bs.retainedActions(selection)
+				if closure == nil {
+					closure = selected.CloneUntested()
+				}
+				needed = closure
 			}
 			r.owned(entities)
 			if r.released != nil {
@@ -621,11 +639,10 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 				err = selected.Unplanned(needed)
 			}
 		case err == nil:
-			needed, asked, err = selection.Untested(needed, asked)
 			// A build holds what generates in place that what it builds
 			// reads, once what it keeps is chosen: --only keeps what it
 			// names alone.
-			if err == nil && len(r.only) == 0 && selected.Verify != nil {
+			if len(r.only) == 0 && selected.Verify != nil {
 				var verified []plan.Action
 				verified, err = selected.Verify(needed)
 				if err == nil && len(verified) != len(needed) {
@@ -692,6 +709,9 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	case err != nil:
 		return exitInternal, err, ctx.Err() != nil
 	}
+	if roots == nil {
+		roots = rootLabels(asked)
+	}
 	needed = versioned(needed, entities, r.released)
 	if err := plan.Served(needed, bs.platforms); err != nil {
 		return exitBuildFailure, err, false
@@ -706,7 +726,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 		telemetry.End(executionSpan, failed)
 	}()
-	runner := runexec.Runner{Selection: selection, Staging: &bs.staging, Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held, Excerpts: bs.excerpts}
+	runner := runexec.Runner{Reporter: bs.reporter, Selection: selection, Staging: &bs.staging, Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held, Excerpts: bs.excerpts}
 	if r.fix && ruleOperation(r.operation) {
 		runner.FixOnly = map[string]bool{}
 		for _, a := range asked {
@@ -749,19 +769,16 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 	}
 	err = runner.Run(executing, snapshot, needed, runexec.Events{
-		Planned:   func() { r.planned(needed, asked) },
+		Planned:   func() { bs.planned(executing, r, selection, closure, needed, roots) },
 		Restarted: r.startOver,
-		Started: func(action plan.Action) {
-			r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_ActionStarted_{ActionStarted: &buildv1.BuildEvent_ActionStarted{Label: action.Label.String()}}})
+		Started: func(label string) {
+			r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_ActionStarted_{ActionStarted: &buildv1.BuildEvent_ActionStarted{Label: label}}})
 		},
 		Finished: r.finished,
 		Entity:   r.owner,
 		Print:    r.print,
 		Patched: func(repository string, paths []string) {
 			r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Patched_{Patched: &buildv1.BuildEvent_Patched{Repository: repository, Paths: paths}}})
-		},
-		Report: func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error) {
-			return evaluate.Report(ctx, snapshot, bs.plugins, bs.answers, action, exitCode, stdout, stderr)
 		},
 		Tested:   bs.tested,
 		Exported: bs.exported,
@@ -803,11 +820,11 @@ type build struct {
 	// owners are the entities that own what the build makes.
 	owners graph.Owners
 
-	mu      sync.Mutex
-	state   *buildv1.Build
-	events  []*buildv1.BuildEvent
-	labels  []string
-	results map[string]*buildv1.ActionResult
+	mu        sync.Mutex
+	state     *buildv1.Build
+	events    []*buildv1.BuildEvent
+	planParts []*buildv1.BuildEvent_Planned
+	results   map[string]*buildv1.ActionResult
 	// only are the names of the actions the build keeps; none is all.
 	only []string
 	// testsOnly keeps, of what the build was asked, the actions that run
@@ -823,7 +840,7 @@ type build struct {
 	tests map[string]bool
 	// publishes is what a release's build leaves it to publish with.
 	publishes *publishing
-	// changed is closed, and replaced, each time an event is appended;
+	// changed is shared by streams waiting for the next event.
 	// done is closed when the build has ended.
 	changed chan struct{}
 	done    chan struct{}
@@ -938,8 +955,8 @@ func (r *build) ended() bool {
 	return r.state.GetState() != buildv1.Build_STATE_RUNNING
 }
 
-// since returns the events from a sequence on, whether the build has ended,
-// and a channel that is closed when there is more.
+// since registers a wait only when a live stream has caught up. Checking
+// the sequence and subscribing under one lock prevents missed wakeups.
 func (r *build) since(sequence int64) ([]*buildv1.BuildEvent, bool, <-chan struct{}) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -950,7 +967,14 @@ func (r *build) since(sequence int64) ([]*buildv1.BuildEvent, bool, <-chan struc
 	if int(sequence) <= len(r.events) {
 		out = append(out, r.events[sequence-1:]...)
 	}
-	return out, r.state.GetState() != buildv1.Build_STATE_RUNNING, r.changed
+	ended := r.state.GetState() != buildv1.Build_STATE_RUNNING
+	if ended || len(out) != 0 {
+		return out, ended, nil
+	}
+	if r.changed == nil {
+		r.changed = make(chan struct{})
+	}
+	return nil, false, r.changed
 }
 
 // wait returns true once the build has ended, and false once stop is
@@ -975,12 +999,19 @@ func (r *build) wait(stop <-chan struct{}) bool {
 func (r *build) actions() []*buildv1.ActionResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]*buildv1.ActionResult, 0, len(r.labels))
-	for _, label := range r.labels {
-		if result, ok := r.results[label]; ok {
-			out = append(out, result)
-		} else {
-			out = append(out, &buildv1.ActionResult{Label: label})
+	total := 0
+	for _, part := range r.planParts {
+		total += len(part.GetActions())
+	}
+	out := make([]*buildv1.ActionResult, 0, total)
+	for _, part := range r.planParts {
+		for _, action := range part.GetActions() {
+			label := action.GetLabel()
+			if result, ok := r.results[label]; ok {
+				out = append(out, result)
+			} else {
+				out = append(out, &buildv1.ActionResult{Label: label})
+			}
 		}
 	}
 	return out
@@ -1013,8 +1044,10 @@ func (r *build) appendLocked(e *buildv1.BuildEvent) {
 			r.lost = err
 		}
 	}
-	close(r.changed)
-	r.changed = make(chan struct{})
+	if r.changed != nil {
+		close(r.changed)
+		r.changed = nil
+	}
 }
 
 // apply makes the build what an event says. A build is its events: what one
@@ -1030,16 +1063,15 @@ func (r *build) apply(e *buildv1.BuildEvent) {
 		// it. Its total is what its parts list: a daemon sends them all
 		// at once, and a record cut among them lists what it holds.
 		if first := len(r.events) < 2 || r.events[len(r.events)-2].GetPlanned() == nil; first {
-			r.labels = nil
+			r.planParts = nil
+			r.state.Counts.Total = 0
 		}
-		for _, action := range event.Planned.GetActions() {
-			r.labels = append(r.labels, action.GetLabel())
-		}
-		r.state.Counts.Total = int32(len(r.labels))
+		r.planParts = append(r.planParts, event.Planned)
+		r.state.Counts.Total += int32(len(event.Planned.GetActions()))
 	case *buildv1.BuildEvent_StartedOver_:
 		// What the build cost its workers so far it has cost them, and
 		// stays counted.
-		r.labels = nil
+		r.planParts = nil
 		r.results = map[string]*buildv1.ActionResult{}
 		// What the packages of the build before left is not this build's.
 		r.artifacts = nil
@@ -1122,14 +1154,52 @@ func inList(m proto.Message) int {
 	return 1 + protowire.SizeBytes(proto.Size(m))
 }
 
-// planned records what a build will do: its actions, each after what it
-// needs, and which of them were asked for and not brought by another. It
-// says them in parts, each under partAtMost unless it is one root or one
-// action alone: the roots first, then the actions, a part taking what
-// the one before could not, and each saying how many actions there are.
-func (r *build) planned(actions, asked []plan.Action) {
+// A selection fixes the action order, roots, owners and test kinds of an
+// ordinary build. Keep one immutable report without pinning the evaluation.
+// Every attempt still owns its event envelopes, counters and history.
+type planReport struct {
+	selection weak.Pointer[plan.Selection]
+	closure   []plan.Action
+	parts     []*buildv1.BuildEvent_Planned
+	tests     []string
+}
+
+// The closure precedes generator verification and version substitution.
+// Only the exact selection can reuse it. Never retain the evaluator's copier.
+func (bs *builds) retainedActions(selection *plan.Selection) []plan.Action {
+	if report := bs.lastPlan.Load(); selection != nil && report != nil && report.selection == weak.Make(selection) {
+		return report.closure
+	}
+	return nil
+}
+
+func (bs *builds) planned(ctx context.Context, r *build, selection *plan.Selection, closure, actions []plan.Action, roots []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	report := bs.lastPlan.Load()
+	key := weak.Make(selection)
+	if selection == nil || report == nil || report.selection != key {
+		report = describePlan(r.owners, actions, roots)
+		if selection != nil {
+			report.selection = key
+			report.closure = closure
+		}
+	}
+	if selection != nil {
+		bs.lastPlan.Store(ctx, report)
+	}
+	for _, label := range report.tests {
+		r.tests[label] = true
+	}
+	for _, part := range report.parts {
+		r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: part}})
+	}
+}
+
+// Roots precede actions. Each part fits partAtMost unless one root or
+// action alone is larger. Every part names the total number of actions.
+func describePlan(owners graph.Owners, actions []plan.Action, roots []string) *planReport {
+	report := new(planReport)
 	total := int32(len(actions))
 	planned := &buildv1.BuildEvent_Planned{Total: total}
 	empty := proto.Size(planned)
@@ -1138,21 +1208,21 @@ func (r *build) planned(actions, asked []plan.Action) {
 	// it holds something and would not.
 	room := func(grows int) {
 		if size > empty && size+grows > partAtMost {
-			r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
+			report.parts = append(report.parts, planned)
 			planned = &buildv1.BuildEvent_Planned{Total: total}
 			size = empty
 		}
 		size += grows
 	}
-	for _, a := range asked {
-		root := a.Label.String()
+	for _, root := range roots {
 		room(1 + protowire.SizeBytes(len(root)))
 		planned.Roots = append(planned.Roots, root)
 	}
-	for _, a := range actions {
+	for i := range actions {
+		a := &actions[i]
 		label := a.Label.String()
 		action := &buildv1.BuildEvent_PlannedAction{Label: label, Name: a.Name()}
-		if owner, owned := r.owners.Of(a.Label.Path); owned && !a.IsShared() {
+		if owner, owned := owners.Of(a.Label.Path); owned && !a.IsShared() {
 			action.Entity = entity.Proto(owner.Ref)
 		}
 		for _, need := range a.Needs {
@@ -1163,10 +1233,19 @@ func (r *build) planned(actions, asked []plan.Action) {
 		// A test its plugin refuses runs no test: that it failed is a
 		// build that failed.
 		if a.IsTest() && !a.IsRefused() {
-			r.tests[label] = true
+			report.tests = append(report.tests, label)
 		}
 	}
-	r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
+	report.parts = append(report.parts, planned)
+	return report
+}
+
+func rootLabels(actions []plan.Action) []string {
+	labels := make([]string, len(actions))
+	for i := range actions {
+		labels[i] = actions[i].Label.String()
+	}
+	return labels
 }
 
 // startOver forgets what the build's actions did and says the build starts
@@ -1279,6 +1358,10 @@ type buildRecord interface {
 	Close() error
 	Print([]byte) (*buildv1.Digest, error)
 	Printed(*buildv1.Digest) (io.ReadCloser, error)
+}
+
+func (bs *builds) report(ctx context.Context, snapshot *source.Snapshot, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, bool, error) {
+	return evaluate.Report(ctx, snapshot, bs.plugins, bs.answers, action, exitCode, stdout, stderr)
 }
 
 // tested asks the plugin that declared a test what its runner's report

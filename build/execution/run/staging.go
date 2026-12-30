@@ -16,29 +16,34 @@ import (
 
 // Staging belongs to one daemon. It holds only the last plan's input
 // evidence and cache keys. The answer cache alone owns the results.
-type Staging struct{ last atomic.Pointer[stagedPlan] }
+type Staging struct{ last plan.Latest[stagedPlan] }
 
 type stagedPlan struct {
+	reporter    *CheckReporter
 	definitions *stage.Definitions
 	inputs      *plan.DefinitionInputs
 	held        any
 	graph       *schedule.Graph
-	keys        []stagedKey
+	history     *schedule.History
+	keys        []*stagedKey
 	batch       batch
 }
 
+// Once published, a key is immutable. A verified replay shares it across
+// attempts. A nil slot means the action supplied no staging evidence.
 type stagedKey struct {
+	label       string
 	confirmed   map[string]bool
 	definition  cache.Definition
 	inputs      stage.Inputs
 	environment *tools.EnvironmentID
 	reads       *schedule.OutputReads
 	replayable  bool
-	member      int
 	left        map[string]execution.Held
 }
 
 type attemptKeys struct {
+	comparisons    *stage.Comparisons
 	selected       sync.Map // model.Label -> selectedOutputs after a failed edge replay
 	previous, next *stagedPlan
 	changed        map[int]bool
@@ -54,7 +59,7 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 	var previous *schedule.Graph
 	if reusable {
 		old = runner.Staging.last.Load()
-		if old != nil && old.inputs == runner.Selection.Inputs() {
+		if old != nil && old.inputs == runner.Selection.Inputs() && old.reporter == runner.Reporter {
 			previous = old.graph
 		}
 	}
@@ -62,7 +67,7 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 	if err != nil || !reusable {
 		return graph, nil, err
 	}
-	next := &stagedPlan{graph: graph, inputs: runner.Selection.Inputs(), keys: make([]stagedKey, len(actions))}
+	next := &stagedPlan{reporter: runner.Reporter, graph: graph, inputs: runner.Selection.Inputs(), keys: make([]*stagedKey, len(actions))}
 	if previous == graph && old != nil {
 		next.definitions = old.definitions
 	}
@@ -79,8 +84,8 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 	}
 	if files, ok := plan.Since(ctx, s, old.held); ok {
 		a.previous = old
+		var edits stage.Edits
 		if len(files) > 0 {
-			var edits stage.Edits
 			a.changed = runner.Selection.Readers(files, next.graph.Position, plan.ReaderChecks{
 				Confirmed: func(i int, repo, name string) bool {
 					action := &actions[i]
@@ -88,7 +93,7 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 						return false
 					}
 					pos, ok := old.graph.Position(action.Label)
-					return ok && old.keys[pos].confirmed[name]
+					return ok && old.keys[pos] != nil && old.keys[pos].confirmed[name]
 				},
 				Changed: func(i int, repo, name string) bool {
 					action := &actions[i]
@@ -96,11 +101,11 @@ func (runner Runner) prepare(ctx context.Context, s *source.Snapshot, actions []
 					if !ok || runner.Excerpts == nil || !canReuse(*action) {
 						return true
 					}
-					key := &old.keys[pos]
-					return key.environment == nil || !edits.Record(i, action, key.inputs, repo, name)
+					key := old.keys[pos]
+					return key == nil || key.environment == nil || !edits.Record(i, action, key.inputs, repo, name)
 				}})
-			a.changed = next.definitions.Invalidate(ctx, s, runner.Excerpts, edits, a.changed)
 		}
+		a.comparisons, a.changed = next.definitions.Begin(ctx, s, runner.Excerpts, edits, a.changed)
 	}
 	return graph, a, nil
 }
@@ -109,13 +114,14 @@ func (runner Runner) publishKeys(ctx context.Context, s *source.Snapshot, action
 	if a := runner.keys; a != nil && ctx.Err() == nil {
 		a.next.held = s.Holding()
 		if a.next.held != nil {
-			if len(a.next.batch.order) == 0 || a.expanded.Load() {
+			if len(a.next.batch.Order()) == 0 || a.expanded.Load() {
 				a.next.batch = batch{}
+				if a.previous != nil && a.previous.graph == a.next.graph {
+					a.next.batch.group = a.previous.batch.group.Next()
+				}
 				a.next.collect(actions)
 			}
-			if ctx.Err() == nil {
-				runner.Staging.last.Store(a.next)
-			}
+			runner.Staging.last.Store(ctx, a.next)
 		}
 	}
 }
@@ -130,11 +136,11 @@ func (a *attemptKeys) previousKey(pos int, action plan.Action) *stagedKey {
 	if !ok {
 		return nil
 	}
-	return &a.previous.keys[i]
+	return a.previous.keys[i]
 }
 
 func (a *attemptKeys) added() {
-	if len(a.next.batch.order) > 0 {
+	if len(a.next.batch.Order()) > 0 {
 		a.expanded.Store(true)
 	}
 }
@@ -159,17 +165,23 @@ type selectedOutputs struct {
 
 func (runner Runner) selectOutputs(ctx context.Context, tree source.Tree, action plan.Action, handed []schedule.Handed) (selectedOutputs, error) {
 	a := runner.keys
+	var selected selectedOutputs
 	if a != nil {
-		if selected, ok := a.selected.LoadAndDelete(action.Label); ok {
-			return selected.(selectedOutputs), nil
+		if prior, ok := a.selected.LoadAndDelete(action.Label); ok {
+			selected = prior.(selectedOutputs)
+			// Equal producers supplied no edges to the replay worker.
+			// Keep its miss and select the inputs now that we have them.
+			if !selected.replayMiss || selected.matching != nil {
+				return selected, nil
+			}
 		}
 	}
 	edges, err := runner.generated(ctx, tree, action, handed)
-	selected := selectedOutputs{edges: edges}
+	selected.edges = edges
 	if err == nil && a != nil && a.previous != nil && canReuse(action) {
 		pos, _ := a.next.graph.Position(action.Label)
 		old := a.previousKey(pos, action)
-		if old != nil && old.environment != nil && old.reads.Matches(ctx, edges) {
+		if old != nil && old.environment != nil && schedule.MatchOutputs(ctx, old.reads, edges, a.comparisons.Transaction) {
 			selected.matching = old
 		}
 	}
@@ -185,7 +197,8 @@ func (runner Runner) reuse(ctx context.Context, s *source.Snapshot, p *tools.Pro
 		return nil, execution.Result{}, false, nil
 	}
 	pos, _ := a.next.graph.Position(action.Label)
-	key := &a.next.keys[pos]
+	key := new(stagedKey)
+	a.next.keys[pos] = key
 	if err := a.failed[pos]; err != nil {
 		return key, execution.Result{}, false, err
 	}

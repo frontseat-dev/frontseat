@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/dice"
 )
 
 type planFiles struct {
@@ -37,7 +39,7 @@ func TestPlanGraphChecksSharedReadsOnceAndFollowsEqualReplies(t *testing.T) {
 	}
 	calls := map[model.ProjectRef]*askedPlan{a: initial("a"), b: initial("b")}
 	src := planFiles{hashes: map[string]string{"app/shared": "1", "app/a": "1", "app/b": "1", "app/./new": "1"}, reads: map[string]int{}}
-	g, err := new(pluginSession).plan(ctx, buildRoot, calls)
+	g, err := new(pluginSession).plan(ctx, buildRoot, calls, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +56,7 @@ func TestPlanGraphChecksSharedReadsOnceAndFollowsEqualReplies(t *testing.T) {
 	}
 	check := func(changes plan.Changes, full bool, want bool) {
 		t.Helper()
-		same, err := g.validate(ctx, src, changes, full, again)
+		same, err := g.validate(ctx, src, changes, full, nil, again)
 		if err != nil || same != want {
 			t.Fatalf("same=%t err=%v", same, err)
 		}
@@ -86,7 +88,7 @@ func TestPlanGraphInvalidatesAliasedFileAndRejectsChangedReply(t *testing.T) {
 	ctx := t.Context()
 	ref := model.NewProjectRef("repo", "pkg", "plugin")
 	file := pluginhost.Read{Import: "read", Argument: "./main.go", Found: true, Digest: "before"}
-	g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{file}}})
+	g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{file}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +98,12 @@ func TestPlanGraphInvalidatesAliasedFileAndRejectsChangedReply(t *testing.T) {
 		return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{{Name: "changed"}}}, []pluginhost.Read{file}, nil
 	}
 	for _, delta := range []plan.Changes{{"repo": {"main.go"}}, nil} {
-		if same, err := g.validate(ctx, src, delta, false, changed); err != nil || same {
+		if same, err := g.validate(ctx, src, delta, false, nil, changed); err != nil || same {
 			t.Fatalf("changed Plan reused: same=%v err=%v", same, err)
 		}
 	}
 	src.hashes["repo/./main.go"] = "before"
-	if same, err := g.validate(ctx, src, nil, false, changed); err != nil || !same {
+	if same, err := g.validate(ctx, src, nil, false, nil, changed); err != nil || !same {
 		t.Fatalf("original reply not recovered: same=%v err=%v", same, err)
 	}
 }
@@ -125,7 +127,7 @@ func TestPlanGraphRechecksGlobAndAbsentFileWithoutADelta(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{in}}})
+			g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{in}}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,11 +136,11 @@ func TestPlanGraphRechecksGlobAndAbsentFileWithoutADelta(t *testing.T) {
 				calls++
 				return nil, nil, errReplyChanged
 			}
-			if same, err := g.validate(ctx, src, nil, true, ask); err != nil || !same || calls != 0 {
+			if same, err := g.validate(ctx, src, nil, true, nil, ask); err != nil || !same || calls != 0 {
 				t.Fatal(same, err, calls)
 			}
 			src.hashes["app/new"] = "created"
-			if same, err := g.validate(ctx, src, nil, true, ask); err != nil || same || calls != 1 {
+			if same, err := g.validate(ctx, src, nil, true, nil, ask); err != nil || same || calls != 1 {
 				t.Fatal(same, err, calls)
 			}
 		})
@@ -163,11 +165,11 @@ func TestRetainedPlanRequiresProviderEvidenceEvenWithEqualReply(t *testing.T) {
 	}
 	src := planFiles{hashes: map[string]string{"/" + manifest: "after"}, reads: map[string]int{}}
 	for _, keep := range []bool{false, true} {
-		g, err := new(pluginSession).plan(ctx, buildRoot, calls)
+		g, err := new(pluginSession).plan(ctx, buildRoot, calls, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := g.validate(ctx, src, nil, true, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
+		ok, err := g.validate(ctx, src, nil, true, nil, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
 			var inputs []pluginhost.Read
 			if keep {
 				inputs = []pluginhost.Read{{Import: "read", Argument: manifest, Found: true, Digest: "after"}}
@@ -205,7 +207,7 @@ func BenchmarkRetainedPluginPlans(b *testing.B) {
 				calls[ref] = &askedPlan{answer: &pluginv1.PlanResponse{}, reads: []pluginhost.Read{{Import: "read", Argument: name, Found: true, Digest: "1"}}}
 				src.hashes["app/"+name] = "1"
 			}
-			g, err := new(pluginSession).plan(b.Context(), buildRoot, calls)
+			g, err := new(pluginSession).plan(b.Context(), buildRoot, calls, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -215,7 +217,7 @@ func BenchmarkRetainedPluginPlans(b *testing.B) {
 				count++
 				return &pluginv1.PlanResponse{}, []pluginhost.Read{{Import: "read", Argument: ref.Root, Found: true, Digest: src.hashes["app/"+ref.Root]}}, nil
 			}
-			if held, err := g.validate(b.Context(), src, nil, true, nil); err != nil || !held {
+			if held, err := g.validate(b.Context(), src, nil, true, nil, nil); err != nil || !held {
 				b.Fatal(held, err)
 			}
 			clear(src.reads)
@@ -225,7 +227,7 @@ func BenchmarkRetainedPluginPlans(b *testing.B) {
 				} else {
 					src.hashes["app/0"] = "1"
 				}
-				if held, err := g.validate(b.Context(), src, changed, false, ask); !held || err != nil {
+				if held, err := g.validate(b.Context(), src, changed, false, nil, ask); !held || err != nil {
 					b.Fatal(held, err)
 				}
 			}
@@ -244,11 +246,11 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	plans := func(digest string) map[model.ProjectRef]*askedPlan {
 		return map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{{Import: "read", Argument: "file", Found: true, Digest: digest}}}}
 	}
-	build, err := session.plan(ctx, kind(true), plans("build"))
+	build, err := session.plan(ctx, kind(true), plans("build"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	query, err := session.plan(ctx, kind(false), plans("query"))
+	query, err := session.plan(ctx, kind(false), plans("query"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +258,7 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	check := func(p *planGraph, digest string, full bool) {
 		t.Helper()
 		src.hashes["app/file"] = digest
-		if same, err := p.validate(ctx, src, nil, full, nil); err != nil || !same {
+		if same, err := p.validate(ctx, src, nil, full, nil, nil); err != nil || !same {
 			t.Fatal(digest, same, err)
 		}
 	}
@@ -270,7 +272,7 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	checkAnalysis := func() {
 		t.Helper()
 		src.hashes["app/file"] = "analysis"
-		if same, err := analysis.validate(ctx, nil, true, func(int) Source { return src }, nil); err != nil || !same {
+		if same, err := analysis.validate(ctx, nil, true, nil, func(int) Source { return src }, nil); err != nil || !same {
 			t.Fatal("analysis root lost", same, err)
 		}
 	}
@@ -280,11 +282,11 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := session.plan(cancelled, kind(true), plans("cancelled")); err == nil {
+	if _, err := session.plan(cancelled, kind(true), plans("cancelled"), nil); err == nil {
 		t.Fatal("cancelled replacement succeeded")
 	}
 	check(build, "build", true)
-	build, err = session.plan(ctx, kind(true), plans("new"))
+	build, err = session.plan(ctx, kind(true), plans("new"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,11 +301,11 @@ func TestUnchangedPlanRejectsConflictingObservations(t *testing.T) {
 		ref := model.NewProjectRef("app", digest, "plugin")
 		calls[ref] = &askedPlan{reads: []pluginhost.Read{{Import: "read", Argument: "shared", Found: true, Digest: digest}}}
 	}
-	p, err := new(pluginSession).plan(t.Context(), buildRoot, calls)
+	p, err := new(pluginSession).plan(t.Context(), buildRoot, calls, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := p.validate(t.Context(), nil, nil, false, nil); err != nil || ok {
+	if ok, err := p.validate(t.Context(), nil, nil, false, nil, nil); err != nil || ok {
 		t.Fatal(ok, err)
 	}
 }
@@ -324,12 +326,12 @@ func TestFirstUnrelatedEditDefersPluginGraph(t *testing.T) {
 			asked := 0
 			ask := func(int) ([]pluginhost.Read, error) { asked++; return nil, errReplyChanged }
 			files := plan.Changes{"other": {"config"}, "app": {"unread"}}
-			same, err := graph.validate(t.Context(), files, false, view, ask)
+			same, err := graph.validate(t.Context(), files, false, nil, view, ask)
 			if !same || err != nil || session.engine != nil || len(src.reads) != 0 || asked != 0 {
 				t.Fatalf("unrelated edit seeded or replayed %q in view %d: same=%v err=%v", file, scope, same, err)
 			}
 			files["app"] = append(files["app"], "config")
-			same, err = graph.validate(t.Context(), files, false, view, ask)
+			same, err = graph.validate(t.Context(), files, false, nil, view, ask)
 			if same || err != nil || asked != 1 || src.reads["app/"+file] != 1 {
 				t.Fatalf("missed %q in view %d: same=%v err=%v asked=%d reads=%v", file, scope, same, err, asked, src.reads)
 			}
@@ -360,10 +362,154 @@ func BenchmarkFirstPluginEdit(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				graph := new(pluginSession).record(buildRoot, calls, nil)
-				if ok, err := graph.validate(b.Context(), files, false, func(int) Source { return src }, nil); !ok || err != nil {
+				if ok, err := graph.validate(b.Context(), files, false, nil, func(int) Source { return src }, nil); !ok || err != nil {
 					b.Fatal(ok, err)
 				}
 			}
 		})
+	}
+}
+
+func TestEvaluationOutputsArePlanDependenciesWithoutFileReads(t *testing.T) {
+	ctx := t.Context()
+	session := new(pluginSession)
+	id := model.Label{Name: "evaluate"}
+	for _, changed := range [][]string{{"old", "other-shard"}, {"new", "shard"}, nil} {
+		build, err := session.plan(ctx, buildRoot, nil, evaluationOutputs{id: {"old", "shard"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		query, err := session.plan(ctx, queryRoot, nil, evaluationOutputs{id: {"query"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := func(g *planGraph, outputs []string, want bool) {
+			t.Helper()
+			ok, err := g.validate(ctx, nil, nil, false, evaluationOutputs{id: outputs}, nil)
+			if err != nil || ok != want {
+				t.Fatalf("outputs %v: held %v want %v, err %v", outputs, ok, want, err)
+			}
+		}
+		check(build, []string{"old", "shard"}, true)
+		check(query, []string{"query"}, true)
+		check(build, changed, false)
+		check(build, []string{"old", "shard"}, true)
+		check(build, changed, false)
+		if ok, err := build.validate(ctx, nil, nil, false, nil, nil); err != nil || !ok {
+			t.Fatalf("reverted edit without a new grid result: held %v, err %v", ok, err)
+		}
+		check(query, []string{"query"}, true)
+	}
+}
+
+func TestRejectedValidationRetainsInjectedEvaluationEvidence(t *testing.T) {
+	id := model.Label{Name: "evaluate"}
+	original := []string{"result", "provider"}
+	session := new(pluginSession)
+	ctx := t.Context()
+	p, err := session.plan(ctx, buildRoot, nil, evaluationOutputs{id: original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range [][]string{original, {"result", "changed"}, nil, original} {
+		held, err := p.validate(ctx, nil, nil, false, evaluationOutputs{id: value}, nil)
+		if err != nil || held != slices.Equal(value, original) {
+			t.Fatalf("evidence %v: held %v, error %v", value, held, err)
+		}
+		// Read directly from DICE with no grid result or plan callback.
+		tx, err := session.engine.Updater(&pluginRevision{}).Commit(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := dice.Compute(tx, evaluationKey{buildRoot, id})
+		tx.Close()
+		if err != nil || !slices.Equal(got, original) {
+			t.Fatalf("after %v, retained %v, error %v", value, got, err)
+		}
+	}
+}
+
+func TestCancelledPlanValidationCannotRestoreOverNewerEvidence(t *testing.T) {
+	var versions dice.Versions
+	ctx, cancel := context.WithCancel(versions.Next().Bind(t.Context()))
+	defer cancel()
+	next := versions.Next().Bind(t.Context())
+	session := new(pluginSession)
+	ref := model.NewProjectRef("repo", "pkg", "plugin")
+	read := pluginhost.Read{Import: "read", Argument: "file", Found: true, Digest: "previous"}
+	id := model.Label{Name: "evaluate"}
+	grid := evaluationOutputs{id: {"previous"}}
+	p, err := session.plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {reads: []pluginhost.Read{read}}}, grid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := evaluationKey{buildRoot, id}
+	src := planFiles{hashes: map[string]string{"repo/file": "changed"}, reads: map[string]int{}}
+	held, err := p.validate(ctx, src, nil, true, grid, func(model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
+		// Advance DICE while the older callback is still active.
+		u := session.engine.Updater(nil)
+		dice.ChangedTo(u, key, []string{"newer"})
+		newer, err := u.Commit(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newer.Close()
+		cancel()
+		return nil, nil, ctx.Err()
+	})
+	if held || !errors.Is(err, context.Canceled) {
+		t.Fatalf("held %v, error %v", held, err)
+	}
+	tx, err := session.engine.Updater(nil).Commit(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	if got, err := dice.Compute(tx, key); err != nil || !slices.Equal(got, []string{"newer"}) {
+		t.Fatalf("after cancellation, retained %v, error %v", got, err)
+	}
+}
+
+func BenchmarkReassertEvaluationEvidence(b *testing.B) {
+	outputs := make(evaluationOutputs)
+	for i := range 1000 {
+		outputs[model.Label{Name: strconv.Itoa(i)}] = []string{"result", "provider"}
+	}
+	p, err := new(pluginSession).plan(b.Context(), buildRoot, nil, outputs)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if held, err := p.validate(b.Context(), nil, nil, false, outputs, nil); err != nil || !held {
+			b.Fatal(held, err)
+		}
+	}
+}
+
+func TestFailedEvaluationCannotSeedAReusablePlan(t *testing.T) {
+	ctx := t.Context()
+	id := model.Label{Name: "evaluate"}
+	for _, failed := range []bool{true, false} {
+		result := evaluatedOf("{}")
+		if failed {
+			result = Evaluated{}
+		}
+		plans, err := new(pluginSession).plan(ctx, buildRoot, nil, evaluationOutputs{id: digestsOf(result)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := keptPlanning{failed: failed, plans: plans, ran: []plan.Action{{Label: id}}}
+		calls := 0
+		grid := func(context.Context, Source, []plan.Action, []plan.Action) map[model.Label]Evaluated {
+			calls++
+			return map[model.Label]Evaluated{id: evaluatedOf("{}")}
+		}
+		wantCalls := 1
+		if failed {
+			wantCalls = 0
+		}
+		if ok, err := k.holds(ctx, planFiles{}, grid, nil, nil, &Work{}); err != nil || ok == failed || calls != wantCalls {
+			t.Fatalf("failed %v: held %v, grid calls %d, err %v", failed, ok, calls, err)
+		}
 	}
 }

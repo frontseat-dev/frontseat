@@ -21,14 +21,15 @@ const printedAtMost = 1 << 20
 // to the check's repository. A check no plugin declared, or one whose
 // plugin does not serve the call, has no findings. What the plugin says
 // is held to the contract: a rule it qualifies, a message, a file of the
-// repository or none.
-func Report(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error) {
+// repository or none. The second result records whether the validated
+// answer depends solely on the request, including on an Answers hit.
+func Report(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, bool, error) {
 	plugin := pluginhost.Named(plugins, action.Label.Plugin)
 	if plugin == nil || action.Context == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	if len(stdout) > printedAtMost || len(stderr) > printedAtMost {
-		return nil, fmt.Errorf("check %s produced an incomplete report (more than %d bytes per stream)", action.Label, printedAtMost)
+		return nil, false, fmt.Errorf("check %s produced an incomplete report (more than %d bytes per stream)", action.Label, printedAtMost)
 	}
 	request := &pluginv1.ReportRequest{
 		Context: action.Context,
@@ -41,22 +42,22 @@ func Report(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answe
 		}},
 	}
 	response := &pluginv1.ReportResponse{}
-	_, err := answers.ask(ctx, plugin, repositoryView{source: src, repository: action.Repository}, "Report", request, response)
+	_, reads, err := answers.askObserved(ctx, plugin, repositoryView{source: src, repository: action.Repository}, "Report", request, response)
 	if errors.Is(err, pluginhost.ErrUnsupported) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, mistaken(action.Repository, err)
+		return nil, false, mistaken(action.Repository, err)
 	}
 	if err := pluginhost.CheckReport(action.Label.Plugin, request, response); err != nil {
-		return nil, fmt.Errorf("plugin %s, asked what %s found: %w", action.Label.Plugin, action.Label, err)
+		return nil, false, fmt.Errorf("plugin %s, asked what %s found: %w", action.Label.Plugin, action.Label, err)
 	}
 	for _, found := range response.GetDiagnostics() {
 		if location := found.GetSourceLocation(); location != nil {
 			location.Repository = action.Repository
 		}
 	}
-	return response.GetDiagnostics(), nil
+	return response.GetDiagnostics(), len(reads) == 0, nil
 }
 
 // cut is the start of what was printed, as much as a plugin is handed,

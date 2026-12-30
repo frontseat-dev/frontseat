@@ -62,7 +62,7 @@ func projectSources(ctx context.Context, snapshot *source.Snapshot, excerpts pla
 			written[input] = execution.Written{Content: []byte{}}
 			continue
 		}
-		entry, runs, err := excerptFile(snapshot, directory, file)
+		entry, runs, err := excerptFile(ctx, snapshot, directory, file)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -96,12 +96,12 @@ func projectSources(ctx context.Context, snapshot *source.Snapshot, excerpts pla
 	return kept, written, nil
 }
 
-func excerptFile(snapshot *source.Snapshot, directory, file string) (plan.Whole, bool, error) {
+func excerptFile(ctx context.Context, snapshot *source.Snapshot, directory, file string) (plan.Whole, bool, error) {
 	name := filepath.FromSlash(file)
 	hash, size, runs, known := snapshot.Known(directory, name)
 	if !known {
 		var err error
-		if hash, size, runs, err = snapshot.FileIn(directory, name); err != nil {
+		if hash, size, runs, err = snapshot.FileInContext(ctx, directory, name); err != nil {
 			return plan.Whole{}, false, err
 		}
 	}

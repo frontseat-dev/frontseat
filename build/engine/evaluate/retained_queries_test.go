@@ -148,7 +148,7 @@ func TestRetainedQueryCachedBytesAndExpiry(t *testing.T) {
 	if err := proto.Unmarshal(q.request.bytes(), request); err != nil {
 		t.Fatal(err)
 	}
-	again, wire, value, err := p.answers.answerObserved(t.Context(), q.plugin, repositoryView{source: retainedTake(t, files, root)}, q.method, request, response)
+	again, wire, value, err := p.answers.answerObserved(t.Context(), q.plugin, repositoryView{source: retainedTake(t, files, root)}, q.method, request, response, nil)
 	if err != nil || !again || value != old {
 		t.Fatalf("cache control: again=%v value_same=%v err=%v", again, value == old, err)
 	}

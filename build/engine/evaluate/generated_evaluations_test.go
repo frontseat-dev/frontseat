@@ -3,7 +3,6 @@ package evaluate
 import (
 	"context"
 	"errors"
-	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +18,29 @@ import (
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
+func TestGridRunsOnlyResolvedEvaluationDependencies(t *testing.T) {
+	root, _, producer := generatingInto()
+	root.Needs = []model.Label{producer.Label}
+	roots := []plan.Action{root}
+	calls := 0
+	grid := Grid(func(_ context.Context, _ Source, selected, requested []plan.Action) map[model.Label]Evaluated {
+		calls++
+		if len(requested) != 1 || requested[0].Label != root.Label || len(selected) != 2 ||
+			selected[0].Label != producer.Label || selected[1].Label != root.Label {
+			t.Fatal("expected only the producer followed by its evaluation")
+		}
+		return nil
+	})
+	if _, left, err := grid.run(t.Context(), nil, nil, roots); err == nil || calls != 0 ||
+		!left[root.Label].Unrun || !errors.Is(left[root.Label].Failed, err) {
+		t.Fatalf("missing producer: calls %d, results %v, error %v", calls, left, err)
+	}
+	actions := []plan.Action{producer, {Label: model.Label{Name: "unrelated"}}}
+	if _, _, err := grid.run(t.Context(), nil, actions, roots); err != nil || calls != 1 {
+		t.Fatalf("resolved producer: calls %d, error %v", calls, err)
+	}
+}
+
 // An evaluation of a module a generator writes into is given what it
 // generates, as the module's actions are, and not the checkout's copy:
 // it needs the producer, which runs before it, so that what the go
@@ -31,13 +53,13 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	r := newReadiness(t, root, "go", "buf")
 	src := retainedTake(t, &source.Keeper{}, r.root)
 	var ran [][]string
-	grid := func(ctx context.Context, src Source, universe, evaluations []plan.Action) map[model.Label]Evaluated {
+	grid := func(ctx context.Context, src Source, selected, evaluations []plan.Action) map[model.Label]Evaluated {
 		var labels []string
-		for _, action := range plantest.With(t, universe, evaluations) {
+		for _, action := range selected {
 			labels = append(labels, action.Label.String())
 		}
 		ran = append(ran, labels)
-		return (&goListing{}).run(ctx, src, universe, evaluations)
+		return (&goListing{}).run(ctx, src, selected, evaluations)
 	}
 	if _, err := plannedWhole(t.Context(), src, r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil, heldRoot, "", grid); err != nil {
 		t.Fatal(err)

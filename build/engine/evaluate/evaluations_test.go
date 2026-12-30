@@ -706,6 +706,55 @@ func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
 	}
 }
 
+func further(name, command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
+	var outputs []*pluginv1.Output
+	for _, cover := range covers {
+		outputs = append(outputs, &pluginv1.Output{Path: cover.GetOutput()})
+	}
+	return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/tests.txt"), Covers: covers}}}
+}
+
+func TestEarlierPlanningReadsDetermineTheEvaluationRounds(t *testing.T) {
+	ctx := t.Context()
+	out, fake, asked := evaluated(t, nil, dotnet("app", "App", true))
+	fake.plan = func(r *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+		if len(*asked) == 1 {
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("evaluate/tests", "-getItem:Test")}}
+		}
+		return compiles(r)
+	}
+	rounds := 0
+	reads, err := plannedReads(ctx, nil, nil, &fake, &out, func(_ context.Context, roots []plan.Action) map[model.Label]Evaluated {
+		rounds++
+		fake.planReads = nil
+		if rounds == 1 {
+			fake.planReads = []pluginhost.Read{{Import: "read", Argument: "app/flag", Found: true, Digest: "enabled"}}
+		}
+		return map[model.Label]Evaluated{roots[0].Label: evaluatedOf(roots[0].Label.Name)}
+	}, nil)
+	if err != nil || rounds != 2 || len(*asked) != 2 {
+		t.Fatalf("rounds %d, requests %d, err %v", rounds, len(*asked), err)
+	}
+	g, err := new(pluginSession).plan(ctx, buildRoot, reads, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := planFiles{hashes: map[string]string{"/app/flag": "enabled"}, reads: map[string]int{}}
+	check := func(want bool) {
+		t.Helper()
+		ok, err := g.validate(ctx, src, plan.Changes{"": {"app/flag"}}, false, nil, nil)
+		if err != nil || ok != want {
+			t.Fatalf("retained %t, want %t, error %v", ok, want, err)
+		}
+	}
+	check(true)
+	src.hashes["/app/flag"] = "disabled"
+	check(false)
+	check(false)
+	src.hashes["/app/flag"] = "enabled"
+	check(true)
+}
+
 // A Plan may declare further evaluations, of its project or of projects
 // the evaluation that led to it covers: each runs, and Plan is asked
 // again with what it left, round after round until a round runs no
@@ -718,13 +767,6 @@ func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
 // further evaluation and then plans, and one that declares a new one in
 // each of three rounds, which run in four.
 func TestAPlanMayDeclareFurtherEvaluationsForFourRounds(t *testing.T) {
-	further := func(name, command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
-		var outputs []*pluginv1.Output
-		for _, cover := range covers {
-			outputs = append(outputs, &pluginv1.Output{Path: cover.GetOutput()})
-		}
-		return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/tests.txt"), Covers: covers}}}
-	}
 	// declaring declares a new further evaluation in each round to the
 	// last of them, and then plans.
 	declaring := func(last int) func(round int) *pluginv1.PlanResponse {

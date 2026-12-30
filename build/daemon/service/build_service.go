@@ -134,20 +134,27 @@ func (s *buildService) StreamBuildEvents(ctx context.Context, req *buildv1.Strea
 	if ran := r.snapshot(); ran.GetState() != buildv1.Build_STATE_RUNNING && next > ran.GetLastSequence() {
 		return refuse(connect.CodeOutOfRange, "SEQUENCE_OUT_OF_RANGE", fmt.Sprintf("the build's last event is %d", ran.GetLastSequence()))
 	}
+	return r.streamEvents(ctx, next, stream.Send)
+}
+
+func (r *build) streamEvents(ctx context.Context, next int64, send func(*buildv1.StreamBuildEventsResponse) error) error {
 	for {
 		events, ended, changed := r.since(next)
 		for rest := events; len(rest) > 0; {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			sent := rest[:bounded(rest)]
-			if err := stream.Send(&buildv1.StreamBuildEventsResponse{Events: sent}); err != nil {
+			if err := send(&buildv1.StreamBuildEventsResponse{Events: sent}); err != nil {
 				return err
 			}
 			next += int64(len(sent))
 			rest = rest[len(sent):]
 		}
-		if ended && len(events) == 0 {
+		if ended {
 			return nil
 		}
-		if ended {
+		if len(events) != 0 {
 			continue
 		}
 		select {

@@ -17,6 +17,7 @@ import (
 // names literally beneath one (.yarn/patches), settled; and a keeper
 // that takes snapshots of it.
 func heldTree(t *testing.T) (write func(name, content string), take func() *source.Snapshot, dir string) {
+	source.UseDatedStorage(t)
 	t.Helper()
 	dir = t.TempDir()
 	write = func(name, content string) {
@@ -116,13 +117,13 @@ func TestASnapshotHoldsWhatAnEarlierHeldUntilAnythingItReadChanges(t *testing.T)
 	}
 }
 
-// What a snapshot read before it had settled, and a snapshot that has
+// An unlisted file read before it had settled, and a snapshot that has
 // written, holds nothing a later one could be held to; and a snapshot
 // that has written holds nothing an earlier one held, though it lists
 // and reads what that one did: what it wrote is a file beneath a dot
 // directory that one never asked for. The controls: the same files read
 // settled are held, and held by a snapshot that wrote nothing.
-func TestASnapshotThatReadWhatHadNotSettledOrWroteHoldsNothing(t *testing.T) {
+func TestUnsettledUnlistedReadsAndWritesPreventHolding(t *testing.T) {
 	write, take, dir := heldTree(t)
 	settled := take()
 	readAll(t, settled)
@@ -130,7 +131,7 @@ func TestASnapshotThatReadWhatHadNotSettledOrWroteHoldsNothing(t *testing.T) {
 	if held == nil {
 		t.Fatal("the control: settled files are held")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("c"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".cfg/x"), []byte("cc"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	unsettled := take()
@@ -138,7 +139,7 @@ func TestASnapshotThatReadWhatHadNotSettledOrWroteHoldsNothing(t *testing.T) {
 	if unsettled.Holding() != nil {
 		t.Error("a file read before it had settled is held")
 	}
-	write("a.txt", "a")
+	write(".cfg/x", "xx")
 	now := take()
 	readAll(t, now)
 	if held = now.Holding(); held == nil {

@@ -354,16 +354,11 @@ func (rs *releases) opening(ctx context.Context, targets []string) (map[string][
 	if err != nil {
 		return nil, graphFailure(err)
 	}
-	production, err := rs.graph.builds.evaluation.Build(ctx, src, typev1.Profile_PROFILE_PRODUCTION, entities, targets, nil)
+	production, err := rs.graph.builds.evaluation.Untested(ctx, src, typev1.Profile_PROFILE_PRODUCTION, entities, targets, nil)
 	if err != nil {
 		return nil, graphFailure(err)
 	}
-	// What it runs is what its build runs: no test.
-	needed, _, err := plan.Untested(production.Needed, production.Asked)
-	if err != nil {
-		return nil, graphFailure(err)
-	}
-	return plan.Opened(needed), nil
+	return plan.Opened(production.CloneUntested()), nil
 }
 
 // committed holds a repository of the workspace to being its commit, as

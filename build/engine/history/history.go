@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protodelim"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/core/lockfile"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
@@ -169,11 +171,18 @@ type Record struct {
 	// (FileTransport, a quarter of a second).
 	mu      sync.Mutex
 	file    *os.File
-	events  *bufio.Writer
+	events  *eventWriter
 	pending *time.Timer
 	closed  bool
 	// failed is the first error a write of the record had.
 	failed error
+}
+
+// Only records receiving events need encoding and write buffers.
+// A daemon can reopen its entire history without allocating either.
+type eventWriter struct {
+	*bufio.Writer
+	scratch [512]byte
 }
 
 // settles is how long an event may be held before it is in the record.
@@ -189,7 +198,7 @@ func (h *Store) Begin(made *buildv1.Build) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("keeping the build %s: %w", made.GetId(), err)
 	}
-	r := &Record{dir: dir, id: made.GetId(), store: h, file: file, events: bufio.NewWriterSize(file, 64<<10)}
+	r := &Record{dir: dir, id: made.GetId(), store: h, file: file}
 	// The run as it was made is in its record at once: a record without
 	// it is no run.
 	if _, err := protodelim.MarshalTo(file, made); err != nil {
@@ -210,7 +219,19 @@ func (r *Record) Event(e *buildv1.BuildEvent) error {
 	if r.failed != nil {
 		return r.failed
 	}
-	if _, err := protodelim.MarshalTo(r.events, e); err != nil {
+	// Same framing as protodelim.MarshalTo. Encode before writing the
+	// length so a failed marshal leaves no partial record.
+	if r.events == nil {
+		r.events = &eventWriter{Writer: bufio.NewWriterSize(r.file, 64<<10)}
+	}
+	data, err := proto.MarshalOptions{}.MarshalAppend(r.events.scratch[:0], e)
+	if err == nil {
+		_, err = r.events.Write(protowire.AppendVarint(r.events.AvailableBuffer(), uint64(len(data))))
+	}
+	if err == nil {
+		_, err = r.events.Write(data)
+	}
+	if err != nil {
 		r.failed = err
 		return err
 	}
@@ -227,7 +248,11 @@ func (r *Record) settle() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pending = nil
-	if !r.closed && r.failed == nil {
+	r.flushLocked()
+}
+
+func (r *Record) flushLocked() {
+	if r.events != nil && r.failed == nil {
 		r.failed = r.events.Flush()
 	}
 }
@@ -238,9 +263,7 @@ func (r *Record) settle() {
 func (r *Record) Written() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.closed && r.failed == nil {
-		r.failed = r.events.Flush()
-	}
+	r.flushLocked()
 	return r.failed
 }
 
@@ -257,13 +280,25 @@ func (r *Record) Close() error {
 		r.pending.Stop()
 	}
 	err := r.failed
-	if flushed := r.events.Flush(); err == nil {
-		err = flushed
+	if r.events != nil {
+		// Even if encoding failed, keep the complete events before it.
+		if flushed := r.events.Flush(); err == nil {
+			err = flushed
+		}
+		r.events = nil
 	}
 	if closed := r.file.Close(); err == nil {
 		err = closed
 	}
 	return err
+}
+
+// Empty stdout and stderr share only the immutable hash string.
+var emptyPrintHash = printHash(nil)
+
+func printHash(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
 }
 
 // Print keeps what an action printed and returns its digest. It is
@@ -275,11 +310,10 @@ func (r *Record) Close() error {
 // is kept for the daemon that comes after one that died, and what a
 // daemon wrote the machine still has.
 func (r *Record) Print(content []byte) (*buildv1.Digest, error) {
-	sum := sha256.Sum256(content)
-	digest := &buildv1.Digest{Hash: hex.EncodeToString(sum[:]), SizeBytes: int64(len(content))}
 	if len(content) == 0 {
-		return digest, nil
+		return &buildv1.Digest{Hash: emptyPrintHash}, nil
 	}
+	digest := &buildv1.Digest{Hash: printHash(content), SizeBytes: int64(len(content))}
 	h, hash := r.store, digest.GetHash()
 	h.mu.Lock()
 	kept := h.prints[hash]
@@ -481,7 +515,7 @@ func (h *Store) one(id string) (Read, error) {
 	if made.GetCost() == nil {
 		made.Cost = &buildv1.Cost{}
 	}
-	out := Read{Made: made, Record: &Record{dir: dir, id: id, store: h, file: file, events: bufio.NewWriterSize(file, 64<<10)}}
+	out := Read{Made: made, Record: &Record{dir: dir, id: id, store: h, file: file}}
 	good := whole.read
 	for {
 		event := &buildv1.BuildEvent{}

@@ -22,15 +22,18 @@ func TestConcurrentRequestsHashASettledFileOnce(t *testing.T) {
 		}
 		synctest.Wait()
 		ctx, cancel := context.WithCancel(t.Context())
-		stopped := make(chan error, 1)
+		stopped := make(chan error, 2)
+		go func() { _, _, _, err := s.FileInContext(ctx, root, "file"); stopped <- err }()
 		go func() { _, _, err := s.Digest(ctx, "", "file"); stopped <- err }()
 		synctest.Wait()
 		cancel()
 		synctest.Wait()
-		cancelled := len(stopped) > 0
+		cancelled := len(stopped) == cap(stopped)
 		close(release)
-		if err := <-stopped; !errors.Is(err, context.Canceled) || !cancelled {
-			t.Errorf("waiter stopped before release %t, err %v", cancelled, err)
+		for range cap(stopped) {
+			if err := <-stopped; !errors.Is(err, context.Canceled) || !cancelled {
+				t.Errorf("waiter stopped before release %t, err %v", cancelled, err)
+			}
 		}
 		var want string
 		for range cap(done) {

@@ -72,6 +72,7 @@ func (c pluginCall) key(in pluginhost.Read) observationKey {
 }
 
 type pluginGraph struct {
+	outputs  evaluationOutputs
 	root     pluginRoot
 	aliases  map[observationKey][]observationKey
 	session  *pluginSession
@@ -87,6 +88,7 @@ var errReplyChanged = errors.New("plugin result requires reevaluation")
 // Only the transaction owns the source view and pending read replacements.
 // The initial transaction uses the exact observations of the original calls.
 type pluginRevision struct {
+	baseline evaluationOutputs
 	metadata metadataIndex
 	calls    []pluginCall
 	requests int
@@ -145,6 +147,14 @@ func (root pluginRoot) Compute(ctx *pluginContext) (validated, error) {
 	r := ctx.Input
 	if !r.seeding {
 		return validated{}, errReplyChanged
+	}
+	for label, value := range r.baseline {
+		if len(value) == 0 {
+			return validated{}, errReplyChanged
+		}
+		if _, err := dice.Compute(ctx, evaluationKey{root, label}); err != nil {
+			return validated{}, err
+		}
 	}
 	// Structural changes can invalidate the calls themselves. Record them first.
 	for _, group := range r.calls[r.requests:] {
@@ -205,7 +215,10 @@ func (p *pluginGraph) seed(ctx context.Context) error {
 	if s.engine == nil {
 		s.engine = dice.NewEngine[*pluginRevision]()
 	}
-	u := s.engine.Updater(&pluginRevision{calls: p.calls, requests: p.requests, seeding: true})
+	u := s.engine.Updater(&pluginRevision{calls: p.calls, requests: p.requests, seeding: true, baseline: p.outputs})
+	for label, value := range p.outputs {
+		dice.ChangedTo(u, evaluationKey{p.root, label}, value)
+	}
 	for key, value := range p.observed {
 		dice.ChangedTo(u, key, *value)
 	}
@@ -270,8 +283,8 @@ func (p *pluginGraph) indexAliases() {
 	}
 }
 
-// A localized delta only changes existing file contents. Listing changes
-// require full validation. Before seeding we can check the original reads
+// A localized delta changes named reads, including missing files. Listing
+// changes require full validation. Before seeding we can check the original reads
 // directly. After seeding DICE owns the current edges and any pending
 // invalidations from earlier attempts.
 func (p *pluginGraph) readsAny(files plan.Changes) bool {
@@ -292,7 +305,7 @@ func (p *pluginGraph) fileKey(repo, name string) observationKey {
 
 // ask returns new observations only after confirming semantic equality.
 // The caller publishes new answer handles only after the graph succeeds.
-func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full bool, view func(int) Source, ask func(int) ([]pluginhost.Read, error)) (bool, error) {
+func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full bool, outputs evaluationOutputs, view func(int) Source, ask func(int) ([]pluginhost.Read, error)) (bool, error) {
 	if p == nil {
 		return true, ctx.Err()
 	}
@@ -300,10 +313,7 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 		return false, ctx.Err()
 	}
 	if p.observed != nil {
-		if !full && len(files) == 0 {
-			return true, ctx.Err()
-		}
-		if !full && !p.readsAny(files) {
+		if len(outputs) == 0 && !full && (len(files) == 0 || !p.readsAny(files)) {
 			return true, ctx.Err()
 		}
 		if err := p.seed(ctx); err != nil {
@@ -312,6 +322,9 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 	}
 	revision := &pluginRevision{metadata: p.session.metadata, calls: p.calls, view: view, ask: ask}
 	u := p.session.engine.Updater(revision)
+	for label, value := range outputs {
+		dice.ChangedTo(u, evaluationKey{p.root, label}, value)
+	}
 	if full {
 		for _, call := range p.calls {
 			for _, in := range call.reads {
@@ -335,6 +348,20 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 	}
 	_, err = dice.Compute(tx, p.root)
 	tx.Close()
+	if err != nil && len(outputs) != 0 {
+		// Supplied values commit before the root runs. A failed attempt
+		// must leave the old plan ready for a revert with no grid work.
+		// Preserve the request version even when the caller cancelled.
+		restore := p.session.engine.Updater(nil)
+		for label := range outputs {
+			dice.ChangedTo(restore, evaluationKey{p.root, label}, p.outputs[label])
+		}
+		prior, restoreErr := restore.Commit(context.WithoutCancel(ctx))
+		if restoreErr != nil {
+			return false, restoreErr
+		}
+		prior.Close()
+	}
 	if errors.Is(err, errReplyChanged) {
 		return false, ctx.Err()
 	}

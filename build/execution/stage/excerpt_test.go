@@ -3,6 +3,8 @@ package stage
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/build/execution"
+	"github.com/frontseat-dev/frontseat/dice"
 
 	"github.com/frontseat-dev/frontseat/internal/testing/testbudget"
 )
@@ -235,12 +238,13 @@ func TestCancelledDefinitionBatchStopsBeforeReadingFiles(t *testing.T) {
 	s := sourcetest.Taken(t, map[string]string{"input": "body"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	key := inputKey{plugin: "test"}
 	count := 0
-	c := &batch{snapshot: s, excerpts: cutting{&count}, files: map[inputKey]map[string]struct{}{key: {"input": {}}}}
-	_, err := c.read(ctx, key)
-	if err != context.Canceled || count != 0 {
-		t.Fatal(err, count)
+	a := listing()
+	var edits Edits
+	edits.Record(0, &a, Inputs{"input": {}}, "", "input")
+	changed := new(Definitions).Invalidate(ctx, s, cutting{&count}, edits, nil)
+	if !changed[0] || count != 0 || s.Hashed() != 0 {
+		t.Fatal(changed, count, s.Hashed())
 	}
 }
 
@@ -255,6 +259,7 @@ func TestFailedExcerptInvalidatesEveryReaderWithOneProbe(t *testing.T) {
 	const name = "app/edited.go"
 	s := sourcetest.Taken(t, map[string]string{name: "package p"})
 	f := new(failedCut)
+	graph := new(Definitions)
 	action := listing()
 	for attempt := 1; attempt <= 2; attempt++ {
 		var edits Edits
@@ -263,7 +268,7 @@ func TestFailedExcerptInvalidatesEveryReaderWithOneProbe(t *testing.T) {
 				t.Fatal("missing projection")
 			}
 		}
-		if got := new(Definitions).Invalidate(t.Context(), s, f, edits, nil); len(got) != 2 {
+		if got := graph.Invalidate(t.Context(), s, f, edits, nil); len(got) != 2 {
 			t.Fatal("reused an unverified input", got)
 		}
 		if f.calls != attempt {
@@ -477,5 +482,161 @@ func TestFullProviderCopyOverridesAnOwnExcerpt(t *testing.T) {
 	}
 	if _, ok := record.Inputs["app/main.go"]; ok {
 		t.Fatal("full copy compared as excerpt")
+	}
+}
+
+func (g *Definitions) Invalidate(ctx context.Context, s *source.Snapshot, excerpts plan.Excerpter, e Edits, changed map[int]bool) map[int]bool {
+	a, changed := g.Begin(ctx, s, excerpts, e, changed)
+	a.Close()
+	return changed
+}
+
+func TestAttemptSharesOneLazyComparisonTransaction(t *testing.T) {
+	var g Definitions
+	idle, changed := g.Begin(t.Context(), nil, nil, nil, nil)
+	idle.Close()
+	if changed != nil || g.engine != nil {
+		t.Fatal("idle attempt opened DICE")
+	}
+	const name = "app/a.go"
+	snapshot := sourcetest.Taken(t, map[string]string{name: "p\n"})
+	action := listing()
+	var edits Edits
+	edits.Record(0, &action, Inputs{name: valueOf(execution.Written{Content: []byte("p\n")})}, "", name)
+	count := 0
+	a, changed := g.Begin(t.Context(), snapshot, cutting{&count}, edits, nil)
+	defer a.Close()
+	if len(changed) != 0 {
+		t.Fatal(changed)
+	}
+	if a.tx == nil || a.Transaction() != a.tx {
+		t.Fatal("input and output comparisons need the same transaction")
+	}
+	b, _ := g.Begin(t.Context(), nil, nil, nil, nil)
+	defer b.Close()
+	if b.Transaction() == a.Transaction() {
+		t.Fatal("overlapping builds shared a transaction")
+	}
+}
+
+func TestOutputOnlyAttemptPreservesVerifiedInputs(t *testing.T) {
+	const name = "app/a.go"
+	s := sourcetest.Taken(t, map[string]string{name: "p\n"})
+	var g Definitions
+	action := listing()
+	var edits Edits
+	edits.Record(0, &action, Inputs{name: valueOf(execution.Written{Content: []byte("p\n")})}, "", name)
+	count := 0
+	first, changed := g.Begin(t.Context(), s, cutting{&count}, edits, nil)
+	defer first.Close()
+	if changed[0] {
+		t.Fatal(changed)
+	}
+	outputs, _ := g.Begin(t.Context(), nil, nil, nil, nil)
+	if outputs.Transaction() == nil {
+		t.Fatal("missing output transaction")
+	}
+	closed := make(chan struct{})
+	go func() {
+		outputs.Close()
+		close(closed)
+	}()
+	first.Close()
+	<-closed
+
+	// No new inputs supplied. Only a retained comparison can answer.
+	probe, err := g.engine.Updater(nil).Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := dice.Compute(probe, actionDefinitionKey(0))
+	probe.Close()
+	if err != nil || !ok {
+		t.Fatal("lost verified input", ok, err)
+	}
+	edited := sourcetest.Taken(t, map[string]string{name: "q\n"})
+	if !g.Invalidate(t.Context(), edited, cutting{&count}, edits, nil)[0] || count != 2 {
+		t.Fatal("missed the next edit", count)
+	}
+}
+
+func TestPluginBatchesShareOneFileObservation(t *testing.T) {
+	const name = "input"
+	root := t.TempDir()
+	file := filepath.Join(root, name)
+	if err := os.WriteFile(file, []byte("source"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(file, future, future); err != nil {
+		t.Fatal(err)
+	}
+	keeper := source.OpenKeeper(filepath.Join(t.TempDir(), "state"), "test")
+	s := sourcetest.Existing(t, keeper, root)
+	var edits Edits
+	for i, plugin := range []string{"first", "second"} {
+		a := listing()
+		a.Label.Plugin = plugin
+		inputs := Inputs{name: valueOf(execution.Written{Content: []byte(plugin)})}
+		if !edits.Record(i, &a, inputs, "", name) {
+			t.Fatal(plugin)
+		}
+	}
+	ctx, finish := s.WithValidation(t.Context())
+	defer finish()
+	if _, found, err := s.ValidationDigest(ctx, "", name); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	want := 1
+	if len(keeper.Unkept()) != 0 {
+		want = 2
+	}
+	got := new(Definitions).Invalidate(ctx, s, byPlugin{}, edits, nil)
+	if len(got) != 0 || s.Hashed() != want {
+		t.Fatalf("changed %v, hashed %d times", got, s.Hashed())
+	}
+}
+
+type byPlugin struct{}
+
+func (byPlugin) Excerpt(_ context.Context, plugin string, _ []plan.Whole, _ func(string) ([]byte, error)) ([][]byte, error) {
+	return [][]byte{[]byte(plugin)}, nil
+}
+
+func TestProjectionRevisionsKeepTheirOwnFilesAndRetry(t *testing.T) {
+	const path = "app/a.go"
+	a := listing()
+	var edits Edits
+	expected := valueOf(execution.Written{Content: []byte("first\n")})
+	if !edits.Record(0, &a, Inputs{path: expected}, "", path) {
+		t.Fatal("missing edit")
+	}
+	first := sourcetest.Taken(t, map[string]string{path: "first\n"})
+	second := sourcetest.Taken(t, map[string]string{path: "second\n"})
+	count := 0
+	var graph Definitions
+	earlier, changed := graph.Begin(t.Context(), first, cutting{&count}, edits, nil)
+	defer earlier.Close()
+	if changed[0] {
+		t.Fatal("first rejected")
+	}
+	later, changed := graph.Begin(t.Context(), second, cutting{&count}, edits, nil)
+	defer later.Close()
+	if !changed[0] {
+		t.Fatal("second reused the first file")
+	}
+	for attempt, want := range map[*Comparisons]bool{earlier: true, later: false} {
+		match, err := dice.Compute(attempt.Transaction(), actionDefinitionKey(0))
+		if err != nil || match != want {
+			t.Fatal(match, err, want)
+		}
+	}
+	earlier.Close()
+	later.Close()
+	if !graph.Invalidate(t.Context(), first, new(failedCut), edits, nil)[0] {
+		t.Fatal("failed plugin reused a prior answer")
+	}
+	if graph.Invalidate(t.Context(), first, cutting{&count}, edits, nil)[0] || count != 3 {
+		t.Fatal("retry failed", count)
 	}
 }

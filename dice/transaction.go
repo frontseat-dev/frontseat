@@ -3,6 +3,7 @@ package dice
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 )
@@ -10,19 +11,24 @@ import (
 // ErrClosed reports a request made after Close.
 var ErrClosed = errors.New("dice transaction closed")
 
-// Engine owns the latest graph. At most one transaction owns each version.
+// Engine owns the latest graph. Readers of one snapshot can share its workers.
 // Older versions are reachable only through their live transactions.
 type Engine[I any] struct {
-	mu     sync.Mutex
-	graph  *Graph[dependency[I], any]
-	leased bool
+	mu      sync.Mutex
+	graph   *Graph[dependency[I], any]
+	active  *snapshot[I]
+	version Version
+	// Readers of the same effective inputs may share temporary results
+	// across forks. The publication sequence orders requests separately.
+	epoch   uint64
+	readers int
 }
 
 // Called under e.mu. Closed versions can be advanced in place.
-func (e *Engine[I]) advance() *Graph[dependency[I], any] {
-	if e.leased {
-		e.graph = e.graph.fork()
-		e.leased = false
+func (e *Engine[I]) advance(history *publication[dependency[I], any]) *Graph[dependency[I], any] {
+	if e.active != nil {
+		e.graph = e.graph.fork(history)
+		e.active = nil
 	}
 	return e.graph
 }
@@ -63,6 +69,9 @@ func ChangedTo[I, T any, K Key[I, T]](u *TransactionUpdater[I], k K, value T) {
 
 // Commit publishes input changes together. Supplied values use the same
 // revision and reverse-edge bookkeeping as computed results.
+// Use one Versions sequence for all commits and retention on an ordered
+// engine. A late commit starts with an empty graph, so every required input
+// must be supplied or computable from the transaction's own snapshot.
 func (u *TransactionUpdater[I]) Commit(ctx context.Context) (*Transaction[I], error) {
 	e := u.engine
 	if e == nil {
@@ -73,31 +82,112 @@ func (u *TransactionUpdater[I]) Commit(ctx context.Context) (*Transaction[I], er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	g := e.advance()
 	// A later supplied value supersedes any earlier invalidation.
 	if len(u.supplied) != 0 {
 		u.changed = slices.DeleteFunc(u.changed, func(k dependency[I]) bool { return u.supplied[k] != nil })
 	}
+	v := versionOf(ctx)
+	var g *Graph[dependency[I], any]
+	var epoch uint64
+	var history *publication[dependency[I], any]
+	if v.sequence < e.version.sequence {
+		// This phase started after a newer request. Its old input delta
+		// cannot be applied to newer cached nodes. Compute in isolation.
+		g = newGraph(e.graph.equal)
+	} else {
+		e.version = v
+		if a := e.active; a != nil && len(u.changed) == 0 && a.matches(ctx, u.input) {
+			if u.reasserts(a.graph) {
+				e.readers++
+				return u.open(a, e.epoch), nil
+			}
+			// Only explicit supplies differ. A forced invalidation, even
+			// of a key absent at fork time, rules out looking back.
+			history = a.graph.track(a.history)
+		}
+		g = e.advance(history)
+	}
 	for k, v := range u.supplied {
 		v.changed = g.revision + 1
-		if prior := g.nodes[k]; prior != nil && k.equal(prior.value, v.value) {
+		prior := g.nodes[k]
+		// Supplying a computed key always changes the graph, even for an
+		// equal value. Retire temporary instances before choosing a canonical
+		// value. An unchanged assertion alone keeps the current version live.
+		if len(g.transient) != 0 && prior != nil && prior.asserted == nil {
+			g.expire()
+			prior = g.nodes[k]
+		}
+		if prior != nil && k.equal(prior.value, v.value) {
 			// Replacing a computed value must still sever its old reads.
-			if !prior.dirty && len(prior.deps) == 0 {
+			if !prior.dirty && prior.asserted != nil {
 				delete(u.supplied, k)
 				continue
 			}
+			v.value = prior.value
 			v.changed = prior.changed
+		} else if prior != nil {
+			g.restore(k, prior, v)
 		}
+		// The updater owns a fresh result. Publication copies its value
+		// into the graph, leaving the original storage immutable.
+		v.asserted = &v.value
 		u.changed = append(u.changed, k)
+	}
+	if g == e.graph {
+		if len(u.changed) > 0 || e.readers == 0 {
+			g.expire()
+			e.epoch++
+			e.readers = 0
+		}
+		e.readers++
+		epoch = e.epoch
 	}
 	g.invalidate(u.changed)
 	r := revision[dependency[I], any]{graph: g, pending: u.supplied}
 	r.commit()
-	e.leased = true
-	work, cancel := context.WithCancel(ctx)
-	tx := &Transaction[I]{ctx: work, cancel: cancel, engine: e, input: u.input, graph: g}
+	active := &snapshot[I]{history: history, base: ctx, input: u.input, graph: g}
+	if g == e.graph {
+		e.active = active
+	}
+	return u.open(active, epoch), nil
+}
+
+// An asserted input is immutable under the engine lock. A live worker
+// can publish other nodes, so read the index under the publication lock
+// and run key equality outside it. Discard matches even if a later
+// assertion needs a fork. A computed value must keep its replacement.
+func (u *TransactionUpdater[I]) reasserts(g *Graph[dependency[I], any]) bool {
+	for k, v := range u.supplied {
+		g.publish.Lock()
+		n := g.nodes[k]
+		var prior *any
+		if n != nil && !n.dirty {
+			prior = n.asserted
+		}
+		g.publish.Unlock()
+		if prior == nil || !k.equal(*prior, v.value) {
+			return false
+		}
+		delete(u.supplied, k)
+	}
+	return true
+}
+
+// A key can use both the input and the commit context. Only join when
+// both identities are known. Distinct zero-sized objects can alias.
+func (s *snapshot[I]) matches(ctx context.Context, input I) bool {
+	v := reflect.ValueOf(input)
+	return v.Kind() == reflect.Pointer && !v.IsNil() && v.Type().Elem().Size() != 0 &&
+		v == reflect.ValueOf(s.input) && reflect.ValueOf(ctx) == reflect.ValueOf(s.base)
+}
+
+func (u *TransactionUpdater[I]) open(s *snapshot[I], epoch uint64) *Transaction[I] {
+	s.views++
+	s.latest++
+	work, cancel := context.WithCancel(s.base)
+	tx := &Transaction[I]{ctx: work, cancel: cancel, engine: u.engine, snapshot: s, epoch: epoch, id: s.latest}
 	*u = TransactionUpdater[I]{}
-	return tx, nil
+	return tx
 }
 
 // Transaction binds an input snapshot until Close. Keep all inputs read
@@ -107,33 +197,68 @@ type Transaction[I any] struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	engine *Engine[I]
-	input  I
-	graph  *Graph[dependency[I], any]
+	epoch  uint64
+	id     uint64
+	*snapshot[I]
+}
 
-	mu       sync.Mutex
-	requests map[dependency[I]]*request
+// Workers belong to a snapshot and can outlive the view that started them.
+// The engine lock protects views and latest. Each view cancels independently.
+type snapshot[I any] struct {
+	history *publication[dependency[I], any]
+	base    context.Context
+	views   int
+	latest  uint64
+	input   I
+	graph   *Graph[dependency[I], any]
+
+	mu        sync.Mutex
+	admitting chan struct{}
+	requests  map[dependency[I]]*request[I]
 }
 
 // Close cancels and drains this transaction's work. Call it from the owner,
 // never inside a key. Repeated calls are safe.
-func (tx *Transaction[I]) Close() {
+func (tx *Transaction[I]) Close() { tx.close(nil) }
+
+// CloseRetaining closes the transaction and retains only the requested
+// dependency closure if the transaction still owns the latest graph.
+// A superseded transaction cannot prune a newer revision.
+func CloseRetaining[I, T any, K Key[I, T]](tx *Transaction[I], roots ...K) {
+	tx.close(rootKeys[I, T](roots))
+}
+
+func (tx *Transaction[I]) close(keep []dependency[I]) {
 	tx.cancel()
 	tx.life.Lock()
 	defer tx.life.Unlock()
-	if tx.graph == nil {
+	if tx.snapshot == nil {
 		return
 	}
 	e := tx.engine
 	e.mu.Lock()
-	if e.graph == tx.graph {
-		e.leased = false
+	tx.views--
+	if tx.views == 0 && tx.graph.late != nil {
+		tx.graph.late.forget()
+	}
+	if e.active == tx.snapshot {
+		if tx.views == 0 {
+			e.active = nil
+		}
+		// A non-nil empty slice explicitly retires all keys.
+		if keep != nil && tx.id == tx.latest {
+			_ = e.advance(nil).retain(context.WithoutCancel(tx.ctx), keep)
+		}
+	}
+	if tx.epoch != 0 && tx.epoch == e.epoch {
+		e.readers--
+		if e.readers == 0 {
+			e.graph.expire()
+		}
 	}
 	e.mu.Unlock()
-	var zero I
-	tx.input = zero
-	tx.graph = nil
+	tx.snapshot = nil
 	tx.engine = nil
-	tx.requests = nil
 }
 
 func (tx *Transaction[I]) readKey(k dependency[I]) (any, error) {
@@ -147,11 +272,7 @@ func (tx *Transaction[I]) readKey(k dependency[I]) (any, error) {
 // ComputeMany evaluates one ordered batch atomically. A limit above one
 // requires keys and revision inputs that support concurrent readers.
 func ComputeMany[I, T any, K Key[I, T]](tx *Transaction[I], keys []K, limit int) ([]T, error) {
-	roots := make([]dependency[I], len(keys))
-	for i, k := range keys {
-		roots[i] = query[I, T, K]{k}
-	}
-	values, err := tx.evaluate(tx.ctx, roots, limit)
+	values, err := tx.evaluate(tx.ctx, rootKeys[I, T](keys), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -165,10 +286,10 @@ func ComputeMany[I, T any, K Key[I, T]](tx *Transaction[I], keys []K, limit int)
 func (tx *Transaction[I]) evaluate(ctx context.Context, roots []dependency[I], limit int) ([]any, error) {
 	tx.life.RLock()
 	defer tx.life.RUnlock()
-	g := tx.graph
-	if g == nil {
+	if tx.snapshot == nil {
 		return nil, ErrClosed
 	}
+	g := tx.graph
 	if err := g.enter(ctx); err != nil {
 		return nil, err
 	}
@@ -177,9 +298,50 @@ func (tx *Transaction[I]) evaluate(ctx context.Context, roots []dependency[I], l
 }
 
 func (tx *Transaction[I]) evaluateLocked(ctx context.Context, roots []dependency[I], limit int) ([]any, error) {
-	return tx.graph.evaluate(ctx, nil, roots, limit, func(ctx context.Context, key dependency[I], reads *reads[dependency[I], any]) (any, error) {
-		return key.compute(&Computations[I]{Context: ctx, Input: tx.input, reads: reads})
-	})
+	return tx.graph.evaluate(ctx, nil, roots, limit, tx.compute)
+}
+
+func (s *snapshot[I]) compute(ctx context.Context, key dependency[I], reads *reads[dependency[I], any]) (any, error) {
+	if h, previous := s.history.find(key); previous != nil {
+		if v, ok := previous.published(key); ok {
+			match, err := s.validateLate(h, previous, reads, v.deps)
+			if err != nil {
+				return nil, err
+			}
+			if match {
+				reads.result.from = h.graph
+				return v.value, nil
+			}
+			// The new computation may read a different set of dependencies.
+			clear(reads.result.deps)
+			reads.result.deps = reads.result.deps[:0]
+		}
+	}
+	return key.compute(&Computations[I]{Context: ctx, Input: s.input, reads: reads})
+}
+
+// Check reads in order through the normal worker. Revisions identify
+// shared history only up to the fork. Later computations need evidence
+// that the current worker imported the same predecessor's answer.
+// Always record the local edge, even when importing the whole chain.
+func (s *snapshot[I]) validateLate(h *publication[dependency[I], any], previous *Graph[dependency[I], any], reads *reads[dependency[I], any], deps []edge[dependency[I], any]) (bool, error) {
+	for _, dep := range deps {
+		v, err := reads.worker.get(dep.key)
+		if err != nil {
+			return false, err
+		}
+		if dep.asserted != nil {
+			if v.asserted != dep.asserted {
+				return false, nil
+			}
+		} else if v.from != h.graph {
+			if v.changed != dep.changed || !previous.inherited(dep.key, h.forkRevision) || !s.graph.inherited(dep.key, h.forkRevision) {
+				return false, nil
+			}
+		}
+		reads.result.deps = append(reads.result.deps, v.edge(dep.key))
+	}
+	return true, nil
 }
 
 // Retain limits future transactions to the dependency closure of
@@ -190,9 +352,18 @@ func Retain[I, T any, K Key[I, T]](ctx context.Context, e *Engine[I], roots ...K
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	v := versionOf(ctx)
+	if v.sequence < e.version.sequence {
+		return nil
+	}
+	e.version = v
+	return e.advance(nil).retain(ctx, rootKeys[I, T](roots))
+}
+
+func rootKeys[I, T any, K Key[I, T]](roots []K) []dependency[I] {
 	keys := make([]dependency[I], len(roots))
 	for i, k := range roots {
 		keys[i] = query[I, T, K]{k}
 	}
-	return e.advance().retain(ctx, keys)
+	return keys
 }

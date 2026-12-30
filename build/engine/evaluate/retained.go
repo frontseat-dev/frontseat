@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"github.com/frontseat-dev/frontseat/build/engine/config"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/source"
 
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/record"
@@ -30,6 +32,7 @@ type retainedEngine struct {
 	retention RetentionLimits
 	once      sync.Once
 	gate      chan struct{}
+	versions  plan.Versions
 
 	// The evaluation that is kept, what it was asked with, and what it
 	// read, by which it is held to a later source.
@@ -73,6 +76,9 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 		return projectionResult{}, err
 	}
 	defer release()
+	version := p.versions.Next()
+	ctx = version.Bind(ctx)
+	var selectionErr error
 	var own func(retainedResult, []plan.Action, *projectionResult)
 	switch kind {
 	case projectProjects:
@@ -90,10 +96,15 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 			out.facts = kept.evaluation.Clone()
 			out.facts.Asked, out.facts.Again = 0, 0
 		}
-	case projectPlan, projectGenerating:
+	case projectPlan, projectGenerating, projectUntested:
 		own = func(kept retainedResult, asked []plan.Action, out *projectionResult) {
 			out.selection = kept.selection
-			out.plan = ownSelection(kept.actions, asked, kept.evaluation.Entities)
+			if kind == projectUntested {
+				out.cloneUntested, out.roots, selectionErr = kept.selection.PrepareUntested(kept.actions, asked)
+				out.plan.Entities = slices.Clone(kept.evaluation.Entities)
+			} else {
+				out.plan = ownSelection(kept.actions, asked, kept.evaluation.Entities)
+			}
 			out.publishes = plan.CloneActions(kept.publishes)
 			out.found = plan.CloneFound(kept.evaluation.Found)
 			// What is kept of an evaluation is never changed once it is
@@ -115,12 +126,18 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	default:
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
+	selects := kind == projectPlan || kind == projectUntested
 	mode := planningMode{
-		build:    kind == projectPlan || kind == projectPlanned || kind == projectGenerating,
-		selects:  kind == projectPlan,
-		targeted: kind == projectPlan && len(targets) > 0 && len(only) == 0,
+		build:    selects || kind == projectPlanned || kind == projectGenerating,
+		selects:  selects,
+		targeted: selects && len(targets) > 0 && len(only) == 0,
 	}
-	return p.projected(ctx, src, profile, targets, only, supplied, mode, own)
+	out, err := p.projected(ctx, src, profile, targets, only, supplied, mode, own)
+	out.version = version
+	if err == nil && selectionErr != nil {
+		return projectionResult{work: out.work}, selectionErr
+	}
+	return out, err
 }
 
 type planningMode struct{ build, selects, targeted bool }
@@ -136,6 +153,13 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 	// plan that failed, or a caller that gave up, leaves the evaluation.
 	planned, selects := mode.build, mode.selects
 	defer p.enforceRetention()
+	// Standalone queries own their validation. A daemon build already owns
+	// one that execution continues to use after this projection returns.
+	if snapshot, ok := src.(*source.Snapshot); ok && p.valid {
+		var finish func()
+		ctx, finish = snapshot.WithValidation(ctx)
+		defer finish()
+	}
 	parent := ctx
 	ctx, span := telemetry.Start(ctx, "evaluate")
 	ended := false
@@ -314,6 +338,9 @@ type retainedAsking struct {
 	// rested are the answers given that the evaluation is not held to its
 	// source by: it rests on them all the same.
 	rested []*answer
+	// Parallel Plan calls can share an answer. Index their slots by the
+	// request each call owns and discard this index after planning.
+	planSlots map[*pluginv1.PlanRequest]int
 	// repositories are those whose configuration the evaluation was told.
 	repositories []string
 }
@@ -339,15 +366,15 @@ func (a *retainedAsking) askObserved(ctx context.Context, plugin *pluginhost.Plu
 		eligible = false
 	}
 	if !eligible {
-		again, _, value, err := a.Answers.answerObserved(ctx, plugin, view, method, request, response)
+		again, _, value, err := a.Answers.answerObserved(ctx, plugin, view, method, request, response, nil)
 		if err != nil {
 			return false, nil, err
 		}
 		a.count(again)
-		a.rest(value)
+		a.rest(request, value)
 		return again, value.reads, nil
 	}
-	again, wire, value, err := a.Answers.answerObserved(ctx, plugin, queryView, method, request, response)
+	again, wire, value, err := a.Answers.answerObserved(ctx, plugin, queryView, method, request, response, nil)
 	if err != nil {
 		return false, nil, err
 	}
@@ -382,7 +409,7 @@ func (a *retainedAsking) askAlone(ctx context.Context, plugin *pluginhost.Plugin
 	again, value, err := a.Answers.answerAlone(ctx, plugin, method, request, response, nil)
 	if err == nil {
 		a.count(again)
-		a.rest(value)
+		a.rest(request, value)
 	}
 	return again, err
 }
@@ -401,9 +428,15 @@ func (a *retainedAsking) said(ctx context.Context, view repositoryView) (*config
 
 // rest notes an answer the evaluation was given: one it rests on, whether
 // or not it is one the evaluation is held to its source by.
-func (a *retainedAsking) rest(value *answer) {
+func (a *retainedAsking) rest(request proto.Message, value *answer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if plan, ok := request.(*pluginv1.PlanRequest); ok {
+		if a.planSlots == nil {
+			a.planSlots = make(map[*pluginv1.PlanRequest]int)
+		}
+		a.planSlots[plan] = len(a.rested)
+	}
 	a.rested = append(a.rested, value)
 }
 
@@ -444,6 +477,7 @@ func (t *retainedTrace) same(ctx context.Context, src Source, answers *Answers, 
 		}
 		t.graph = t.session.record(analysisRoot, calls, t.structural)
 	}
+	src = pluginInputs(src)
 	view := func(scope int) Source {
 		if scope == 0 {
 			return src
@@ -453,7 +487,7 @@ func (t *retainedTrace) same(ctx context.Context, src Source, answers *Answers, 
 	var updates map[int]*answer
 	scopes := replayScopes{}
 	defer closeScopes(scopes)
-	same, err := t.graph.validate(ctx, files, !localized, view, func(i int) ([]pluginhost.Read, error) {
+	same, err := t.graph.validate(ctx, files, !localized, nil, view, func(i int) ([]pluginhost.Read, error) {
 		index := t.order[i]
 		q := &t.queries[index]
 		request, before := q.requestType.New().Interface(), q.responseType.New().Interface()
@@ -467,7 +501,7 @@ func (t *retainedTrace) same(ctx context.Context, src Source, answers *Answers, 
 		*reasked++
 		replay := scopes.view(ctx, q.view(src), q.repository, t.graph.calls[i].scope)
 		replay.metadata = t.session.metadata
-		again, _, value, err := answers.answerObserved(ctx, q.plugin, replay, q.method, request, after)
+		again, _, value, err := answers.answerObserved(ctx, q.plugin, replay, q.method, request, after, q.value)
 		if err != nil {
 			return nil, errReplyChanged
 		}
@@ -542,4 +576,19 @@ func (t *retainedTrace) checkOrder(src Source) []int {
 		start = end
 	}
 	return order
+}
+
+// Only the raw snapshot can share listed digests. Apply generated-source
+// guards and overlays outside it so they still get the first decision.
+type pluginSnapshot struct{ *source.Snapshot }
+
+func (s pluginSnapshot) Digest(ctx context.Context, repository, name string) (string, bool, error) {
+	return s.ValidationDigest(ctx, repository, name)
+}
+
+func pluginInputs(src Source) Source {
+	if s, ok := src.(*source.Snapshot); ok {
+		return pluginSnapshot{s}
+	}
+	return src
 }
