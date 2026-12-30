@@ -7,6 +7,8 @@ umask 077
 root=/private/tmp/frontseat-grid.noindex
 bin=target/grid/macos
 mkdir -p "$bin"
+cli="$PWD/dist/bin/frontseat"
+[[ -x "$cli" ]] || { echo "Run mise run build first" >&2; exit 1; }
 go build -o "$bin/" github.com/buildbarn/bb-remote-execution/cmd/{bb_worker,bb_runner}
 # An exclusive directory protects the worker sockets and the fixed mount.
 mkdir "$root"
@@ -43,6 +45,13 @@ for slot in observe plain egress; do
 JSON
   "$bin/bb_runner" "$root/$slot.json" &
   pids="$pids $!"
+done
+(cd "$root" && exec -a frontseat:native-runner "$cli") &
+native_pid=$!
+pids="$pids $native_pid"
+while [[ ! -S "$root/services.sock" ]]; do
+  kill -0 "$native_pid" || exit 1
+  sleep 0.1
 done
 "$bin/bb_worker" "$root/macos.jsonnet" &
 pids="$pids $!"

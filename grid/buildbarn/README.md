@@ -40,7 +40,7 @@ these files. Budget space for both caches and filesystem overhead.
 The writable changes slot retains writeback caching. On kernels without
 passthrough, read-only slots use ordinary FUSE reads with writeback off.
 Run trusted code only.
-The grid provides neither managed isolation nor service-backed tests.
+The default Compose runners provide no managed isolation. Service tests need a [native worker](#native-test-workers) or a compatible sandbox runner.
 
 The runners provide Make and C/C++ compilers. Python comes from mise.
 For Node dependencies that build with node-gyp, pin Python in the
@@ -160,11 +160,12 @@ To run grid actions on the Mac, start the Compose grid with `mise start`
 in OrbStack, then run this from the checkout root in a separate terminal.
 
 ```sh
+mise run build
 grid/buildbarn/macos.sh
 ```
 
 The script builds the pinned worker and runner, then registers Darwin
-ARM64 queues for plain, egress and recorded actions. Storage and scheduling
+ARM64 queues for plain, egress, recorded and native service actions. Storage and scheduling
 stay in Compose. OrbStack must resolve the Compose services at
 `storage.frontseat-buildbarn.orb.local` and
 `scheduler.frontseat-buildbarn.orb.local`. The script publishes no ports.
@@ -172,7 +173,7 @@ Press Ctrl-C to disconnect the worker and unmount its private volume.
 
 **Only use this on a trusted, single-user machine.** Anyone able to submit
 jobs to the local grid can execute commands under your macOS account.
-All three queues have the host's network access. Recording tracks reads
+All four queues have the host's network access. Recording tracks reads
 within the action root. It provides no security isolation. Stop the worker
 before allowing untrusted grid clients.
 
@@ -196,7 +197,37 @@ chmod 600 "$XDG_CONFIG_HOME/frontseat/build.yaml"
 Use `dist/bin/frontseat build --verbose` in a project that supports macOS.
 Use separate configurations for recorded Linux and Darwin builds. Planning
 uses one fixed worker root per daemon. The Mac worker serves one recorded
-action at a time and has no in-place generation or service-test queue.
+action at a time and has no in-place generation queue.
+
+### Native test workers
+
+The Mac launcher starts Frontseat from `dist/bin` as a Buildbarn runner
+and registers `frontseat-runner=native-v1` with the host OS and ISA.
+This queue handles Darwin service tests, native applications and the
+new probe blocks. Other service tests keep the existing `sandbox-v2`
+queue. A worker must explicitly advertise the requested platform.
+Old workers cannot silently ignore lifecycle requirements.
+
+For a trusted Linux or Mac host with an existing native `bb_worker`, run
+this in Bash as the same unprivileged user. Give the worker a dedicated
+private directory. Supply the installed Frontseat path and an absolute
+directory in `cli` and `root` respectively.
+
+```bash
+umask 077
+mkdir -p "$root/native"
+cd "$root"
+exec -a frontseat:native-runner "$cli"
+```
+
+Configure a native build directory at `$root/native` in `bb_worker`.
+Use a separate cache directory and a runner with concurrency 1, endpoint
+`unix://$root/services.sock`, and the platform properties above. See
+[the Mac configuration](config/macos.jsonnet). Restart the runner when
+upgrading Frontseat. Pre-pull private images on the worker host.
+Keep the scheduler and its clients trusted. This worker executes test
+code as its user and can reach that user's container engine. Never mount
+an engine socket into an untrusted test runner.
 
 The embedded runner uses a fresh mount for each recorded action. A
 directory scan at its top sees only a Spotlight exclusion marker. The

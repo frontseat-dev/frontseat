@@ -2,6 +2,8 @@ package embedded
 
 import (
 	"context"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,5 +57,32 @@ func TestServiceRunnerFollowsBuildbarnRun(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestNativeWorkerRejectsInputOutsideItsBuildDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "input"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "other")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path  string
+		valid bool
+	}{{"input", true}, {"../other", false}, {"/tmp", false}, {"other", false}, {"", false}, {".", false}} {
+		if err := nativeInput(root, tc.path); (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.path, err)
+		}
+	}
+}
+
+func TestProbeFailureReachesTheClientWithoutAnExitStatus(t *testing.T) {
+	w := &testWorker{}
+	s := serviceRunner{RunnerClient: w, root: t.TempDir()}
+	_, err := s.run(t.Context(), &pb.RunRequest{}, exec.Command("/bin/sh", "-c", `printf '\004backend readiness failed';exit 1`))
+	if w.started || err == nil || status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != "backend readiness failed" {
+		t.Fatalf("started=%v err=%v", w.started, err)
 	}
 }

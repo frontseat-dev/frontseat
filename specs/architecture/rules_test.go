@@ -63,7 +63,7 @@ var policies = []policy{
 	{"cli/internal/ui/**", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/ui/**"}},
 	// The binary is a thin main over the commands, which are the command
 	// line's own (cli/internal/cmd).
-	{"cli/cmd/frontseat", []string{"cli/internal/cmd", "core/telemetry", "common/confine", "common/runner/services", "common/runner/servicebridge"}},
+	{"cli/cmd/frontseat", []string{"build/grid/embedded", "cli/internal/cmd", "core/telemetry", "common/confine", "common/runner/services", "common/runner/servicebridge"}},
 
 	{"cli/internal/cmd", []string{"sdk/go/rules", "sdk/go/buildclient", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/machine", "cli/internal/ui/**", "core/telemetry", "core/plain", "build/daemon/lifecycle"}},
 	{"core/telemetry", []string{}},

@@ -6,6 +6,7 @@ require (
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/frontseat-dev/frontseat/build/daemon v0.0.0
 	github.com/frontseat-dev/frontseat/build/engine v0.0.0
+	github.com/frontseat-dev/frontseat/build/grid v0.0.0
 	github.com/frontseat-dev/frontseat/common/record v0.0.0
 	github.com/frontseat-dev/frontseat/core v0.0.0
 	github.com/frontseat-dev/frontseat/sdk/go v0.0.0
@@ -71,7 +72,6 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/frontseat-dev/frontseat/dice v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/build/execution v0.0.0 // indirect
-	github.com/frontseat-dev/frontseat/build/grid v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0
 	github.com/frontseat-dev/frontseat/common/git v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/runner v0.0.0

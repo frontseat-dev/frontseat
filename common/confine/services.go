@@ -28,6 +28,7 @@ const (
 	ServiceReady      byte = 1
 	ServiceDarwin     byte = 2
 	ApplicationFailed byte = 3
+	ProbeFailed       byte = 4
 )
 
 // NativeApplication resolves the same prepared program the Linux confiner

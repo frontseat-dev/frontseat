@@ -54,6 +54,7 @@ local runner(slot, properties=[]) = {
       },
       runners: [
         runner('plain'),
+        runner('services', [{ name: 'frontseat-runner', value: 'native-v1' }]),
         runner('egress', [{ name: 'network', value: 'egress' }]),
       ],
     },
