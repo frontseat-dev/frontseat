@@ -92,15 +92,17 @@ The runner does not install a browser into the test's home directory.
 
 ### Testing a native macOS application
 
-Run the test on a Mac. Let the test framework launch the application
-under test and give it the endpoints Frontseat exports for its services.
-This keeps a macOS executable on macOS and gives its dependencies the
-same container lifecycle as other integration tests.
+Declare the application under test in the Component's `catalog-info.yaml`.
+The embedded worker starts its service containers, gives their exported
+endpoints to the application, and waits for the application to be ready
+before starting the test. It stops the application and removes the containers
+when the attempt ends. A standalone application needs no container engine.
 
-For example, suppose a Swift command-line app called `native-app` reads
-`BASE_URL`, requests the page and prints its contents. The following
-Component and Resource belong in the root catalog of a Playwright project
-with the Backstage and container plugins enabled.
+This Playwright project uses a Swift executable built for the Mac at
+`bin/native-app`. The executable reads `BASE_URL`, fetches a greeting from
+the backend and serves it on loopback port 18184. The Component owns the
+program action. Its inputs are staged separately and contribute to the test
+cache key. Enable the Backstage, container and Playwright plugins.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -112,8 +114,17 @@ spec:
   owner: team
   dependsOn: [resource:backend]
   frontseat:
+    actions:
+      serve:
+        kind: program
+        command: [bin/native-app]
+        inputs: [bin/native-app]
     test:
-      inputs: [native-app]
+      application:
+        program: ":custom.serve"
+        ports: {http: 18184}
+        ready-timeout: 10s
+        ready: [{http: {port: http, path: /health, body: hello}}]
 ---
 apiVersion: backstage.io/v1alpha1
 kind: Resource
@@ -125,37 +136,28 @@ spec:
     service:
       as: container
       image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-      arguments: [sh, -ec, "echo hello > /tmp/index.html && exec httpd -f -p 7000 -h /tmp"]
-      ports: {http: 7000}
+      arguments: [sh, -ec, "echo hello > /tmp/index.html && exec httpd -f -p 18185 -h /tmp"]
+      ports: {http: 18185}
       ready: [{http: {port: http, path: /, body: hello}}]
       exports: {BASE_URL: "http://{host}:{port.http}"}
       writable: [/tmp]
 ```
 
-The test starts the app with the environment it received. This example
-uses Playwright as the test framework without starting a browser.
+The test in `tests/greeter.spec.ts` can call the application directly.
 
-```ts
+```typescript
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-
-test('native client reads the backend', () => {
-  expect(process.platform).toBe('darwin');
-  const output = execFileSync('./native-app', {
-    encoding: 'utf8',
-    timeout: 10_000,
-  });
-  expect(output).toContain('hello');
+test('the worker started the native app', async ({ request }) => {
+ const response = await request.get("http://127.0.0.1:18184/");
+ expect(await response.text()).toContain('native: hello');
 });
 ```
 
-With the executable in the project root, run
-`frontseat test //:playwright.test`. The executable is a declared test
-input, so changing its contents invalidates the test result. If a build
-action produces the application, declare that action's output as a
-[test input](configuration.md#test) and launch it from its staged path.
-For a long-running app, the framework must wait for readiness and stop
-the app during teardown, including when an assertion fails.
+Run `frontseat test //:playwright.test` on the Mac. The application runs as
+the worker's user, with the same access to the host as the test. Use trusted
+programs. The worker expects an executable for its own OS and CPU. This
+example assumes you have already compiled it. The remote grid currently
+refuses `test.application`. Supporting services still run in Linux containers.
 
 ### Local worker resources
 

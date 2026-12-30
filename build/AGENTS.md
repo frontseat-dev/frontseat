@@ -286,6 +286,17 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+- The embedded worker starts the Component's `test.application` in its own
+  root, preserving the program alias. Its ports and service routes share
+  reservations until cleanup, including when the daemon disconnects.
+  Supporting services stay in containers. Held by
+  `TestNativeTestApplicationSelectsAProgram`,
+  `TestNativeApplicationHasItsOwnRootWithoutAnImage`,
+  `TestNativeApplicationKeepsItsProgramAlias`,
+  `TestNativeApplicationCannotListenOnARoutedPort`,
+  `TestNativePortReservationCoversRoutesAndApplication` and
+  `TestNativeApplicationReadinessAndCleanup`.
+
 Embedded tests previously refused prepared services. Use a private
 Linux volume for each program, check its image and API, and mount only
 the granted endpoint sockets. Validate all grants before sharing a

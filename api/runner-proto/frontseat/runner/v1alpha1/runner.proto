@@ -29,6 +29,9 @@ message RunnerSandbox {
   // Routes are the ports of the services the test may reach, and no
   // others.
   repeated RunnerRoute routes = 2;
+  // The application under test runs on the test worker after services
+  // become ready. Its program has no container image.
+  RunnerService application = 3;
 }
 
 // RunnerService is one service of a runner sandbox.

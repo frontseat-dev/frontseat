@@ -61,8 +61,8 @@ var address = regexp.MustCompile(`\{(?:host|(?:([a-z0-9][a-z0-9-]*)\.)?port\.(` 
 // Backstage says of the component, and frontseat leaves it as it is.
 // A program of a project still to be planned (waits) waits for its Plan,
 // which declares it: the evaluation is assembled again then.
-func services(out *Evaluation, services map[entity.Ref]config.Service, waits func(plan.Reference) []string) error {
-	if len(services) == 0 {
+func services(out *Evaluation, services, apps map[entity.Ref]config.Service, waits func(plan.Reference) []string) error {
+	if len(services) == 0 && len(apps) == 0 {
 		return nil
 	}
 	// Inferred build dependencies are not runtime service dependencies.
@@ -73,6 +73,14 @@ func services(out *Evaluation, services map[entity.Ref]config.Service, waits fun
 	programs, unplanned, err := servicePrograms(out, services, waits)
 	if err != nil {
 		return err
+	}
+	var native map[entity.Ref]plan.Action
+	var pending map[entity.Ref]string
+	if len(apps) > 0 {
+		native, pending, err = servicePrograms(out, apps, waits)
+		if err != nil {
+			return err
+		}
 	}
 	// The catalog file each entity is written in: where a mistake in
 	// what a component's tests are given is said.
@@ -97,6 +105,15 @@ func services(out *Evaluation, services map[entity.Ref]config.Service, waits fun
 			if of.given, of.services, err = besideOf(owner.Ref, files[owner.Ref], declared, services, apis); err != nil {
 				return err
 			}
+			if app, found := apps[owner.Ref]; found {
+				if of.given == nil {
+					of.given = &plan.Beside{}
+				}
+				if err := addApplication(of.given, app); err != nil {
+					return err
+				}
+				of.services = append(of.services, sandboxed{ref: owner.Ref, name: "application"})
+			}
 			made[owner.Ref] = of
 		}
 		if of.given != nil {
@@ -104,13 +121,17 @@ func services(out *Evaluation, services map[entity.Ref]config.Service, waits fun
 			given.TestNeeds = slices.Clone(action.Needs)
 			given.Programs = map[string]plan.Action{}
 			for _, service := range of.services {
-				if why := unplanned[service.ref]; why != "" {
+				actions, reasons := programs, unplanned
+				if service.name == "application" {
+					actions, reasons = native, pending
+				}
+				if why := reasons[service.ref]; why != "" {
 					if out.servicesUnplanned == nil {
 						out.servicesUnplanned = map[model.Label]string{}
 					}
 					out.servicesUnplanned[action.Label] = why
 				}
-				if program, found := programs[service.ref]; found {
+				if program, found := actions[service.ref]; found {
 					given.Programs[service.name] = program
 					for _, need := range program.Needs {
 						if !slices.Contains(action.Needs, need) {
@@ -546,4 +567,50 @@ func started(refs []entity.Ref, services map[entity.Ref]config.Service) []entity
 		}
 	}
 	return out
+}
+
+func applications(tests map[string][]config.TestRuntime) map[entity.Ref]config.Service {
+	var out map[entity.Ref]config.Service
+	for _, settings := range tests {
+		for _, runtime := range settings {
+			if runtime.Application != nil {
+				if out == nil {
+					out = map[entity.Ref]config.Service{}
+				}
+				out[runtime.Entity] = *runtime.Application
+			}
+		}
+	}
+	return out
+}
+
+func addApplication(given *plan.Beside, app config.Service) error {
+	var sandbox runnerv1.RunnerSandbox
+	if err := proto.Unmarshal(given.Sandbox, &sandbox); err != nil {
+		return err
+	}
+	said := proto.Clone(app.Said).(*typev1.Service)
+	if said.Timeout == nil {
+		said.Timeout = durationpb.New(defaultReady)
+	}
+	for _, r := range sandbox.Routes {
+		for _, port := range said.Ports {
+			if port == r.LocalPort {
+				return app.Mistake(fmt.Errorf("test.application port %d is already used by a service endpoint", port))
+			}
+		}
+	}
+	if said.Environment == nil {
+		said.Environment = map[string]string{}
+	}
+	for _, key := range slices.Sorted(maps.Keys(given.Environment)) {
+		if _, found := said.Environment[key]; found {
+			return app.Mistake(fmt.Errorf("test.application sets %s which a dependency exports", key))
+		}
+		said.Environment[key] = given.Environment[key]
+	}
+	sandbox.Application = &runnerv1.RunnerService{Name: "application", Entity: app.Entity.String(), Service: said}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&sandbox)
+	given.Sandbox = data
+	return err
 }

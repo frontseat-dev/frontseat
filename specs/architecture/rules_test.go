@@ -92,7 +92,7 @@ var policies = []policy{
 	// its shape alone, for whoever writes it and whoever reads it.
 	{"common/record/buildfile", []string{"common/record/records"}},
 	// What a test service is held to: one check, for the daemon and the grid's runner.
-	{"common/runner/services", []string{"common/confine", "core/image", "common/runner/runnerapi/**", "common/runner/testservice", "sdk/go/api/**", "sdk/go/entity"}},
+	{"common/runner/services", []string{"core/lockfile", "common/runner/servicebridge", "common/confine", "core/image", "common/runner/runnerapi/**", "common/runner/testservice", "sdk/go/api/**", "sdk/go/entity"}},
 	{"common/runner/servicebridge", []string{"common/confine"}},
 	{"common/runner/cmd/frontseat-services-bridge", []string{"common/runner/servicebridge"}},
 	{"common/runner/testservice", []string{"sdk/go/api/**", "sdk/go/entity", "core/image", "core/plain"}},

@@ -38,7 +38,14 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		return execution.Action{}, err
 	}
 	programs := map[string]execution.Action{}
-	for _, service := range description.GetServices() {
+	var image string
+	if worker, ok := runner.Executor.(interface{ ServiceImage() string }); ok {
+		image = worker.ServiceImage()
+	}
+	if description.Application != nil && image == "" {
+		return execution.Action{}, fmt.Errorf("test.application needs a worker with native application support; use the embedded worker")
+	}
+	for _, service := range stage.RuntimeEntries(&description) {
 		program, found := action.Beside.Programs[service.GetName()]
 		if !found {
 			continue
@@ -58,11 +65,8 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		if err != nil {
 			return execution.Action{}, err
 		}
-		if worker, ok := runner.Executor.(interface{ ServiceImage() string }); ok {
-			if image := worker.ServiceImage(); image != "" {
-				// Program staging creates a private platform with its network property.
-				prepared.Platform["container-image"] = image
-			}
+		if service != description.Application && image != "" {
+			prepared.Platform["container-image"] = image
 		}
 		programs[service.GetName()] = prepared
 	}

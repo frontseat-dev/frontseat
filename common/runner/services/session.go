@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -72,20 +73,37 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 			}
 		}
 	}
-	bin, err := load()
+	s := session{services: map[string]instance{}}
+	if len(plan.Services) > 0 {
+		bin, err := load()
+		if err != nil {
+			return err
+		}
+		archive, err := bridgeArchive(bin)
+		if err != nil {
+			return err
+		}
+		cli, err := engine(ctx)
+		if err != nil {
+			return err
+		}
+		defer cli.Close()
+		s.cli, s.archive = cli, archive
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil || !filepath.IsAbs(cache) {
+		return errors.New("a local test needs an absolute cache directory for port locks")
+	}
+	dir := filepath.Join(cache, "frontseat", "ports")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	// Another attempt may legitimately hold a port for its entire test.
+	unlock, err := holdPorts(ctx, dir, &plan)
 	if err != nil {
 		return err
 	}
-	archive, err := bridgeArchive(bin)
-	if err != nil {
-		return err
-	}
-	cli, err := engine(ctx)
-	if err != nil {
-		return err
-	}
-	defer cli.Close()
-	s := session{cli: cli, archive: archive, services: map[string]instance{}}
+	defer unlock()
 	defer func() { err = errors.Join(err, s.close()) }()
 	reserve, release := context.WithTimeout(ctx, time.Minute)
 	err = s.reserve(reserve, plan.Routes)
@@ -104,13 +122,27 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 			return fmt.Errorf("start %s: %w", service.Name, err)
 		}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.listen(ctx, plan.Routes)
+	var app *application
+	var exited <-chan struct{}
+	if plan.Application != nil {
+		app, err = startApplication(ctx, plan.Application)
+		if app != nil {
+			defer func() { err = errors.Join(err, app.close()) }()
+		}
+		if err != nil {
+			_, _ = os.Stdout.Write([]byte{confine.ApplicationFailed})
+			return fmt.Errorf("start test.application: %w", err)
+		}
+		exited = app.done
+	}
 	// The staged service roots belong only to their containers.
 	if err := os.RemoveAll(testservice.RuntimeDirectory); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	s.listen(ctx, plan.Routes)
+
 	if _, err := os.Stdout.Write([]byte{confine.ServiceReady}); err != nil {
 		return err
 	}
@@ -120,11 +152,13 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-exited:
+			return app.exited()
 		case err := <-s.failed:
 			return fmt.Errorf("service route: %w", err)
 		case <-tick.C:
 			for name, c := range s.services {
-				state, err := cli.ContainerInspect(ctx, c.id, client.ContainerInspectOptions{})
+				state, err := s.cli.ContainerInspect(ctx, c.id, client.ContainerInspectOptions{})
 				if ctx.Err() != nil {
 					return nil
 				}

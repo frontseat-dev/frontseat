@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -15,6 +16,14 @@ import (
 	"github.com/frontseat-dev/frontseat/core/image"
 )
 
+// RuntimeEntries lists dependencies first and the application under test last.
+func RuntimeEntries(d *runnerv1.RunnerSandbox) []*runnerv1.RunnerService {
+	if d.Application == nil {
+		return d.Services
+	}
+	return append(slices.Clone(d.Services), d.Application)
+}
+
 // Runtimes places each separately prepared root below the reserved runtime
 // directory. Each retains ordinary REAPI input composition and collision
 // checks; the complete closure is included in the action's key.
@@ -25,9 +34,12 @@ func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, prog
 	if action.Written == nil {
 		action.Written = map[string]execution.Written{}
 	}
-	for _, service := range description.GetServices() {
+	for _, service := range RuntimeEntries(description) {
 		program, found := programs[service.GetName()]
 		if !found {
+			if service == description.Application {
+				return execution.Action{}, fmt.Errorf("test.application has no prepared program")
+			}
 			continue
 		}
 		if !testservice.Named(service.GetName()) {
@@ -44,7 +56,11 @@ func Runtimes(action execution.Action, description *runnerv1.RunnerSandbox, prog
 		program.Directories = append(program.Directories, layout.Home, layout.Temporary)
 		action.Prepared[root] = program
 		runtimeImage := strings.TrimPrefix(program.Platform["container-image"], "docker://")
-		if _, err := image.Read(runtimeImage); err != nil {
+		if service == description.Application {
+			if runtimeImage != "" {
+				return execution.Action{}, fmt.Errorf("test.application runs on the test worker without a service image")
+			}
+		} else if _, err := image.Read(runtimeImage); err != nil {
 			return execution.Action{}, fmt.Errorf("the image a program is prepared in %w", err)
 		}
 		service.Program = &runnerv1.RunnerProgram{Root: root, Directory: path.Clean(program.WorkingDirectory), Arguments: program.Arguments, Image: runtimeImage, Platform: maps.Clone(program.Platform)}

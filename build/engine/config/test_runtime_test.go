@@ -58,3 +58,20 @@ func TestRuntimeDeclarationsCannotSelectByDocumentOrder(t *testing.T) {
 		t.Fatalf("duplicate test runtime declarations were accepted: %v", err)
 	}
 }
+
+func TestNativeTestApplicationSelectsAProgram(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"program: ':custom.serve'", true},
+		{"as: container", false},
+		{"program: ':custom.serve', writable: [/tmp]", false},
+		{"program: ':custom.serve', arguments: ['other']", false},
+	} {
+		_, err := config.Read(t.Context(), "repo", runtimeCatalog("      application: {"+tc.value+", ports: {http: 8080}, ready: [{http: {port: http, path: /health}}]}\n"))
+		if (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.value, err)
+		}
+	}
+}

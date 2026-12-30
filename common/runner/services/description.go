@@ -15,7 +15,7 @@ import (
 const mostServices = 32
 
 func validate(d *runnerv1.RunnerSandbox) error {
-	if len(d.GetServices()) == 0 {
+	if len(d.GetServices()) == 0 && d.GetApplication() == nil {
 		return fmt.Errorf("missing container services")
 	}
 	if len(d.GetServices()) > mostServices {
@@ -64,8 +64,32 @@ func validate(d *runnerv1.RunnerSandbox) error {
 		s.Routes = listeners(s.Routes)
 		before[s.GetName()] = s
 	}
-	if err := checkRoutes(d.GetRoutes(), before, nil); err != nil {
+	if err := checkRoutes(d.GetRoutes(), before, d.GetApplication().GetService().GetPorts()); err != nil {
 		return err
+	}
+	if app := d.Application; app != nil {
+		p := app.Program
+		ref, err := entity.Parse(app.Entity)
+		if err != nil || ref.Kind != "component" || ref.String() != app.Entity || app.Name != "application" || before[app.Name] != nil || len(app.Routes) > 0 {
+			return fmt.Errorf("invalid native test application identity or routes")
+		}
+		if p == nil || p.Root != testservice.RuntimeDirectory+"/application" ||
+			p.Image != "" || p.Platform["container-image"] != "" ||
+			!fs.ValidPath(p.Directory) || strings.Contains(p.Directory, "\\") ||
+			len(p.Arguments) == 0 || p.Arguments[0] == "" {
+			return fmt.Errorf("invalid native test application")
+		}
+		if err := testservice.Program(app.Service); err != nil {
+			return err
+		}
+		if app.Service.GetTimeout().AsDuration() <= 0 || len(app.Service.Environment) > 0 || len(app.Service.Writable) > 0 || app.Service.User != "" || len(app.Service.Apis) > 0 || len(app.Service.Exports) > 0 {
+			return fmt.Errorf("invalid application settings")
+		}
+		for _, check := range app.Service.Ready {
+			if check.GetCommand() != nil {
+				return fmt.Errorf("unsupported application readiness check")
+			}
+		}
 	}
 	d.Routes = listeners(d.Routes)
 	return nil

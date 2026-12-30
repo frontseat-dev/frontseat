@@ -579,7 +579,7 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	}
 	out.DependsOn = dependsOn(out.Graph, out.Projects, out.Entities, out.Actions)
 	out.Catalog = a.catalog
-	if err := services(out, a.started, waits); err != nil {
+	if err := services(out, a.started, applications(a.tests), waits); err != nil {
 		return err
 	}
 	inStep, err := kept(ctx, src, plugins, answers, *out)

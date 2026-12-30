@@ -266,6 +266,12 @@ for that repository. The files of another repository's project it is
 handed, and an artifact or a generated source given to it, are in its
 own project, where its tool looks for them.
 
+On the embedded worker, `test.application` selects one native `program`
+owned by the Component. Declare its `ports` and TCP or HTTP `ready` checks.
+You can set `ready-timeout` and additional `environment` values. The program
+receives the service endpoints exported to the test. Its environment cannot
+override those exports. See [Testing a native macOS application](build-settings.md#testing-a-native-macos-application).
+
 ### `generated`
 
 What the Component that owns a generated directory says of it. A

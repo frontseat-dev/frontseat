@@ -48,7 +48,10 @@ type RunnerSandbox struct {
 	Services []*RunnerService `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
 	// Routes are the ports of the services the test may reach, and no
 	// others.
-	Routes        []*RunnerRoute `protobuf:"bytes,2,rep,name=routes,proto3" json:"routes,omitempty"`
+	Routes []*RunnerRoute `protobuf:"bytes,2,rep,name=routes,proto3" json:"routes,omitempty"`
+	// The application under test runs on the test worker after services
+	// become ready. Its program has no container image.
+	Application   *RunnerService `protobuf:"bytes,3,opt,name=application,proto3" json:"application,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -93,6 +96,13 @@ func (x *RunnerSandbox) GetServices() []*RunnerService {
 func (x *RunnerSandbox) GetRoutes() []*RunnerRoute {
 	if x != nil {
 		return x.Routes
+	}
+	return nil
+}
+
+func (x *RunnerSandbox) GetApplication() *RunnerService {
+	if x != nil {
+		return x.Application
 	}
 	return nil
 }
@@ -360,10 +370,11 @@ var File_frontseat_runner_v1alpha1_runner_proto protoreflect.FileDescriptor
 
 const file_frontseat_runner_v1alpha1_runner_proto_rawDesc = "" +
 	"\n" +
-	"&frontseat/runner/v1alpha1/runner.proto\x12\x19frontseat.runner.v1alpha1\x1a%frontseat/type/v1alpha1/service.proto\"\x95\x01\n" +
+	"&frontseat/runner/v1alpha1/runner.proto\x12\x19frontseat.runner.v1alpha1\x1a%frontseat/type/v1alpha1/service.proto\"\xe1\x01\n" +
 	"\rRunnerSandbox\x12D\n" +
 	"\bservices\x18\x01 \x03(\v2(.frontseat.runner.v1alpha1.RunnerServiceR\bservices\x12>\n" +
-	"\x06routes\x18\x02 \x03(\v2&.frontseat.runner.v1alpha1.RunnerRouteR\x06routes\"\xfb\x01\n" +
+	"\x06routes\x18\x02 \x03(\v2&.frontseat.runner.v1alpha1.RunnerRouteR\x06routes\x12J\n" +
+	"\vapplication\x18\x03 \x01(\v2(.frontseat.runner.v1alpha1.RunnerServiceR\vapplication\"\xfb\x01\n" +
 	"\rRunnerService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12:\n" +
 	"\aservice\x18\x02 \x01(\v2 .frontseat.type.v1alpha1.ServiceR\aservice\x12\x16\n" +
@@ -411,15 +422,16 @@ var file_frontseat_runner_v1alpha1_runner_proto_goTypes = []any{
 var file_frontseat_runner_v1alpha1_runner_proto_depIdxs = []int32{
 	1, // 0: frontseat.runner.v1alpha1.RunnerSandbox.services:type_name -> frontseat.runner.v1alpha1.RunnerService
 	2, // 1: frontseat.runner.v1alpha1.RunnerSandbox.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
-	5, // 2: frontseat.runner.v1alpha1.RunnerService.service:type_name -> frontseat.type.v1alpha1.Service
-	3, // 3: frontseat.runner.v1alpha1.RunnerService.program:type_name -> frontseat.runner.v1alpha1.RunnerProgram
-	2, // 4: frontseat.runner.v1alpha1.RunnerService.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
-	4, // 5: frontseat.runner.v1alpha1.RunnerProgram.platform:type_name -> frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	1, // 2: frontseat.runner.v1alpha1.RunnerSandbox.application:type_name -> frontseat.runner.v1alpha1.RunnerService
+	5, // 3: frontseat.runner.v1alpha1.RunnerService.service:type_name -> frontseat.type.v1alpha1.Service
+	3, // 4: frontseat.runner.v1alpha1.RunnerService.program:type_name -> frontseat.runner.v1alpha1.RunnerProgram
+	2, // 5: frontseat.runner.v1alpha1.RunnerService.routes:type_name -> frontseat.runner.v1alpha1.RunnerRoute
+	4, // 6: frontseat.runner.v1alpha1.RunnerProgram.platform:type_name -> frontseat.runner.v1alpha1.RunnerProgram.PlatformEntry
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_runner_v1alpha1_runner_proto_init() }

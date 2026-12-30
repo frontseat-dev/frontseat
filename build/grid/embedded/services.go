@@ -75,6 +75,9 @@ func (s *serviceRunner) run(ctx context.Context, r *pb.RunRequest, cmd *exec.Cmd
 	}()
 	select {
 	case status := <-ready:
+		if status == confine.ApplicationFailed {
+			return nil, errors.New("test.application could not start or become ready; see the daemon log")
+		}
 		if status == confine.ServiceDarwin {
 			return nil, errors.New("macOS service executable cannot run in a Linux container: build the service for Linux or use a Linux worker")
 		}

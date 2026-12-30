@@ -11,7 +11,7 @@ import (
 // selective. Covering evaluations and services may introduce projects
 // outside the ordinary project graph, so plan those workspaces together.
 func requestedProjects(e *Evaluation, targets []string) map[model.ProjectRef]bool {
-	if len(targets) == 0 || e.Graph == nil || len(e.planning.assembly.started) > 0 {
+	if len(targets) == 0 || e.Graph == nil || len(e.planning.assembly.started) > 0 || len(applications(e.planning.assembly.tests)) > 0 {
 		return nil
 	}
 	for _, a := range e.Evaluations {

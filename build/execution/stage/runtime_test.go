@@ -25,3 +25,16 @@ func TestAServiceProgramCanRunAtItsRepositoryRoot(t *testing.T) {
 		t.Fatalf("repository root was not a valid runtime directory: %q", d.Services[0].Program.Directory)
 	}
 }
+
+func TestNativeApplicationHasItsOwnRootWithoutAnImage(t *testing.T) {
+	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &runnerv1.RunnerSandbox{Application: &runnerv1.RunnerService{Name: "application", Service: &typev1.Service{}}}
+	programs := map[string]execution.Action{"application": {Arguments: []string{"bin/app"}, Told: setup}}
+	result, err := Runtimes(execution.Action{}, d, programs)
+	if err != nil || d.Application.Program == nil || d.Application.Program.Image != "" || result.Prepared[RuntimeDirectory+"/application"].Told == nil {
+		t.Fatalf("application: %v %v", d, err)
+	}
+}
