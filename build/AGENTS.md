@@ -289,7 +289,7 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 The embedded worker refused tests declaring container Resources before
 Buildbarn could start them. Keep local test setup separate from remote
 setup and tie container lifetime to the staged Buildbarn run. Covered by
-`TestEmbeddedServiceUsesBuildbarnWithPortableSetup`,
+`TestServiceRunnerReceivesItsOwnSetup`,
 `TestServiceRunnerFollowsBuildbarnRun` and `TestContainerResource`.
 
 | The mistake | The check |
