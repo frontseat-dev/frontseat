@@ -51,11 +51,11 @@ func (s *serviceRunner) run(ctx context.Context, r *pb.RunRequest, cmd *exec.Cmd
 	stop := context.AfterFunc(ctx, func() { in.Close() })
 	defer stop()
 	done := make(chan error, 1)
-	ready := make(chan bool, 1)
+	ready := make(chan byte, 1)
 	go func() {
 		var b [1]byte
-		_, readErr := io.ReadFull(out, b[:])
-		ready <- readErr == nil && b[0] == 1
+		_, _ = io.ReadFull(out, b[:])
+		ready <- b[0]
 		io.Copy(io.Discard, out)
 		cancel()
 		done <- cmd.Wait()
@@ -74,8 +74,11 @@ func (s *serviceRunner) run(ctx context.Context, r *pb.RunRequest, cmd *exec.Cmd
 		}
 	}()
 	select {
-	case ok := <-ready:
-		if !ok {
+	case status := <-ready:
+		if status == confine.ServiceDarwin {
+			return nil, errors.New("macOS service executable cannot run in a Linux container: build the service for Linux or use a Linux worker")
+		}
+		if status != confine.ServiceReady {
 			return nil, errors.New("container services did not become ready; see the daemon log")
 		}
 	case <-ctx.Done():

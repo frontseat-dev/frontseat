@@ -55,7 +55,7 @@ func Run() {
 		}
 		return
 	}
-	if len(args) == 0 || args[0] != "routes" {
+	if len(args) == 0 || (args[0] != "routes" && args[0] != "at") {
 		fmt.Fprintln(os.Stderr, "expected service routes")
 		os.Exit(2)
 	}

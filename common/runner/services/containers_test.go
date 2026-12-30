@@ -39,7 +39,8 @@ func TestValidationBeforeContainerCreation(t *testing.T) {
 	}
 }
 
-func TestContainerResource(t *testing.T) {
+func TestContainerResource(t *testing.T) { runFixture(t, fixture()) }
+func runFixture(t *testing.T, p *runnerv1.RunnerSandbox) {
 	if os.Getenv("TEST_CONTAINER_BRIDGE") == "" {
 		t.Skip("set TEST_CONTAINER_BRIDGE to the static Linux bridge for a local engine")
 	}
@@ -64,9 +65,10 @@ func TestContainerResource(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	p := fixture()
-	if err := s.start(ctx, p.Services[0]); err != nil {
-		t.Fatal(err)
+	for _, svc := range p.Services {
+		if err := s.start(ctx, svc); err != nil {
+			t.Fatal(err)
+		}
 	}
 	port, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

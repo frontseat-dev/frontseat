@@ -79,6 +79,7 @@ func TestServiceRunnerReceivesItsOwnSetup(t *testing.T) {
 	if err != nil || string(staged.Written[confine.ActionFile].Content) != string(setup) {
 		t.Fatalf("lost service setup: %v", err)
 	}
+	a.Prepared = map[string]execution.Action{".frontseat/runtime/app": {Told: setup}}
 	g := Grid{local: serviceRunner{}}
 	if !g.portable(a) || new(Grid).portable(a) {
 		t.Fatal("only the embedded test needs local setup")
@@ -180,3 +181,10 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 }
 
 type serviceRunner struct{ LocalRunner }
+
+func TestOnlyEmbeddedWorkersSupplyTheLocalServiceImage(t *testing.T) {
+	local := Grid{local: serviceRunner{}}
+	if local.ServiceImage() == "" || new(Grid).ServiceImage() != "" {
+		t.Fatal("incorrect service image selection")
+	}
+}

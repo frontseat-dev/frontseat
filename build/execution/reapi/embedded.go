@@ -39,6 +39,15 @@ func Embedded(ctx context.Context, storage *grpc.ClientConn, runner LocalRunner)
 	return &Grid{client: c, local: runner, files: filemetadata.NewNoopCache()}, nil
 }
 
+// ServiceImage uses the same pinned Debian base as grid/buildbarn/Dockerfile.
+// Remote workers already provide their preparation image in the platform.
+func (g *Grid) ServiceImage() string {
+	if g.local == nil {
+		return ""
+	}
+	return "docker://docker.io/library/buildpack-deps:bookworm-scm@sha256:f72a59dae9cb6862c944362ab93ec2d99cda8d2b8dbbabfb4b0b8a2ae832ebae"
+}
+
 // RecordsLocally allows staging to request observation without fixing
 // the action's working directory to a remote worker path.
 func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsLocally() }
@@ -51,7 +60,7 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
 		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
 	}
-	if len(a.Prepared) != 0 {
+	if len(a.Prepared) != 0 && (a.Platform[execution.RunnerProperty] != execution.RunnerSandboxes || a.Told == nil) {
 		return fmt.Errorf("%s runs prepared service programs and requires a compatible remote worker", a.Label)
 	}
 	if a.Changes {

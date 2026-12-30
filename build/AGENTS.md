@@ -286,6 +286,18 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+Embedded tests previously refused prepared services. Use a private
+Linux volume for each program, check its image and API, and mount only
+the granted endpoint sockets. Validate all grants before sharing a
+listener. Check links through the prepared root. Covered by
+`TestOnlyEmbeddedWorkersSupplyTheLocalServiceImage`,
+`TestPreparedServiceRunsInItsOwnContainer`,
+`TestProgramRequiresItsOwnRootImageAndAPI`,
+`TestOnlyTheGrantedServiceSocketIsMounted`,
+`TestTwoAPIsSharingAnEndpointUseOneListener`,
+`TestServiceLinksStayInsideTheirOwnRoot` and
+`TestAMacServiceBinaryMustBeBuiltForLinux`.
+
 An installed CLI once needed a second host executable alongside it to
 run service tests. Start the same executable for cleanup even when the
 daemon exits, held by `TestServicesUseTheRunningExecutable`.

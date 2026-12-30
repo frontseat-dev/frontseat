@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/client"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/frontseat-dev/frontseat/common/confine"
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 )
@@ -50,6 +51,9 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 	defer stop()
 	go func() { io.Copy(io.Discard, os.Stdin); stop() }()
 
+	if err := checkDirectories(".frontseat", testservice.RuntimeDirectory); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(testservice.RunnerDescription)
 	if err != nil {
 		return err
@@ -61,8 +65,12 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 	if err := validate(&plan); err != nil {
 		return err
 	}
-	if err := os.Remove(testservice.RunnerDescription); err != nil {
-		return err
+	for _, r := range plan.Services {
+		if r.Program != nil {
+			if err := checkDirectories(r.Program.Root); err != nil {
+				return err
+			}
+		}
 	}
 	bin, err := load()
 	if err != nil {
@@ -87,13 +95,23 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 	}
 	for _, service := range plan.Services {
 		if err := s.start(ctx, service); err != nil {
+			if errors.Is(err, errDarwin) {
+				_, _ = os.Stdout.Write([]byte{confine.ServiceDarwin})
+			}
+			if service.Program != nil {
+				return fmt.Errorf("start %s: %w (a prepared service needs Linux-compatible programs and tools; build in Linux for native dependencies)", service.Entity, err)
+			}
 			return fmt.Errorf("start %s: %w", service.Name, err)
 		}
+	}
+	// The staged service roots belong only to their containers.
+	if err := os.RemoveAll(testservice.RuntimeDirectory); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.listen(ctx, plan.Routes)
-	if _, err := os.Stdout.Write([]byte{1}); err != nil {
+	if _, err := os.Stdout.Write([]byte{confine.ServiceReady}); err != nil {
 		return err
 	}
 	tick := time.NewTicker(time.Second)
@@ -124,16 +142,20 @@ func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
 func bridgeArchive(bin []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	out := tar.NewWriter(&buf)
-	for _, dir := range []string{"ready", "routes", "routes/out"} {
-		if err := out.WriteHeader(&tar.Header{Name: dir, Typeflag: tar.TypeDir, Mode: 0777}); err != nil {
+	if bin == nil {
+		if err := out.WriteHeader(&tar.Header{Name: "socket", Typeflag: tar.TypeDir, Mode: 0777}); err != nil {
 			return nil, err
 		}
-	}
-	if err := out.WriteHeader(&tar.Header{Name: "bridge", Mode: 0555, Size: int64(len(bin))}); err != nil {
-		return nil, err
-	}
-	if _, err := out.Write(bin); err != nil {
-		return nil, err
+	} else {
+		if err := out.WriteHeader(&tar.Header{Name: "ready", Typeflag: tar.TypeDir, Mode: 0777}); err != nil {
+			return nil, err
+		}
+		if err := out.WriteHeader(&tar.Header{Name: "bridge", Mode: 0555, Size: int64(len(bin))}); err != nil {
+			return nil, err
+		}
+		if _, err := out.Write(bin); err != nil {
+			return nil, err
+		}
 	}
 	err := out.Close()
 	return buf.Bytes(), err

@@ -36,8 +36,8 @@ the recorded observations still hold and the outputs are available.
 Restarting the daemon clears these candidates. The storage service
 flushes exact results to disk on clean shutdown. Abrupt termination can
 lose recent entries. Actions with inputs overlapping their outputs use
-only the exact cache locally. Fixed roots, in-place generators and
-tests of prepared service programs require a compatible remote worker.
+only the exact cache locally. Fixed roots and in-place generators
+require a compatible remote worker.
 
 ### Local container services
 
@@ -54,12 +54,26 @@ tests without services need no container engine.
 The service process uses the Docker Engine API over a local Unix socket. It
 resolves the current Docker context with `docker context inspect`, including
 OrbStack contexts. An explicit `DOCKER_CONTEXT` takes precedence over
-`DOCKER_HOST`. With only `DOCKER_HOST` set, the companion uses it directly,
+`DOCKER_HOST`. With only `DOCKER_HOST` set, the service process uses it directly,
 so a compatible socket can be selected without installing the Docker CLI.
 Without either a context client or an explicit host it uses the default
 local socket. Restart the daemon after changing its environment. Pre-pull
 private images into the selected engine using your registry credentials.
 The service process can pull public images directly.
+
+A service declared with `program` runs in a Linux container too. The
+worker uses the pinned Debian base from the grid toolchain build. It
+copies each program's prepared inputs to a separate volume and starts
+the command in its declared working directory with the prepared environment.
+Only the ports granted to a dependent are mounted there. The test does
+not receive the programs' private input directories.
+
+On macOS the test command runs on the Mac. Use a Linux service image or
+prepare Linux executables for the container CPU, including any interpreters
+and native dependencies. A local build does not automatically cross-compile
+a program or replace macOS tools with Linux versions. If the service depends
+on native macOS outputs, run the build on a compatible Linux worker.
+Use `frontseat run` to start a development program directly on the Mac.
 
 On a cache miss Buildbarn stages the test. Each service starts as a
 non-root container with an isolated network namespace. The runner

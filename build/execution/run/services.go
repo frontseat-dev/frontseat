@@ -58,6 +58,12 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		if err != nil {
 			return execution.Action{}, err
 		}
+		if worker, ok := runner.Executor.(interface{ ServiceImage() string }); ok {
+			if image := worker.ServiceImage(); image != "" {
+				// Program staging creates a private platform with its network property.
+				prepared.Platform["container-image"] = image
+			}
+		}
 		programs[service.GetName()] = prepared
 	}
 	return stage.Runtimes(staged, &description, programs)

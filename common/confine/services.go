@@ -19,3 +19,9 @@ func Services() (*exec.Cmd, error) {
 	cmd.Args[0] = ServiceProcess
 	return cmd, nil
 }
+
+// A service child writes one status byte before the test starts.
+const (
+	ServiceReady  byte = 1
+	ServiceDarwin byte = 2
+)

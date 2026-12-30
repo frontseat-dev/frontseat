@@ -35,8 +35,9 @@ type session struct {
 	failed    chan error
 }
 type instance struct {
-	id, volume string
-	ports      map[string]int32
+	id      string
+	volumes map[string]string
+	ports   map[string]int32
 }
 
 func (s *session) close() error {
@@ -54,20 +55,27 @@ func (s *session) close() error {
 	return err
 }
 
+// Never mount an entire provider's sockets for a single API grant.
+func socketDirectory(port int32) string { return fmt.Sprintf("/frontseat/routes/out-%d", port) }
+
 func loopback(port int32) string { return fmt.Sprintf("127.0.0.1:%d", port) }
 
 func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	spec := r.Service
-	img, err := s.cli.ImageInspect(ctx, spec.Image)
+	image := spec.Image
+	if r.Program != nil {
+		image = r.Program.Image
+	}
+	img, err := s.cli.ImageInspect(ctx, image)
 	if err != nil {
-		pull, err := s.cli.ImagePull(ctx, spec.Image, client.ImagePullOptions{})
+		pull, err := s.cli.ImagePull(ctx, image, client.ImagePullOptions{})
 		if err != nil {
 			return err
 		}
 		if err = pull.Wait(ctx); err != nil {
 			return err
 		}
-		img, err = s.cli.ImageInspect(ctx, spec.Image)
+		img, err = s.cli.ImageInspect(ctx, image)
 		if err != nil {
 			return err
 		}
@@ -82,35 +90,44 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	if user == "" {
 		user = "10001:10001"
 	}
-	cfg := &container.Config{Image: spec.Image, User: user, Entrypoint: []string{BridgePath}, Cmd: []string{"routes"}, Volumes: map[string]struct{}{"/frontseat": {}}, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}
+	cfg := &container.Config{Image: image, User: user, Entrypoint: []string{BridgePath}, Cmd: []string{"routes"}, Volumes: map[string]struct{}{"/frontseat": {}}, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}
 	for _, name := range slices.Sorted(maps.Keys(spec.Environment)) {
 		cfg.Env = append(cfg.Env, name+"="+spec.Environment[name])
 	}
-	for _, name := range slices.Sorted(maps.Keys(spec.Ports)) {
-		cfg.Cmd = append(cfg.Cmd, "unix", "/frontseat/routes/out/"+name, "tcp", loopback(spec.Ports[name]))
+	ports := slices.Compact(slices.Sorted(maps.Values(spec.Ports)))
+	for _, port := range ports {
+		dir := socketDirectory(port)
+		cfg.Volumes[dir] = struct{}{}
+		cfg.Cmd = append(cfg.Cmd, "unix", dir+"/socket/out", "tcp", loopback(port))
 	}
-	mounted := map[string]bool{}
 	for _, route := range r.Routes {
-		dir := "/frontseat/routes/in-" + route.Service
-		if !mounted[dir] {
-			hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeVolume, Source: s.services[route.Service].volume, Target: dir, ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}})
-			mounted[dir] = true
+		dir := fmt.Sprintf("/frontseat/routes/in-%d", route.LocalPort)
+		source := s.services[route.Service].volumes[route.Port]
+		if source == "" {
+			return fmt.Errorf("missing socket volume for %s/%s", route.Service, route.Port)
 		}
-		cfg.Cmd = append(cfg.Cmd, "tcp", loopback(route.LocalPort), "unix", dir+"/routes/out/"+route.Port)
-	}
-	command := spec.Arguments
-	if img.Config == nil {
-		return errors.New("service image has no configuration")
-	}
-	if len(command) == 0 {
-		command = img.Config.Cmd
-	}
-	if len(command) == 0 && len(img.Config.Entrypoint) == 0 {
-		return errors.New("service image has no command")
+		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeVolume, Source: source, Target: dir, ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}})
+		cfg.Cmd = append(cfg.Cmd, "tcp", loopback(route.LocalPort), "unix", dir+"/socket/out")
 	}
 	cfg.Cmd = append(cfg.Cmd, "--")
-	cfg.Cmd = append(cfg.Cmd, img.Config.Entrypoint...)
-	cfg.Cmd = append(cfg.Cmd, command...)
+	if r.Program != nil {
+		cfg.Volumes["/runtime"] = struct{}{}
+		cfg.Cmd = append(cfg.Cmd, programCommand(r.Program, r.Program.Arguments, true)...)
+	} else {
+		command := spec.Arguments
+		if img.Config == nil {
+			return errors.New("service image has no configuration")
+		}
+		if len(command) == 0 {
+			command = img.Config.Cmd
+		}
+		if len(command) == 0 && len(img.Config.Entrypoint) == 0 {
+			return errors.New("service image has no command")
+		}
+
+		cfg.Cmd = append(cfg.Cmd, img.Config.Entrypoint...)
+		cfg.Cmd = append(cfg.Cmd, command...)
+	}
 	// Once create is submitted, wait for its response even after cancellation.
 	// A lost response can still have created an anonymous volume and container.
 	if err := ctx.Err(); err != nil {
@@ -136,6 +153,21 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	if err != nil {
 		return err
 	}
+	if r.Program != nil {
+		if err := s.upload(ctx, id, r.Program); err != nil {
+			return err
+		}
+	}
+	socketArchive, err := bridgeArchive(nil)
+	if err != nil {
+		return err
+	}
+	for _, port := range ports {
+		_, err = s.cli.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: socketDirectory(port), Content: bytes.NewReader(socketArchive)})
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := s.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return err
 	}
@@ -143,20 +175,25 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	if err != nil {
 		return err
 	}
-	var volume string
-	for _, m := range state.Container.Mounts {
-		if m.Destination == "/frontseat" {
-			volume = m.Name
+	volumes := map[string]string{}
+	for name, port := range spec.Ports {
+		for _, m := range state.Container.Mounts {
+			if m.Destination == socketDirectory(port) {
+				volumes[name] = m.Name
+			}
+		}
+		if volumes[name] == "" {
+			return errors.New("missing service socket volume")
 		}
 	}
-	if volume == "" {
-		return errors.New("missing service socket volume")
-	}
-	s.services[r.Name] = instance{id, volume, spec.Ports}
+	s.services[r.Name] = instance{id, volumes, spec.Ports}
 	ctx, cancel = context.WithTimeout(ctx, spec.Timeout.AsDuration())
 	defer cancel()
 	for _, check := range spec.Ready {
 		cmd := check.GetCommand().GetArguments()
+		if len(cmd) > 0 && r.Program != nil {
+			cmd = programCommand(r.Program, cmd, false)
+		}
 		if len(cmd) == 0 {
 			h := check.GetHttp()
 			path := h.GetPath()
@@ -206,7 +243,7 @@ func (s *session) probe(ctx context.Context, id string, cmd []string) (bool, err
 // Concurrent tests using the same fixed endpoint wait instead of taking
 // partial sets of listeners in conflicting orders.
 func (s *session) reserve(ctx context.Context, routes []*runnerv1.RunnerRoute) error {
-	slices.SortFunc(routes, func(a, b *runnerv1.RunnerRoute) int { return int(a.LocalPort - b.LocalPort) })
+
 	for _, r := range routes {
 		for {
 			l, err := net.Listen("tcp4", loopback(r.LocalPort))
