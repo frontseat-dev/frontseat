@@ -49,3 +49,31 @@ func TestGraphUsesTheDaemonToken(t *testing.T) {
 		}
 	}
 }
+
+type checkoutFixture struct {
+	buildv1alpha1connect.UnimplementedBuildServiceHandler
+}
+
+func (checkoutFixture) CreateBuild(_ context.Context, req *buildv1.CreateBuildRequest) (*buildv1.CreateBuildResponse, error) {
+	if !req.GetRecordCheckout() {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "missing checkout request")
+	}
+	return &buildv1.CreateBuildResponse{Build: &buildv1.Build{Id: "build_snapshot"}}, nil
+}
+
+func TestCommittedBuildRequestsReachTheDaemon(t *testing.T) {
+	api := connect.NewServer()
+	buildv1alpha1connect.RegisterBuildServiceHandler(api, checkoutFixture{})
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, api)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client, err := New(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := client.Build(t.Context(), BuildRequest{RecordCheckout: true})
+	if err != nil || build.ID() != "build_snapshot" {
+		t.Fatal(err)
+	}
+}

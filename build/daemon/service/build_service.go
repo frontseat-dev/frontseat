@@ -48,6 +48,9 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 	if op == buildv1.BuildOperation_BUILD_OPERATION_TEST && req.GetFix() {
 		return nil, refuse(connect.CodeInvalidArgument, "SELECTION_INVALID", "test does not apply fixes")
 	}
+	if req.GetRecordCheckout() && (op != buildv1.BuildOperation_BUILD_OPERATION_BUILD || req.GetFix() || len(req.GetOnly()) != 0 || len(req.GetTargets()) != 0) {
+		return nil, refuse(connect.CodeInvalidArgument, "SELECTION_INVALID", "record_checkout requires a full workspace build")
+	}
 	find := func(id string) (*build, bool) {
 		r, err := s.builds.get(id)
 		return r, err == nil
@@ -58,7 +61,7 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 		if _, _, err := sourceOf(s.builds.workspace, nil); err != nil {
 			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
 		}
-		r, err := s.builds.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), op, req.GetRules(), nil, nil)
+		r, err := s.builds.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), op, req.GetRules(), nil, nil, req.GetRecordCheckout())
 		switch {
 		case errors.Is(err, errStopped):
 			return nil, "", refuse(connect.CodeUnavailable, "DAEMON_ENDING", err.Error())

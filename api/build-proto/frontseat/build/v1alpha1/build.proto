@@ -18,6 +18,7 @@ syntax = "proto3";
 
 package frontseat.build.v1alpha1;
 
+import "frontseat/build/v1alpha1/graph.proto";
 import "frontseat/build/v1alpha1/types.proto";
 import "frontseat/type/v1alpha1/diagnostic.proto";
 import "frontseat/type/v1alpha1/types.proto";
@@ -240,6 +241,10 @@ message Build {
   // Requested operation, including checks and their focused forms.
   BuildOperation operation = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
+  // Checkout records the entities, repository commits, roots and dependencies
+  // of a successful workspace build requested with record_checkout or made for a workspace release.
+  repeated Entity checkout = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+
   // State is where a build is.
   enum State {
     // STATE_UNSPECIFIED: not known.
@@ -440,6 +445,10 @@ message CreateBuildRequest {
   string request_id = 6;
   // Optional filters for the check operation.
   RuleFilter rules = 7;
+  // Build the entire workspace from isolated copies of its committed trees
+  // and return their catalog on success. Requires clean repositories and
+  // rejects targets, action filters, fixes and operations other than build.
+  bool record_checkout = 8;
 }
 
 // CreateBuildResponse is the build that was made.

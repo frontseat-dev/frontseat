@@ -340,3 +340,19 @@ func (d *Directory) Remote(ctx context.Context, repository string) (string, erro
 func (d *Directory) TagName(ctx context.Context, name string) error {
 	return d.system.TagName(ctx, name)
 }
+
+// CopyRevision checks out a planned commit or a clean HEAD in a private directory. The
+// caller supplies a new destination. No manifest remote is consulted.
+func (d *Directory) CopyRevision(ctx context.Context, repository, dest, commit string) (string, error) {
+	system, ok := d.system.(interface {
+		CopyRevision(context.Context, string, string, string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("version control cannot make an isolated checkout")
+	}
+	dir, _, err := d.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	return system.CopyRevision(ctx, dir, dest, commit)
+}

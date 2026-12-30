@@ -29,6 +29,8 @@ per-action details and JSON events.
 
 Everything a repository writes for Frontseat is in the [configuration reference](docs/configuration.md).
 
+Workspace integrators can read about [restoring pinned checkouts](common/record/manifest/README.md).
+
 ## Community
 
 - **Go SDK:** Calling Frontseat from your own programs? See the [Go SDK](sdk/go/README.md).

@@ -7,6 +7,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	"github.com/frontseat-dev/frontseat/common/record"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
 // projectionKind names what a request takes of the evaluation that is
@@ -17,6 +18,7 @@ type projectionKind uint8
 const (
 	projectProjects projectionKind = iota + 1
 	projectPlan
+	projectCommitted
 	projectFacts
 	// projectPlanned is the facts of the whole workspace as a build of it
 	// plans them: each project with an evaluation planned from what it
@@ -41,6 +43,8 @@ type Work struct {
 
 // BuildPlan is the owned execution selection and observations of this request.
 type BuildPlan struct {
+	// Checkout is populated only when committed source evidence was requested.
+	Checkout []*buildv1.Entity
 	// Selection identifies the immutable plan from which these actions
 	// were copied. It changes whenever the selection is rebuilt.
 	Selection     *plan.Selection
@@ -70,6 +74,7 @@ type BuildPlan struct {
 // projectionResult is one request's own result: the work the request did,
 // and the projection it asked for.
 type projectionResult struct {
+	checkout  []*buildv1.Entity
 	selection *plan.Selection
 	work      Work
 	facts     Evaluation
@@ -106,6 +111,14 @@ func ownSelection(needed, asked []plan.Action, entities []record.Located) select
 	}
 	for i, a := range out.Asked {
 		out.Asked[i] = out.Needed[positions[a.Label]]
+	}
+	return out
+}
+
+func (e *Evaluation) checkoutEntities() []*buildv1.Entity {
+	var out []*buildv1.Entity
+	for _, known := range e.Catalog.Entities() {
+		out = append(out, &buildv1.Entity{Ref: entity.Proto(known.Ref), Repository: known.Repository, Roots: slices.Clone(known.Roots), Manifest: known.Manifest, DependsOn: entity.Protos(e.DependsOn[known.Ref])})
 	}
 	return out
 }

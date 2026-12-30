@@ -276,7 +276,7 @@ func (d *Daemon) createRelease(ctx context.Context, request *buildv1.CreateRelea
 	// with.
 	var built *build
 	if len(targets) > 0 {
-		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, buildv1.BuildOperation_BUILD_OPERATION_BUILD, nil, nil, versionsOf(planned)); err != nil {
+		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, buildv1.BuildOperation_BUILD_OPERATION_BUILD, nil, nil, versionsOf(planned), !workspace.Alone()); err != nil {
 			return nil, err
 		}
 		m.state.BuildId = built.snapshot().GetId()
@@ -334,7 +334,7 @@ func reachesUnplanned(evaluated evaluate.Evaluation, planned *buildv1.ReleasePla
 // moves needs it, its unit's last release, at the commit that release
 // tagged.
 func versionsOf(planned *release.Planned) *versions {
-	out := &versions{units: map[string]pluginhost.Version{}, moves: map[string]bool{}}
+	out := &versions{commits: planned.Commits, units: map[string]pluginhost.Version{}, moves: map[string]bool{}}
 	for member, told := range planned.Told {
 		out.units[member.String()] = pluginhost.Version{Version: told.Version, Tag: told.Tag, Commit: told.Commit, Unit: told.Unit.String()}
 		out.moves[member.String()] = told.Moves

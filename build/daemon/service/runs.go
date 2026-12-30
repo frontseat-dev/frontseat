@@ -197,7 +197,7 @@ func (rs *runs) create(ctx context.Context, profile typev1.Profile, request *bui
 	// Its build is made with it, so that whoever made it follows the
 	// build by the run it is answered with.
 	bringing := &delivery{}
-	built, err := rs.builds.create(context.WithoutCancel(ctx), profile, []string{request.GetTarget()}, nil, false, buildv1.BuildOperation_BUILD_OPERATION_BUILD, nil, bringing, nil)
+	built, err := rs.builds.create(context.WithoutCancel(ctx), profile, []string{request.GetTarget()}, nil, false, buildv1.BuildOperation_BUILD_OPERATION_BUILD, nil, bringing, nil, false)
 	if err != nil {
 		return nil, err
 	}

@@ -126,3 +126,29 @@ func command(dir string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+func TestCopyRevisionKeepsTheSparseSelectionAndSupportsLinkedWorktrees(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "--quiet")
+	for _, file := range []string{"api/a", "web/b"} {
+		write(t, dir, file, "x\n")
+	}
+	run(t, dir, "add", "--all")
+	run(t, dir, "commit", "--quiet", "-m", "all")
+	linked := filepath.Join(t.TempDir(), "work")
+	run(t, dir, "worktree", "add", "--detach", linked, "HEAD")
+	for _, source := range []string{dir, linked} {
+		run(t, source, "sparse-checkout", "set", "--cone", "api")
+		dest := filepath.Join(t.TempDir(), "copy")
+		if _, err := (git.System{}).CopyRevision(t.Context(), source, dest, ""); err != nil {
+			t.Error(err)
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dest, "api/a")); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "web/b")); !os.IsNotExist(err) {
+			t.Error("expanded sparse checkout")
+		}
+	}
+}

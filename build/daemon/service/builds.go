@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -327,7 +328,8 @@ func profileOf(asked typev1.Profile) (typev1.Profile, error) {
 // it builds as a release is told of it (its version, tag, commit and
 // unit), by the entity, and whether its unit moves.
 type versions struct {
-	units map[string]pluginhost.Version
+	commits map[string]string
+	units   map[string]pluginhost.Version
 	// moves is whether each member's unit moves: what it ships is then
 	// fresh.
 	moves map[string]bool
@@ -390,16 +392,16 @@ func versioned(actions []plan.Action, entities []record.Located, of *versions) [
 // what the one program its target names is made of, and brings that to
 // where the daemon is; every other build is given nil. A build given
 // versions is made for a release.
-func (bs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix bool, operation buildv1.BuildOperation, filter *buildv1.RuleFilter, running *delivery, released *versions) (*build, error) {
+func (bs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix bool, operation buildv1.BuildOperation, filter *buildv1.RuleFilter, running *delivery, released *versions, recordCheckout bool) (*build, error) {
 	id, err := newID(history.IDPrefix, history.IDBytes)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(bs.telemetry.Context(context.WithoutCancel(parent)))
 	r := &build{
-		clock:     bs.clock,
-		base:      profile,
-		running:   running,
+		clock:   bs.clock,
+		base:    profile,
+		running: running, recordCheckout: recordCheckout,
 		released:  released,
 		only:      only,
 		testsOnly: operation == buildv1.BuildOperation_BUILD_OPERATION_TEST,
@@ -540,12 +542,34 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	// them through this, and a file that is not what it was fails
 	// whatever reads it.
 	_, taking := telemetry.Start(ctx, "snapshot")
-	snapshot, err := bs.files.Take(ctx, tree)
+	files := bs.files
+	var commits map[string]string
+	if r.recordCheckout {
+		r.forget()
+		root, err := os.MkdirTemp("", "frontseat-committed-")
+		if err != nil {
+			return exitInternal, err, false
+		}
+		defer os.RemoveAll(root)
+		var planned map[string]string
+		if r.released != nil {
+			planned = r.released.commits
+		}
+		tree, commits, err = bs.copyRevisions(ctx, tree, root, planned)
+		if err != nil {
+			return exitBuildFailure, err, ctx.Err() != nil
+		}
+		if r.released != nil && !maps.Equal(commits, planned) {
+			return exitBuildFailure, errors.New("workspace commits changed since the release was planned"), false
+		}
+		files = new(source.Keeper)
+	}
+	snapshot, err := files.Take(ctx, tree)
 	telemetry.End(taking, err)
 	// Said once of each repository, in the daemon's log and to
 	// telemetry: a person who finds every file read after a restart
 	// finds why.
-	for _, unkept := range bs.files.Unkept() {
+	for _, unkept := range files.Unkept() {
 		telemetry.Message(ctx, log.SeverityWarn, unkept.String())
 		if bs.said != nil {
 			fmt.Fprintln(bs.said, "frontseat:", unkept)
@@ -579,11 +603,20 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		// be planned only where a producer it keeps, or what one needs,
 		// reaches it (below); any other build where what it points at does.
 		plans := bs.evaluation.Build
+		if r.recordCheckout {
+			plans = bs.evaluation.Committed
+		}
 		if r.generates {
 			plans = bs.evaluation.Generating
 		}
 		selected, err = plans(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 		if err == nil {
+			if r.recordCheckout {
+				r.evidence = selected.Checkout
+				for _, e := range r.evidence {
+					e.Commit = commits[e.Repository]
+				}
+			}
 			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
 			if !r.fix && !r.generates && !r.testsOnly && r.released == nil && !ruleOperation(r.operation) {
 				selection = selected.Selection
@@ -782,7 +815,9 @@ var errNoTestRan = errors.New("no test it ran found a test to run: each ended id
 
 // build is one build: its state, its events and what its actions did.
 type build struct {
-	cancel context.CancelFunc
+	recordCheckout bool
+	evidence       []*buildv1.Entity
+	cancel         context.CancelFunc
 	// clock is the daemon's clock, which stamps the build's events; nil,
 	// they are stamped by the system's.
 	clock func() time.Time
@@ -1238,6 +1273,10 @@ func (r *build) finish(at time.Time, code buildv1.ExitCode, failure *statuspb.St
 		code, failure = exitInternal, failureOf(fmt.Errorf("the build's record could not be kept: %w", r.lost), codes.Internal)
 	}
 	final.State = endedAs(code)
+	if final.State == buildv1.Build_STATE_SUCCEEDED {
+		final.Checkout = r.evidence
+	}
+	r.evidence = nil
 	final.Stage = buildv1.Build_STAGE_UNSPECIFIED
 	final.ExitCode = code
 	final.Failure, final.Diagnostics = explained(failure)

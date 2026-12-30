@@ -582,7 +582,7 @@ func oursAt(resolved *Resolved, asked *once, u *unitPlan) []string {
 
 // RecordOf is the record of a plan's workspace a tag of one of its
 // repositories carries, by each repository's commit.
-func RecordOf(tagged string, commits map[string]string) Record { return recordOf(tagged, commits) }
+func RecordOf(tagged string, commits map[string]string) Record { return vcs.RecordOf(tagged, commits) }
 
 func sortedUnits(plans map[entity.Ref]*unitPlan) []entity.Ref {
 	out := make([]entity.Ref, 0, len(plans))

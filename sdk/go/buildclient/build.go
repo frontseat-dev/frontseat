@@ -11,7 +11,9 @@ import (
 
 // BuildRequest is a build to start.
 type BuildRequest struct {
-	Rules *buildv1.RuleFilter
+	// RecordCheckout builds committed sources and returns the catalog on success.
+	RecordCheckout bool
+	Rules          *buildv1.RuleFilter
 	// Targets are what to build, each pointed at as a person points at
 	// it: a name is an entity (gateway), a path is all beneath it
 	// (platform/), an action is named as it is printed
@@ -48,7 +50,7 @@ func (b *Build) ID() string { return b.id }
 // Build starts a build, and returns it at once: it goes on whether or
 // not it is followed.
 func (client *Client) Build(ctx context.Context, request BuildRequest) (*Build, error) {
-	created, err := client.builds.CreateBuild(ctx, &buildv1.CreateBuildRequest{Targets: request.Targets, Only: request.Only, Config: request.Config, Fix: request.Fix, Operation: request.Operation, Rules: request.Rules, RequestId: request.RequestID})
+	created, err := client.builds.CreateBuild(ctx, &buildv1.CreateBuildRequest{RecordCheckout: request.RecordCheckout, Targets: request.Targets, Only: request.Only, Config: request.Config, Fix: request.Fix, Operation: request.Operation, Rules: request.Rules, RequestId: request.RequestID})
 	if err != nil {
 		return nil, err
 	}

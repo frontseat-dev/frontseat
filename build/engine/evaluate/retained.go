@@ -90,8 +90,11 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 			out.facts = kept.evaluation.Clone()
 			out.facts.Asked, out.facts.Again = 0, 0
 		}
-	case projectPlan, projectGenerating:
+	case projectPlan, projectCommitted, projectGenerating:
 		own = func(kept retainedResult, asked []plan.Action, out *projectionResult) {
+			if kind == projectCommitted {
+				out.checkout = kept.evaluation.checkoutEntities()
+			}
 			out.selection = kept.selection
 			out.plan = ownSelection(kept.actions, asked, kept.evaluation.Entities)
 			out.publishes = plan.CloneActions(kept.publishes)
@@ -116,8 +119,8 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
 	mode := planningMode{
-		build:    kind == projectPlan || kind == projectPlanned || kind == projectGenerating,
-		selects:  kind == projectPlan,
+		build:    kind == projectPlan || kind == projectCommitted || kind == projectPlanned || kind == projectGenerating,
+		selects:  kind == projectPlan || kind == projectCommitted,
 		targeted: kind == projectPlan && len(targets) > 0 && len(only) == 0,
 	}
 	return p.projected(ctx, src, profile, targets, only, supplied, mode, own)

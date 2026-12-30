@@ -95,3 +95,13 @@ FRONTSEAT_TEST_GRID=frontend:8980 FRONTSEAT_TEST_COMPOSE=1 \
   go test -tags frontseat_observation -count=10 -v ./build/execution/reapi \
   -run '^TestRecorderTravelsAsAnActionInput$' -args -recorder-binary="$bin"
 ```
+
+## Workspace checkout tests
+
+Run `go test -race ./common/vcs/git ./common/record/manifest ./specs/checkout -run TestCheckout`
+to exercise Git revision resolution, historical graph selection and restoration
+against local repositories. The checkout spec supplies verified history directly.
+
+The daemon tests matching `TestACommittedBuild` use the prepared modules
+from `mise run check`. They cover the opt-in Build API, dirty and indirect
+repositories, and the inferred edge between gateway and greet.

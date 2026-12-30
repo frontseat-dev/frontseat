@@ -58,9 +58,43 @@ func (System) Revision(name string) error {
 // fetches as each is checked out, and returns the commit it stands at.
 // Git runs where the clone is made, so that a remote written as a path
 // is found from there.
-func (System) Clone(ctx context.Context, directory string, from vcs.Source) (string, error) {
-	args := []string{"clone", "--quiet", "--filter=blob:none"}
+func (s System) Clone(ctx context.Context, directory string, from vcs.Source) (string, error) {
+	return s.clone(ctx, directory, from, "")
+}
+
+// CloneAt makes a detached checkout in a new directory. Only the recorded
+// commit is materialized, even if the default branch has advanced.
+func (s System) CloneAt(ctx context.Context, directory string, from vcs.Source, commit string) (err error) {
+	if err = s.CheckoutRemote(from.Remote); err != nil {
+		return err
+	}
+	if err = s.Revision(commit); err != nil {
+		return err
+	}
 	if from.Ref != "" {
+		return errors.New("a pinned checkout cannot also select a branch or tag")
+	}
+	directory, err = filepath.Abs(directory)
+	if err != nil {
+		return err
+	}
+	if err = os.Mkdir(directory, 0700); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(directory))
+		}
+	}()
+	_, err = s.clone(ctx, directory, from, commit)
+	return err
+}
+
+func (s System) clone(ctx context.Context, directory string, from vcs.Source, commit string) (string, error) {
+	args := []string{"clone", "--quiet", "--filter=blob:none"}
+	if commit != "" {
+		args = append(args, "--no-checkout", "--no-local")
+	} else if from.Ref != "" {
 		args = append(args, "--branch", from.Ref)
 	}
 	if len(from.Roots) > 0 {
@@ -75,7 +109,25 @@ func (System) Clone(ctx context.Context, directory string, from vcs.Source) (str
 			return "", err
 		}
 	}
-	return trimmed(ctx, cloned, "rev-parse", "HEAD")
+	if commit != "" {
+		held, err := s.Holds(ctx, directory, commit)
+		if err != nil {
+			return "", err
+		}
+		if !held {
+			if err := s.Fetch(ctx, directory, from.Remote, commit); err != nil {
+				return "", err
+			}
+		}
+		if _, err := cloned.Run(ctx, "checkout", "--quiet", "--detach", commit, "--"); err != nil {
+			return "", err
+		}
+	}
+	head, err := trimmed(ctx, cloned, "rev-parse", "HEAD")
+	if err == nil && commit != "" && head != commit {
+		return "", errors.New("checkout did not resolve to the recorded commit")
+	}
+	return head, err
 }
 
 // PushTag implements vcs.History: the tag's own name, to the same name
