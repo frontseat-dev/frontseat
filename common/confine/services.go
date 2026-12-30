@@ -1,25 +1,21 @@
 package confine
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
+	"os/exec"
 )
 
-// Services locates the optional companion next to the trusted CLI. The
-// working directory and the test's PATH must never select a runner.
-func Services() (string, error) {
-	exe, err := os.Executable()
+// ServiceProcess is the private argv[0] of the worker's child. It shares
+// the daemon's executable and is never looked up on PATH.
+const ServiceProcess = "frontseat:services"
+
+// Services starts from the same program whose content keys the test.
+func Services() (*exec.Cmd, error) {
+	path, err := os.Executable()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	exe, err = filepath.EvalSymlinks(exe)
-	if err != nil {
-		return "", err
-	}
-	file := filepath.Join(filepath.Dir(exe), "frontseat-services")
-	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return "", fmt.Errorf("container services require frontseat-services beside frontseat")
-	}
-	return file, nil
+	cmd := exec.Command(path)
+	cmd.Args[0] = ServiceProcess
+	return cmd, nil
 }

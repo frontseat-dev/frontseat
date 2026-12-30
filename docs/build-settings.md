@@ -42,12 +42,16 @@ tests of prepared service programs require a compatible remote worker.
 ### Local container services
 
 An embedded test can use [container Resources](configuration.md) with
-digest-pinned images. Keep `frontseat-services` and its static Linux
-`frontseat-services-bridge` beside `frontseat`. The bridge must match the
-Linux container architecture. The repository's `mise run build` builds all
-three for the host CPU. Ordinary builds and unit tests need neither helper.
+digest-pinned images. Install the usual `frontseat` binary and plugins.
+On a cache miss the embedded worker starts another instance of the same
+executable to manage the service containers. Interrupting the CLI leaves
+the daemon's build running. The child removes the containers when the
+action ends or the daemon closes its pipe, including on daemon exit.
+The worker copies a Linux bridge into each service container. The container CPU
+architecture must match the build of Frontseat. Ordinary builds and
+tests without services need no container engine.
 
-The companion uses the Docker Engine API over a local Unix socket. It
+The service process uses the Docker Engine API over a local Unix socket. It
 resolves the current Docker context with `docker context inspect`, including
 OrbStack contexts. An explicit `DOCKER_CONTEXT` takes precedence over
 `DOCKER_HOST`. With only `DOCKER_HOST` set, the companion uses it directly,
@@ -55,7 +59,7 @@ so a compatible socket can be selected without installing the Docker CLI.
 Without either a context client or an explicit host it uses the default
 local socket. Restart the daemon after changing its environment. Pre-pull
 private images into the selected engine using your registry credentials.
-The companion can pull public images directly.
+The service process can pull public images directly.
 
 On a cache miss Buildbarn stages the test. Each service starts as a
 non-root container with an isolated network namespace. The runner

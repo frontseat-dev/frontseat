@@ -1,8 +1,10 @@
 # Working in this repository
 
 Read the applicable build, specs or plugins AGENTS.md before editing.
-The optional local grid lives in `grid/buildbarn`. Keep the CLI independent
-of Docker, managed workspace selection and platform credentials.
+The optional local grid lives in `grid/buildbarn`. Only the embedded
+worker's service process uses the container API. Ordinary commands need
+no container engine. Keep the CLI independent of managed workspace
+selection and platform credentials.
 `TestBuildCLIHasNoPlatformCommands` and `TestClientProductionDependencyClosure`
 check this boundary.
 

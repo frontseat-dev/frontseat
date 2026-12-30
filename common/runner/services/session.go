@@ -1,6 +1,4 @@
-// frontseat-services owns the containers for one embedded Buildbarn Run.
-// The daemon closes stdin to stop them. Only the ready byte goes to stdout.
-package main
+package services
 
 import (
 	"archive/tar"
@@ -11,10 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
-	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -23,16 +18,6 @@ import (
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 )
-
-func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() { io.Copy(io.Discard, os.Stdin); stop() }()
-	if err := run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "frontseat-services:", err)
-		os.Exit(1)
-	}
-}
 
 func engine(ctx context.Context) (*client.Client, error) {
 	host := os.Getenv("DOCKER_HOST")
@@ -58,7 +43,13 @@ func engine(ctx context.Context) (*client.Client, error) {
 	return client.New(client.WithHost(host))
 }
 
-func run(ctx context.Context) (err error) {
+// Run owns one staged attempt. Losing the daemon closes stdin and cancels
+// the attempt even when the daemon cannot run its own cleanup.
+func Run(ctx context.Context, load func() ([]byte, error)) (err error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() { io.Copy(io.Discard, os.Stdin); stop() }()
+
 	data, err := os.ReadFile(testservice.RunnerDescription)
 	if err != nil {
 		return err
@@ -73,11 +64,7 @@ func run(ctx context.Context) (err error) {
 	if err := os.Remove(testservice.RunnerDescription); err != nil {
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	bin, err := os.ReadFile(filepath.Clean(exe) + "-bridge")
+	bin, err := load()
 	if err != nil {
 		return err
 	}

@@ -17,18 +17,18 @@ import (
 )
 
 // Buildbarn calls Run after staging and before collecting outputs. Closing
-// stdin releases the companion even if this daemon exits without cancelling.
+// stdin releases the service process even if this daemon exits without cancelling.
 type serviceRunner struct {
 	pb.RunnerClient
 	root string
 }
 
 func (s *serviceRunner) Run(ctx context.Context, r *pb.RunRequest, opts ...grpc.CallOption) (*pb.RunResponse, error) {
-	path, err := confine.Services()
+	cmd, err := confine.Services()
 	if err != nil {
 		return nil, err
 	}
-	return s.run(ctx, r, exec.Command(path), opts...)
+	return s.run(ctx, r, cmd, opts...)
 }
 
 func (s *serviceRunner) run(ctx context.Context, r *pb.RunRequest, cmd *exec.Cmd, opts ...grpc.CallOption) (res *pb.RunResponse, err error) {

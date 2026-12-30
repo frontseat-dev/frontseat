@@ -107,13 +107,14 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 		if err != nil {
 			return fmt.Errorf("%s: %w", a.Label, err)
 		}
-		for _, path := range []string{helper, helper + "-bridge"} {
+		hash, err := hosts.hash(helper.Path, func(path string) (string, error) {
 			file, err := digest.NewFromFile(path)
-			if err != nil {
-				return fmt.Errorf("identify service runner: %w", err)
-			}
-			salt += ":" + file.Hash
+			return file.Hash, err
+		})
+		if err != nil {
+			return fmt.Errorf("identify service runner: %w", err)
 		}
+		salt += ":" + hash
 	}
 	request.Salt = []byte(salt)
 	request.Timeout = durationpb.New(time.Duration(1<<63 - 1))

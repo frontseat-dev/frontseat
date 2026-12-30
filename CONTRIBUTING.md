@@ -18,7 +18,10 @@ The CLI hashes its entire executable when identifying the daemon. The
 bootstrap build omits debug information and the symbol table to reduce
 that startup cost. For a debugger build, run
 `go build -o dist/bin/frontseat ./cli/cmd/frontseat` after the bootstrap.
-`mise run build` restores the smaller binary.
+`mise run build` restores the smaller binary and embeds the Linux
+bridge used by local container tests. A plain Go build can serve as its
+own bridge when built for Linux with `CGO_ENABLED=0`. On other hosts
+use the bootstrap build for tests that declare container services.
 
 For a live execution and cache test, follow the
 [Buildbarn guide](grid/buildbarn/README.md). The default Go test run skips

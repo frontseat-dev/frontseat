@@ -286,6 +286,10 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 
 ## Execution, confinement and programs
 
+An installed CLI once needed a second host executable alongside it to
+run service tests. Start the same executable for cleanup even when the
+daemon exits, held by `TestServicesUseTheRunningExecutable`.
+
 The embedded worker refused tests declaring container Resources before
 Buildbarn could start them. Keep local test setup separate from remote
 setup and tie container lifetime to the staged Buildbarn run. Covered by

@@ -72,9 +72,9 @@ require (
 	github.com/frontseat-dev/frontseat/dice v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/build/execution v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/build/grid v0.0.0 // indirect
-	github.com/frontseat-dev/frontseat/common/confine v0.0.0 // indirect
+	github.com/frontseat-dev/frontseat/common/confine v0.0.0
 	github.com/frontseat-dev/frontseat/common/git v0.0.0 // indirect
-	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
+	github.com/frontseat-dev/frontseat/common/runner v0.0.0
 	github.com/frontseat-dev/frontseat/common/vcs v0.0.0 // indirect
 	github.com/fxtlabs/primes v0.0.0-20150821004651-dad82d10a449 // indirect
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect

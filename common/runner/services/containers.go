@@ -1,4 +1,4 @@
-package main
+package services
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ import (
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 )
 
-const bridge = "/frontseat/bridge"
+const BridgePath = "/frontseat/bridge"
 
 type session struct {
 	cli       *client.Client
@@ -82,7 +82,7 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 	if user == "" {
 		user = "10001:10001"
 	}
-	cfg := &container.Config{Image: spec.Image, User: user, Entrypoint: []string{bridge}, Cmd: []string{"routes"}, Volumes: map[string]struct{}{"/frontseat": {}}, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}
+	cfg := &container.Config{Image: spec.Image, User: user, Entrypoint: []string{BridgePath}, Cmd: []string{"routes"}, Volumes: map[string]struct{}{"/frontseat": {}}, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}
 	for _, name := range slices.Sorted(maps.Keys(spec.Environment)) {
 		cfg.Env = append(cfg.Env, name+"="+spec.Environment[name])
 	}
@@ -163,7 +163,7 @@ func (s *session) start(ctx context.Context, r *runnerv1.RunnerService) error {
 			if h != nil && path == "" {
 				path = "/"
 			}
-			cmd = []string{bridge, "probe", loopback(spec.Ports[testservice.PortOf(check)]), path, h.GetBody()}
+			cmd = []string{BridgePath, "probe", loopback(spec.Ports[testservice.PortOf(check)]), path, h.GetBody()}
 		}
 		for {
 			ok, err := s.probe(ctx, id, cmd)
@@ -260,7 +260,7 @@ func (s *session) listen(ctx context.Context, routes []*runnerv1.RunnerRoute) {
 
 func (s *session) forward(ctx context.Context, c net.Conn, id, addr string) {
 	defer c.Close()
-	ex, err := s.cli.ExecCreate(ctx, id, client.ExecCreateOptions{AttachStdin: true, AttachStdout: true, Cmd: []string{bridge, "connect", addr}})
+	ex, err := s.cli.ExecCreate(ctx, id, client.ExecCreateOptions{AttachStdin: true, AttachStdout: true, Cmd: []string{BridgePath, "connect", addr}})
 	if err != nil {
 		return
 	}
