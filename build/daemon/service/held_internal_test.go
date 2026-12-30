@@ -29,7 +29,64 @@ func begun(t *testing.T, kept *history.Store, id string) *build {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &build{cancel: func() {}, changed: make(chan struct{}), done: make(chan struct{}), state: made, results: map[string]*buildv1.ActionResult{}, tests: map[string]bool{}, record: record}
+	return &build{cancel: func() {}, done: make(chan struct{}), state: made, results: map[string]*buildv1.ActionResult{}, tests: map[string]bool{}, record: record}
+}
+
+func TestBusyBuildStreamStopsOnCancellation(t *testing.T) {
+	r := begun(t, opened(t, t.TempDir()), "build_0123456789ab")
+	defer r.record.Close()
+	r.append(&buildv1.BuildEvent{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sent := 0
+	err := r.streamEvents(ctx, 1, func(response *buildv1.StreamBuildEventsResponse) error {
+		sent += len(response.Events)
+		if sent == 1 {
+			r.append(&buildv1.BuildEvent{})
+			cancel()
+		}
+		return nil
+	})
+	if err != context.Canceled || sent != 1 {
+		t.Fatalf("sent %d events, error %v", sent, err)
+	}
+}
+
+func TestBuildOnlySignalsWaitingStreams(t *testing.T) {
+	r := begun(t, opened(t, t.TempDir()), "build_0123456789ab")
+	defer r.record.Close()
+	r.append(&buildv1.BuildEvent{})
+	if r.changed != nil {
+		t.Fatal("allocated a notification without a reader")
+	}
+	events, ended, wait := r.since(1)
+	if ended || len(events) != 1 || wait != nil {
+		t.Fatal("a reader with events should drain them before waiting")
+	}
+	_, _, first := r.since(2)
+	_, _, second := r.since(2)
+	if first == nil || first != second {
+		t.Fatal("readers waiting at the same point need one shared notification")
+	}
+	r.append(&buildv1.BuildEvent{})
+	select {
+	case <-first:
+	default:
+		t.Fatal("missed the event between reading and waiting")
+	}
+	_, _, last := r.since(3)
+	if last == nil || last == first {
+		t.Fatal("later reader did not receive a fresh notification")
+	}
+	r.finish(time.Now(), exitSuccess, nil, false)
+	select {
+	case <-last:
+	default:
+		t.Fatal("completion did not wake the reader")
+	}
+	if _, ended, wait := r.since(4); !ended || wait != nil {
+		t.Fatal("reader waiting after completion")
+	}
 }
 
 // opened is the history kept in a directory, held until the test ends.

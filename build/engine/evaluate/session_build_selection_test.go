@@ -87,6 +87,52 @@ func buildMatches(t *testing.T, s *Session, files *source.Keeper, root string, p
 	return got
 }
 
+func TestUntestedSelectionOwnsOnlyTheBuildClosure(t *testing.T) {
+	root := retainedFixture(t, 3)
+	retainedWrite(t, root, "m0000/main_test.go", "package main\nimport \"testing\"\nfunc TestMainProgram(t *testing.T) {}\n")
+	s, files := buildSession(t, root)
+	full := wholeBuild(t, s, files, root)
+	runs, roots, err := plan.Untested(full.Needed, full.Asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roots) == 0 || len(runs) >= len(full.Needed) {
+		t.Fatal("fixture needs build roots and excluded tests")
+	}
+	want := projectionBytes(t, selectedPlan{runs, nil, full.Entities})
+	previous := full.Version
+	for range 2 {
+		got, err := s.Untested(t.Context(), retainedTake(t, files, root), typev1.Profile_PROFILE_DEVELOPMENT, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Version == previous {
+			t.Fatal("reusing a selection reused the request version")
+		}
+		previous = got.Version
+		if got.Asked != nil {
+			t.Fatalf("ordinary build copied %d root actions just to report their labels", len(got.Asked))
+		}
+		owned := got.CloneUntested()
+		if got.Selection != full.Selection || !got.Work.PlanRetained || !bytes.Equal(want, projectionBytes(t, selectedPlan{owned, got.Asked, got.Entities})) {
+			t.Fatal("retained build differs from filtering the full plan")
+		}
+		if len(got.Roots) != len(roots) {
+			t.Fatalf("got %d roots, want %d", len(got.Roots), len(roots))
+		}
+		for i := range roots {
+			if got.Roots[i] != roots[i].Label.String() {
+				t.Fatalf("root %d = %s, want %s", i, got.Roots[i], roots[i].Label)
+			}
+		}
+		got.Roots[0] = "mutated"
+		owned[0].Declared.Name = "mutated"
+		if got.CloneUntested()[0].Declared.Name == "mutated" {
+			t.Fatal("shared declaration between callers")
+		}
+	}
+}
+
 func TestRetainedBuildFilterKeysAndOwnedPlansAcrossGraphQueries(t *testing.T) {
 	root := retainedFixture(t, 3)
 	s, files := buildSession(t, root)

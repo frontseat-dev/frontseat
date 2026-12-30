@@ -2,6 +2,8 @@ package history
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"os"
@@ -10,6 +12,26 @@ import (
 
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
+
+func TestEmptyOutputOnlyAllocatesItsOwnDigest(t *testing.T) {
+	record := begin(t, opened(t, t.TempDir()), firstRun)
+	first, err := record.Print(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Hash = "changed"
+	var got *buildv1.Digest
+	allocs := testing.AllocsPerRun(100, func() {
+		got, err = record.Print([]byte{})
+	})
+	sum := sha256.Sum256(nil)
+	if err != nil || got.GetHash() != hex.EncodeToString(sum[:]) || got.GetSizeBytes() != 0 || got == first {
+		t.Fatalf("empty output digest %v, error %v", got, err)
+	}
+	if allocs > 1 {
+		t.Fatalf("empty output allocated %g times, want only the digest", allocs)
+	}
+}
 
 // The ids of the runs these tests make.
 const (

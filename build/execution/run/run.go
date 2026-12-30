@@ -49,14 +49,11 @@ func (e Events) owner(action plan.Action) *typev1.EntityRef {
 type Events struct {
 	Planned   func()
 	Restarted func(label, reason string)
-	Started   func(plan.Action)
+	Started   func(string)
 	Finished  func(*buildv1.ActionResult)
 	Entity    func(string) *typev1.EntityRef
 	Print     func([]byte) *buildv1.Digest
 	Patched   func(repository string, paths []string)
-	// Report asks a check's plugin what the check found, from how it
-	// ended and what it printed. Nil, no check has findings.
-	Report func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error)
 	// Tested asks a test's plugin what its runner's report says of a
 	// run that ended exitCode (Test.report): the report whole, with its
 	// digest. Why, where its plugin could not say, fails the test. Nil, a
@@ -89,9 +86,21 @@ func (r Report) Read(ctx context.Context) ([]byte, error) {
 	return r.bring(ctx)
 }
 
+type reportCheck func(ctx context.Context, snapshot *source.Snapshot, action plan.Action, exitCode int, stdout, stderr []byte) (diagnostics []*typev1.Diagnostic, requestOnly bool, err error)
+
+// CheckReporter belongs to one set of plugins. Each call uses the
+// current snapshot. A true requestOnly result certifies that the report
+// depends only on this selection and the exact cached answer.
+type CheckReporter struct{ report reportCheck }
+
+func NewCheckReporter(report reportCheck) *CheckReporter {
+	return &CheckReporter{report: report}
+}
+
 // Runner owns the execution services shared across a daemon's runs.
 type Runner struct {
 	Staging   *Staging
+	Reporter  *CheckReporter
 	Selection *plan.Selection
 	keys      *attemptKeys
 	Executor  execution.Executor
@@ -157,6 +166,9 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		return err
 	}
 	runner.keys = keys
+	if keys != nil && keys.comparisons != nil {
+		defer keys.comparisons.Close()
+	}
 	var stale *tools.Provisioner
 	// What a run asked to fix wrote stays written when it starts over, over
 	// the snapshot it changed, and is not written again (fixed).
@@ -302,8 +314,11 @@ var _ schedule.Runner = running{}
 
 // Run implements schedule.Runner.
 func (ing running) Run(ctx context.Context, action plan.Action, handed []schedule.Handed) schedule.Ending {
+	if ing.runner.Selection != nil {
+		action = plan.CloneAction(action)
+	}
 	if refused, conflicting := ing.conflicts[action.Label.String()]; conflicting {
-		ing.events.Started(action)
+		ing.events.Started(action.Label.String())
 		ing.events.Finished(&buildv1.ActionResult{
 			Label:   action.Label.String(),
 			Entity:  ing.events.owner(action),
@@ -605,7 +620,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if runner.FixOnly != nil {
 		runner.Fix = runner.Fix && runner.FixOnly[label]
 	}
-	events.Started(action)
+	events.Started(label)
 	if action.InStep != nil {
 		return runner.inStep(events, snapshot, action), nil, nil
 	}
@@ -766,15 +781,16 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	}
 	// What a check found is its plugin's to say, from what it printed.
 	var diagnostics []*typev1.Diagnostic
-	if err == nil && clash == "" && answered && action.IsCheck() && events.Report != nil {
-		diagnostics, err = events.Report(ctx, action, done.ExitCode, done.Stdout, done.Stderr)
+	var requestOnly bool
+	if err == nil && clash == "" && answered && action.IsCheck() && runner.Reporter != nil && runner.Reporter.report != nil {
+		diagnostics, requestOnly, err = runner.Reporter.report(ctx, snapshot, action, done.ExitCode, done.Stdout, done.Stderr)
 	}
 	// What an action exports of what its tool reported is that report's.
 	unexported := ""
 	if err == nil && clash == "" && missing == "" && done.ExitCode == 0 && !ran.failed() {
 		unexported, err = runner.exported(ctx, events, snapshot.Tree, action, done, left)
 	}
-	result := events.result(ctx, action, done, started, answered, archive)
+	result := events.result(ctx, action, label, done, started, answered, archive)
 	result.Diagnostics = diagnostics
 	for _, each := range proposals {
 		result.Rewrites = append(result.Rewrites, each.recorded)
@@ -839,10 +855,15 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if runner.Evaluated != nil && action.Declared.GetEvaluate() != nil {
 		runner.Evaluated(action, result, done, left)
 	}
+	// DICE validates the selection and its inputs. The cache group pins the
+	// same exit code and printed bytes. Only a clean report with no further
+	// reads can reuse that proof without consulting the plugin again.
+	cleanCheck := requestOnly && done.ExitCode == 0 && len(diagnostics) == 0 && result.Message == "" && !result.Violation
 	// All actions see the repository's generated regions for input filtering.
 	// Only their producers need to compare outputs with the checkout again.
-	if key != nil && result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED && err == nil && !action.IsCheck() && !action.IsPublish() && !generates(action) && len(action.Declared.GetExports()) == 0 && action.Declared.GetEvaluate() == nil {
+	if key != nil && result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED && err == nil && (!action.IsCheck() || cleanCheck) && !action.IsPublish() && !generates(action) && len(action.Declared.GetExports()) == 0 && action.Declared.GetEvaluate() == nil {
 		runner.keys.added()
+		key.label = label
 		key.replayable = true
 		key.left = left
 		if len(staged.Inputs) > 0 && (len(action.Declared.GetDepfiles()) > 0 || done.Observation != nil) {
@@ -985,7 +1006,7 @@ func exited(code int, stderr []byte) string {
 
 // result creates request-owned output and telemetry for both a worker
 // response and a cache hit.
-func (events Events) result(ctx context.Context, action plan.Action, done execution.Result, started time.Time, answered, archive bool) *buildv1.ActionResult {
+func (events Events) result(ctx context.Context, action plan.Action, label string, done execution.Result, started time.Time, answered, archive bool) *buildv1.ActionResult {
 	provenance := buildv1.Provenance_PROVENANCE_UNSPECIFIED
 	switch {
 	case !answered:
@@ -998,7 +1019,7 @@ func (events Events) result(ctx context.Context, action plan.Action, done execut
 	}
 
 	result := &buildv1.ActionResult{
-		Label:        action.Label.String(),
+		Label:        label,
 		Entity:       events.owner(action),
 		Name:         action.Name(),
 		Provenance:   provenance,
@@ -1026,7 +1047,9 @@ func (events Events) result(ctx context.Context, action plan.Action, done execut
 	if !done.Cached && !done.Started.IsZero() {
 		result.StartTime = timestamppb.New(done.Started)
 	}
-	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("frontseat.action.cached", done.Cached))
+	if span := trace.SpanFromContext(ctx); span.IsRecording() {
+		span.SetAttributes(attribute.Bool("frontseat.action.cached", done.Cached))
+	}
 	telemetry.Output(ctx, "stdout", done.Stdout, done.Cached)
 	telemetry.Output(ctx, "stderr", done.Stderr, done.Cached)
 

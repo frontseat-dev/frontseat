@@ -39,6 +39,7 @@ func looked(t *testing.T, tree source.Tree, beside ...string) *source.Looks {
 // one its ignore file names, one of its version control system's and
 // one in a directory of a tool's.
 func watched(t *testing.T) source.Tree {
+	source.UseDatedStorage(t)
 	t.Helper()
 	tree := repository(t)
 	for name, content := range map[string]string{
@@ -267,6 +268,7 @@ func TestWhatARunReadByNameBeneathADotDirectoryIsWaitedOn(t *testing.T) {
 // cancelled, however long it was to wait before it looked again.
 // Control: nothing written, nothing is answered.
 func TestWhatARunListedIsWaitedOnUntilItIsCancelled(t *testing.T) {
+	source.UseDatedStorage(t)
 	root := t.TempDir()
 	write(t, filepath.Join(root, "app", "main.go"), "package main\n")
 	file := filepath.Join(root, "app", "main.go")
@@ -335,14 +337,21 @@ func ranOnce(t *testing.T, root string) func(context.Context) ([]string, error) 
 // five. Control: one file written with nothing after it is answered
 // alone (TestWhatARunListedIsWaitedOnUntilItIsCancelled).
 func TestAWaitAnswersOnceWhatIsWrittenHasSettled(t *testing.T) {
+	source.UseDatedStorage(t)
 	root := t.TempDir()
 	wait := ranOnce(t, root)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		for i := range 5 {
-			_ = os.WriteFile(filepath.Join(root, "app", fmt.Sprintf("written-%d.go", i)), []byte("package main\n"), 0o644)
+			if err := os.WriteFile(filepath.Join(root, "app", fmt.Sprintf("written-%d.go", i)), []byte("package main\n"), 0o644); err != nil {
+				t.Error(err)
+				return
+			}
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()
+	defer func() { <-done }()
 	if changed, err := awaited(t, wait, 5*time.Second); err != nil || len(changed) != 5 {
 		t.Errorf("while five files were written one after another, the wait answered %v (%v); want all five", changed, err)
 	}
@@ -354,6 +363,7 @@ func TestAWaitAnswersOnceWhatIsWrittenHasSettled(t *testing.T) {
 // nothing of it (Unread), and is waited on until it can be listed, when
 // every file of it is answered. Control: while it cannot, nothing is.
 func TestWhatCannotBeListedIsAnsweredAndThenWaitedOnUntilItCanBe(t *testing.T) {
+	source.UseDatedStorage(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root lists a directory it may not read")
 	}
@@ -430,6 +440,7 @@ func nothingAnswered(t *testing.T, what string, wait func(context.Context) ([]st
 // they are where it was made readable before what could be listed was
 // looked at.
 func TestARunThatCouldNotListOneRepositoryWaitsUntilSomethingChanges(t *testing.T) {
+	source.UseDatedStorage(t)
 	workspace := t.TempDir()
 	for _, name := range []string{"a/main.go", "b/main.go", "b/locked/secret.go"} {
 		write(t, filepath.Join(workspace, filepath.FromSlash(name)), "package main\n")
@@ -472,6 +483,7 @@ func TestARunThatCouldNotListOneRepositoryWaitsUntilSomethingChanges(t *testing.
 // again. Control: a file beside it, which the run never named, made
 // readable, answers nothing.
 func TestAFileARunCouldNotReadByNameIsWaitedOn(t *testing.T) {
+	source.UseDatedStorage(t)
 	for name, tc := range map[string]struct {
 		let  string
 		want []string
@@ -670,6 +682,7 @@ func benchmarkWaitStorage(b *testing.B, keeper *source.Keeper) {
 // the repository, removed. Control: each left as it was, nothing is
 // answered.
 func TestWhatARunCouldNotLookAtOrWasNoFileIsAnsweredOnceItChanges(t *testing.T) {
+	source.UseDatedStorage(t)
 	for name, tc := range map[string]struct {
 		// make makes what the run asks for, beneath the repository; fix
 		// makes it otherwise.
@@ -859,6 +872,7 @@ func TestAnIgnoreFileMadeWhereThereWasNoneIsWaitedOn(t *testing.T) {
 // it began, and found neither. Control: left as it was, nothing is
 // answered.
 func TestARepositoryThatCannotBeOpenedIsAnsweredByWhatTheRunAskedForByName(t *testing.T) {
+	source.UseDatedStorage(t)
 	for name, tc := range map[string]struct {
 		barred bool
 		want   []string

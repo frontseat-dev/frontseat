@@ -138,7 +138,7 @@ func TestReaderIndexNarrowsSharedDirectories(t *testing.T) {
 	}
 	index := IndexInputs(actions)
 	candidates := map[int]bool{}
-	got := index.readers(actions, Changes{"": {"app/src/a.go"}}, func(i int) (int, bool) { candidates[i] = true; return i, true }, ReaderChecks{})
+	got := index.readers(declarations{roots: actions}, Changes{"": {"app/src/a.go"}}, func(i int) (int, bool) { candidates[i] = true; return i, true }, ReaderChecks{})
 	if !maps.Equal(got, map[int]bool{0: true, 5: true, 7: true}) {
 		t.Fatal("readers", got)
 	}
@@ -205,7 +205,7 @@ func TestOverlappingReaderPrefixesVisitEachEditedFileOnce(t *testing.T) {
 		t.Error("indexed a file already covered by its group")
 	}
 	visits := map[string]int{}
-	changed := index.readers(actions, Changes{"": {"app/src/a", "app/src/b"}}, nil, ReaderChecks{Changed: func(_ int, _, file string) bool {
+	changed := index.readers(declarations{roots: actions}, Changes{"": {"app/src/a", "app/src/b"}}, nil, ReaderChecks{Changed: func(_ int, _, file string) bool {
 		visits[file]++
 		return file == "app/src/b"
 	}})
@@ -219,7 +219,7 @@ func TestConfirmedFullInputsSkipPatternAndProjectionChecks(t *testing.T) {
 	index := IndexInputs(actions)
 	for _, name := range []string{"reported", "other"} {
 		calls := 0
-		got := index.readers(actions, Changes{"": {name}}, nil, ReaderChecks{
+		got := index.readers(declarations{roots: actions}, Changes{"": {name}}, nil, ReaderChecks{
 			Confirmed: func(_ int, _, file string) bool { return file == "reported" },
 			Changed:   func(int, string, string) bool { calls++; return true },
 		})

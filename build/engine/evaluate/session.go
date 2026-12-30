@@ -149,6 +149,11 @@ func (s *Session) Build(ctx context.Context, src Source, profile typev1.Profile,
 	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan)
 }
 
+// Untested selects the ordinary build closure before copying its actions.
+func (s *Session) Untested(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectUntested)
+}
+
 // Generating plans as Build does, for a build that keeps what generates
 // source: what the targets point at is not refused for reaching a project
 // that could not be planned, and the caller holds the producers it keeps,
@@ -167,7 +172,7 @@ func (s *Session) selectedPlan(ctx context.Context, src Source, profile typev1.P
 	}
 	defer finish()
 	out, err := s.core.operationSelected(ctx, src, profile, targets, only, kind, entities)
-	return BuildPlan{Selection: out.selection, Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Verify: out.verify, Work: out.work}, err
+	return BuildPlan{Version: out.version, CloneUntested: out.cloneUntested, Roots: out.roots, Selection: out.selection, Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Verify: out.verify, Work: out.work}, err
 }
 
 // Evaluating has the session run a workspace's evaluations (Evaluate)

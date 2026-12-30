@@ -146,7 +146,7 @@ func (a *Answers) ask(ctx context.Context, plugin *pluginhost.Plugin, view repos
 // askObserved also returns the tracked observations, including on replay, so
 // generation discovery can prove it did not depend on generated content.
 func (a *Answers) askObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (again bool, observed []pluginhost.Read, err error) {
-	again, _, value, err := a.answerObserved(ctx, plugin, view, method, request, response)
+	again, _, value, err := a.answerObserved(ctx, plugin, view, method, request, response, nil)
 	if err != nil {
 		return false, nil, err
 	}
@@ -159,7 +159,7 @@ func (a *Answers) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 // their digests.
 // The request bytes, response bytes and reads are immutable. Only last changes,
 // under Answers.mu. Callers still receive their own decoded response to modify.
-func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (again bool, asked []byte, value *answer, err error) {
+func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message, rejected *answer) (again bool, asked []byte, value *answer, err error) {
 	asked, err = askedOf(ctx, request)
 	if err != nil {
 		return false, nil, nil, err
@@ -172,7 +172,9 @@ func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin,
 	a.mu.Lock()
 	before := a.kept[key]
 	a.mu.Unlock()
-	if before != nil {
+	// DICE already found a changed input on this exact answer. A different
+	// answer for the same request can have different reads and needs proof.
+	if before != nil && before != rejected {
 		same, err := pluginhost.Same(ctx, view, before.reads)
 		if err != nil {
 			return false, nil, nil, err

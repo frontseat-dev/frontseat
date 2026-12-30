@@ -67,7 +67,7 @@ type evaluationEnded struct {
 // kept (evaluate.Evaluated). What the worker saw it read of its own
 // repository is said too (Evaluated.Touched): what a Plan's requirements
 // of the repository's projects are held to.
-func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions, evaluations []plan.Action) map[model.Label]evaluate.Evaluated {
+func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, run, evaluations []plan.Action) map[model.Label]evaluate.Evaluated {
 	out := make(map[model.Label]evaluate.Evaluated, len(evaluations))
 	failAll := func(why error) map[model.Label]evaluate.Evaluated {
 		for _, evaluation := range evaluations {
@@ -103,7 +103,7 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		},
 	}
 	quiet := runexec.Events{
-		Planned: func() {}, Restarted: func(string, string) {}, Started: func(plan.Action) {},
+		Planned: func() {}, Restarted: func(string, string) {}, Started: func(string) {},
 		Tested: bs.tested, Exported: bs.exported,
 		Entity: func(string) *typev1.EntityRef { return nil }, Patched: func(string, []string) {},
 		Finished: func(result *buildv1.ActionResult) {
@@ -121,10 +121,6 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 			printed[hash] = output
 			return &buildv1.Digest{Hash: hash, SizeBytes: int64(len(output))}
 		},
-	}
-	run, err := plan.With(actions, evaluations)
-	if err != nil {
-		return failAll(err)
 	}
 	// What runs on a platform the settings name no workers of is refused
 	// by name before anything of it runs, as a build's actions are.

@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/build/engine/pins"
 )
 
@@ -23,6 +24,13 @@ func Since(ctx context.Context, src InputSource, held any) (Changes, bool) {
 		return nil, false
 	}
 	for repo, names := range files {
+		// A named read outside the main listing can have appeared or
+		// disappeared. Staged placeholders require stable membership.
+		for _, name := range names {
+			if pattern.Hidden(path.Dir(name)) {
+				return nil, false
+			}
+		}
 		if toolInputsChanged(ctx, src, repo, names) {
 			return nil, false
 		}

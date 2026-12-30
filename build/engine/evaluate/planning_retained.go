@@ -11,10 +11,24 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
 
-// Grid runs evaluations on a grid, of a source, with what each needs of
-// the actions given (plan.With), and says what each left, by label, as an
-// Evaluator does.
-type Grid func(ctx context.Context, src Source, actions, evaluations []plan.Action) map[model.Label]Evaluated
+// Grid runs the selected actions in dependency order and reports the
+// results of the requested evaluations by label.
+type Grid func(ctx context.Context, src Source, selected, evaluations []plan.Action) map[model.Label]Evaluated
+
+// Select once so retention records exactly the prerequisites sent for
+// execution. Whole and incremental planning report an invalid selection
+// against each unrun root. Initial retained planning also needs the error.
+func (g Grid) run(ctx context.Context, src Source, actions, roots []plan.Action) ([]plan.Action, map[model.Label]Evaluated, error) {
+	selected, err := plan.With(actions, roots)
+	if err != nil {
+		left := make(map[model.Label]Evaluated, len(roots))
+		for _, root := range roots {
+			left[root.Label] = Evaluated{Failed: err, Unrun: true}
+		}
+		return nil, left, err
+	}
+	return selected, g(ctx, src, selected, roots), nil
+}
 
 // errNoGrid is a workspace whose projects have evaluations, asked of an
 // engine that runs nothing on a grid.
@@ -25,7 +39,7 @@ var errNoGrid = errors.New("the workspace's projects ask their own tools what th
 // was given, with the digests of what it left, and each Plan as it was
 // asked.
 // It is used again while the evaluation is kept and each evaluation, run
-// again, leaves the same, an evaluation that failed failing again; what
+// again, succeeds and leaves the same; what
 // is selected of it is kept for the request it was selected for.
 type keptPlanning struct {
 	scoped        bool
@@ -38,8 +52,8 @@ type keptPlanning struct {
 	asked                 []plan.Action
 	ran                   []plan.Action
 	needed                []plan.Action
-	inputs                *evaluationInputs
-	left                  map[model.Label][]string
+	inputs                *plan.RootInputs
+	failed                bool
 	plans                 *planGraph
 	// rested are the answers it was planned with: what is kept rests on
 	// them as it does on the evaluation's own (keepWhatIsRestedOn).
@@ -58,22 +72,11 @@ type keptPlanning struct {
 	held any
 }
 
-// passed says whether every evaluation that ran passed, each leaving
-// what its digests say.
-func (k *keptPlanning) passed() bool {
-	for _, evaluation := range k.ran {
-		if len(k.left[evaluation.Label]) == 0 {
-			return false
-		}
-	}
-	return true
-}
-
 // hold keeps what the source holds now as what the evaluations were
 // given, where each passed and the source can say (held).
 func (k *keptPlanning) hold(src Source) {
 	k.held = nil
-	if unchanging, can := src.(Unchanging); can && !k.retried && k.passed() {
+	if unchanging, can := src.(Unchanging); can && !k.retried && !k.failed {
 		k.held = unchanging.Holding()
 	}
 }
@@ -97,9 +100,6 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		return result, nil, false, nil
 	}
 	var universe []plan.Action
-	evaluate := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
-		return p.grid(ctx, src, universe, evaluations)
-	}
 	slot := kind(build)
 	if kept := p.reached[slot]; kept != nil && (!kept.scoped || mode.targeted && slices.Equal(kept.targets, targets)) {
 		if held, err := kept.holds(ctx, src, p.grid, p.plugins, p.answers, work); err != nil {
@@ -126,18 +126,18 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	// leaves it for the next, which holds it to the source as any does.
 	e := result.evaluation.copied()
 	e.Root = p.root
-	traced := &keptPlanning{left: map[model.Label][]string{}}
+	traced := &keptPlanning{}
+	outputs := evaluationOutputs{}
 	var closureErr error
 	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		if closureErr != nil {
 			return nil
 		}
-		closure, err := plan.With(universe, evaluations)
+		closure, left, err := p.grid.run(ctx, src, universe, evaluations)
 		if err != nil {
 			closureErr = err
 			return nil
 		}
-		left := evaluate(ctx, evaluations)
 		// What they needed of the rest, each once.
 		known := make(map[model.Label]bool, len(evaluations)+len(traced.needed))
 		for _, each := range slices.Concat(evaluations, traced.needed) {
@@ -150,11 +150,13 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 			}
 		}
 		for _, evaluation := range evaluations {
-			if _, again := traced.left[evaluation.Label]; again {
+			if _, again := outputs[evaluation.Label]; again {
 				traced.retried = true
 			}
 			traced.ran = append(traced.ran, evaluation)
-			traced.left[evaluation.Label] = digestsOf(left[evaluation.Label])
+			value := digestsOf(left[evaluation.Label])
+			traced.failed = traced.failed || len(value) == 0
+			outputs[evaluation.Label] = value
 		}
 		return left
 	}
@@ -179,6 +181,13 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		return retainedResult{}, nil, false, err
 	}
 	traced.rested, traced.generated = answers.rested, plan.CloneGenerated(e.Generated)
+	for _, call := range reads {
+		index, ok := answers.planSlots[call.request]
+		if !ok {
+			return retainedResult{}, nil, false, errors.New("missing retained answer for Plan request")
+		}
+		call.slot = index
+	}
 	traced.hold(src)
 	// The new plan was just computed against this evaluation's snapshot.
 	// Its holding also covers inputs first read during staging. Without
@@ -199,7 +208,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 			return retainedResult{}, nil, false, err
 		}
 	}
-	traced.plans, err = p.trace.session.plan(ctx, slot, reads)
+	traced.plans, err = p.trace.session.plan(ctx, slot, reads, outputs)
 	if err != nil {
 		return retainedResult{}, nil, false, err
 	}
@@ -270,26 +279,27 @@ func kind(build bool) pluginRoot {
 // was given then, and leaves what it left then: none is run, nor made
 // ready to be, again.
 func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
-	if k.retried {
+	if k.retried || k.failed {
 		return false, nil
 	}
 	changes := k.affected(ctx, src)
+	var outputs evaluationOutputs
 	again := changes.again
 	if len(again) > 0 {
-		left := grid(ctx, src, k.needed, again)
+		_, left, _ := grid.run(ctx, src, k.needed, again)
+		if err := snapshotError(again, left); err != nil {
+			return false, err
+		}
+		outputs = make(evaluationOutputs, len(again))
 		for _, evaluation := range again {
-			// A failure leaves nothing, whatever its reason: one that
-			// fails now is planned again, to say why it fails now.
-			if left[evaluation.Label].Failed != nil || !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
-				return false, ctx.Err()
-			}
+			outputs[evaluation.Label] = digestsOf(left[evaluation.Label])
 		}
 	}
-	view := listedView{Source: src, generated: k.generated}
-	var used []*answer
+	view := listedView{Source: pluginInputs(src), generated: k.generated}
+	var used map[*askedPlan]*answer
 	scopes := replayScopes{}
 	defer closeScopes(scopes)
-	same, err := k.plans.validate(ctx, view, changes.files, changes.full, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
+	same, err := k.plans.validate(ctx, view, changes.files, changes.full, outputs, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
 		asked := k.plans.calls[ref]
 		plugin := pluginhost.Named(plugins, ref.Plugin)
 		if plugin == nil {
@@ -298,7 +308,7 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 		after := new(pluginv1.PlanResponse)
 		replay := scopes.view(ctx, view, ref.Repository, 0)
 		replay.metadata = k.plans.graph.session.metadata
-		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, replay, "Plan", asked.request, after)
+		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, replay, "Plan", asked.request, after, k.rested[asked.slot])
 		if err != nil {
 			return nil, nil, errReplyChanged
 		}
@@ -307,16 +317,19 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 		} else {
 			work.Asked++
 		}
-		used = append(used, value)
+		if used == nil {
+			used = make(map[*askedPlan]*answer)
+		}
+		used[asked] = value
 		return after, value.reads, nil
 	})
 	if !same || err != nil {
 		return false, err
 	}
-	for _, value := range used {
-		if !slices.Contains(k.rested, value) {
-			k.rested = append(k.rested, value)
-		}
+	// Publish the replacements only once every affected call has passed.
+	for call, value := range used {
+		k.rested[call.slot] = value
+		call.reads = value.reads
 	}
 	if changes.full || len(changes.files) > 0 || len(used) > 0 {
 		k.hold(src)

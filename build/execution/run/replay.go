@@ -18,36 +18,23 @@ import (
 )
 
 // batch holds the successful portion of a selection for which all
-// prerequisites and all output are resident in one cache revision.
+// prerequisites and all output were resident in one cache.
 type batch struct {
-	group        cache.Group
-	order        []int
-	environments []int
+	schedule.GroupedClosure[*tools.EnvironmentID]
+	group cache.Group
 }
 
 func (p *stagedPlan) collect(actions []plan.Action) {
 	b := &p.batch
-	envs := make(map[*tools.EnvironmentID]int)
-	count := 0
-	b.order = p.graph.Closed(func(i int) bool {
-		k := &p.keys[i]
-		if !k.replayable || k.environment == nil {
+	b.Retain(p.graph.Topology, p.environment, func(i, first int) bool {
+		k := p.keys[i]
+		if k == nil || !k.replayable || k.environment == nil {
 			return false
 		}
-		first, seen := envs[k.environment]
-		if seen && !sameEnvironment(&actions[first], &actions[i]) {
+		if first != i && !sameEnvironment(&actions[first], &actions[i]) {
 			return false
 		}
-		if !b.group.Add(k.definition) {
-			return false
-		}
-		if !seen {
-			envs[k.environment] = i
-			b.environments = append(b.environments, i)
-		}
-		k.member = count
-		count++
-		return true
+		return b.group.Add(k.definition)
 	})
 }
 
@@ -59,63 +46,51 @@ func sameEnvironment(a, b *plan.Action) bool {
 		maps.Equal(a.Declared.GetCommand().GetEnvironment(), b.Declared.GetCommand().GetEnvironment())
 }
 
-// unaffected picks the first remaining user of each tool environment.
-// An excluded consumer must never provision tools before its producer runs.
-func (p *stagedPlan) unaffected(changed map[int]bool) ([]int, []int) {
-	if len(changed) == 0 {
-		return p.batch.order, p.batch.environments
+func (p *stagedPlan) environment(i int) *tools.EnvironmentID {
+	if k := p.keys[i]; k != nil {
+		return k.environment
 	}
-	excluded := p.graph.Affected(changed)
-	seen := map[*tools.EnvironmentID]bool{}
-	var envs []int
-	order := make([]int, 0, len(p.batch.order))
-	for _, i := range p.batch.order {
-		if excluded[i] {
-			continue
-		}
-		order = append(order, i)
-		if id := p.keys[i].environment; !seen[id] {
-			seen[id] = true
-			envs = append(envs, i)
-		}
-	}
-	return order, envs
+	return nil
 }
 
 func (ing running) verified(ctx context.Context, actions []plan.Action) ([]int, cache.Hits, []int) {
 	a := ing.runner.keys
 	old := a.previous
-	if old == nil || old.graph != a.next.graph || len(old.batch.order) == 0 || ing.runner.Packaged != nil {
+	if old == nil || old.graph != a.next.graph || len(old.batch.Order()) == 0 || ing.runner.Packaged != nil {
 		return nil, nil, nil
 	}
-	order, envs := old.unaffected(a.changed)
-	if len(order) == 0 {
+	missing, usable := old.batch.group.Changes(ctx, ing.runner.Answers)
+	if !usable {
 		return nil, nil, nil
 	}
-	if !old.batch.group.Current(ctx, ing.runner.Answers) {
-		return nil, nil, nil
-	}
-	for _, i := range envs {
-		id := old.keys[i].environment
+	order, hits, envs, err := old.revalidate(ctx, ing.runner.Answers, a.changed, missing, func(i int) (bool, error) {
 		current, err := stage.EnvironmentID(ctx, ing.source, actions[i], ing.tools)
 		if err != nil {
 			// Let the ordinary runner handle errors and grid restarts.
 			a.failed = map[int]error{i: err}
-			return nil, nil, nil
+			return false, err
 		}
-		if current != id {
-			return nil, nil, nil
-		}
-	}
-	hits := old.batch.group.Lookup(ctx, ing.runner.Answers)
-	if hits == nil {
+		return current == old.environment(i), nil
+	})
+	if err != nil || len(order) == 0 {
 		return nil, nil, nil
 	}
-	if len(order) == len(old.batch.order) {
+
+	if len(order) == len(old.batch.Order()) {
 		// Every retained member and its position is unchanged.
 		a.next.batch = old.batch
 	}
 	return order, hits, envs
+}
+
+func (p *stagedPlan) revalidate(ctx context.Context, answers *cache.Remembering, changed map[int]bool, missing []int, check func(int) (bool, error)) ([]int, cache.Hits, []int, error) {
+	return schedule.Revalidate(p.batch.GroupedClosure, changed, missing, p.environment, check, func(n int, position func(int) int) (cache.Hits, []int) {
+		hits, missing := p.batch.group.PinSelected(ctx, answers, n, position)
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		return hits, missing
+	})
 }
 
 func (ing running) schedule(ctx context.Context, actions []plan.Action, graph *schedule.Graph) {
@@ -128,7 +103,7 @@ func (ing running) schedule(ctx context.Context, actions []plan.Action, graph *s
 	var r schedule.Runner = ing
 	if a.previous != nil && a.previous.graph == a.next.graph && ing.runner.Packaged == nil && len(ing.conflicts) == 0 {
 		e := &edgeRunner{running: ing, actions: actions}
-		if len(order) < len(a.previous.batch.order) && len(envs) > 0 {
+		if len(order) < len(a.previous.batch.Order()) && len(envs) > 0 {
 			e.verifiedEnv = make(map[*tools.EnvironmentID]int, len(envs))
 			for _, i := range envs {
 				e.verifiedEnv[a.previous.keys[i].environment] = i
@@ -136,12 +111,22 @@ func (ing running) schedule(ctx context.Context, actions []plan.Action, graph *s
 		}
 		r = e
 	}
-	graph.Run(ctx, actions, atOnce, r, order, func(task context.Context, i int) map[string]execution.Held {
+	var previous *schedule.History
+	if a.previous != nil {
+		previous = a.previous.history
+	}
+	a.next.history = graph.RunRetained(ctx, actions, atOnce, r, order, func(task context.Context, i, offset int) map[string]execution.Held {
 		action := actions[i]
-		key := &a.previous.keys[i]
-		a.next.keys[i] = *key
-		ing.events.Started(action)
-		return ing.events.replay(task, "frontseat.action.replayed", action, time.Now(), hits.Answer(key.member), key)
+		key := a.previous.keys[i]
+		a.next.keys[i] = key
+		ing.events.Started(key.label)
+		return ing.events.replay(task, "frontseat.action.replayed", action, time.Now(), hits.Answer(offset), key)
+	}, previous, func(i int, left map[string]execution.Held) {
+		// Replayed evidence is shared and immutable. Only a newly staged
+		// key needs the canonical output map.
+		if k := a.next.keys[i]; k != nil && k.replayable && k != a.previous.keys[i] {
+			k.left = left
+		}
 	})
 }
 
@@ -153,7 +138,8 @@ type edgeRunner struct {
 
 func (ing *edgeRunner) Candidate(i int) bool {
 	a := ing.runner.keys
-	return a.previous.keys[i].replayable && !a.changed[i] && a.failed[i] == nil && len(ing.actions[i].Artifacts) == 0
+	key := a.previous.keys[i]
+	return key != nil && key.replayable && !a.changed[i] && a.failed[i] == nil && len(ing.actions[i].Artifacts) == 0
 }
 
 // A verified batch member or a completed prerequisite with the same
@@ -162,7 +148,7 @@ func (ing *edgeRunner) Candidate(i int) bool {
 func (ing *edgeRunner) ReplayEdge(ctx context.Context, i int, needs []int, handed []schedule.Handed, unchanged bool) (map[string]execution.Held, bool) {
 	a := ing.runner.keys
 	action := &ing.actions[i]
-	old := &a.previous.keys[i]
+	old := a.previous.keys[i]
 	if old.environment == nil || !canReuse(*action) || ctx.Err() != nil {
 		return nil, false
 	}
@@ -170,7 +156,7 @@ func (ing *edgeRunner) ReplayEdge(ctx context.Context, i int, needs []int, hande
 	matched := verified && sameEnvironment(action, &ing.actions[example])
 	if !matched {
 		for _, from := range needs {
-			if old.environment == a.next.keys[from].environment && sameEnvironment(action, &ing.actions[from]) {
+			if producer := a.next.keys[from]; producer != nil && old.environment == producer.environment && sameEnvironment(action, &ing.actions[from]) {
 				matched = true
 				break
 			}
@@ -192,13 +178,11 @@ func (ing *edgeRunner) ReplayEdge(ctx context.Context, i int, needs []int, hande
 		}
 	}
 	if key, done := ing.runner.acceptOutputs(ctx, i, old); key != nil {
-		ing.events.Started(*action)
+		ing.events.Started(key.label)
 		return ing.events.replay(ctx, "frontseat.action.edge_replayed", *action, time.Now(), done, key), true
 	}
-	if !unchanged {
-		selected.replayMiss = true
-		a.selected.Store(action.Label, selected)
-	}
+	selected.replayMiss = true
+	a.selected.Store(action.Label, selected)
 	return nil, false
 }
 
@@ -211,15 +195,20 @@ func (runner Runner) acceptOutputs(ctx context.Context, pos int, old *stagedKey)
 	if hits == nil {
 		return nil, execution.Result{}
 	}
-	runner.keys.next.keys[pos] = *old
+	runner.keys.next.keys[pos] = old
 	runner.keys.added()
 	return old, hits.Answer(0)
 }
 
 func (events Events) replay(ctx context.Context, marker attribute.Key, action plan.Action, started time.Time, done execution.Result, key *stagedKey) map[string]execution.Held {
-	trace.SpanFromContext(ctx).SetAttributes(marker.Bool(true))
-	result := events.result(ctx, action, done, started, true, false)
+	if span := trace.SpanFromContext(ctx); span.IsRecording() {
+		span.SetAttributes(marker.Bool(true))
+	}
+	result := events.result(ctx, action, key.label, done, started, true, false)
 	result.Outcome = buildv1.Outcome_OUTCOME_PASSED
+	if action.IsCheck() {
+		applyRule(result, action.Rule(), false)
+	}
 	events.Finished(result)
 	return key.left
 }

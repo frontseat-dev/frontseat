@@ -2,8 +2,10 @@ package run
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/cache"
 	"github.com/frontseat-dev/frontseat/build/execution/schedule"
@@ -57,8 +60,8 @@ func TestStagingNeverRetriesAnInstallOutsideTheRunner(t *testing.T) {
 				if before.next.held == nil {
 					t.Fatal("missing previous inputs")
 				}
-				before.next.keys[0].environment = new(tools.EnvironmentID)
-				r.Staging.last.Store(before.next)
+				before.next.keys[0] = &stagedKey{environment: new(tools.EnvironmentID)}
+				r.Staging.last.Store(t.Context(), before.next)
 			}
 			events := told(make(chan buildv1.Outcome, 4))
 			restarts := 0
@@ -73,28 +76,144 @@ func TestStagingNeverRetriesAnInstallOutsideTheRunner(t *testing.T) {
 	}
 }
 
+func stagedGraph(t testing.TB, actions []plan.Action) *stagedPlan {
+	t.Helper()
+	graph, err := schedule.Compile(actions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &stagedPlan{graph: graph, keys: make([]*stagedKey, len(actions))}
+}
+
+func (p *stagedPlan) retainAll() {
+	p.batch.Retain(p.graph.Topology, p.environment, func(int, int) bool { return true })
+}
+
+func (p *stagedPlan) replayCandidates(changed map[int]bool) ([]int, []int) {
+	order, envs, err := p.batch.Validate(changed, p.environment, func(int) (bool, error) { return true, nil })
+	if err != nil {
+		panic(err)
+	}
+	return order, envs
+}
+
 func TestChangedProducerExcludesItsConsumersTools(t *testing.T) {
 	producer := plan.Action{Label: model.Label{Name: "build"}, WorkspaceFiles: []string{"main.go"}}
 	consumer := plan.Action{Label: model.Label{Name: "package"}, Needs: []model.Label{producer.Label}}
 	independent := plan.Action{Label: model.Label{Name: "other"}}
 	actions := []plan.Action{producer, consumer, independent}
-	graph, err := schedule.Compile(actions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := stagedPlan{graph: graph, keys: make([]stagedKey, len(actions))}
+	p := stagedGraph(t, actions)
 	for i := range p.keys {
-		p.keys[i].environment = new(tools.EnvironmentID)
+		p.keys[i] = &stagedKey{environment: new(tools.EnvironmentID)}
 	}
-	p.batch.order = []int{0, 1, 2}
-	p.batch.environments = []int{0, 1, 2}
-	whole, all := p.unaffected(nil)
+	p.retainAll()
+	whole, all := p.replayCandidates(nil)
 	if len(whole) != 3 || len(all) != 3 {
 		t.Fatal(whole, all)
 	}
-	order, envs := p.unaffected(plan.IndexInputs(actions).Readers(actions, plan.Changes{"": {"main.go"}}))
+	order, envs := p.replayCandidates(plan.IndexInputs(actions).Readers(actions, plan.Changes{"": {"main.go"}}))
 	if len(order) != 1 || order[0] != 2 || len(envs) != 1 || envs[0] != 2 {
 		t.Fatal(order, envs)
+	}
+}
+
+func TestReplayOrderAfterEditingAnySubset(t *testing.T) {
+	actions := []plan.Action{
+		{Label: model.Label{Name: "consumer"}, Needs: []model.Label{{Name: "producer"}}},
+		{Label: model.Label{Name: "outside"}},
+		{Label: model.Label{Name: "producer"}},
+		{Label: model.Label{Name: "independent"}},
+		{Label: model.Label{Name: "peer"}},
+	}
+	p := stagedGraph(t, actions)
+	order, envs := []int{2, 0, 3, 4}, []int{2, 0}
+	a, b := new(tools.EnvironmentID), new(tools.EnvironmentID)
+	for pos, i := range order {
+		p.keys[i] = &stagedKey{environment: []*tools.EnvironmentID{a, b, b, a}[pos]}
+	}
+	p.batch.Retain(p.graph.Topology, p.environment, func(i, first int) bool { return i != 1 })
+	_, original := p.replayCandidates(nil)
+	for mask := range 1 << len(actions) {
+		changed := map[int]bool{}
+		for i := range actions {
+			if mask&(1<<i) != 0 {
+				changed[i] = true
+			}
+		}
+		var want, toolsFor []int
+		seen := map[*tools.EnvironmentID]bool{}
+		for _, i := range order {
+			if changed[i] || i == 0 && changed[2] {
+				continue
+			}
+			want = append(want, i)
+			if id := p.keys[i].environment; !seen[id] {
+				seen[id] = true
+				toolsFor = append(toolsFor, i)
+			}
+		}
+		got, check := p.replayCandidates(changed)
+		if !slices.Equal(got, want) || !slices.Equal(check, toolsFor) {
+			t.Fatalf("edit %v: got %v %v, want %v %v", changed, got, check, want, toolsFor)
+		}
+		if len(want) == len(order) && &got[0] != &p.batch.Order()[0] {
+			t.Fatal("edit outside the closed batch copied its order")
+		}
+		if slices.Equal(toolsFor, envs) && &check[0] != &original[0] {
+			t.Fatal("unaffected tool checks were rebuilt")
+		}
+		if !slices.Equal(p.batch.Order(), order) || !slices.Equal(original, envs) {
+			t.Fatal("changed retained order")
+		}
+	}
+}
+
+func independentBatch(t testing.TB, n int) *stagedPlan {
+	t.Helper()
+	actions := make([]plan.Action, n)
+	for i := range actions {
+		actions[i].Label.Name = fmt.Sprint(i)
+	}
+	p := stagedGraph(t, actions)
+	id := new(tools.EnvironmentID)
+	for i := range p.keys {
+		p.keys[i] = &stagedKey{environment: id}
+	}
+	p.retainAll()
+	return p
+}
+
+func TestReplayOrderAcrossWordBoundaries(t *testing.T) {
+	p := independentBatch(t, 131)
+	changed := map[int]bool{0: true, 63: true, 64: true, 65: true, 128: true, 130: true}
+	var want []int
+	for i := range p.keys {
+		if !changed[i] {
+			want = append(want, i)
+		}
+	}
+	order, envs := p.replayCandidates(changed)
+	if !slices.Equal(order, want) || !slices.Equal(envs, []int{1}) {
+		t.Fatal(order, envs)
+	}
+}
+
+func BenchmarkReplayOrder(b *testing.B) {
+	const n = 10000
+	p := independentBatch(b, n)
+	for _, edits := range []int{0, 1, n / 2, n} {
+		b.Run(fmt.Sprint(edits), func(b *testing.B) {
+			changed := map[int]bool{}
+			for i := range edits {
+				changed[i*(n/edits)] = true
+			}
+			for b.Loop() {
+				order, envs := p.replayCandidates(changed)
+				if len(order) != n-edits || (edits < n && (len(envs) != 1 || envs[0] != min(edits, 1))) {
+					b.Fatal("wrong replay selection")
+				}
+			}
+		})
 	}
 }
 
@@ -116,6 +235,44 @@ func (g *recoveringGrid) Prepare(ctx context.Context, a execution.Action) (execu
 		}
 		return execution.Result{}, nil
 	}}, nil
+}
+
+func TestEqualProducerReplayMissKeepsInputsForStaging(t *testing.T) {
+	ctx := t.Context()
+	producer := model.Label{Name: "compile"}
+	consumer := plan.Action{Label: model.Label{Name: "link"}, Needs: []model.Label{producer}}
+	actions := []plan.Action{{Label: producer}, consumer}
+	left := map[string]execution.Held{"lib": {Digest: execution.Digest{Hash: "a"}}}
+	edges := []schedule.Handed{{From: producer, Left: left, Unchanged: true}}
+	env := new(tools.EnvironmentID)
+	old := &stagedKey{environment: env, replayable: true, reads: schedule.NewOutputReads(edges)}
+	s := sourcetest.Taken(t, nil)
+	answers := &cache.Remembering{Executor: new(recoveringGrid)}
+	if _, err := answers.ExecuteRecording(ctx, execution.Action{Label: "link", Files: s, Held: left}, &old.definition); err != nil {
+		t.Fatal(err)
+	}
+	var group cache.Group
+	if !group.Add(old.definition) || group.Lookup(ctx, answers) == nil {
+		t.Fatal("consumer was never replayable")
+	}
+	answers.Forget()
+	keys := &attemptKeys{previous: stagedGraph(t, actions), next: stagedGraph(t, actions)}
+	keys.previous.keys[1] = old
+	keys.next.keys[0] = &stagedKey{environment: env}
+	r := Runner{keys: keys, Answers: answers}
+	worker := edgeRunner{running: running{runner: r, source: s}, actions: actions}
+	// The scheduler omits inputs for equal producers. Ordinary execution
+	// supplies them after the exact answer was evicted.
+	if _, hit := worker.ReplayEdge(ctx, 1, []int{0}, nil, true); hit {
+		t.Fatal("replayed evicted answer")
+	}
+	got, err := r.selectOutputs(ctx, s.Tree, consumer, edges)
+	if err != nil || got.matching != old || len(got.edges) != 1 || got.edges[0].Left["lib"] != left["lib"] {
+		t.Fatal("lost producer input or reusable definition", got, err)
+	}
+	if !got.replayMiss {
+		t.Fatal("ordinary execution will repeat the failed exact lookup")
+	}
 }
 
 func TestSharedFetchReplayEligibility(t *testing.T) {
@@ -165,7 +322,7 @@ func TestOnlyGeneratedSourceProducersStayOutOfReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		last := r.Staging.last.Load()
-		if last == nil || len(last.batch.order) != 1 || last.batch.order[0] != 0 {
+		if last == nil || len(last.batch.Order()) != 1 || last.batch.Order()[0] != 0 {
 			t.Fatal("only the ordinary action should be in the replay batch")
 		}
 	}
@@ -200,7 +357,7 @@ func TestNewSuccessJoinsReplayedSubgraph(t *testing.T) {
 		if last == nil {
 			t.Fatal("no settled staging record")
 		}
-		return len(last.batch.order)
+		return len(last.batch.Order())
 	}
 	if n := run(); n != 1 {
 		t.Fatalf("first run grouped %d actions", n)
@@ -235,7 +392,7 @@ func TestChangingTargetsDoesNotInheritHiddenWatchInputs(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	keeper := new(source.Keeper)
 	take := func() *source.Snapshot {
-		return takeRunSnapshot(t, keeper, root)
+		return sourcetest.Existing(t, keeper, root)
 	}
 	a := plan.Action{Label: model.Label{Name: "a"}, WorkspaceFiles: []string{".cfg/private"}}
 	b := plan.Action{Label: model.Label{Name: "b"}}
@@ -259,7 +416,7 @@ func TestChangingTargetsDoesNotInheritHiddenWatchInputs(t *testing.T) {
 	if warm.held == nil {
 		t.Fatal("missing initial evidence")
 	}
-	r.Staging.last.Store(warm)
+	r.Staging.last.Store(t.Context(), warm)
 	r.Selection = checked.Selection()
 	second := take()
 	if _, _, err := r.prepare(t.Context(), second, []plan.Action{b}); err != nil {
@@ -274,5 +431,32 @@ func TestChangingTargetsDoesNotInheritHiddenWatchInputs(t *testing.T) {
 	}
 	if !take().Holds(t.Context(), held) {
 		t.Fatal("unrelated hidden edit invalidated the new target")
+	}
+}
+
+func TestLateCompletionDoesNotReplaceNewerStaging(t *testing.T) {
+	s := sourcetest.Existing(t, new(source.Keeper), t.TempDir())
+	actions := []plan.Action{{Label: model.Label{Name: "compile"}}}
+	grid := new(failedInstall)
+	r := Runner{Answers: &cache.Remembering{Executor: grid}, Staging: new(Staging), Selection: checkedSelection(t, actions)}
+	prepare := func(ctx context.Context) Runner {
+		run := r
+		_, keys, err := run.prepare(ctx, s, actions)
+		if err != nil || keys == nil {
+			t.Fatal(keys, err)
+		}
+		run.keys = keys
+		return run
+	}
+	var versions plan.Versions
+	old, newer := versions.Next().Bind(t.Context()), versions.Next().Bind(t.Context())
+	a, b := prepare(old), prepare(newer)
+	b.publishKeys(newer, s, actions)
+	if r.Staging.last.Load() != b.keys.next {
+		t.Fatal("newer build was not retained")
+	}
+	a.publishKeys(old, s, actions)
+	if r.Staging.last.Load() != b.keys.next {
+		t.Fatal("late completion replaced newer staging")
 	}
 }

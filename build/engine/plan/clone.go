@@ -9,15 +9,25 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// CloneAction isolates one dispatched action from a shared plan.
+func CloneAction(a Action) Action {
+	cloneAction(&a, map[*pluginv1.Context]*pluginv1.Context{})
+	return a
+}
+
 // CloneActions gives a caller its own action values. Shared contexts remain
 // shared only within the new values; nothing mutable reaches the originals.
 func CloneActions(actions []Action) []Action {
 	out := slices.Clone(actions)
+	clonePayloads(out)
+	return out
+}
+
+func clonePayloads(out []Action) {
 	contexts := map[*pluginv1.Context]*pluginv1.Context{}
 	for i := range out {
 		cloneAction(&out[i], contexts)
 	}
-	return out
 }
 
 // CopyActions gives the engine its own action values to plan with,

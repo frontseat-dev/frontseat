@@ -2,7 +2,7 @@ package dice
 
 import (
 	"fmt"
-	"maps"
+	"math/bits"
 	"slices"
 )
 
@@ -191,31 +191,150 @@ func (g *Topology[K]) DependenciesMatch(i int, verified func(int) bool) bool {
 // Closed visits a node only after all its prerequisites have been accepted.
 // Each validation owns its decisions, even when the topology is shared.
 func (g *Topology[K]) Closed(accept func(int) bool) []int {
-	taken := make([]bool, len(g.needs))
-	var order []int
-	for _, i := range g.Order() {
-		if g.DependenciesMatch(i, func(j int) bool { return taken[j] }) && accept(i) {
-			taken[i] = true
-			order = append(order, i)
-		}
-	}
-	return order
+	return g.Retain(accept).Order()
 }
 
-// Affected follows reverse edges once per node. Keep direct readers
-// separate so consumers can still reuse equal output values.
-func (g *Topology[K]) Affected(direct map[int]bool) map[int]bool {
-	affected := maps.Clone(direct)
-	pending := slices.Collect(maps.Keys(direct))
+// Closure keeps a dependency-closed selection and its original answer
+// positions. Its order is read-only and shared by concurrent validations.
+type Closure[K comparable] struct {
+	graph     *Topology[K]
+	order     []int
+	positions []int // one-based so zero identifies a nonmember
+}
+
+// Retain admits a node only after admitting every prerequisite.
+func (g *Topology[K]) Retain(accept func(int) bool) Closure[K] {
+	c := Closure[K]{graph: g, positions: make([]int, len(g.needs))}
+	for _, i := range g.Order() {
+		if g.DependenciesMatch(i, func(j int) bool { return c.positions[j] != 0 }) && accept(i) {
+			c.order = append(c.order, i)
+			c.positions[i] = len(c.order)
+		}
+	}
+	return c
+}
+
+// Order returns retained graph positions in dependency order.
+func (c Closure[K]) Order() []int { return c.order }
+
+// Index returns a graph position's index in Order, or -1 for a nonmember.
+func (c Closure[K]) Index(i int) int {
+	if i < 0 || i >= len(c.positions) {
+		return -1
+	}
+	return c.positions[i] - 1
+}
+
+type exclusions []uint64
+
+func (e exclusions) contains(pos int) bool {
+	return e != nil && e[pos/64]&(1<<(pos%64)) != 0
+}
+
+func (c Closure[K]) exclude(direct map[int]bool) (exclusions, int) {
+	var removed exclusions
+	count := 0
+	c.graph.VisitAffected(direct, func(i int) bool {
+		pos := c.Index(i)
+		if pos < 0 {
+			return false
+		}
+		if removed == nil {
+			removed = make([]uint64, (len(c.order)+63)/64)
+		}
+		mask := uint64(1) << (pos % 64)
+		if removed[pos/64]&mask != 0 {
+			return false
+		}
+		removed[pos/64] |= mask
+		count++
+		return true
+	})
+	return removed, count
+}
+
+// Unaffected returns the remaining dependency order after excluding direct
+// changes and their consumers. The boolean says whether every required
+// graph position remains. An edit outside the closure cannot reach a member.
+func (c Closure[K]) Unaffected(direct map[int]bool, required []int) ([]int, bool) {
+	if len(c.order) == 0 {
+		return nil, len(required) == 0
+	}
+	removed, count := c.exclude(direct)
+	present := func() bool {
+		for _, i := range required {
+			pos := c.Index(i)
+			if pos < 0 || removed.contains(pos) {
+				return false
+			}
+		}
+		return true
+	}
+
+	if count == 0 {
+		return c.order, present()
+	}
+	if count == len(c.order) {
+		return nil, len(required) == 0
+	}
+	order := make([]int, 0, len(c.order)-count)
+	// Copy contiguous stretches between set bits in dependency order.
+	start := 0
+	for i, word := range removed {
+		for word != 0 {
+			pos := i*64 + bits.TrailingZeros64(word)
+			order = append(order, c.order[start:pos]...)
+			start = pos + 1
+			word &= word - 1
+		}
+	}
+	order = append(order, c.order[start:]...)
+	return order, present()
+}
+
+// AffectedRoots returns affected positions among the first roots declarations,
+// in declaration order. Follow edges through both prerequisites and roots,
+// keeping direct readers intact for subsequent output comparisons.
+func (g *Topology[K]) AffectedRoots(direct map[int]bool, roots int) []int {
+	if roots == 0 || len(direct) == 0 {
+		return nil
+	}
+	seen := make(map[int]bool, len(direct))
+	var affected []int
+	g.VisitAffected(direct, func(i int) bool {
+		if seen[i] {
+			return false
+		}
+		seen[i] = true
+		if i < roots {
+			affected = append(affected, i)
+		}
+		return true
+	})
+	slices.Sort(affected)
+	return affected
+}
+
+// VisitAffected propagates true entries through reverse edges. The caller marks
+// each node in its own index and returns true only for a newly marked
+// node. Rejecting a node stops propagation along that path.
+func (g *Topology[K]) VisitAffected(direct map[int]bool, mark func(int) bool) {
+	var pending []int
+	visit := func(i int) {
+		if mark(i) && len(g.users[i]) != 0 {
+			pending = append(pending, i)
+		}
+	}
+	for i, changed := range direct {
+		if changed {
+			visit(i)
+		}
+	}
 	for len(pending) > 0 {
 		i := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
 		for _, j := range g.users[i] {
-			if !affected[j] {
-				affected[j] = true
-				pending = append(pending, j)
-			}
+			visit(j)
 		}
 	}
-	return affected
 }

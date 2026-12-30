@@ -40,6 +40,15 @@ type observation struct {
 	as   looked
 }
 
+func scanWorkers(items, procs int) int {
+	// On APFS, concurrent opens dominate directory verification and
+	// missing-path probes. Four workers beat sixteen on an M4 Max.
+	if runtime.GOOS == "darwin" {
+		return min(items, procs, 4)
+	}
+	return min(items, procs)
+}
+
 // Validate every directory from the previous walk independently.
 // The workers share only immutable evidence and write disjoint slots.
 // Publish no partial result on an error or a changed entry.
@@ -49,7 +58,7 @@ func (l *layout) refresh(ctx context.Context, t *taken) bool {
 		dirs = append(dirs, dir)
 	}
 	seen := make([]observation, len(l.names))
-	workers := min(runtime.GOMAXPROCS(0), len(dirs))
+	workers := scanWorkers(len(dirs), runtime.GOMAXPROCS(0))
 	valid := make([]bool, workers)
 	var wg sync.WaitGroup
 	for worker := range workers {

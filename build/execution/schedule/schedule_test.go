@@ -296,7 +296,10 @@ func TestOnlyTheUnverifiedPartEntersTheQueue(t *testing.T) {
 		t.Fatal(order)
 	}
 	r := new(recorder)
-	g.Run(t.Context(), actions, 2, r, order, func(ctx context.Context, i int) map[string]execution.Held {
+	g.Run(t.Context(), actions, 2, r, order, func(ctx context.Context, i, offset int) map[string]execution.Held {
+		if order[offset] != i {
+			t.Fatal("replay offset does not match action")
+		}
 		return map[string]execution.Held{"out/cached": {}}
 	})
 	if got := sorted(r.ran); got != "after out/consumer; changed; consumer out/cached,out/changed" {
@@ -322,7 +325,7 @@ func (r *edgeRecorder) ReplayEdge(ctx context.Context, i int, needs []int, hande
 		}
 		return map[string]execution.Held{"lib": {}}, true
 	}
-	if i == 3 && len(handed) == 2 && handed[0].From.Name == "library" && handed[1].From.Name == "report" && handed[0].Replayed && !handed[1].Replayed {
+	if i == 3 && len(handed) == 2 && handed[0].From.Name == "library" && handed[1].From.Name == "report" && handed[0].Unchanged && !handed[1].Unchanged {
 		return map[string]execution.Held{"package": {}}, true
 	}
 	return nil, false

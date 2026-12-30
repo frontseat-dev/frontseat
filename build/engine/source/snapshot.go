@@ -59,7 +59,12 @@ type Snapshot struct {
 	// to as well, by another name, and from then on nothing is known of
 	// any file without looking at it again (Known).
 	wrote bool
+	// A read contradicted this snapshot even though the build did not
+	// write the file. Existing validation readers must stop sharing.
+	contradicted bool
 }
+
+func (s *Snapshot) reusableLocked() bool { return !s.wrote && !s.contradicted }
 
 // taken is one repository of a snapshot. What is listed, what is held
 // and the names change as the run reads and rewrites, under the
@@ -224,6 +229,9 @@ func (t *taken) walk(ctx context.Context, root *os.Root, from string, all bool, 
 		if complete != nil && t.layout != nil && at != start {
 			parent := path.Dir(name)
 			dir := t.layout.dirs[parent]
+			if dir.children == nil {
+				dir.children = make([]child, 0, 4)
+			}
 			dir.children = append(dir.children, child{name: entry.Name(), kind: entry.Type()})
 			t.layout.dirs[parent] = dir
 			recorded = &dir.children[len(dir.children)-1]
@@ -460,7 +468,7 @@ func reading(content *[]byte) func(*os.File) (string, int64, error) {
 // whether the file is there for the run. The file is read only where
 // nothing is known of it as it looks.
 func (s *Snapshot) Digest(ctx context.Context, repository, name string) (string, bool, error) {
-	was, found, err := s.askContext(ctx, repository, name, nil)
+	was, found, err := s.askContext(ctx, repository, name, nil, false)
 	return was.hash, found, err
 }
 
@@ -667,7 +675,11 @@ func (s *Snapshot) File(at string) (hash string, size int64, executable bool, er
 	if err != nil {
 		return "", 0, false, err
 	}
-	was, found, err := s.ask(repository, name, nil)
+	return s.fileValue(context.Background(), repository, name)
+}
+
+func (s *Snapshot) fileValue(ctx context.Context, repository, name string) (string, int64, bool, error) {
+	was, found, err := s.askContext(ctx, repository, name, nil, false)
 	if err != nil {
 		return "", 0, false, err
 	}
@@ -683,18 +695,21 @@ func (s *Snapshot) File(at string) (hash string, size int64, executable bool, er
 // one: what is asked about every file of every action, by the directory
 // of its repository (exec.FilesIn). The path is clean and local.
 func (s *Snapshot) FileIn(directory, name string) (hash string, size int64, executable bool, err error) {
+	return s.FileInContext(context.Background(), directory, name)
+}
+
+// FileInContext allows a cancelled request to leave a shared hash wait
+// or stop its own hash between reads.
+func (s *Snapshot) FileInContext(ctx context.Context, directory, name string) (string, int64, bool, error) {
 	repository, own := s.own(directory, name)
 	if !own {
-		return s.File(filepath.Join(directory, name))
+		var err error
+		repository, name, err = s.within(filepath.Join(directory, name))
+		if err != nil {
+			return "", 0, false, err
+		}
 	}
-	was, found, err := s.ask(repository, filepath.ToSlash(name), nil)
-	if err != nil {
-		return "", 0, false, err
-	}
-	if !found {
-		return "", 0, false, fmt.Errorf("%s: %w", path.Join(repository, filepath.ToSlash(name)), fs.ErrNotExist)
-	}
-	return was.hash, was.size, was.executable, nil
+	return s.fileValue(ctx, repository, filepath.ToSlash(name))
 }
 
 // Known returns what the run already holds of a file it listed and has
@@ -1318,10 +1333,16 @@ func (s *Snapshot) Ignores(repository, name string) bool {
 }
 
 func (s *Snapshot) ask(repository, name string, read func(*os.File) (hash string, size int64, err error)) (held, bool, error) {
-	return s.askContext(context.Background(), repository, name, read)
+	return s.askContext(context.Background(), repository, name, read, false)
 }
 
-func (s *Snapshot) askContext(ctx context.Context, repository, name string, read func(*os.File) (hash string, size int64, err error)) (held, bool, error) {
+// recheck validates a separate comparison. On untrusted storage the
+// run's earlier observation is a baseline, never proof of current bytes.
+func (s *Snapshot) recheck(ctx context.Context, repository, name string) (held, bool, error) {
+	return s.askContext(ctx, repository, name, nil, true)
+}
+
+func (s *Snapshot) askContext(ctx context.Context, repository, name string, read func(*os.File) (hash string, size int64, err error), validate bool) (held, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return held{}, false, err
 	}
@@ -1330,6 +1351,9 @@ func (s *Snapshot) askContext(ctx context.Context, repository, name string, read
 		return held{}, false, nil
 	}
 	key := path.Clean(filepath.ToSlash(name))
+	if !filepath.IsLocal(filepath.FromSlash(key)) {
+		return held{}, false, fmt.Errorf("reading %q: path escapes the repository", name)
+	}
 	if t.ignores.ignored(key, false) {
 		// Named or not, what the repository ignores is not there to the run.
 		return held{}, false, nil
@@ -1341,7 +1365,7 @@ func (s *Snapshot) askContext(ctx context.Context, repository, name string, read
 	}
 	for range asksAtMost {
 		when := s.knows(t, key)
-		found, there, err := s.once(ctx, t, repository, name, key, when, read)
+		found, there, err := s.once(ctx, t, repository, name, key, when, read, validate)
 		if err == nil {
 			return found, there, nil
 		}
@@ -1349,12 +1373,29 @@ func (s *Snapshot) askContext(ctx context.Context, repository, name string, read
 			continue
 		}
 		var changed *Changed
-		if errors.As(err, &changed) && s.knows(t, key) != when {
+		if errors.As(err, &changed) && !s.contradict(t, key, when) {
 			continue
 		}
 		return found, there, err
 	}
 	return held{}, false, fmt.Errorf("reading %s of the repository: it was rewritten each time it was read", key)
+}
+
+// contradict accepts a mismatch only if it still concerns the same
+// observation. Compare and invalidate together so our own invalidation
+// cannot trigger another read. Keep the digest as the comparison baseline.
+func (s *Snapshot) contradict(t *taken, key string, when knew) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.knowsLocked(t, key) != when {
+		return false
+	}
+	s.contradicted = true
+	if when.asked {
+		when.known.settled = false
+		t.held[key] = when.known
+	}
+	return true
 }
 
 // asksAtMost is how many times a file the run keeps rewriting is asked
@@ -1408,12 +1449,16 @@ func (s *Snapshot) endHash(t *taken, key string) {
 
 // once asks about a file, given what the run knew of it when the asking
 // began.
-func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key string, when knew, read func(*os.File) (hash string, size int64, err error)) (held, bool, error) {
+func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key string, when knew, read func(*os.File) (hash string, size int64, err error), validate bool) (held, bool, error) {
 	if when.absent {
 		// The run asked before and it was not there: to the run it is not.
 		return held{}, false, nil
 	}
 	known, asked := when.known, when.asked
+	if validate && asked && t.verify(known.looked) {
+		// Leave when intact for the comparison after the read.
+		known.settled = false
+	}
 	at := filepath.Join(t.directory, filepath.FromSlash(key))
 	if read == nil && when.listed {
 		if !asked && !t.verify(when.was) {
@@ -1532,7 +1577,6 @@ func (s *Snapshot) once(ctx context.Context, t *taken, repository, name, key str
 	}
 	found := kept{looked: now, settled: settled, held: held{hash: sum, size: size, executable: info.Mode()&0o100 != 0}}
 	if mine && when.known.held != found.held {
-		// Whatever was known of it is not so, for the next run either.
 		s.keeper.forget(at)
 		return held{}, false, &Changed{Repository: repository, Path: key}
 	}

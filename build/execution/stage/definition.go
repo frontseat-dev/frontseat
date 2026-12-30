@@ -3,8 +3,8 @@ package stage
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
-	"path/filepath"
 	"slices"
 	"sync"
 
@@ -61,29 +61,72 @@ func (e *Edits) Record(i int, a *plan.Action, inputs Inputs, repo, name string) 
 	return true
 }
 
-// Definitions belongs to one checked selection. Only the last comparison's
-// dependency closure survives. Snapshots and plugin calls stay outside it.
+// Definitions belongs to one checked selection. Only the last input comparison's
+// dependency closure survives. The live transaction owns the snapshot
+// and plugin callbacks.
 type Definitions struct {
-	mu     sync.Mutex
-	engine *dice.Engine[*comparison]
+	once   sync.Once
+	engine *dice.Engine[*batch]
 }
 
-type comparison struct {
-	edits    Edits
-	observed map[inputKey]Inputs
+// Comparisons owns the input and output queries for a single execution
+// attempt. Input projections are computed before scheduling starts.
+type Comparisons struct {
+	ctx   context.Context
+	graph *Definitions
+	once  sync.Once
+	tx    *dice.Transaction[*batch]
+	roots []actionDefinitionKey
+}
+
+// Transaction starts a revision lazily if only producer outputs changed.
+func (a *Comparisons) Transaction() *dice.Transaction[*batch] {
+	a.open(nil, nil)
+	return a.tx
+}
+
+func (a *Comparisons) open(input *batch, supply func(*dice.TransactionUpdater[*batch])) {
+	a.once.Do(func() {
+		g := a.graph
+		if input == nil {
+			// Output-only attempts have no input roots to retain. Closing
+			// one on the selection's engine would evict its verified inputs.
+			g = new(Definitions)
+		}
+		g.once.Do(func() { g.engine = dice.NewEngine[*batch]() })
+		u := g.engine.Updater(input)
+		if supply != nil {
+			supply(u)
+		}
+		tx, err := u.Commit(a.ctx)
+		if err == nil {
+			a.tx = tx
+		}
+	})
+}
+
+// Close releases the attempt's output comparisons after all workers join.
+// Preserve the staged inputs and projections reached by this selection.
+func (a *Comparisons) Close() {
+	a.once.Do(func() {}) // Closing an unused attempt must not open a transaction.
+	if a.tx != nil {
+		dice.CloseRetaining(a.tx, a.roots...)
+	}
 }
 
 type batch struct {
-	snapshot *source.Snapshot
-	excerpts plan.Excerpter
-	files    map[inputKey]map[string]struct{}
+	observations *source.ValidationBatch
+	snapshot     *source.Snapshot
+	excerpts     plan.Excerpter
+	files        map[inputKey]map[string]struct{}
 }
 
-// Invalidate compares each action with its staged values. Group only
+// Begin compares each action with its staged values. Group only
 // surviving readers, so full edits never trigger speculative plugin work.
-func (g *Definitions) Invalidate(ctx context.Context, s *source.Snapshot, excerpts plan.Excerpter, e Edits, changed map[int]bool) map[int]bool {
+func (g *Definitions) Begin(ctx context.Context, s *source.Snapshot, excerpts plan.Excerpter, e Edits, changed map[int]bool) (*Comparisons, map[int]bool) {
+	a := &Comparisons{ctx: ctx, graph: g}
 	if len(e) == 0 {
-		return changed
+		return a, changed
 	}
 	c := &batch{snapshot: s, excerpts: excerpts, files: make(map[inputKey]map[string]struct{})}
 	for i, d := range e {
@@ -100,49 +143,32 @@ func (g *Definitions) Invalidate(ctx context.Context, s *source.Snapshot, excerp
 		}
 	}
 	if len(c.files) == 0 {
-		return changed
+		return a, changed
 	}
-	current := &comparison{edits: e, observed: make(map[inputKey]Inputs, len(c.files))}
-	for k := range c.files {
-		values, err := c.read(ctx, k)
-		if err != nil {
-			break // Commit will reject the cancelled context.
+	c.observations = s.ValidationBatch(ctx)
+	defer c.observations.Close()
+	a.open(c, func(u *dice.TransactionUpdater[*batch]) {
+		for k := range c.files {
+			// A plugin can fail or its batch membership can change even
+			// when its files match. Recheck it once per attempt.
+			dice.Changed(u, k)
 		}
-		current.observed[k] = values
-	}
-
-	// Serialize only the in-memory revision. Overlapping builds can arrive
-	// in either order, so each supplies both sides of every comparison.
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.engine == nil {
-		g.engine = dice.NewEngine[*comparison]()
-	}
-	u := g.engine.Updater(current)
-	for k, names := range c.files {
-		for name := range names {
-			dice.Changed(u, projectionKey{k, name})
+		for i, d := range e {
+			if !changed[i] {
+				d.want = maps.Clone(d.want)
+				dice.ChangedTo(u, stagedKey(i), d)
+				a.roots = append(a.roots, actionDefinitionKey(i))
+			}
 		}
-	}
-	roots := make([]actionDefinitionKey, 0, len(e))
-	for i := range e {
-		if !changed[i] {
-			dice.Changed(u, stagedKey(i))
-			roots = append(roots, actionDefinitionKey(i))
-		}
-	}
-	tx, err := u.Commit(ctx)
+	})
 	var matches []bool
-	if err == nil {
-		// Plugin I/O is already complete. Batch the small in-memory
-		// comparisons on one worker and publish their results together.
-		matches, err = dice.ComputeMany(tx, roots, 1)
-		tx.Close()
-		// Even a cancelled comparison must release obsolete paths.
-		_ = dice.Retain(context.WithoutCancel(ctx), g.engine, roots...)
+	if a.tx != nil {
+		if values, err := dice.ComputeMany(a.tx, a.roots, 1); err == nil {
+			matches = values
+		}
 	}
-	for i, root := range roots {
-		if err == nil && matches[i] {
+	for i, root := range a.roots {
+		if i < len(matches) && matches[i] {
 			continue
 		}
 		if changed == nil {
@@ -150,32 +176,33 @@ func (g *Definitions) Invalidate(ctx context.Context, s *source.Snapshot, excerp
 		}
 		changed[int(root)] = true
 	}
-	return changed
+	return a, changed
 }
 
 // One batch per repository and plugin, shared by all its readers.
 type inputKey struct{ repository, plugin string }
 
-func (e *batch) read(ctx context.Context, k inputKey) (Inputs, error) {
-	dir := filepath.Join(e.snapshot.Root, filepath.FromSlash(e.snapshot.Paths[k.repository]))
+func (inputKey) Equal(a, b Inputs) bool { return maps.Equal(a, b) }
+
+func (k inputKey) Compute(ctx *dice.Computations[*batch]) (Inputs, error) {
+	e := ctx.Input
 	names := slices.Sorted(maps.Keys(e.files[k]))
 	files := make([]plan.Whole, 0, len(names))
 	runs := make([]bool, 0, len(names))
 	for _, name := range names {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		hash, size, executable, found, err := e.observations.File(ctx.Context, k.repository, name)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		file, executable, err := excerptFile(e.snapshot, dir, name)
-		if err != nil || file.Size > plan.ExcerptedAtMost {
-			continue
+		if err == nil && found && size <= plan.ExcerptedAtMost {
+			files = append(files, plan.Whole{Path: name, Hash: hash, Size: size})
+			runs = append(runs, executable)
 		}
-		files = append(files, file)
-		runs = append(runs, executable)
 	}
 	if len(files) == 0 || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	parts, err := cut(ctx, e.snapshot, e.excerpts, k.repository, k.plugin, files)
+	parts, err := cut(ctx.Context, e.snapshot, e.excerpts, k.repository, k.plugin, files)
 	if err != nil {
 		// Ordinary staging owns diagnostics and retries.
 		return nil, ctx.Err()
@@ -196,24 +223,23 @@ type projection struct {
 	available bool
 }
 
-func (k projectionKey) Compute(c *dice.Computations[*comparison]) (projection, error) {
-	v, ok := c.Input.observed[k.input][k.name]
-	return projection{v, ok}, nil
+func (k projectionKey) Compute(ctx *dice.Computations[*batch]) (projection, error) {
+	values, err := dice.Compute(ctx, k.input)
+	value, ok := values[k.name]
+	return projection{value, ok}, err
 }
 func (projectionKey) Equal(a, b projection) bool { return a == b }
 
 type stagedKey int
 
-func (k stagedKey) Compute(c *dice.Computations[*comparison]) (definition, error) {
-	d := c.Input.edits[int(k)]
-	d.want = maps.Clone(d.want)
-	return d, nil
+func (stagedKey) Compute(*dice.Computations[*batch]) (definition, error) {
+	return definition{}, errors.New("missing staged definition")
 }
 func (stagedKey) Equal(a, b definition) bool { return a.input == b.input && maps.Equal(a.want, b.want) }
 
 type actionDefinitionKey int
 
-func (k actionDefinitionKey) Compute(c *dice.Computations[*comparison]) (bool, error) {
+func (k actionDefinitionKey) Compute(c *dice.Computations[*batch]) (bool, error) {
 	d, err := dice.Compute(c, stagedKey(k))
 	if err != nil {
 		return false, err

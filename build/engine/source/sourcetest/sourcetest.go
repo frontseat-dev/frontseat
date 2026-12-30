@@ -11,6 +11,16 @@ import (
 	"github.com/frontseat-dev/frontseat/internal/testing/testfiles"
 )
 
+// Existing takes a snapshot of a repository using the given keeper.
+func Existing(t testing.TB, keeper *source.Keeper, root string) *source.Snapshot {
+	t.Helper()
+	s, err := keeper.Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // Taken writes each of files, named by its path beneath the repository
 // with slashes, to a directory of the test's own, and returns the
 // snapshot a run that begins now takes of that repository.

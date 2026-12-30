@@ -87,9 +87,9 @@ func TestATestItsPluginRefusesIsABuildThatFailed(t *testing.T) {
 		"refused":     {true, buildv1.Provenance_PROVENANCE_DAEMON, exitBuildFailure},
 		"the control": {false, buildv1.Provenance_PROVENANCE_EXECUTED, exitTestsFailed},
 	} {
-		r := &build{changed: make(chan struct{}), record: kept{}, state: &buildv1.Build{Counts: &buildv1.Counts{}}, tests: map[string]bool{}, results: map[string]*buildv1.ActionResult{}}
+		r := &build{record: kept{}, state: &buildv1.Build{Counts: &buildv1.Counts{}}, tests: map[string]bool{}, results: map[string]*buildv1.ActionResult{}}
 		action := test(c.refused)
-		r.planned([]plan.Action{action}, []plan.Action{action})
+		new(builds).planned(t.Context(), r, nil, nil, []plan.Action{action}, []string{action.Label.String()})
 		label := action.Label.String()
 		r.results[label] = &buildv1.ActionResult{Label: label, Outcome: buildv1.Outcome_OUTCOME_FAILED, Provenance: c.provenance}
 		if got := r.exitCode(); got != c.want {

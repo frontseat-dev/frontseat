@@ -3,9 +3,14 @@ package evaluate
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
@@ -21,6 +26,43 @@ func (s analysisFiles) Holding() any                    { return true }
 func (s analysisFiles) Holds(context.Context, any) bool { return false }
 func (s analysisFiles) InputChanges(context.Context, any) (map[string][]string, bool) {
 	return s.changes, true
+}
+
+func TestAnalysisTracksAnOptionalNamedFileThroughDICE(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	files := new(source.Keeper)
+	const name = ".settings/optional"
+	first := retainedTake(t, files, root)
+	observe := func(src Source, path string) pluginhost.Read {
+		t.Helper()
+		read, err := pluginhost.Observe(ctx, repositoryView{source: src}, pluginhost.Read{Import: "read", Argument: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return read
+	}
+	g := new(pluginSession).record(analysisRoot, []pluginCall{
+		{reads: []pluginhost.Read{observe(first, "./"+name)}},
+		{reads: []pluginhost.Read{observe(first, ".settings/other")}},
+	}, nil)
+	held := first.Holding()
+	retainedWrite(t, root, name, "new")
+	next := retainedTake(t, files, root)
+	changes, ok := next.InputChanges(ctx, held)
+	if !ok || !slices.Equal(changes[""], []string{name}) {
+		t.Fatalf("optional input forced global validation: %v %v", changes, ok)
+	}
+	if _, ok := plan.Since(ctx, next, held); ok {
+		t.Fatal("action staging confused a new input with a content edit")
+	}
+	var calls []int
+	same, err := g.validate(ctx, changes, false, nil, func(int) Source { return next }, func(i int) ([]pluginhost.Read, error) {
+		calls = append(calls, i)
+		return []pluginhost.Read{observe(next, "./"+name)}, nil
+	})
+	if err != nil || !same || !slices.Equal(calls, []int{0}) {
+		t.Fatalf("same %v, calls %v, error %v", same, calls, err)
+	}
 }
 
 func TestAnalysisGraphSharesReadsAndValidatesOnlyEditedFiles(t *testing.T) {
@@ -71,9 +113,13 @@ func TestAnalysisGraphPublishesEqualAnswersOnlyAfterValidation(t *testing.T) {
 	trace := &retainedTrace{structural: &trackedReads{repositories: []string{""}}, queries: []retainedQuery{q, {method: "Arrange", value: &answer{reads: []pluginhost.Read{{Import: "read", Argument: "missing"}}}}}}
 	retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// comment\n")
 	snap := retainedTake(t, files, root)
+	digests := 0
 	src := hintsOrderSource{Source: snap, hint: func(string, string) bool { return false }, digest: func(ctx context.Context, repo, path string) (string, bool, error) {
 		if path == "missing" {
 			return "", false, fail
+		}
+		if path == "m0000/go.mod" {
+			digests++
 		}
 		return snap.Digest(ctx, repo, path)
 	}}
@@ -81,6 +127,9 @@ func TestAnalysisGraphPublishesEqualAnswersOnlyAfterValidation(t *testing.T) {
 	ok, err := trace.same(t.Context(), src, p.answers, &count, &Work{})
 	if ok || !errors.Is(err, fail) || count != 1 || trace.queries[0].value != q.value {
 		t.Fatalf("published after failure: %v %v %d", ok, err, count)
+	}
+	if digests != 1 {
+		t.Errorf("checked the changed Analyze input %d times, want once", digests)
 	}
 	ok, err = trace.same(t.Context(), retainedTake(t, new(source.Keeper), root), p.answers, &count, &Work{})
 	if !ok || err != nil || count != 2 || trace.queries[0].value == q.value {
@@ -216,5 +265,55 @@ func TestUnchangedAnalysisDefersGraphUntilFirstEdit(t *testing.T) {
 	check(false)
 	if trace.session.engine == nil || src.reads["app/config"] != 1 {
 		t.Fatal(src.reads)
+	}
+}
+
+func TestAnalysisAndPlanValidateOneDigestPerSnapshot(t *testing.T) {
+	root := t.TempDir()
+	const file = "manifest"
+	retainedWrite(t, root, file, "one")
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(root, file), future, future); err != nil {
+		t.Fatal(err)
+	}
+	// Only a keeper configured for persistence reports untrusted filesystems.
+	files := source.OpenKeeper(filepath.Join(t.TempDir(), "state"), "test")
+	original := retainedTake(t, files, root)
+	digest, ok, err := original.Digest(t.Context(), "", file)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	reads := []pluginhost.Read{{Import: "read", Argument: file, Digest: digest, Found: true}}
+	trace := &retainedTrace{structural: &trackedReads{repositories: original.Repositories(), byRepository: map[string][]pluginhost.Read{"": reads}}}
+	ref := model.NewProjectRef("", "app", "tool")
+	plans, err := trace.session.plan(t.Context(), buildRoot, map[model.ProjectRef]*askedPlan{ref: {reads: reads}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &keptPlanning{plans: plans}
+	s := retainedTake(t, files, root)
+	ctx, finish := s.WithValidation(t.Context())
+	defer finish()
+	if ok, err := trace.same(ctx, s, nil, new(int), &Work{}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := k.holds(ctx, s, nil, nil, nil, &Work{}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	want := 1
+	if len(files.Unkept()) != 0 {
+		want = 2
+	}
+	if n := s.Hashed(); n != want {
+		t.Fatalf("hashed one manifest %d times, want %d", n, want)
+	}
+	guarded := retainedQuery{guarded: true, generated: []plan.GeneratedSource{{Directory: ".", Patterns: []string{file}}}}
+	if _, _, err := guarded.view(pluginInputs(s)).Digest(ctx, "", file); err == nil || !strings.Contains(err.Error(), "cannot read generated source") {
+		t.Fatalf("shared digest bypassed guard: %v", err)
+	}
+	retainedWrite(t, root, file, "two")
+	next := retainedTake(t, files, root)
+	if ok, err := trace.same(ctx, next, nil, new(int), &Work{}); ok || err != nil {
+		t.Fatalf("different snapshot reused an earlier digest: %v %v", ok, err)
 	}
 }

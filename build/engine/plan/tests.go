@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -55,44 +56,60 @@ func Tests(needed, asked []Action, targets []string) (runs, tests []Action, err 
 // the build makes reads it, and it holds the checkout to what it
 // generates. needed holds all that asked needs.
 func Untested(needed, asked []Action) (runs, kept []Action, err error) {
-	return (*Selection)(nil).Untested(needed, asked)
+	order := orderBuild(needed, asked)
+	return pickActions(needed, order.runs), pickActions(needed, order.kept), order.err
 }
 
 // Selection identifies one immutable set of actions and roots in their
 // original order. Requests own separate copies of those same actions.
 type Selection struct {
-	inputs  *DefinitionInputs
-	actions []Action
-	once    sync.Once
-	order   buildOrder
+	inputs     *DefinitionInputs
+	actions    []Action
+	once       sync.Once
+	order      buildOrder
+	rootLabels []string
 }
 
 type buildOrder struct {
-	runs, kept []int
-	err        error
+	needed, asked int
+	runs, kept    []int
+	err           error
 }
 
-// Untested shares only positions across requests with this selection.
-// A nil selection computes the order for this call alone.
-func (s *Selection) Untested(needed, asked []Action) ([]Action, []Action, error) {
-	var order buildOrder
-	if s == nil {
-		order = orderBuild(needed, asked)
-	} else {
-		s.once.Do(func() { s.order = orderBuild(needed, asked) })
-		order = s.order
-	}
-	pick := func(positions []int) []Action {
-		if len(positions) == 0 {
-			return nil
+// PrepareUntested defers copying the execution payloads and reports roots in request
+// order. Only the original selection can supply the positions in this order.
+func (s *Selection) PrepareUntested(needed, asked []Action) (func() []Action, []string, error) {
+	s.once.Do(func() {
+		s.order = orderBuild(needed, asked)
+		s.rootLabels = make([]string, len(s.order.kept))
+		for i, pos := range s.order.kept {
+			s.rootLabels[i] = needed[pos].Label.String()
 		}
-		out := make([]Action, len(positions))
-		for i, pos := range positions {
-			out[i] = needed[pos]
-		}
-		return out
+		s.order.kept = nil
+	})
+	order := s.order
+	if order.err != nil {
+		return nil, nil, order.err
 	}
-	return pick(order.runs), pick(order.kept), order.err
+	if order.needed != len(needed) || order.asked != len(asked) {
+		return nil, nil, fmt.Errorf("build order requires the original %d actions and %d roots", order.needed, order.asked)
+	}
+	return func() []Action {
+		runs := pickActions(needed, order.runs)
+		clonePayloads(runs)
+		return runs
+	}, slices.Clone(s.rootLabels), nil
+}
+
+func pickActions(actions []Action, positions []int) []Action {
+	if len(positions) == 0 {
+		return nil
+	}
+	out := make([]Action, len(positions))
+	for i, pos := range positions {
+		out[i] = actions[pos]
+	}
+	return out
 }
 
 func orderBuild(needed, asked []Action) buildOrder {
@@ -100,7 +117,7 @@ func orderBuild(needed, asked []Action) buildOrder {
 	if err != nil {
 		return buildOrder{err: err}
 	}
-	var order buildOrder
+	order := buildOrder{needed: len(needed), asked: len(asked)}
 	var roots []int
 	seen := make([]bool, len(needed))
 	var keep func(int)

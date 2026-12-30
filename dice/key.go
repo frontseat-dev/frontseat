@@ -5,6 +5,12 @@ import "context"
 // Key identifies an immutable computation over revision input I with result T.
 // Equality must imply interchangeability for every consumer. Keys must be
 // safe map keys and must never capture a snapshot or a computation context.
+//
+// A key may implement Valid(T) bool. A false result is usable within
+// the current live version. Its value and all dependent computations
+// expire when inputs change or the last reader closes. Errors always
+// bypass publication. ChangedTo supplies an explicit input and does
+// not call Valid.
 type Key[I, T any] interface {
 	comparable
 	Compute(*Computations[I]) (T, error)
@@ -42,6 +48,9 @@ type box[T any] struct{ value T }
 
 func (q query[I, T, K]) compute(c *Computations[I]) (any, error) {
 	v, err := q.k.Compute(c)
+	if valid, ok := any(q.k).(interface{ Valid(T) bool }); ok && err == nil {
+		c.reads.result.transient = !valid.Valid(v)
+	}
 	return box[T]{v}, err
 }
 
@@ -77,14 +86,14 @@ func ComputeJoin[I, T any, K Key[I, T]](c *Computations[I], keys []K) ([]T, erro
 	}
 	// Each worker writes a distinct slot. Only the parent appends to the
 	// dependency list, preserving the exact read order for revalidation.
-	deps := make([]edge[dependency[I]], len(keys))
+	deps := make([]edge[dependency[I], any], len(keys))
 	r.failed = r.worker.run(len(keys), func(w *worker[dependency[I], any], i int) error {
 		key := query[I, T, K]{keys[i]}
 		v, err := w.get(key)
 		if err != nil {
 			return err
 		}
-		deps[i] = edge[dependency[I]]{key, v.changed}
+		deps[i] = v.edge(key)
 		out[i] = v.value.(box[T]).value
 		return nil
 	})

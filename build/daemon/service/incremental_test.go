@@ -218,6 +218,34 @@ func TestAnImportEditDoesNotRelistAnIndependentWorkspaceModule(t *testing.T) {
 	}
 }
 
+// Returning to a previous set of imports can recover a listing while
+// consumers of the full file must still see the new body.
+func TestReturningImportsKeepFullFileReadersCurrent(t *testing.T) {
+	t.Parallel()
+	root := twoModules(t)
+	build := askedOfEachBuild(t, root)
+	build()
+	check := func(body string, want ...string) {
+		t.Helper()
+		write(t, root, "hello/main.go", "package main\n\n"+body+"\n")
+		slices.Sort(want)
+		if got := build(); !slices.Equal(got, want) {
+			t.Fatalf("after %q got %v, want %v", body, got, want)
+		}
+	}
+	full := []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint"}
+	list := append(slices.Clone(full), workerGraph("hello"), "//hello:go.list-dependencies")
+	check("import \"fmt\"\n\nfunc main() { fmt.Println(1) }", list...)
+	write(t, root, "other/main.go", "package main\n\nfunc main() { println(2) }\n")
+	check("func main() { println(3) }", append(slices.Clone(full),
+		"//other:go.compile", "//other:go.format", "//other:go.lint")...)
+	check("func main() { println(4) }", full...)
+	if got := build(); len(got) != 0 {
+		t.Fatalf("unchanged build ran %v", got)
+	}
+	check("import _ \"math/bits\"\n\nfunc main() {}", list...)
+}
+
 // The scripted grid marks its Go graphs incomplete. The complete listing
 // must still track an imported provider after the first listing is cached.
 func TestAnExpandedWorkspaceGraphTracksAnImplicitProvider(t *testing.T) {

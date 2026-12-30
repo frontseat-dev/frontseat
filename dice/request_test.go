@@ -127,3 +127,128 @@ func TestTypedParallelRootsShareWorkAndPreserveOrder(t *testing.T) {
 		}
 	})
 }
+
+type linkedRequest int
+
+func (k linkedRequest) Compute(c *Computations[*blockingInput]) (int, error) {
+	c.Input.started <- int(k)
+	switch k {
+	case 1, 2:
+		return Compute(c, blockingKey(7))
+	case 3, 4:
+		select {
+		case <-c.Input.release:
+		case <-c.Done():
+			return 0, c.Err()
+		}
+		return Compute(c, linkedRequest(7-k))
+	}
+	return 0, errors.New("bad request")
+}
+func (linkedRequest) Equal(a, b int) bool { return a == b }
+
+func TestConcurrentRequestsShareDependenciesAndCancelSeparately(t *testing.T) {
+	checkSharedDependency(t, false)
+}
+
+func TestOverlappingTransactionsShareLiveDependency(t *testing.T) {
+	checkSharedDependency(t, true)
+}
+
+func checkSharedDependency(t *testing.T, overlap bool) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		defer tx.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := make(chan error, 1)
+		second := make(chan int, 1)
+		go func() { _, err := ComputeContext(ctx, tx, linkedRequest(1)); first <- err }()
+		synctest.Wait()
+		peer := tx
+		if overlap {
+			var err error
+			peer, err = tx.engine.Updater(in).Commit(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+		}
+		go func() { v, _ := ComputeContext(t.Context(), peer, linkedRequest(2)); second <- v }()
+		synctest.Wait()
+		if len(in.started) != 3 || in.calls.Load() != 1 {
+			t.Fatalf("started %d computations, shared calls %d", len(in.started), in.calls.Load())
+		}
+		if overlap {
+			tx.Close()
+		} else {
+			cancel()
+		}
+		synctest.Wait()
+		if len(first) != 1 || !errors.Is(<-first, context.Canceled) {
+			t.Fatal("cancelled reader did not leave")
+		}
+		close(in.release)
+		if v := <-second; v != 7 || in.calls.Load() != 1 {
+			t.Fatalf("second got %d, calls %d", v, in.calls.Load())
+		}
+	})
+}
+
+func TestConcurrentRequestsDetectWaitCycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		defer tx.Close()
+		results := make(chan error, 2)
+		for _, k := range []linkedRequest{3, 4} {
+			go func() { _, err := ComputeContext(t.Context(), tx, k); results <- err }()
+		}
+		synctest.Wait()
+		if len(in.started) != 2 {
+			t.Fatal("independent requests did not overlap")
+		}
+		close(in.release)
+		synctest.Wait()
+		if len(results) != 2 {
+			t.Fatal("cycle deadlocked")
+		}
+		for range 2 {
+			if err := <-results; !errors.Is(err, ErrCycle) {
+				t.Fatal(err)
+			}
+		}
+		if v, err := ComputeContext(t.Context(), tx, blockingKey(5)); err != nil || v != 5 {
+			t.Fatal(v, err)
+		}
+	})
+}
+
+func TestQueuedRequestCanCancelBehindBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		defer tx.Close()
+		done := make(chan error, 2)
+		go func() { _, err := ComputeMany(tx, []blockingKey{1}, 1); done <- err }()
+		<-in.started
+		go func() { _, err := ComputeContext(t.Context(), tx, blockingKey(2)); done <- err }()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		failed := make(chan error, 1)
+		go func() { _, err := ComputeContext(ctx, tx, blockingKey(3)); failed <- err }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if len(failed) != 1 || !errors.Is(<-failed, context.Canceled) {
+			t.Error("queued cancellation waited for another request")
+		}
+		close(in.release)
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if in.calls.Load() != 2 {
+			t.Fatal("cancelled request ran")
+		}
+	})
+}

@@ -14,8 +14,10 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/cache"
+	"github.com/frontseat-dev/frontseat/build/execution/schedule"
 	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
 	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	"github.com/frontseat-dev/frontseat/internal/testing/testtelemetry"
@@ -70,17 +72,29 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(30 * time.Millisecond)
-		return takeRunSnapshot(t, keeper, root)
+		return sourcetest.Existing(t, keeper, root)
 	}
 	s := take("imports\nold", "plain", 0600)
 	if err := r.Run(t.Context(), s, actions, told(make(chan buildv1.Outcome, len(actions)))); err != nil {
 		t.Fatal(err)
 	}
+	output := func(hash string) []schedule.Handed {
+		return []schedule.Handed{{Left: map[string]execution.Held{"same": {Digest: execution.Digest{Hash: hash}}}}}
+	}
+	reads := schedule.NewOutputReads(output("a"))
 	check := func(body, other string, mode os.FileMode, changed bool) {
 		t.Helper()
 		_, a, err := r.prepare(t.Context(), take(body, other, mode), actions)
 		if err != nil {
 			t.Fatal(err)
+		}
+		defer a.comparisons.Close()
+		tx := a.comparisons.Transaction()
+		if tx == nil || !schedule.MatchOutputs(t.Context(), reads, output("a"), a.comparisons.Transaction) ||
+			schedule.MatchOutputs(t.Context(), reads, output("b"), a.comparisons.Transaction) ||
+			!schedule.MatchOutputs(t.Context(), schedule.NewOutputReads(output("b")), output("b"), a.comparisons.Transaction) ||
+			a.comparisons.Transaction() != tx {
+			t.Fatal("consumers of the same output path disagreed with their staged values")
 		}
 		if a.previous == nil || a.changed[0] != changed || !a.changed[1] || a.changed[2] != changed || a.changed[3] != changed {
 			t.Fatalf("changed %v, want excerpt, lint and provider=%v and full=true", a.changed, changed)
@@ -120,15 +134,6 @@ func TestStagingRechecksOnlyTheInputAnActionReceives(t *testing.T) {
 			t.Fatalf("body %q replayed %d actions, want %d", body, replayed, want)
 		}
 	}
-}
-
-func takeRunSnapshot(t *testing.T, keeper *source.Keeper, root string) *source.Snapshot {
-	t.Helper()
-	s, err := keeper.Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
 }
 
 type depfileGrid struct {
@@ -193,7 +198,7 @@ func testConfirmedInputs(t *testing.T, worker, compiler bool) {
 	}
 	time.Sleep(30 * time.Millisecond)
 	for range 2 {
-		if err := r.Run(t.Context(), takeRunSnapshot(t, keeper, root), actions, told(make(chan buildv1.Outcome, 1))); err != nil {
+		if err := r.Run(t.Context(), sourcetest.Existing(t, keeper, root), actions, told(make(chan buildv1.Outcome, 1))); err != nil {
 			t.Fatal(err)
 		}
 		kept := r.Staging.last.Load().keys[0].confirmed

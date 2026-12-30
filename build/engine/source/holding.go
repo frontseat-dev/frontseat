@@ -8,15 +8,16 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
 )
 
-// Holding records listing membership and settled reads for a retained plan.
-// A listed file with new metadata must prove it still has the same content
-// and executable bit. Without a prior read only identical metadata suffices.
+// Holding records listing membership and reads for a retained plan.
+// A listed file with new metadata or an unsettled read must prove it still
+// has the same content and executable bit.
 type Holding struct {
 	root         string
 	repositories map[string]heldIn
@@ -65,8 +66,8 @@ func sameLinks(a, b *[sha256.Size]byte) bool {
 
 // Holding is what the snapshot holds now, a *Holding, to be asked of a
 // later snapshot (Holds); nil where it cannot be held to one: where the
-// run has written, could not read a file, or read one before it had
-// settled, which may hold otherwise looking the same.
+// run has written, could not read a file, or read an unlisted file
+// before it settled.
 func (s *Snapshot) Holding() any {
 	if h := s.holding(); h != nil {
 		return h
@@ -78,7 +79,7 @@ func (s *Snapshot) Holding() any {
 func (s *Snapshot) holding() *Holding {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.wrote {
+	if !s.reusableLocked() {
 		return nil
 	}
 	h := &Holding{root: s.Root, repositories: make(map[string]heldIn, len(s.repositories))}
@@ -88,11 +89,13 @@ func (s *Snapshot) holding() *Holding {
 		}
 		in := heldIn{at: t.at, directory: t.directory, listed: inputsOf(t), named: map[string]held{}}
 		for name, known := range t.held {
-			if !known.settled {
-				return nil
-			}
-			if _, listed := t.listed[name]; !listed {
+			if as, listed := t.listed[name]; !listed {
+				if !known.settled {
+					return nil
+				}
 				in.named[name] = known.held
+			} else if known.looked != as {
+				return nil
 			}
 		}
 		for name := range t.absent {
@@ -151,13 +154,21 @@ func (s *Snapshot) CoversLookups(held any) bool {
 // has not yet read by name is read, as any read of the run reads it. A
 // snapshot that has written holds nothing it held before.
 func (s *Snapshot) Holds(ctx context.Context, held any) bool {
-	changes, ok := s.InputChanges(ctx, held)
+	changes, ok := s.inputChanges(ctx, held, false)
 	return ok && len(changes) == 0
 }
 
-// InputChanges reports all differing listed inputs relative to the original
-// holding, by repository. False means the changes cannot be localized.
+// InputChanges reports changed contents and explicit reads beneath hidden
+// directories, including a negative lookup that now succeeds. All observed
+// directory listings must still match.
 func (s *Snapshot) InputChanges(ctx context.Context, held any) (map[string][]string, bool) {
+	return s.inputChanges(ctx, held, true)
+}
+
+func (s *Snapshot) inputChanges(ctx context.Context, held any, collectNamed bool) (map[string][]string, bool) {
+	if v := s.validation(ctx); v != nil && v.status() != nil {
+		return nil, false
+	}
 	var changes map[string][]string
 
 	was, is := held.(*Holding)
@@ -165,9 +176,9 @@ func (s *Snapshot) InputChanges(ctx context.Context, held any) (map[string][]str
 		return nil, false
 	}
 	s.mu.Lock()
-	wrote := s.wrote
+	reuse := s.reusableLocked()
 	s.mu.Unlock()
-	if wrote || len(was.repositories) != len(s.repositories) {
+	if !reuse || len(was.repositories) != len(s.repositories) {
 		return nil, false
 	}
 	for repository, in := range was.repositories {
@@ -176,22 +187,25 @@ func (s *Snapshot) InputChanges(ctx context.Context, held any) (map[string][]str
 			return nil, false
 		}
 		files, ok := in.listed.matches(ctx, s, repository, t)
-		if len(files) > 0 {
-			if changes == nil {
-				changes = make(map[string][]string)
-			}
-			changes[repository] = files
-		}
 		if !ok {
 			return nil, false
 		}
+		// The plugin graph has a key for each named read, even a miss.
+		// Holds stops at the first mismatch to preserve the watch boundary.
+		changed := func(name string) bool {
+			if !collectNamed || !hidden(name) {
+				return false
+			}
+			files = append(files, name)
+			return true
+		}
 		for name, known := range in.named {
-			now, found, err := s.askContext(ctx, repository, name, nil)
-			if err != nil || !found || now != known {
+			now, found, err := s.recheck(ctx, repository, name)
+			if err != nil || (!found || now != known) && !changed(name) {
 				return nil, false
 			}
 		}
-		if !s.stillAbsent(ctx, repository, t, in.absent) {
+		if !s.checkAbsent(ctx, repository, t, in.absent, changed) {
 			return nil, false
 		}
 		for at, was := range in.listings {
@@ -200,15 +214,21 @@ func (s *Snapshot) InputChanges(ctx context.Context, held any) (map[string][]str
 				return nil, false
 			}
 		}
+		if len(files) > 0 {
+			if changes == nil {
+				changes = make(map[string][]string)
+			}
+			changes[repository] = files
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return changes, !s.wrote && ctx.Err() == nil
+	return changes, s.reusableLocked() && ctx.Err() == nil
 }
 
 // Check previously missing paths once per snapshot. Publish observations
 // in order so a failed comparison never expands the watch set past it.
-func (s *Snapshot) stillAbsent(ctx context.Context, repository string, t *taken, names []string) bool {
+func (s *Snapshot) checkAbsent(ctx context.Context, repository string, t *taken, names []string, changed func(string) bool) bool {
 	if len(names) == 0 {
 		return true
 	}
@@ -233,7 +253,7 @@ func (s *Snapshot) stillAbsent(ctx context.Context, repository string, t *taken,
 		if missing != nil && missing[i] && s.keep(t, name, knew{}, nil) {
 			continue
 		}
-		if _, found, err := s.askContext(ctx, repository, name, nil); err != nil || found {
+		if _, found, err := s.recheck(ctx, repository, name); err != nil || found && !changed(name) {
 			return false
 		}
 	}
@@ -253,20 +273,54 @@ func (t *taken) probeMissing(ctx context.Context, names []string) []bool {
 	defer root.Close()
 	missing := make([]bool, len(names))
 	var wg sync.WaitGroup
-	workers := min(runtime.GOMAXPROCS(0), len(names))
+	workers := scanWorkers(len(names), runtime.GOMAXPROCS(0))
 	for worker := range workers {
+		start, end := worker*len(names)/workers, (worker+1)*len(names)/workers
 		wg.Go(func() {
-			for i := worker; i < len(names) && ctx.Err() == nil; i += workers {
-				if t.ignores.ignored(names[i], false) {
-					continue
-				}
-				_, err := root.Lstat(filepath.FromSlash(names[i]))
-				missing[i] = errors.Is(err, fs.ErrNotExist)
-			}
+			t.probePaths(ctx, root, names[start:end], missing[start:end])
 		})
 	}
 	wg.Wait()
 	return missing
+}
+
+// Holdings sort paths. Check adjacent siblings through one confined
+// parent, keeping each result at its original position for publication.
+func (t *taken) probePaths(ctx context.Context, root *os.Root, names []string, missing []bool) {
+	for i := 0; i < len(names) && ctx.Err() == nil; {
+		dir, _ := path.Split(names[i])
+		end := i + 1
+		for end < len(names) {
+			next, _ := path.Split(names[end])
+			if next != dir {
+				break
+			}
+			end++
+		}
+		t.probeSiblings(ctx, root, dir, names[i:end], missing[i:end])
+		i = end
+	}
+}
+
+func (t *taken) probeSiblings(ctx context.Context, root *os.Root, dir string, names []string, missing []bool) {
+	offset := 0
+	if dir != "" && len(names) > 1 {
+		parent, err := root.OpenRoot(filepath.FromSlash(dir))
+		if err == nil {
+			defer parent.Close()
+			root, offset = parent, len(dir)
+		}
+	}
+	for i, name := range names {
+		if ctx.Err() != nil {
+			return
+		}
+		if t.ignores.ignored(name, false) {
+			continue
+		}
+		_, err := root.Lstat(filepath.FromSlash(name[offset:]))
+		missing[i] = errors.Is(err, fs.ErrNotExist)
+	}
 }
 
 // digestOfListing is a digest of a listing's names, sorted, and how each

@@ -222,7 +222,7 @@ func TestSupplyingEqualComputedValueDetachesOldDependencies(t *testing.T) {
 	in := &inputs{files: map[file]string{"selector": "x", "x": "abc"}}
 	tx, err := e.Updater(in).Commit(t.Context())
 	check(tx, err)
-	tx.Close()
+	original := tx
 	u := e.Updater(in)
 	ChangedTo(u, length{}, 3)
 	tx, err = u.Commit(t.Context())
@@ -230,9 +230,126 @@ func TestSupplyingEqualComputedValueDetachesOldDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx.Close()
+	original.Close()
 	delete(in.files, "x")
 	u = e.Updater(in)
 	Changed(u, file("x"))
 	tx, err = u.Commit(t.Context())
 	check(tx, err)
+}
+
+func TestOnlyLatestTransactionCanTrimItsGraphOnClose(t *testing.T) {
+	e := NewEngine[*inputs]()
+	open := func(names ...file) *Transaction[*inputs] {
+		t.Helper()
+		u := e.Updater(&inputs{})
+		for _, k := range names {
+			ChangedTo(u, k, string(k))
+		}
+		tx, err := u.Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	older := open("old")
+	newer := open("new", "discard")
+	CloseRetaining(older, file("old"))
+	CloseRetaining(newer, file("new"))
+	CloseRetaining(older, file("discard"))
+	next := open()
+	defer next.Close()
+	if v, err := Compute(next, file("new")); err != nil || v != "new" {
+		t.Fatal(v, err)
+	}
+	for _, k := range []file{"old", "discard"} {
+		if _, err := Compute(next, k); err == nil {
+			t.Fatalf("kept %s", k)
+		}
+	}
+}
+
+// As in Buck2's injected_values_refind_their_revisions, returning to an
+// asserted value restores the revision seen by a retained consumer.
+func TestRestoredInputSkipsConsumerThatMissedTheEdit(t *testing.T) {
+	e := NewEngine[*inputs]()
+	in := &inputs{}
+	set := func(size int) *Transaction[*inputs] {
+		t.Helper()
+		u := e.Updater(in)
+		ChangedTo(u, length{}, size)
+		return commitSnapshot(t, u)
+	}
+	check := func(tx *Transaction[*inputs], want bool, calls int) {
+		t.Helper()
+		got, err := Compute(tx, compile{})
+		if err != nil || got != want || in.builds != calls {
+			t.Fatalf("got %v, %v, builds %d, want %v, %d", got, err, in.builds, want, calls)
+		}
+	}
+	a := set(1)
+	check(a, false, 1)
+	b := set(2)
+	c := set(3)
+	restored := set(1)
+	check(restored, false, 1)
+	check(b, true, 2)
+	check(c, true, 3)
+	check(a, false, 3)
+	check(restored, false, 3)
+	check(set(4), true, 4)
+}
+
+type joinedFiles int
+
+func (joinedFiles) Compute(c *Computations[*inputs]) (string, error) {
+	c.Input.builds++
+	values, err := ComputeJoin(c, []file{"x", "y"})
+	if err != nil {
+		return "", err
+	}
+	return values[0] + values[1], nil
+}
+func (joinedFiles) Equal(a, b string) bool { return a == b }
+
+func TestRestorationRespectsEachParallelReadersRevision(t *testing.T) {
+	e := NewEngine[*inputs]()
+	in := &inputs{files: map[file]string{"x": "a", "y": "!"}}
+	tx, err := e.Updater(in).Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Compute(tx, file("x")); err != nil {
+		t.Fatal(err)
+	}
+	tx.Close()
+	set := func(value string) {
+		t.Helper()
+		u := e.Updater(in)
+		ChangedTo(u, file("x"), value)
+		tx, err = u.Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(reader joinedFiles, want string, calls int) {
+		t.Helper()
+		values, err := ComputeMany(tx, []joinedFiles{reader}, 2)
+		if err != nil || len(values) != 1 || values[0] != want || in.builds != calls {
+			t.Fatalf("reader %d got %v, %v, calls %d, want %s, %d", reader, values, err, in.builds, want, calls)
+		}
+	}
+	set("a")
+	read(1, "a!", 1)
+	tx.Close()
+	set("b")
+	read(2, "b!", 2)
+	tx.Close()
+	set("a")
+	read(1, "a!", 2)
+	read(2, "a!", 3)
+	CloseRetaining(tx, file("x"))
+	set("b")
+	read(1, "b!", 4)
+	tx.Close()
 }

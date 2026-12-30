@@ -190,18 +190,29 @@ func TestReadingAgainWhatARunReadStopsAtWhatIsNoFileAndWhenItIsCancelled(t *test
 		t.Fatal(err)
 	}
 	promptly("a pipe", holds(t.Context(), "pipe"), false)
-	huge, err := os.Create(filepath.Join(root, "huge"))
+	content := strings.Repeat("a", 2*part)
+	file := filepath.Join(root, "two-parts")
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Eight gibibytes, of which the disk holds none, and seconds to read.
-	if err := huge.Truncate(8 << 30); err != nil {
-		t.Fatal(err)
+	as := readAs{directory: root, name: "two-parts", hash: hashOf(content)}
+	if !as.holds(t.Context(), look(info)) {
+		t.Fatal("the complete reading should match")
 	}
-	_ = huge.Close()
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(50*time.Millisecond, cancel)
-	promptly("a huge file, cancelled while it is read", holds(ctx, "huge"), false)
+	defer cancel()
+	between := &asked{Context: ctx, each: func(times int) {
+		if times == 2 {
+			cancel()
+		}
+	}}
+	if hash, err := as.hashed(between, look(info)); !errors.Is(err, context.Canceled) || hash != "" {
+		t.Fatalf("cancelled reading returned hash %q and error %v", hash, err)
+	}
 }
 
 // nothing reads a file to its end, as every reader of a file beside a
@@ -379,6 +390,7 @@ func TestAFileThatCannotSettleIsReadAgainAndKeepsNothingElseFromBeingAnswered(t 
 // not holding what the run read. Here the look is taken the moment the
 // file was written. Control: the file written again is answered.
 func TestARunThatFailedTheMomentAfterAWriteDoubtsNothing(t *testing.T) {
+	UseDatedStorage(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root lists a directory it may not read")
 	}
@@ -436,6 +448,7 @@ func takenAt(t *testing.T, root string, clock func() time.Time) *Looks {
 // is made after it. Controls: with nothing written, nothing is
 // answered; the link itself led elsewhere is answered.
 func TestALinkAheadOfTheClockHoldsUpNothingElse(t *testing.T) {
+	UseDatedStorage(t)
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, root string)
 		want   []string
@@ -570,6 +583,7 @@ func TestAFileBesideIsHeldToTheBytesItsReaderUsed(t *testing.T) {
 // wait's clock is an hour behind the disk's. Control: made readable,
 // with other content, it is answered.
 func TestAFileBesideThatCouldNotBeReadIsAnsweredOnlyOnceItChanges(t *testing.T) {
+	UseDatedStorage(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root reads what it may not")
 	}
@@ -607,6 +621,7 @@ func TestAFileBesideThatCouldNotBeReadIsAnsweredOnlyOnceItChanges(t *testing.T) 
 // elsewhere again. Here the wait's clock is the moment the link was
 // made again. Control: the clock past that moment, it is answered.
 func TestALinkLedElsewhereIsAnsweredOnceItHasSettled(t *testing.T) {
+	UseDatedStorage(t)
 	root := t.TempDir()
 	testfiles.Write(t, filepath.Join(root, "app", "old.go"), "package main // old\n")
 	written, as := justWritten(t, filepath.Join(root, "app", "led.go"), "package main\n")
@@ -646,6 +661,7 @@ func TestALinkLedElsewhereIsAnsweredOnceItHasSettled(t *testing.T) {
 // reads them: each read whole through the look and the directory of
 // plugins held by its listing. It returns the look and each part's path.
 func parts(t *testing.T) (*Looks, map[string]string) {
+	UseDatedStorage(t)
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{"settings": "build.yaml", "a plugin": "plugins/go.wasm", "the authorities": "ca.pem", "the program": "program"}
@@ -752,6 +768,7 @@ func TestAPartOfADaemonWrittenAgainWithWhatItHeldIsAnsweredByNoWait(t *testing.T
 // one said to have changed at a time still to come, which never
 // settles, stays doubted, and is read again by every wait.
 func TestAPartReadBeforeItSettledIsReadAgainByTheFirstWaitAlone(t *testing.T) {
+	UseDatedStorage(t)
 	for name, behind := range map[string]time.Duration{
 		"settled once read again":                       0,
 		"the control, said to change at a time to come": time.Hour,
@@ -784,6 +801,7 @@ func TestAPartReadBeforeItSettledIsReadAgainByTheFirstWaitAlone(t *testing.T) {
 
 // beside is a file beside a tree, of the test's, holding settings.
 func beside(t *testing.T) string {
+	UseDatedStorage(t)
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "build.yaml")
 	testfiles.Write(t, file, "settings: AAAA\n")
@@ -1110,6 +1128,7 @@ func TestAReaderOfAFileBesideThatStopsBeforeItsEndIsRefused(t *testing.T) {
 // too, one read before it settled on a disk whose clock is ahead, which
 // no wait settles, is held to how it looks, and answered by no wait.
 func TestAFileBesideWhoseReaderFailedIsAnsweredOnceAndNotAgain(t *testing.T) {
+	UseDatedStorage(t)
 	failing := func(r io.Reader) error {
 		if err := nothing(r); err != nil {
 			return err
@@ -1235,6 +1254,7 @@ func TestAFileBesideThatChangedAsAWaitReadItAgainIsReadAgainLater(t *testing.T) 
 // written meanwhile. Control: nothing written as it is read, it holds
 // what was used.
 func TestAFileBesideWrittenAsAWaitReadItAgainIsReadAgainLater(t *testing.T) {
+	UseDatedStorage(t)
 	// Two parts of a reading (digest reads a part at a time).
 	held := strings.Repeat("A", part+part/4)
 	for name, written := range map[string]bool{
@@ -1358,6 +1378,7 @@ func readAndWritten(t *testing.T, between bool) (string, *Looks) {
 // meanwhile to it once it has read it to its end; Read is held to say
 // the hash of what the reader used. It says the file and the look.
 func readSettled(t *testing.T, on func(string) (string, bool), meanwhile func(file string)) (string, *Looks) {
+	UseDatedStorage(t)
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "build.yaml")
 	written, as := justWritten(t, file, "settings: these\n")

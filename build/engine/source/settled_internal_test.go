@@ -38,6 +38,7 @@ func asOnADiskWhoseClockDidNotMove(t *testing.T, run *Snapshot, file string) {
 // Control: what was read once the file had settled is gone by, as the
 // look then shows any write since, and the file is not read again.
 func TestAFileThatLooksAsItDidIsReadAgainWhereItHadNotSettled(t *testing.T) {
+	UseDatedStorage(t)
 	before := sha256.Sum256([]byte("as it is"))
 	for name, tc := range map[string]struct {
 		keeper  *Keeper
@@ -74,6 +75,7 @@ func TestAFileThatLooksAsItDidIsReadAgainWhereItHadNotSettled(t *testing.T) {
 // asked again once the moment has passed, the run reads the file once
 // more, finds it as it was, and goes by its look from then on.
 func TestWhatARunReadOfAFileSettles(t *testing.T) {
+	UseDatedStorage(t)
 	tree, file := one(t)
 	clock := later
 	keeper := &Keeper{now: func() time.Time { return clock() }}
@@ -99,6 +101,7 @@ func TestWhatARunReadOfAFileSettles(t *testing.T) {
 // began before the file had settled is of a file that had not, however
 // long the read took.
 func TestWhetherAFileHadSettledIsAskedBeforeItIsRead(t *testing.T) {
+	UseDatedStorage(t)
 	tree, _ := one(t)
 	clock := time.Now
 	keeper := &Keeper{now: func() time.Time { return clock() }}
@@ -123,6 +126,7 @@ func TestWhetherAFileHadSettledIsAskedBeforeItIsRead(t *testing.T) {
 // says it will be written an hour from now settles by when it changed,
 // and is not read for every ask until then.
 func TestAFileSettlesByWhenItChangedWhateverItSaysOfWhenItWasWritten(t *testing.T) {
+	UseDatedStorage(t)
 	for name, written := range map[string]time.Time{"long ago": time.Now().Add(-24 * time.Hour), "an hour from now": time.Now().Add(time.Hour)} {
 		t.Run(name, func(t *testing.T) {
 			_, file := one(t)

@@ -133,33 +133,63 @@ func TestABuildHoldsWhatGeneratesInPlaceOfEachProjectItReads(t *testing.T) {
 	}
 }
 
+func TestBuildOrderReportsRootsInRequestOrder(t *testing.T) {
+	action := func(name string) Action {
+		return Action{Label: model.Label{Name: name}, Declared: &pluginv1.Action{Name: name}}
+	}
+	a, b, test := action("a"), action("b"), action("test")
+	test.Declared.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
+	test.Needs = []model.Label{a.Label}
+	b.Needs = []model.Label{a.Label}
+	needed, asked := []Action{test, b, a}, []Action{b, test}
+	s := new(Selection)
+	for range 2 {
+		clone, kept, err := s.PrepareUntested(needed, asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs := clone()
+		if len(runs) != 2 || len(kept) != 2 ||
+			runs[0].Label != a.Label || runs[1].Label != b.Label ||
+			kept[0] != b.Label.String() || kept[1] != a.Label.String() || runs[0].Declared == a.Declared {
+			t.Fatalf("runs %v, roots %v, error %v", labels(runs), kept, err)
+		}
+		if _, _, err := s.PrepareUntested(runs, asked); err == nil {
+			t.Fatal("applied the original order to the filtered result")
+		}
+	}
+}
+
 func TestRetainedBuildOrderUsesThisRequestsActions(t *testing.T) {
 	compile := Action{Label: model.Label{Name: "compile"}, Declared: &pluginv1.Action{Name: "compile"}}
 	test := Action{Label: model.Label{Name: "test"}, Declared: &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}, Needs: []model.Label{compile.Label}}
 	report := Action{Label: model.Label{Name: "report"}, Needs: []model.Label{test.Label}}
 	needed := []Action{report, test, compile}
 	selection := new(Selection)
-	first, _, selectionErr := selection.Untested(needed, needed[1:2])
+	clone, _, selectionErr := selection.PrepareUntested(needed, needed[1:2])
 	if selectionErr != nil {
 		t.Fatal(selectionErr)
 	}
+	first := clone()
 	if len(first) != 1 || first[0].Label != compile.Label {
 		t.Fatal(labels(first))
 	}
 	next := CloneActions(needed)
 	first[0].Declared.Name = "changed by first request"
 	first[0].Label.Name = "changed"
-	runs, kept, selectionErr := selection.Untested(next, next[1:2])
+	clone, kept, selectionErr := selection.PrepareUntested(next, next[1:2])
 	if selectionErr != nil {
 		t.Fatal(selectionErr)
 	}
-	if len(runs) != 1 || len(kept) != 1 || runs[0].Declared != next[2].Declared || kept[0].Declared != next[2].Declared || runs[0].Declared.Name != "compile" || runs[0].Label.Name != "compile" {
+	runs := clone()
+	if len(runs) != 1 || len(kept) != 1 || runs[0].Declared == next[2].Declared || kept[0] != next[2].Label.String() || runs[0].Declared.Name != "compile" || runs[0].Label.Name != "compile" {
 		t.Fatal("retained actions escaped their request")
 	}
-	other, _, selectionErr := new(Selection).Untested(next, next[:1])
+	clone, _, selectionErr = new(Selection).PrepareUntested(next, next[:1])
 	if selectionErr != nil {
 		t.Fatal(selectionErr)
 	}
+	other := clone()
 	if labels(other) != labels([]Action{next[2], next[1], next[0]}) {
 		t.Fatal(labels(other))
 	}

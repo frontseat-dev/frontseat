@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/execution"
@@ -114,24 +115,28 @@ func TestAnActionThatGivesUpWaitingTakesTheEnvironmentFromNoOther(t *testing.T) 
 	root, p, action := pinnedGo(t, grid)
 	// The tool is installed first, so that both wait on the environment.
 	installedGo(t, p, root)
-	impatient, giveUp := context.WithCancel(context.Background())
-	var joined sync.WaitGroup
-	var gaveUp, waited error
-	joined.Go(func() { _, gaveUp = p.Use(impatient, action, "repo", []string{"go"}, false, nil) })
-	time.Sleep(10 * time.Millisecond)
-	joined.Go(func() { _, waited = p.Use(context.Background(), action, "repo", []string{"go"}, false, nil) })
-	time.Sleep(10 * time.Millisecond)
-	giveUp()
-	joined.Wait()
-	if !errors.Is(gaveUp, context.Canceled) {
-		t.Errorf("the action that gave up was told %v, want that it was cancelled", gaveUp)
-	}
-	if waited != nil {
-		t.Errorf("the action that waited was told %v", waited)
-	}
-	if asked := grid.asked.Load(); asked != 1 {
-		t.Errorf("the grid was asked %d times, want once", asked)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		impatient, giveUp := context.WithCancel(context.Background())
+		var joined sync.WaitGroup
+		var gaveUp, waited error
+		joined.Go(func() { _, gaveUp = p.Use(impatient, action, "repo", []string{"go"}, false, nil) })
+		synctest.Wait()
+		joined.Go(func() { _, waited = p.Use(context.Background(), action, "repo", []string{"go"}, false, nil) })
+		// Both callers must be waiting before cancellation. The fake grid's
+		// timer advances only once this goroutine blocks too.
+		synctest.Wait()
+		giveUp()
+		joined.Wait()
+		if !errors.Is(gaveUp, context.Canceled) {
+			t.Errorf("the action that gave up was told %v, want that it was cancelled", gaveUp)
+		}
+		if waited != nil {
+			t.Errorf("the action that waited was told %v", waited)
+		}
+		if asked := grid.asked.Load(); asked != 1 {
+			t.Errorf("the grid was asked %d times, want once", asked)
+		}
+	})
 }
 
 // An action that comes as the environment of its tools is being given

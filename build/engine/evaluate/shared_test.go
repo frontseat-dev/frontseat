@@ -1,6 +1,7 @@
 package evaluate
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -22,6 +23,47 @@ func goWorkspaceInputs(t *testing.T) (*pluginhost.Plugin, *pluginv1.Context, plu
 		"go.work":  "go 1.26\nuse (\n ./a\n ./b\n)\n",
 		"a/go.mod": "module example.com/a\n\ngo 1.26\n",
 		"b/go.mod": "module example.com/b\n\ngo 1.26\n",
+	}
+}
+
+type pausedWorkspace struct {
+	pluginhosttest.Files
+	started, resume chan struct{}
+}
+
+func (w pausedWorkspace) Read(ctx context.Context, name string) ([]byte, bool, error) {
+	if name == "go.work.sum" {
+		select {
+		case w.started <- struct{}{}:
+			<-w.resume
+		case <-w.resume:
+		}
+	}
+	return w.Files.Read(ctx, name)
+}
+
+func TestSharedPluginScopeDrainsOnlyAdmittedWork(t *testing.T) {
+	p, _, files := goWorkspaceInputs(t)
+	input := pausedWorkspace{files, make(chan struct{}), make(chan struct{})}
+	view := sharedSource{Source: input, scope: &sharedScope{ctx: t.Context()}}
+	done := make(chan error, 1)
+	run := func() error {
+		_, err := view.Compute(t.Context(), p, "go.work.sum")
+		return err
+	}
+	go func() { done <- run() }()
+	select {
+	case err := <-done:
+		t.Fatalf("finished before workspace read: %v", err)
+	case <-input.started:
+	}
+	view.scope.close()
+	close(input.resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil {
+		t.Fatal("closed plugin scope reopened")
 	}
 }
 

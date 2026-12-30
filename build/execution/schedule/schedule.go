@@ -31,9 +31,10 @@ const (
 // Ending is how an action ended and what it left, each thing by where it
 // sits in the workspace.
 type Ending struct {
-	replayed bool
-	Outcome  Outcome
-	Left     map[string]execution.Held
+	// Unchanged proves equality with the previous successful output set.
+	Unchanged bool
+	Outcome   Outcome
+	Left      map[string]execution.Held
 	// Err explains an execution error; an unsuccessful tool exit has an outcome
 	// but need not have a transport or staging error.
 	Err error
@@ -41,8 +42,8 @@ type Ending struct {
 
 // Handed is what one action left for an action that needs it.
 type Handed struct {
-	// Replayed proves the producer returned the previous attempt's values.
-	Replayed bool
+	// Unchanged means the producer returned the previous attempt's values.
+	Unchanged bool
 	// From is the action that left it.
 	From model.Label
 	// Left is what it left, each thing by where it sits in the workspace.
@@ -87,6 +88,14 @@ type Graph struct {
 	*dice.Topology[model.Label]
 }
 
+// GroupedClosure validates shared requirements in the action graph.
+type GroupedClosure[G comparable] = dice.GroupedClosure[model.Label, G]
+
+// Revalidate checks retained actions against the current build and cache.
+func Revalidate[G comparable, V any, S ~[]V](c GroupedClosure[G], direct map[int]bool, missing []int, group func(int) G, check func(int) (bool, error), pin func(int, func(int) int) (S, []int)) ([]int, S, []int, error) {
+	return dice.Revalidate(c, direct, missing, group, check, pin)
+}
+
 // Compile reuses the topology only if every action and ordered edge agrees.
 // The current attempt supplies all other properties, including Whole.
 func Compile(actions []plan.Action, previous *Graph) (*Graph, error) {
@@ -122,19 +131,20 @@ func (g *Graph) matches(actions []plan.Action) bool {
 // A miss must leave ordinary execution untouched.
 type edgeReplayer interface {
 	Candidate(i int) bool // under mu, only inspect immutable evidence
-	// When unchanged is true every producer replayed its prior outputs.
+	// When unchanged is true every producer returned identical outputs.
 	// In that case handed is omitted, even if producers left files.
 	ReplayEdge(ctx context.Context, consumer int, needs []int, handed []Handed, unchanged bool) (map[string]execution.Held, bool)
 }
 
 type attempt struct {
-	replay edgeReplayer
-	*Graph
+	history *History
+	equal   equalOutput
+	replay  edgeReplayer
+	*dice.Evaluation[model.Label, Ending]
 	ctx     context.Context
 	actions []plan.Action
 	tasks   []context.Context
 	runner  Runner
-	ends    []Ending
 
 	// A worker owns its action until it publishes its ending under mu.
 	// Only ready consumers can read that ending outside the lock.
@@ -142,8 +152,6 @@ type attempt struct {
 	workers             sync.WaitGroup
 	ready, whole, skips []int
 	free, large         int
-	complete            []bool
-	cursor              []int
 }
 
 // All runs the actions used to compile g, with fresh state for each attempt.
@@ -153,13 +161,18 @@ func (g *Graph) All(ctx context.Context, actions []plan.Action, atOnce int, runn
 
 // Run reports a validated, dependency-closed set of successes directly.
 // Only the remainder needs dispatch. Each attempt owns its spans and results.
-func (g *Graph) Run(ctx context.Context, actions []plan.Action, atOnce int, runner Runner, verified []int, replay func(context.Context, int) map[string]execution.Held) {
-	n := len(actions)
-	a := &attempt{Graph: g, ctx: ctx, actions: actions, tasks: g.traceTasks(ctx, actions), runner: runner,
-		ends: make([]Ending, n), complete: make([]bool, n), cursor: make([]int, n),
-		free: atOnce, large: min(atOnce, runtime.GOMAXPROCS(0))}
+func (g *Graph) Run(ctx context.Context, actions []plan.Action, atOnce int, runner Runner, verified []int, replay func(context.Context, int, int) map[string]execution.Held) {
+	g.RunRetained(ctx, actions, atOnce, runner, verified, replay, nil, nil)
+}
+
+// RunRetained advances the exact snapshot supplied by the build. The
+// callback receives canonical outputs before consumers can observe them.
+func (g *Graph) RunRetained(ctx context.Context, actions []plan.Action, atOnce int, runner Runner, verified []int, replay func(context.Context, int, int) map[string]execution.Held, previous *History, equal equalOutput) *History {
+	a := &attempt{history: previous, equal: equal, ctx: ctx, actions: actions, tasks: g.traceTasks(ctx, actions), runner: runner,
+		Evaluation: dice.NewEvaluation(g.Topology, successful),
+		free:       atOnce, large: min(atOnce, runtime.GOMAXPROCS(0))}
 	a.replay, _ = runner.(edgeReplayer)
-	for _, i := range verified {
+	for offset, i := range verified {
 		if ctx.Err() != nil {
 			break
 		}
@@ -167,34 +180,25 @@ func (g *Graph) Run(ctx context.Context, actions []plan.Action, atOnce int, runn
 		if a.tasks != nil {
 			task = a.tasks[i]
 		}
-		a.ends[i] = Ending{Outcome: Passed, Left: replay(task, i), replayed: true}
-		a.complete[i] = true
+		end := Ending{Outcome: Passed, Left: replay(task, i, offset), Unchanged: true}
+		a.Seed(i, end)
 		if a.tasks != nil {
-			endTask(task, a.ends[i])
+			endTask(task, end)
 		}
 	}
-	for i := range actions {
-		if a.complete[i] {
-			a.cursor[i] = len(g.Needs(i))
-			continue
-		}
-		if len(g.Needs(i)) == 0 {
-			a.enqueue(i)
-		} else if len(verified) > 0 {
-			a.advance(i, nil)
-		}
-	}
+	a.Start(a.enqueue)
 	a.mu.Lock()
 	a.dispatch()
 	a.mu.Unlock()
 	a.workers.Wait()
 	if a.tasks != nil {
 		for i := range actions {
-			if !a.complete[i] {
+			if !a.Complete(i) {
 				endTask(a.tasks[i], Ending{})
 			}
 		}
 	}
+	return a.Snapshot()
 }
 
 func (a *attempt) enqueue(i int) {
@@ -240,12 +244,12 @@ func (a *attempt) dispatch() {
 func (a *attempt) work(i int) {
 	var pending []int
 	for {
-		a.run(i)
+		end := a.run(i)
 		a.mu.Lock()
-		if a.actions[i].Whole && !a.blocked(i) {
+		if _, blocked := a.BlockedBy(i); a.actions[i].Whole && !blocked {
 			a.large++
 		}
-		pending = a.publish(i, pending)
+		pending = a.publish(i, end, pending)
 		// Keep this worker's permit while walking the chain. Give other
 		// workers any ordinary work before checking edges outside mu.
 		for len(pending) > 0 && a.ctx.Err() == nil {
@@ -253,10 +257,10 @@ func (a *attempt) work(i int) {
 			pending = pending[:len(pending)-1]
 			a.dispatch()
 			a.mu.Unlock()
-			hit := a.replayEdge(j)
+			replayed, hit := a.replayEdge(j)
 			a.mu.Lock()
 			if hit {
-				pending = a.publish(j, pending)
+				pending = a.publish(j, replayed, pending)
 			} else {
 				a.enqueue(j)
 			}
@@ -276,104 +280,70 @@ func (a *attempt) work(i int) {
 
 // publish advances consumers under mu. The worker owns every newly
 // ready candidate until it publishes a hit or enqueues a miss.
-func (a *attempt) publish(i int, pending []int) []int {
-	a.complete[i] = true
-	for _, j := range a.Users(i) {
-		a.advance(j, &pending)
-	}
+func (a *attempt) publish(i int, end Ending, pending []int) []int {
+	a.Publish(i, end, func(j int) {
+		if _, blocked := a.BlockedBy(j); blocked {
+			a.skips = append(a.skips, j)
+		} else if a.replay != nil && a.replay.Candidate(j) {
+			pending = append(pending, j)
+		} else {
+			a.enqueue(j)
+		}
+	})
 	return pending
 }
 
-func (a *attempt) replayEdge(i int) bool {
+func (a *attempt) replayEdge(i int) (Ending, bool) {
 	ctx := a.ctx
 	if a.tasks != nil {
 		ctx = a.tasks[i]
 	}
-	unchanged := a.DependenciesMatch(i, func(j int) bool { return a.ends[j].replayed })
+	unchanged := a.DependenciesMatch(i, func(j int) bool { return a.Value(j).Unchanged })
 	var handed []Handed
 	if !unchanged {
-		handed = a.handed(i)
+		var err error
+		handed, err = a.handed(i)
+		if err != nil {
+			return Ending{}, false
+		}
 	}
 	if ctx.Err() != nil {
-		return false
+		return Ending{}, false
 	}
 	left, ok := a.replay.ReplayEdge(ctx, i, a.Needs(i), handed, unchanged)
-	if ok {
-		a.ends[i] = Ending{Outcome: Passed, Left: left, replayed: true}
-		if a.tasks != nil {
-			endTask(ctx, a.ends[i])
-		}
+	if !ok {
+		return Ending{}, false
 	}
-	return ok
+	end := Ending{Outcome: Passed, Left: left, Unchanged: true}
+	if a.tasks != nil {
+		endTask(ctx, end)
+	}
+	return end, true
 }
 
-// A cursor past the end marks a consumer released by an earlier failure.
-// Its remaining prerequisites may still be running.
-func (a *attempt) blocked(i int) bool { return a.cursor[i] > len(a.Needs(i)) }
-
-// advance runs under mu. Check each dependency once in declared order,
-// even when completions arrive out of order.
-func (a *attempt) advance(i int, pending *[]int) {
-	for a.cursor[i] < len(a.Needs(i)) {
-		j := a.Needs(i)[a.cursor[i]]
-		if !a.complete[j] {
-			return
-		}
-		if a.ends[j].Outcome != Passed {
-			a.cursor[i] = len(a.Needs(i)) + 1
-			a.skips = append(a.skips, i)
-			return
-		}
-		a.cursor[i]++
-		if a.cursor[i] == len(a.Needs(i)) {
-			if pending != nil && a.replay != nil && a.replay.Candidate(i) {
-				*pending = append(*pending, i)
-			} else {
-				a.enqueue(i)
-			}
-		}
-	}
-}
-
-func (a *attempt) run(i int) {
+func (a *attempt) run(i int) (end Ending) {
 	ctx := a.ctx
 	if a.tasks != nil {
 		ctx = a.tasks[i]
-		defer func() { endTask(ctx, a.ends[i]) }()
+		defer func() { endTask(ctx, end) }()
 	}
 	if ctx.Err() != nil {
-		return
+		return end
 	}
-	if a.blocked(i) {
-		for _, j := range a.Needs(i) {
-			end := a.ends[j]
-			if end.Outcome == Unreached || ctx.Err() != nil {
-				return
-			}
-			if end.Outcome != Passed {
-				a.ends[i].Outcome = Skipped
-				a.runner.Skip(a.actions[i], a.actions[j].Label, end.Outcome)
-				return
-			}
+	if j, blocked := a.BlockedBy(i); blocked {
+		outcome := a.Value(j).Outcome
+		if outcome != Unreached {
+			end.Outcome = Skipped
+			a.runner.Skip(a.actions[i], a.actions[j].Label, outcome)
 		}
-		return
+		return end
 	}
-	handed := a.handed(i)
-	if ctx.Err() == nil {
-		a.ends[i] = a.runner.Run(ctx, a.actions[i], handed)
+	end, same := a.Resolve(i, a.history, a.compute, sameOutputs)
+	if same {
+		end.Unchanged = true
 	}
-}
-
-func (a *attempt) handed(i int) []Handed {
-	var handed []Handed
-	for _, j := range a.Needs(i) {
-		end := a.ends[j]
-		if len(end.Left) > 0 {
-			if handed == nil {
-				handed = make([]Handed, 0, len(a.Needs(i)))
-			}
-			handed = append(handed, Handed{From: a.actions[j].Label, Left: end.Left, Replayed: end.replayed})
-		}
+	if same && a.equal != nil {
+		a.equal(i, end.Left)
 	}
-	return handed
+	return end
 }

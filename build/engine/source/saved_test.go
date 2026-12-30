@@ -113,6 +113,7 @@ func TestWhatAKeeperKnewIsKnownAfterTheDaemonStartsAgain(t *testing.T) {
 // file as long and written at the same time, moved into its place. When
 // it last changed is the disk's to say, and says it.
 func TestAFileChangedWhileNoDaemonRanIsReadHoweverItIsMadeToLook(t *testing.T) {
+	source.UseDatedStorage(t)
 	for name, change := range map[string]func(t *testing.T, file string, written os.FileInfo){
 		"written again in place": func(t *testing.T, file string, _ os.FileInfo) {
 			write(t, file, "INSIDE")
@@ -156,6 +157,7 @@ func TestAFileChangedWhileNoDaemonRanIsReadHoweverItIsMadeToLook(t *testing.T) {
 // gone by after a restart than before one: the daemon started again
 // reads it.
 func TestAFileReadBeforeItSettledIsReadAgainAfterARestart(t *testing.T) {
+	source.UseDatedStorage(t)
 	tree := repository(t)
 	inside := filepath.Join(tree.Root, "inside")
 	// Read at once, before the moment its times are told in has passed.
@@ -251,6 +253,7 @@ func TestAKeeperNoRunOfWhichBeganSavesNothingOverWhatWasSaved(t *testing.T) {
 // is written there. The control is the same keeper saved in a directory
 // of its own.
 func TestAKeeperIsSavedForItsUserAloneAndNeverAmongTheFilesItKeeps(t *testing.T) {
+	source.UseDatedStorage(t)
 	tree := repository(t)
 	inside := filepath.Join(tree.Root, "inside")
 	settled()

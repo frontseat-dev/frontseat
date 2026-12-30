@@ -17,6 +17,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/build/engine/source"
 	"github.com/frontseat-dev/frontseat/common/record"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
@@ -218,6 +219,9 @@ type askedPlan struct {
 	key       []byte
 	answer    *pluginv1.PlanResponse
 	reads     []pluginhost.Read
+	slot      int // position of this call in keptPlanning.rested
+	// Reads that determined which further evaluations were requested.
+	earlier []pluginhost.Read
 }
 
 // planAnswer is a project's Plan, as it was last asked and answered.
@@ -385,11 +389,18 @@ func (p *planner) run(ctx context.Context) error {
 				*p.universe = fresh.Actions
 			}
 			left := p.evaluate(ctx, due)
+			if err := snapshotError(due, left); err != nil {
+				return err
+			}
 			// One that did not run for want of a producer of what is
 			// generated, given it whole for the whole repository alone,
 			// runs again without it, as if it could not be built.
 			if again := withoutFailedProducers(due, left); len(again) > 0 {
-				for label, evaluated := range p.evaluate(ctx, again) {
+				retried := p.evaluate(ctx, again)
+				if err := snapshotError(again, retried); err != nil {
+					return err
+				}
+				for label, evaluated := range retried {
 					left[label] = evaluated
 				}
 			}
@@ -753,7 +764,11 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 		// Counted as Analyze's answers are: a run of a program or a
 		// release says the plugins it asked to plan as a build does.
 		p.out.count(a.again)
-		p.reads[a.ref] = &askedPlan{request: a.request, key: a.encoded, answer: a.answer, reads: a.reads}
+		call := &askedPlan{request: a.request, key: a.encoded, answer: a.answer, reads: a.reads}
+		if prior := p.reads[a.ref]; prior != nil {
+			call.earlier = append(prior.earlier, prior.reads...)
+		}
+		p.reads[a.ref] = call
 		found := p.st.projects[a.ref]
 		merged, err := pluginhost.CheckPlan(a.ref.Plugin, found.project, a.answer)
 		if err != nil {
@@ -1109,7 +1124,8 @@ func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin,
 	}
 	var universe []plan.Action
 	evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
-		return grid(ctx, src, universe, evaluations)
+		_, left, _ := grid.run(ctx, src, universe, evaluations)
+		return left
 	}
 	_, err = plannedReads(ctx, src, plugins, answers, &out, evaluator, &universe)
 	return out, err
@@ -1117,4 +1133,18 @@ func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin,
 
 func (p *planner) needsPlan(ref model.ProjectRef) bool {
 	return p.failed[ref] == "" && (p.demand == nil || p.demand[ref])
+}
+
+// A stale input invalidates the run's snapshot, even if the project whose
+// tool discovered it is outside the final selection. Preserve the cause.
+func snapshotError(actions []plan.Action, results map[model.Label]Evaluated) error {
+	for i := range actions {
+		if err := results[actions[i].Label].Failed; err != nil {
+			var changed *source.Changed
+			if errors.As(err, &changed) {
+				return err
+			}
+		}
+	}
+	return nil
 }

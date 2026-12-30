@@ -6,6 +6,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	"github.com/frontseat-dev/frontseat/common/record"
+	"github.com/frontseat-dev/frontseat/dice"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
@@ -17,6 +18,7 @@ type projectionKind uint8
 const (
 	projectProjects projectionKind = iota + 1
 	projectPlan
+	projectUntested
 	projectFacts
 	// projectPlanned is the facts of the whole workspace as a build of it
 	// plans them: each project with an evaluation planned from what it
@@ -41,10 +43,16 @@ type Work struct {
 
 // BuildPlan is the owned execution selection and observations of this request.
 type BuildPlan struct {
+	// Version orders retained results of this request, even on a reused selection.
+	Version dice.Version
 	// Selection identifies the immutable plan from which these actions
 	// were copied. It changes whenever the selection is rebuilt.
 	Selection     *plan.Selection
 	Needed, Asked []plan.Action
+	// Untested supplies CloneUntested and Roots in place of Needed and
+	// Asked. Each call gives the caller private, mutable actions.
+	CloneUntested func() []plan.Action
+	Roots         []string
 	// Publishes are the actions of the workspace that publish, whatever
 	// the build was pointed at: no build runs them, and a release does.
 	Publishes []plan.Action
@@ -70,11 +78,14 @@ type BuildPlan struct {
 // projectionResult is one request's own result: the work the request did,
 // and the projection it asked for.
 type projectionResult struct {
-	selection *plan.Selection
-	work      Work
-	facts     Evaluation
-	projects  *buildv1.ListProjectsResponse
-	plan      selectedPlan
+	version       dice.Version
+	cloneUntested func() []plan.Action
+	roots         []string
+	selection     *plan.Selection
+	work          Work
+	facts         Evaluation
+	projects      *buildv1.ListProjectsResponse
+	plan          selectedPlan
 	// publishes are the request's own copies of the actions that
 	// publish, of the whole evaluation.
 	publishes []plan.Action
