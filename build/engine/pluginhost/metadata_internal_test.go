@@ -64,6 +64,37 @@ func TestEmbeddedProviderIsolatedPerManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("split overflowing replies", func(t *testing.T) {
+		// For each one-byte request, echo its byte padded to 2 MiB.
+		// Two replies fit individually but their framing exceeds the limit.
+		const expand = "\x41\x20\x40\x00\x1a" + // grow memory by 32 pages
+			"\x41\x00\x41\x10\x36\x02\x00" + // iov.base=16
+			"\x03\x40" + // loop
+			"\x41\x04\x41\x05\x36\x02\x00" + // iov.len=5
+			"\x41\x00\x41\x00\x41\x01\x41\x08\x10\x00\x1a" + // fd_read
+			"\x41\x08\x28\x02\x00\x45\x04\x40\x0f\x0b" + // return at EOF
+			"\x41\x10\x41\x80\x80\x80\x01\x36\x02\x00" + // frame length
+			"\x41\x04\x41\x84\x80\x80\x01\x36\x02\x00" + // iov.len=2 MiB+4
+			"\x41\x01\x41\x00\x41\x01\x41\x08\x10\x01\x1a" + // fd_write
+			"\x0c\x00\x0b" // repeat
+		p, err := load(metadataFixture(expand))
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := []manifestInput{{"first", []byte("a")}, {"second", []byte("b")}}
+		if _, err := p.parseBatch(t.Context(), "echo", batch); !errors.Is(err, errMetadataOverflow) {
+			t.Fatalf("combined replies: %v", err)
+		}
+		if err := p.warmBatch(t.Context(), "echo", batch); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range batch {
+			got, ok := p.providers["echo"].cached(item.digest)
+			if !ok || len(got) != 2<<20 || got[0] != item.content[0] {
+				t.Fatalf("wrong cached reply for %s (size %d)", item.digest, len(got))
+			}
+		}
+	})
 	t.Run("excerpt provider contract", func(t *testing.T) {
 		req := &pluginv1.ExcerptRequest{Files: []*pluginv1.File{{Path: "a", Content: []byte("first")}, {Path: "b", Content: []byte("second")}}}
 		delegated := func(path, name string) *pluginv1.FileExcerpt {
