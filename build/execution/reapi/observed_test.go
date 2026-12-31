@@ -1182,9 +1182,7 @@ func TestObservedExactHitRequiresSuccess(t *testing.T) {
 func TestNativeSetupRequiresContentRead(t *testing.T) {
 	for _, read := range []string{"missing", "metadata", "changed", "matching"} {
 		t.Run(read, func(t *testing.T) {
-			grid := &reapitest.Keeping{}
-			client := served(t, grid)("frontseat/b")
-			recording(t, grid)
+			grid, _, client := recordingDaemon(t)
 			action := compiling(t, map[string]string{"read.txt": "read"})
 			action.Platform["given"] = "worker-digest"
 			action.Told = composeSetup(t)
@@ -1210,9 +1208,7 @@ func TestNativeSetupRequiresContentRead(t *testing.T) {
 }
 
 func TestRemoteSetupRequiresScriptRead(t *testing.T) {
-	grid := &reapitest.Keeping{}
-	client := served(t, grid)("frontseat/b")
-	recording(t, grid)
+	grid, _, client := recordingDaemon(t)
 	action := compiling(t, map[string]string{"read.txt": "read"})
 	action.Told = composeSetup(t)
 	wire := action
