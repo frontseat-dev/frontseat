@@ -17,9 +17,22 @@ const setupFile = ".frontseat/action.sh"
 // Keep the working directory and output paths in the REAPI command. Only
 // the worker knows the absolute path at which it materializes the root.
 func (g *Grid) portable(a execution.Action) bool {
-	// The upstream runner executes the command verbatim on either
-	// filesystem. A service runner owns setup in its prepared roots.
-	return a.Told != nil && len(a.Prepared) == 0 && a.Platform[execution.RunnerProperty] == ""
+	// A worker advertising the confiner's given digest consumes ActionFile
+	// itself. Running the script as well would redirect its private TMPDIR
+	// onto the input mount, which may discard file permissions.
+	return a.Told != nil && len(a.Prepared) == 0 &&
+		a.Platform[execution.RunnerProperty] == "" && a.Platform["given"] == ""
+}
+
+// setupPath names the file whose contents determine the command's environment.
+func (g *Grid) setupPath(a execution.Action) string {
+	if a.Told == nil {
+		return ""
+	}
+	if g.portable(a) {
+		return setupFile
+	}
+	return confine.ActionFile
 }
 
 func (g *Grid) wireCommand(a execution.Action) *repb.Command {

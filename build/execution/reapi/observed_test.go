@@ -22,6 +22,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/execution"
 	"github.com/frontseat-dev/frontseat/build/execution/reapi"
 	"github.com/frontseat-dev/frontseat/build/execution/reapi/reapitest"
+	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
 // compiling is an observed action given two files, of which it reads
@@ -1175,6 +1176,36 @@ func TestObservedExactHitRequiresSuccess(t *testing.T) {
 		if got.Cached != (code == 0) || got.ExitCode != 0 {
 			t.Errorf("cached exit %d returned cached=%v exit=%d", code, got.Cached, got.ExitCode)
 		}
+	}
+}
+
+func TestNativeSetupRequiresContentRead(t *testing.T) {
+	for _, read := range []string{"missing", "metadata", "changed", "matching"} {
+		t.Run(read, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			client := served(t, grid)("frontseat/b")
+			recording(t, grid)
+			action := compiling(t, map[string]string{"read.txt": "read"})
+			action.Platform["given"] = "worker-digest"
+			action.Told = composeSetup(t)
+			record := readAs("read")
+			if read != "missing" {
+				content := string(action.Told)
+				if read == "changed" {
+					content += " "
+				}
+				setup := fileOf(confine.ActionFile, content)
+				setup.GetFile().MetadataOnly = read == "metadata"
+				record.Lookups = append(record.Lookups, setup)
+			}
+			(&seeing{grid: grid, records: true}).kept(t, "frontseat/b", action, candidate{record: record})
+			if got := executed(t, client, action).Cached; got != (read == "matching") {
+				t.Fatalf("cached = %v for %s setup", got, read)
+			}
+			if asked, _, _ := grid.Asked(); read != "matching" && len(asked) != 2 {
+				t.Fatalf("asked for %d results, want only the exact key and index", len(asked))
+			}
+		})
 	}
 }
 
