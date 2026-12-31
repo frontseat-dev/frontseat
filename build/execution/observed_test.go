@@ -168,7 +168,7 @@ func TestTheWeakKeyIsTheCommandThePlatformTheInstanceAndTheRecorder(t *testing.T
 			t.Errorf("%s is the same weak key", name)
 		}
 	}
-	if weak(compile(func(*Action) {}), "frontseat/p", ObserveVersion) == base || weak(compile(func(*Action) {}), "frontseat/b", "v2") == base {
+	if weak(compile(func(*Action) {}), "frontseat/p", ObserveVersion) == base || weak(compile(func(*Action) {}), "frontseat/b", "v1") == base {
 		t.Error("another instance or another recorder is the same weak key")
 	}
 }

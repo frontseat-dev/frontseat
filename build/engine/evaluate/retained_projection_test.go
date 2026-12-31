@@ -181,7 +181,7 @@ func TestRetainedProjectionSwitchesOperationsWithoutStalePlans(t *testing.T) {
 	// A new module changes the discovered projects for both operations.
 	retainedWrite(t, root, "added/go.mod", "module example.com/added\n\ngo 1.27\n")
 	query()
-	if p.evaluations != 2 || p.plans != 5 || p.reached[kind(true)] != nil {
+	if p.evaluations != 2 || p.plans != 5 || p.reached[targetRoot] != nil || p.reached[wholeRoot] != nil && p.reached[wholeRoot].selected {
 		t.Fatal("manifest discovery left the old build plan valid")
 	}
 	build("m0001/")

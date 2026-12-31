@@ -104,7 +104,7 @@ packages present, and the closure of the lock it depends on is fetched.
 | `test` | `cargo test --locked --offline` | test |
 | `lint` | `cargo clippy --all-targets -- -D warnings` | check; findings `cargo/clippy` with file and line |
 | `format` | `cargo fmt -- --check` | check; findings `cargo/format`; fix `cargo fmt` over `**/*.rs` |
-| `package/wasm32-wasip1` | `cargo build --release --target wasm32-wasip1` | where the option `wasm` is set and the library is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/<lib>.wasm`, which is what the crate ships: a package, and so an artifact of a release |
+| `package/wasm32-wasip1` | `cargo build --release --target wasm32-wasip1 --lib` | where the option `wasm` is set and the library is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/<lib>.wasm`, which is what the crate ships: a package, and so an artifact of a release |
 | `compile/wasm32-wasip1-examples` | `cargo build --release --target wasm32-wasip1 --examples` | where the option `wasm` is set and an `[[example]]` is a `cdylib`; keeps `.frontseat-cargo/wasm32-wasip1/release/examples/<example>.wasm` for each such example that Cargo builds. A feature-gated example may be skipped. |
 
 ## Options

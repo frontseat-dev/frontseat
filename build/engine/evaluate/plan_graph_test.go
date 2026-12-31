@@ -39,7 +39,7 @@ func TestPlanGraphChecksSharedReadsOnceAndFollowsEqualReplies(t *testing.T) {
 	}
 	calls := map[model.ProjectRef]*askedPlan{a: initial("a"), b: initial("b")}
 	src := planFiles{hashes: map[string]string{"app/shared": "1", "app/a": "1", "app/b": "1", "app/./new": "1"}, reads: map[string]int{}}
-	g, err := new(pluginSession).plan(ctx, buildRoot, calls, nil)
+	g, err := new(pluginSession).plan(ctx, targetRoot, calls, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +66,11 @@ func TestPlanGraphChecksSharedReadsOnceAndFollowsEqualReplies(t *testing.T) {
 		t.Fatal(src.reads, asked)
 	}
 	clear(src.reads)
+	check(plan.Changes{"app": {"shared", "shared"}}, false, true)
+	if src.reads["app/shared"] != 1 || len(asked) != 0 {
+		t.Fatal("duplicate source notifications", src.reads, asked)
+	}
+	clear(src.reads)
 	src.hashes["app/a"] = "2"
 	check(plan.Changes{"app": {"a"}}, false, true)
 	if len(asked) != 1 || src.reads["app/b"] != 0 || src.reads["app/shared"] != 0 {
@@ -88,7 +93,7 @@ func TestPlanGraphInvalidatesAliasedFileAndRejectsChangedReply(t *testing.T) {
 	ctx := t.Context()
 	ref := model.NewProjectRef("repo", "pkg", "plugin")
 	file := pluginhost.Read{Import: "read", Argument: "./main.go", Found: true, Digest: "before"}
-	g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{file}}}, nil)
+	g, err := new(pluginSession).plan(ctx, targetRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{file}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +132,7 @@ func TestPlanGraphRechecksGlobAndAbsentFileWithoutADelta(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g, err := new(pluginSession).plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{in}}}, nil)
+			g, err := new(pluginSession).plan(ctx, targetRoot, map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{in}}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +170,7 @@ func TestRetainedPlanRequiresProviderEvidenceEvenWithEqualReply(t *testing.T) {
 	}
 	src := planFiles{hashes: map[string]string{"/" + manifest: "after"}, reads: map[string]int{}}
 	for _, keep := range []bool{false, true} {
-		g, err := new(pluginSession).plan(ctx, buildRoot, calls, nil)
+		g, err := new(pluginSession).plan(ctx, targetRoot, calls, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +212,7 @@ func BenchmarkRetainedPluginPlans(b *testing.B) {
 				calls[ref] = &askedPlan{answer: &pluginv1.PlanResponse{}, reads: []pluginhost.Read{{Import: "read", Argument: name, Found: true, Digest: "1"}}}
 				src.hashes["app/"+name] = "1"
 			}
-			g, err := new(pluginSession).plan(b.Context(), buildRoot, calls, nil)
+			g, err := new(pluginSession).plan(b.Context(), targetRoot, calls, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -246,11 +251,11 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	plans := func(digest string) map[model.ProjectRef]*askedPlan {
 		return map[model.ProjectRef]*askedPlan{ref: {answer: new(pluginv1.PlanResponse), reads: []pluginhost.Read{{Import: "read", Argument: "file", Found: true, Digest: digest}}}}
 	}
-	build, err := session.plan(ctx, kind(true), plans("build"), nil)
+	build, err := session.plan(ctx, targetRoot, plans("build"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	query, err := session.plan(ctx, kind(false), plans("query"), nil)
+	query, err := session.plan(ctx, wholeRoot, plans("query"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,11 +287,11 @@ func TestPlanRootsShareEngineAndRetireIndependently(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := session.plan(cancelled, kind(true), plans("cancelled"), nil); err == nil {
+	if _, err := session.plan(cancelled, targetRoot, plans("cancelled"), nil); err == nil {
 		t.Fatal("cancelled replacement succeeded")
 	}
 	check(build, "build", true)
-	build, err = session.plan(ctx, kind(true), plans("new"), nil)
+	build, err = session.plan(ctx, targetRoot, plans("new"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +306,7 @@ func TestUnchangedPlanRejectsConflictingObservations(t *testing.T) {
 		ref := model.NewProjectRef("app", digest, "plugin")
 		calls[ref] = &askedPlan{reads: []pluginhost.Read{{Import: "read", Argument: "shared", Found: true, Digest: digest}}}
 	}
-	p, err := new(pluginSession).plan(t.Context(), buildRoot, calls, nil)
+	p, err := new(pluginSession).plan(t.Context(), targetRoot, calls, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +320,7 @@ func TestFirstUnrelatedEditDefersPluginGraph(t *testing.T) {
 		for _, file := range []string{"config", "./config"} {
 			session := new(pluginSession)
 			call := pluginCall{repository: "app", scope: scope, reads: []pluginhost.Read{{Import: "read", Argument: file, Found: true, Digest: "before"}}}
-			graph := session.record(buildRoot, []pluginCall{call}, nil)
+			graph := session.record(targetRoot, []pluginCall{call}, nil)
 			src := planFiles{hashes: map[string]string{"app/" + file: "after"}, reads: map[string]int{}}
 			view := func(i int) Source {
 				if i != scope {
@@ -361,7 +366,7 @@ func BenchmarkFirstPluginEdit(b *testing.B) {
 			files := plan.Changes{"app": {tc.edit}}
 			b.ReportAllocs()
 			for b.Loop() {
-				graph := new(pluginSession).record(buildRoot, calls, nil)
+				graph := new(pluginSession).record(targetRoot, calls, nil)
 				if ok, err := graph.validate(b.Context(), files, false, nil, func(int) Source { return src }, nil); !ok || err != nil {
 					b.Fatal(ok, err)
 				}
@@ -375,11 +380,11 @@ func TestEvaluationOutputsArePlanDependenciesWithoutFileReads(t *testing.T) {
 	session := new(pluginSession)
 	id := model.Label{Name: "evaluate"}
 	for _, changed := range [][]string{{"old", "other-shard"}, {"new", "shard"}, nil} {
-		build, err := session.plan(ctx, buildRoot, nil, evaluationOutputs{id: {"old", "shard"}})
+		build, err := session.plan(ctx, targetRoot, nil, evaluationOutputs{id: {"old", "shard"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		query, err := session.plan(ctx, queryRoot, nil, evaluationOutputs{id: {"query"}})
+		query, err := session.plan(ctx, wholeRoot, nil, evaluationOutputs{id: {"query"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +412,7 @@ func TestRejectedValidationRetainsInjectedEvaluationEvidence(t *testing.T) {
 	original := []string{"result", "provider"}
 	session := new(pluginSession)
 	ctx := t.Context()
-	p, err := session.plan(ctx, buildRoot, nil, evaluationOutputs{id: original})
+	p, err := session.plan(ctx, targetRoot, nil, evaluationOutputs{id: original})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +426,7 @@ func TestRejectedValidationRetainsInjectedEvaluationEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := dice.Compute(tx, evaluationKey{buildRoot, id})
+		got, err := dice.Compute(tx, evaluationKey{root: targetRoot, label: id})
 		tx.Close()
 		if err != nil || !slices.Equal(got, original) {
 			t.Fatalf("after %v, retained %v, error %v", value, got, err)
@@ -439,11 +444,11 @@ func TestCancelledPlanValidationCannotRestoreOverNewerEvidence(t *testing.T) {
 	read := pluginhost.Read{Import: "read", Argument: "file", Found: true, Digest: "previous"}
 	id := model.Label{Name: "evaluate"}
 	grid := evaluationOutputs{id: {"previous"}}
-	p, err := session.plan(ctx, buildRoot, map[model.ProjectRef]*askedPlan{ref: {reads: []pluginhost.Read{read}}}, grid)
+	p, err := session.plan(ctx, targetRoot, map[model.ProjectRef]*askedPlan{ref: {reads: []pluginhost.Read{read}}}, grid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := evaluationKey{buildRoot, id}
+	key := evaluationKey{root: targetRoot, label: id}
 	src := planFiles{hashes: map[string]string{"repo/file": "changed"}, reads: map[string]int{}}
 	held, err := p.validate(ctx, src, nil, true, grid, func(model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
 		// Advance DICE while the older callback is still active.
@@ -475,7 +480,7 @@ func BenchmarkReassertEvaluationEvidence(b *testing.B) {
 	for i := range 1000 {
 		outputs[model.Label{Name: strconv.Itoa(i)}] = []string{"result", "provider"}
 	}
-	p, err := new(pluginSession).plan(b.Context(), buildRoot, nil, outputs)
+	p, err := new(pluginSession).plan(b.Context(), targetRoot, nil, outputs)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -483,6 +488,28 @@ func BenchmarkReassertEvaluationEvidence(b *testing.B) {
 		if held, err := p.validate(b.Context(), nil, nil, false, outputs, nil); err != nil || !held {
 			b.Fatal(held, err)
 		}
+	}
+}
+
+func TestOneChangedEvaluationCanInvalidateBothPlans(t *testing.T) {
+	ctx := t.Context()
+	id := model.Label{Name: "evaluate"}
+	grid := &printing{said: "changed"}
+	engine := &retainedEngine{grid: grid.run}
+	var session pluginSession
+	var checked checkedBatch
+	for _, root := range []pluginRoot{wholeRoot, targetRoot} {
+		plans, err := session.plan(ctx, root, nil, evaluationOutputs{id: digestsOf(evaluatedOf("original"))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := keptPlanning{plans: plans, ran: []plan.Action{{Label: id}}}
+		if held, err := engine.holds(ctx, planFiles{}, &k, nil, &Work{}, &checked); err != nil || held {
+			t.Fatalf("root %v held=%v err=%v", root, held, err)
+		}
+	}
+	if grid.ran != 1 {
+		t.Fatalf("the same validation ran %d times", grid.ran)
 	}
 }
 
@@ -494,7 +521,7 @@ func TestFailedEvaluationCannotSeedAReusablePlan(t *testing.T) {
 		if failed {
 			result = Evaluated{}
 		}
-		plans, err := new(pluginSession).plan(ctx, buildRoot, nil, evaluationOutputs{id: digestsOf(result)})
+		plans, err := new(pluginSession).plan(ctx, targetRoot, nil, evaluationOutputs{id: digestsOf(result)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,8 +535,52 @@ func TestFailedEvaluationCannotSeedAReusablePlan(t *testing.T) {
 		if failed {
 			wantCalls = 0
 		}
-		if ok, err := k.holds(ctx, planFiles{}, grid, nil, nil, &Work{}); err != nil || ok == failed || calls != wantCalls {
+		engine := &retainedEngine{grid: grid}
+		if ok, err := engine.holds(ctx, planFiles{}, &k, nil, &Work{}, new(checkedBatch)); err != nil || ok == failed || calls != wantCalls {
 			t.Fatalf("failed %v: held %v, grid calls %d, err %v", failed, ok, calls, err)
 		}
+	}
+}
+
+func TestPluginObservationsAreComputedWhileGridOutputsAreInjected(t *testing.T) {
+	ctx := t.Context()
+	s := new(pluginSession)
+	ref := model.NewProjectRef("repo", "pkg", "plugin")
+	read := pluginhost.Read{Import: "read", Argument: "config", Found: true, Digest: "original"}
+	id := model.Label{Name: "evaluate"}
+	p, err := s.plan(ctx, targetRoot, map[model.ProjectRef]*askedPlan{ref: {reads: []pluginhost.Read{read}}}, evaluationOutputs{id: {"grid"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.graph.seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	src := planFiles{hashes: map[string]string{"repo/config": "edited"}, reads: make(map[string]int)}
+	input := &pluginRevision{view: func(int) Source { return src }}
+	key := p.graph.calls[0].key(read)
+	before, err := s.engine.Updater(input).Commit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer before.Close()
+	if got, err := dice.Compute(before, key); err != nil || got != read || len(src.reads) != 0 {
+		t.Fatal("seed did not preserve the original observation", got, src.reads, err)
+	}
+	u := s.engine.Updater(input)
+	u.Clear()
+	after, err := u.Commit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	grid := evaluationKey{root: targetRoot, label: id}
+	if err := dice.Changed(s.engine.Updater(input), grid); !errors.Is(err, dice.ErrInjectedKeyInvalidated) {
+		t.Fatal("grid evidence accepted a forced recomputation", err)
+	}
+	if got, err := dice.Compute(after, grid); err != nil || !slices.Equal(got, []string{"grid"}) {
+		t.Fatal(got, err)
+	}
+	if got, err := dice.Compute(after, key); err != nil || got.Digest != "edited" || src.reads["repo/config"] != 1 {
+		t.Fatal("stale observation survived clear", got, src.reads, err)
 	}
 }

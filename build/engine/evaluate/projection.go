@@ -20,6 +20,8 @@ const (
 	projectPlan
 	projectUntested
 	projectFacts
+	// A program selects its own closure from the whole workspace.
+	projectProgram
 	// projectPlanned is the facts of the whole workspace as a build of it
 	// plans them: each project with an evaluation planned from what it
 	// left, an evaluation that fails failing it.
@@ -104,6 +106,24 @@ type projectionResult struct {
 type selectedPlan struct {
 	Needed, Asked []plan.Action
 	Entities      []record.Located
+}
+
+func (e Evaluation) program(target string) (selectedPlan, error) {
+	needed, run, err := plan.Program(e.Actions, target)
+	if err == nil {
+		target = run.Label.String()
+	}
+	// An unplanned project may be why the program itself is missing.
+	if problem := e.ReachesUnplanned([]string{target}); problem != nil {
+		return selectedPlan{}, problem
+	}
+	if err != nil {
+		return selectedPlan{}, err
+	}
+	if err := e.NeedsUnplanned(needed); err != nil {
+		return selectedPlan{}, err
+	}
+	return ownSelection(needed, []plan.Action{run}, e.Entities), nil
 }
 
 // plan.Of has already checked the entire graph and formed the dependency

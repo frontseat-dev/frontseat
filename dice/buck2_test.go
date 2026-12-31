@@ -164,8 +164,9 @@ func TestBuck2LinearReadRetainsEveryDependency(t *testing.T) {
 
 func expectDirty[I any, K Key[I, int]](t *testing.T, tx *Transaction[I], k K, want bool) {
 	t.Helper()
-	n := tx.graph.nodes[query[I, int, K]{k}]
-	if n == nil || n.dirty != want {
+	key := query[I, int, K]{k}
+	n := tx.graph.node(key)
+	if n == nil || tx.graph.current(key, n) == want {
 		t.Fatalf("expected resident key %v with dirty=%v", k, want)
 	}
 }

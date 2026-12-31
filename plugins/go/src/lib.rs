@@ -61,6 +61,11 @@ fn test_plugin() -> frontseat_plugin_test::TestPlugin<impl frontseat_plugin::Plu
 
 #[cfg(test)]
 fn parse_fixture(data: &[u8]) -> Vec<u8> {
+    run_provider(data, &[])
+}
+
+#[cfg(test)]
+fn run_provider(data: &[u8], args: &[&str]) -> Vec<u8> {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -76,6 +81,7 @@ fn parse_fixture(data: &[u8]) -> Vec<u8> {
     };
     let path = format!("modfile/_package/modfile-{os}-{arch}");
     let mut command = Command::new(&path)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

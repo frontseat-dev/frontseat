@@ -259,3 +259,40 @@ func TestInvalidationPathsAcrossConcurrentReads(t *testing.T) {
 		}
 	}
 }
+
+// Buck2 value.rs::test_invalidation_paths and deps.rs::recording_deps_tracker_tracks_invalidations.
+type pathSequence struct{}
+
+func (pathSequence) Equal([3]InvalidationPaths, [3]InvalidationPaths) bool { return false }
+func (pathSequence) Compute(c *Computations[invalidationInput]) ([3]InvalidationPaths, error) {
+	var out [3]InvalidationPaths
+	Compute(c, normalInjected(0))
+	out[0] = c.InvalidationPaths()
+	Compute(c, highInjected(1))
+	out[1] = c.InvalidationPaths()
+	ComputeJoin(c, []normalRead{normalInjected(2), normalInjected(0)})
+	out[2] = c.InvalidationPaths()
+	return out, nil
+}
+
+func TestBuck2InvalidationSequence(t *testing.T) {
+	e := NewTrackedEngine[invalidationInput]()
+	for i := range 3 {
+		u := e.Updater(invalidationInput{})
+		if i == 1 {
+			ChangedTo(u, highInjected(i), i)
+		} else {
+			ChangedTo(u, normalInjected(i), i)
+		}
+		trackedSnapshot(t, u).Close()
+	}
+	tx := trackedSnapshot(t, e.Updater(invalidationInput{}))
+	v, err := ComputeMany(tx, []pathSequence{{}}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	high := invalidated(3, highInjected(1))
+	checkInvalidations(t, v[0][0], invalidated(2, normalInjected(0)), InvalidationPath{State: InvalidationClean})
+	checkInvalidations(t, v[0][1], high, high)
+	checkInvalidations(t, v[0][2], invalidated(4, normalInjected(2)), high)
+}

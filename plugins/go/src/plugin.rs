@@ -7,7 +7,7 @@ use crate::{
 };
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal, Evaluation};
-use frontseat_plugin::Plan;
+use frontseat_plugin::{Excerpt, Plan};
 
 pub(super) struct GoPlugin;
 
@@ -125,13 +125,16 @@ impl Plugin for GoPlugin {
         Ok(files)
     }
 
-    // What the go command reads of a Go file where it lists packages: as
-    // far as its imports (`crate::excerpt`).
-    fn excerpt(&self, path: &str, content: &[u8]) -> Result<Vec<u8>, Error> {
-        if !path.ends_with(".go") {
-            return Ok(content.to_vec());
+    fn excerpt(&self, path: &str, content: &[u8]) -> Result<Excerpt, Error> {
+        // go list -test also reads declarations and examples to write testmain.
+        if path.ends_with("_test.go") {
+            return Ok(Excerpt::Embedded("modfile".into()));
         }
-        Ok(crate::excerpt::excerpt(content))
+        Ok(Excerpt::Content(if path.ends_with(".go") {
+            crate::excerpt::excerpt(content)
+        } else {
+            content.to_vec()
+        }))
     }
 
     fn report(
@@ -168,7 +171,7 @@ impl Plugin for GoPlugin {
         if let Some(modules) = &modules {
             crate::work::plain_flags(&manifest, &modules.goflags)?;
         }
-        let graphs = crate::graph::Graphs::new(root, evaluations);
+        let mut graphs = crate::graph::Graphs::new(root, evaluations);
         // A workspace can import a sibling without requiring it. Empty
         // source placeholders then make go list -e report an incomplete
         // graph. Never plan from that partial result.
@@ -188,7 +191,7 @@ impl Plugin for GoPlugin {
                         platform,
                         options.tags,
                         &locked,
-                        Some(crate::graph::discovery(root)),
+                        Some(crate::graph::discovery()),
                     )?;
                     action.name = name;
                     further.push(action);
@@ -222,6 +225,20 @@ impl Plugin for GoPlugin {
             None if workspace.is_some() => crate::work::archive_inputs(&narrowed),
             None => crate::work::fetch_inputs(&locked),
         };
+        if let Some(workspace) = &workspace {
+            // A coordinate-only handoff rewrites go.work after evaluation.
+            graphs.selected = Some(
+                if handing.alone.is_empty()
+                    && modules
+                        .as_ref()
+                        .is_some_and(|m| workspace.members_listed(m))
+                {
+                    narrowed.selected
+                } else {
+                    Default::default()
+                },
+            );
+        }
         let mut work = match &workspace {
             Some(workspace) => crate::work::files(repo, root, workspace, modules.as_ref())?,
             None => Vec::new(),
@@ -238,7 +255,7 @@ impl Plugin for GoPlugin {
             evaluations,
             &graphs,
             options.tags,
-            module.unpruned_replacing(root),
+            module.unpruned_replacing(),
         )?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
@@ -511,7 +528,7 @@ impl Plugin for GoPlugin {
                     os,
                     arch,
                     options.tags,
-                    module.unpruned_replacing(root),
+                    module.unpruned_replacing(),
                     true,
                 ));
             }
@@ -531,12 +548,11 @@ impl Plugin for GoPlugin {
         }
         let discovery = match &built_in {
             _ if graphs.is_empty() => None,
-            Some(work) if vendor.is_none() => Some(crate::graph::scoped(
-                root,
-                &work.unrequired(repo, root, &module)?,
-            )),
-            Some(_) => Some(crate::graph::discovery(root)),
-            None => (!module.replacements.is_empty()).then(|| crate::graph::discovery(root)),
+            Some(work) if vendor.is_none() => {
+                Some(crate::graph::scoped(&work.unrequired(repo, root, &module)?))
+            }
+            Some(_) => Some(crate::graph::discovery()),
+            None => (!module.replacements.is_empty()).then(crate::graph::discovery),
         };
         for platform in graphs {
             actions.push(crate::graph::evaluate(

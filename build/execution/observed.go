@@ -23,7 +23,7 @@ import (
 // the action is and it is sent only to such workers.
 const (
 	ObserveProperty = "observe"
-	ObserveVersion  = "v1"
+	ObserveVersion  = "v2"
 )
 
 // HeldRoot is the fixed root inside a Linux worker's slot.
@@ -82,10 +82,14 @@ type Member struct {
 // them; and each link, by where it led. Paths are relative to the
 // action's root, the root itself being "". Only a worker writes one.
 type Observation struct {
-	Files    map[string]Entry
-	Absent   []string
-	Listings map[string][]Member
-	Links    map[string]string
+	// Metadata is a regular file lookup with no observed content access.
+	// It is a dependency but cannot serve as proof of a read.
+	Metadata  map[string]Entry
+	ExactOnly bool
+	Files     map[string]Entry
+	Absent    []string
+	Listings  map[string][]Member
+	Links     map[string]string
 	// Directories are the names it looked up that were directories.
 	Directories []string
 }
@@ -334,7 +338,8 @@ type Staged interface {
 // to what is staged a directory at a time. It is made once, and held to
 // as many stagings as there are, at once.
 type Seen struct {
-	root *touched
+	exactOnly bool
+	root      *touched
 }
 
 // touched is a path an observation touched, and what beneath it it did.
@@ -344,6 +349,7 @@ type touched struct {
 	// there, a directory looked up (looked) or on the way to another
 	// (directory).
 	file, link, absent, directory, looked bool
+	metadata                              bool
 	entry                                 Entry
 	target                                string
 	// listed is what a directory listed held, where it was listed.
@@ -376,9 +382,13 @@ func (o Observation) Seen() *Seen {
 		nodes[path] = node
 		return node
 	}
+	for path, entry := range o.Metadata {
+		node := at(path)
+		node.file, node.metadata, node.entry = true, true, entry
+	}
 	for path, entry := range o.Files {
 		node := at(path)
-		node.file, node.entry = true, entry
+		node.file, node.metadata, node.entry = true, false, entry
 	}
 	for _, path := range o.Absent {
 		at(path).absent = true
@@ -399,12 +409,15 @@ func (o Observation) Seen() *Seen {
 	for _, node := range nodes {
 		slices.SortFunc(node.children, func(a, b *touched) int { return strings.Compare(a.name, b.name) })
 	}
-	return &Seen{root: root}
+	return &Seen{root: root, exactOnly: o.ExactOnly}
 }
 
 // Holds is whether everything seen holds in what is staged, the root of
 // it given.
 func (s *Seen) Holds(root Staged) (bool, error) {
+	if s.exactOnly {
+		return false, nil
+	}
 	return s.root.lookedInto(root)
 }
 
@@ -441,6 +454,8 @@ func (n *touched) holds(thing Thing, below Staged, found bool) (bool, error) {
 		return n.onlyAbsent(), nil
 	case n.absent || n.file && n.link || (n.file || n.link) && n.directory:
 		return false, nil
+	case n.metadata:
+		return thing.Kind == File && thing.Entry.Executable == n.entry.Executable && thing.Entry.Digest.Size == n.entry.Digest.Size, nil
 	case n.file:
 		return thing.Kind == File && thing.Entry == n.entry, nil
 	case n.link:

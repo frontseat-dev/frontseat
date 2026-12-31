@@ -5,8 +5,8 @@
 //! go command tells it (`src/cmd/go/internal/work/gc.go`, `gc` and `ld`),
 //! and each program is linked of them and of what the go command
 //! compiled once of every package from outside (`link-dependencies/…`).
-//! An edit to one package compiles it, and what imports it, and links
-//! again what it is in; nothing else runs.
+//! Importers read only the compiler's export data. A changed object
+//! still reaches the linker even if all importers reuse their results.
 //!
 //! What is built for the worker, which a run is given, is linked for
 //! the platform Go reports during module discovery, as the go command installs it for
@@ -22,7 +22,7 @@ use crate::graph::{Admitted, Fallback, Node};
 use crate::manifest::{Locked, Module};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal, Evaluation};
+use frontseat_plugin::repository::{join, Evaluation};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where what links a module apart leaves what it makes, beneath the
@@ -81,10 +81,18 @@ pub(super) struct Compiling<'a> {
     pub(super) work: Option<String>,
 }
 
+/// Go writes compiler exports separately from the linker object with
+/// -linkobj. The @ separator cannot occur in an import path, so the
+/// outputs of lib can coexist with packages under lib.a/ or lib.x/.
+fn exports(object: &str) -> String {
+    format!("{}.x", object.strip_suffix(".a").expect("package archive"))
+}
+
 impl Compiling<'_> {
     pub(super) fn arguments(self) -> Vec<String> {
         // The compiler makes relative file names absolute before applying
         // -trimpath. Only the executing worker knows that prefix.
+        let interface = exports(&self.out);
         let mut arguments = if self.dir.starts_with('/') {
             let trim = match &self.work {
                 Some(work) => format!("{}=>{};{work}=>", self.dir, self.path),
@@ -95,7 +103,7 @@ impl Compiling<'_> {
                 "tool".into(),
                 "compile".into(),
                 "-o".into(),
-                self.out,
+                interface,
                 "-trimpath".into(),
                 trim,
             ]
@@ -103,7 +111,7 @@ impl Compiling<'_> {
             let script = r#"dir=$1; path=$2; shift 2
 exec go tool compile -trimpath "$PWD${dir:+/$dir}=>$path" "$@""#;
             [
-                "sh", "-c", script, "compile", self.dir, self.path, "-o", &self.out,
+                "sh", "-c", script, "compile", self.dir, self.path, "-o", &interface,
             ]
             .map(str::to_string)
             .to_vec()
@@ -114,8 +122,8 @@ exec go tool compile -trimpath "$PWD${dir:+/$dir}=>$path" "$@""#;
                 self.as_path,
                 &format!("-lang=go{}", self.lang),
                 "-complete",
-                "-buildid",
-                frontseat_plugin::placeholders::ACTION_ID,
+                "-linkobj",
+                &self.out,
                 "-goversion",
                 self.version,
                 AT_ONCE,
@@ -223,6 +231,7 @@ struct Unit {
     /// main, `p_test` for external tests.
     as_path: String,
     go_files: Vec<String>,
+    generated: bool,
     /// Each package it imports, by the listing's id.
     imports: Vec<String>,
     /// Of a test main, the source the go command generated for it.
@@ -234,10 +243,17 @@ struct Program {
     /// The listing's id of its main package.
     path: String,
     godebug: String,
-    modinfo: String,
+    info: LinkInfo,
     /// Of a test program, the import path of the package it tests, and
     /// where it is left beneath the module.
     tested: Option<(String, String)>,
+}
+
+#[derive(Default)]
+struct LinkInfo {
+    modinfo: String,
+    /// Standard and module archives reached during the build information walk.
+    archives: Vec<String>,
 }
 
 impl Build {
@@ -524,7 +540,7 @@ fn building(
             name: name.clone(),
             path: node.id.clone(),
             godebug: node.default_godebug.clone(),
-            modinfo: String::new(),
+            info: LinkInfo::default(),
             tested: None,
         });
         pending.push(node.id.clone());
@@ -554,7 +570,7 @@ fn building(
         }
     }
     for (program, info) in build.programs.iter_mut().zip(infos) {
-        program.modinfo = info;
+        program.info = info;
     }
     Ok(Ok(build))
 }
@@ -655,8 +671,8 @@ fn units(
         // The directory's own import path, which the go command trims
         // each package of it to: a test main's too.
         let at = match &of_test {
-            Some(tested) => tested.clone(),
-            None => path.clone(),
+            Some(tested) if !node.test_copy() => tested.clone(),
+            _ => path.clone(),
         };
         let (action, kept, reused) = match &of_test {
             Some(_) => {
@@ -670,9 +686,23 @@ fn units(
                 let vetted = asked.vetted.and_then(|vetted| vetted.compiled_tests(&id));
                 match vetted {
                     Some((action, kept)) if reuse => (action, kept, true),
+                    _ if node.test_copy() => {
+                        let Some(copy) = admitted.copy_piece(node, piece) else {
+                            return Ok(Err(Fallback::of("unnamed", id)));
+                        };
+                        let action = format!("{}/{copy}@{}", kinds::COMPILE, build.piece());
+                        if action.len() > crate::actions::SHARED_NAME_AT_MOST {
+                            return Ok(Err(Fallback::of("unnamed", id)));
+                        }
+                        (
+                            action,
+                            format!("{LINKED}/{}/copies/{copy}@.a", build.piece()),
+                            false,
+                        )
+                    }
                     _ => (
                         format!("{}/{piece}@{}-{what}", kinds::COMPILE, build.piece()),
-                        format!("{LINKED}/{}/test/{path}.a", build.piece()),
+                        format!("{LINKED}/{}/test/{path}@.a", build.piece()),
                         false,
                     ),
                 }
@@ -681,7 +711,7 @@ fn units(
                 Some((action, kept)) if reuse => (action, kept, true),
                 _ => (
                     format!("{}/{piece}@{}", kinds::COMPILE, build.piece()),
-                    format!("{LINKED}/{}/own/{path}.a", build.piece()),
+                    format!("{LINKED}/{}/own/{path}@.a", build.piece()),
                     false,
                 ),
             },
@@ -707,6 +737,7 @@ fn units(
                     path.clone()
                 },
                 go_files: node.go_files.clone(),
+                generated: admitted.generated(node).compile,
                 imports,
                 testmain,
             },
@@ -813,7 +844,7 @@ fn tests(
             name: directory.clone(),
             path: node.id.clone(),
             godebug: node.default_godebug.clone(),
-            modinfo: info,
+            info,
             tested: Some((tested, out)),
         });
     }
@@ -837,21 +868,27 @@ fn modinfo(
     build: &Build,
     main: &str,
     godebug: &str,
-) -> Result<String, Fallback> {
+) -> Result<LinkInfo, Fallback> {
     let mut modules: BTreeMap<String, String> = BTreeMap::new();
+    let mut archives = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut pending: Vec<String> = admitted
-        .node(main)
-        .map(|node| node.imports.clone())
-        .unwrap_or_default();
+    // cmd/go adds runtime as a linker dependency even for a main with
+    // no imports. Follow the graph Go listed for this platform.
+    let mut pending = vec!["runtime"];
+    if let Some(node) = admitted.node(main) {
+        pending.extend(node.imports.iter().map(String::as_str));
+    }
     while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
+        if !seen.insert(id) {
             continue;
         }
-        let Some(node) = admitted.node(&id) else {
+        let Some(node) = admitted.node(id) else {
             continue;
         };
-        pending.extend(node.imports.iter().cloned());
+        pending.extend(node.imports.iter().map(String::as_str));
+        if !admitted.own(node) && id != "unsafe" {
+            archives.push(id.to_owned());
+        }
         let Some(of) = &node.module else {
             continue;
         };
@@ -863,20 +900,32 @@ fn modinfo(
         let line = if of.main {
             format!("dep\t{}\t(devel)\t\n", of.path)
         } else {
+            let (path, version) = of
+                .replace
+                .as_ref()
+                .map_or((&of.path, &of.version), |(p, v)| (p, v));
             let sum = asked
                 .locked
                 .entries
                 .iter()
-                .find(|entry| entry.path == of.path && entry.version == of.version)
+                .find(|entry| &entry.path == path && &entry.version == version)
                 .and_then(|entry| {
                     entry.lines.lines().find_map(|line| {
                         let fields: Vec<&str> = line.split_whitespace().collect();
-                        (fields.len() == 3 && fields[1] == of.version)
-                            .then(|| fields[2].to_string())
+                        (fields.len() == 3 && fields[1] == version).then(|| fields[2].to_string())
                     })
                 })
-                .ok_or_else(|| Fallback::of("unsummed", format!("{}@{}", of.path, of.version)))?;
-            format!("dep\t{}\t{}\t{sum}\n", of.path, of.version)
+                .ok_or_else(|| Fallback::of("unsummed", format!("{path}@{version}")))?;
+            // runtime/debug.BuildInfo.String nests the replacement line
+            // inside the original dependency, including its final newline.
+            if of.replace.is_some() {
+                format!(
+                    "dep\t{}\t{}\n=>\t{path}\t{version}\t{sum}\n\n",
+                    of.path, of.version
+                )
+            } else {
+                format!("dep\t{path}\t{version}\t{sum}\n")
+            }
         };
         modules.insert(of.path.clone(), line);
     }
@@ -911,7 +960,11 @@ fn modinfo(
         };
         info.push_str(&format!("build\t{key}={value}\n"));
     }
-    Ok(info)
+    archives.sort_unstable();
+    Ok(LinkInfo {
+        modinfo: info,
+        archives,
+    })
 }
 
 /// What the go command brackets a program's build information by, as
@@ -983,7 +1036,7 @@ impl Linked {
             return None;
         }
         Some(match build.units.get(id) {
-            Some(unit) => unit.kept.clone(),
+            Some(unit) => exports(&unit.kept),
             None => Self::archive(build, id),
         })
     }
@@ -1007,10 +1060,10 @@ impl Linked {
                 vec![self.whole(&main_at)],
             ),
             None => {
-                inputs.extend(
-                    unit.go_files
-                        .iter()
-                        .map(|file| Input::source(literal(&join(&unit.directory, file)))),
+                inputs = crate::inputs::package_files(
+                    &unit.directory,
+                    unit.generated,
+                    unit.go_files.iter(),
                 );
                 (
                     unit.dir.clone(),
@@ -1025,8 +1078,7 @@ impl Linked {
             if let Some(file) = Self::kept(build, id) {
                 let path = id.split(" [").next().unwrap_or(id);
                 importcfg.push_str(&format!("packagefile {path}={}\n", self.whole(&file)));
-                let input = build.units.get(id).map_or(&file, |unit| &unit.action);
-                inputs.push(Input::output(input));
+                inputs.push(Input::output(file));
             }
         }
         let arguments = Compiling {
@@ -1046,6 +1098,7 @@ impl Linked {
             .tool("go")
             .inputs(inputs)
             .output(Output::required(&unit.kept))
+            .output(Output::required(exports(&unit.kept)))
             .file(told(&told_at, importcfg));
         if let Some(source) = &unit.testmain {
             action = action.file(File {
@@ -1078,10 +1131,7 @@ impl Linked {
             }
         };
         let mut importcfg = String::new();
-        let mut inputs: Vec<_> = build
-            .archive_groups()
-            .map(|(_, name)| Input::output(name))
-            .collect();
+        let mut inputs = Vec::new();
         // Each package of the module it is built of, by its import path:
         // of a test program, each built for its tests in place of the
         // package as it is built for none.
@@ -1098,15 +1148,15 @@ impl Linked {
         }
         for (path, unit) in &linked {
             importcfg.push_str(&format!("packagefile {path}={}\n", self.whole(&unit.kept)));
-            inputs.push(Input::output(&unit.action));
+            inputs.push(Input::output(&unit.kept));
         }
-        for id in build.outside.keys() {
-            if let Some(file) = Self::kept(build, id) {
-                importcfg.push_str(&format!("packagefile {id}={}\n", self.whole(&file)));
-            }
+        for id in &program.info.archives {
+            let file = Self::archive(build, id);
+            importcfg.push_str(&format!("packagefile {id}={}\n", self.whole(&file)));
+            inputs.push(Input::output(file));
         }
         let mut info = INFO_START.to_vec();
-        info.extend(program.modinfo.as_bytes());
+        info.extend(program.info.modinfo.as_bytes());
         info.extend(INFO_END);
         importcfg.push_str(&format!("modinfo {}\n", quoted(&info)));
         let told_at = format!("{LINKED}/importcfg.link");

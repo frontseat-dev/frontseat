@@ -19,15 +19,19 @@ func (u *TransactionUpdater[I]) Clear() {
 	previous.publish.Lock()
 	defer previous.publish.Unlock()
 	next := newGraph(previous.equal)
+	next.options = previous.options
 	next.revision = previous.revision + 1
 	next.invalidations = previous.invalidations.fork()
 	if next.invalidations != nil {
 		next.invalidations.version++
 	}
-	for key, n := range previous.nodes {
-		if n.asserted != nil && !n.dirty {
+	for key, n := range previous.allNodes() {
+		if n.asserted != nil && previous.current(key, n) {
 			next.ensureNode(key)
-			next.install(key, &n.result)
+			next.core.branches[0].assertions[key] = []coreEntry{{1, n.changed}}
+			next.install(key, &n.result, nil)
+			kept := next.node(key)
+			kept.paged, kept.keepResident = n.paged, n.keepResident
 		}
 	}
 	e.graph = next

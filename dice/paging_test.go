@@ -18,7 +18,19 @@ func (d diskPages) name(id [32]byte) string {
 	return filepath.Join(string(d), fmt.Sprintf("%x", id))
 }
 func (d diskPages) Put(_ context.Context, id [32]byte, data []byte) error {
-	return os.WriteFile(d.name(id), data, 0600)
+	f, err := os.CreateTemp(string(d), "page-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), d.name(id))
 }
 func (d diskPages) Get(_ context.Context, id [32]byte) ([]byte, error) {
 	return os.ReadFile(d.name(id))
@@ -144,8 +156,8 @@ func TestPagingValidatesConsumers(t *testing.T) {
 			if fail {
 				want++
 			}
-			if a, b := in.computed.Load(), in.consumed.Load(); a != want || b != want {
-				t.Fatalf("computations %d, consumers %d, want %d", a, b, want)
+			if a, b := in.computed.Load(), in.consumed.Load(); a != want || b != 1 {
+				t.Fatalf("computations %d, consumers %d, want %d and 1", a, b, want)
 			}
 		})
 	}
@@ -205,7 +217,7 @@ func TestPagingOverrideDoesNotReadReplacedValue(t *testing.T) {
 	}
 	tx.Close()
 	if n, err := e.PageOut(t.Context(), diskPages(t.TempDir()), nil); n != 0 || err != nil {
-		t.Fatalf("supplied input: %d pages, %v", n, err)
+		t.Fatalf("supplied computed key: %d pages, %v", n, err)
 	}
 }
 
@@ -254,7 +266,7 @@ func TestPagingEditSupersedesValidPage(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	tx.Close()
-	if n, err := e.PageOut(t.Context(), diskPages(t.TempDir()), nil); err != nil || n != 1 {
+	if n, err := e.PageOut(t.Context(), diskPages(t.TempDir()), nil); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	older := pageTx(t, e, in)
@@ -266,6 +278,144 @@ func TestPagingEditSupersedesValidPage(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	if v, err := Compute(newer, k); err != nil || v != 48 {
+		t.Fatal(v, err)
+	}
+}
+
+func TestBuck2AssertedComputedPages(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		e, in := NewEngine[*pageCalls](), new(pageCalls)
+		k := numberKey{7, fail}
+		u := e.Updater(in)
+		ChangedTo(u, k, uint64(42))
+		tx, err := u.Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx.Close()
+		check := func(resident, paged, candidates int) {
+			t.Helper()
+			s := e.PagingStatus()
+			if s.Resident != resident || s.PagedOut != paged || s.Candidates != candidates {
+				t.Fatalf("unexpected paging status %+v", s)
+			}
+		}
+		check(1, 0, 1)
+		if n, err := e.PageOut(t.Context(), diskPages(t.TempDir()), nil); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		check(0, 1, 0)
+		e.Updater(in).Clear()
+		check(0, 1, 0)
+		tx = pageTx(t, e, in)
+		got, err := Compute(tx, k)
+		tx.Close()
+		if in.computed.Load() != 0 {
+			t.Fatal("recomputed supplied value")
+		}
+		if fail {
+			if err == nil {
+				t.Fatal("unreadable assertion succeeded")
+			}
+			check(0, 1, 0)
+			continue
+		}
+		if err != nil || got != 42 {
+			t.Fatal(got, err)
+		}
+		check(1, 0, 0)
+		e.Updater(in).Clear()
+		check(1, 0, 0)
+		if got, err := Compute(pageTx(t, e, in), k); err != nil || got != 42 {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestBuck2RepeatedPagedCertificate(t *testing.T) {
+	for _, input := range []uint64{1, 3} {
+		s := newPageCase(t)
+		k := deferredPage{numberKey: numberKey{id: 1}}
+		id := query[*pageCalls, uint64, deferredPage]{k}
+		tx := s.update(t, 0, 1)
+		checkPage(t, tx, k, 1)
+		original := tx.graph.node(id).changed
+		tx.Close()
+
+		s.evict(t, 1)
+		tx = s.update(t, 0, input)
+		g := tx.graph
+		leaf := query[*pageCalls, uint64, pageInput]{pageInput{}}
+		incoming := &result[dependency[*pageCalls], any]{value: box[uint64]{1}, changed: g.revision + 1, deps: []edge[dependency[*pageCalls], any]{g.node(leaf).edge(leaf)}}
+		g.revision++
+		w := worker[dependency[*pageCalls], any]{revision: &revision[dependency[*pageCalls], any]{graph: g}}
+		w.adoptCertificate(id, g.node(id), incoming)
+		g.install(id, incoming, nil)
+		n := g.node(id)
+		if n.paged || (n.changed == original) != (input == 1) || n.changed != incoming.changed {
+			t.Fatalf("input %d: revision %d, originally %d", input, n.changed, original)
+		}
+		checkPage(t, tx, k, 1)
+		tx.Close()
+		s.evict(t, 0)
+		s.counts(t, 1, 0, 0)
+	}
+}
+
+func TestBuck2ValidatePagedCertificate(t *testing.T) {
+	s := newPageCase(t)
+	k := deferredPage{}
+	id := query[*pageCalls, uint64, deferredPage]{k}
+	tx := s.update(t, 0, 1)
+	checkPage(t, tx, k, 1)
+	tx.Close()
+	s.evict(t, 1)
+	tx = s.update(t, 0, 3)
+	checkPage(t, tx, pageModulo{}, 1)
+	g := tx.graph
+	n := g.node(id)
+	revision := n.changed
+	// Reissue the validated trace without requesting its contents.
+	g.install(id, &n.result, nil)
+	if status := s.engine.PagingStatus(); status.PagedOut != 1 || status.Candidates != 0 || !g.current(id, g.node(id)) {
+		t.Fatal(status)
+	}
+	s.counts(t, 1, 0, 0)
+	checkPage(t, tx, k, 1)
+	if g.node(id).changed != revision {
+		t.Fatal("lost validated revision")
+	}
+	tx.Close()
+	s.evict(t, 0)
+	s.counts(t, 1, 0, 1)
+	s.checkIO(t, PagingIO{BytesWritten: 8, BytesRead: 8, Match: 1})
+}
+
+func TestPagedAssertionForce(t *testing.T) {
+	e, in := NewEngine[*pageCalls](), new(pageCalls)
+	k := numberKey{7, false}
+	u := e.Updater(in)
+	if err := ChangedTo(u, k, uint64(42)); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := u.Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.Close()
+	if n, err := e.PageOut(t.Context(), diskPages(t.TempDir()), nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	u = e.Updater(in)
+	if err := Changed(u, k); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = u.Commit(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	if v, err := ComputeContext(t.Context(), tx, k); err != nil || v != 700 {
 		t.Fatal(v, err)
 	}
 }

@@ -1,4 +1,4 @@
-// Command modfile reads length-prefixed manifests on stdin. Only the Go plugin
+// Command modfile reads length-prefixed manifests or Go test sources on stdin. Only the Go plugin
 // interprets its reply. Positions refer to the original input, before Go
 // canonicalizes versions or unquotes paths.
 package main
@@ -52,7 +52,12 @@ func parse(data []byte) manifest {
 	return m
 }
 
-func serve(in io.Reader, out io.Writer) error {
+func serve(in io.Reader, out io.Writer, argv []string) error {
+	// An embedded manifest command can have no argv[0].
+	excerpts := len(argv) == 2 && argv[1] == "--excerpt"
+	if len(argv) > 1 && !excerpts {
+		return fmt.Errorf("usage: modfile [--excerpt]")
+	}
 	var header [4]byte
 	for {
 		_, err := io.ReadFull(in, header[:])
@@ -64,15 +69,20 @@ func serve(in io.Reader, out io.Writer) error {
 		}
 		n := binary.LittleEndian.Uint32(header[:])
 		if n > 4<<20 {
-			return fmt.Errorf("manifest exceeds 4 MiB")
+			return fmt.Errorf("input exceeds 4 MiB")
 		}
 		data := make([]byte, n)
 		if _, err := io.ReadFull(in, data); err != nil {
 			return err
 		}
-		reply, err := json.Marshal(parse(data))
-		if err != nil {
-			return err
+		var reply []byte
+		if excerpts {
+			reply = excerpt(data)
+		} else {
+			reply, err = json.Marshal(parse(data))
+			if err != nil {
+				return err
+			}
 		}
 		binary.LittleEndian.PutUint32(header[:], uint32(len(reply)))
 		if _, err := out.Write(header[:]); err != nil {
@@ -85,7 +95,7 @@ func serve(in io.Reader, out io.Writer) error {
 }
 
 func main() {
-	if err := serve(os.Stdin, os.Stdout); err != nil {
+	if err := serve(os.Stdin, os.Stdout, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

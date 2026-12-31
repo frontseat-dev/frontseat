@@ -41,27 +41,36 @@ pub(super) fn placeholders() -> Vec<String> {
 /// it is checked and tested from, what it is built from, which is that
 /// but its tests, and what gofmt reads.
 pub(super) const TESTED: &str = "sources";
+
+/// The set grants access to producer outputs. Reset its broad selection
+/// before adding the exact files from go list. The last match wins for
+/// both checkout files and generated contributions.
+pub(super) fn package_files<'a>(
+    directory: &str,
+    generated: bool,
+    files: impl Iterator<Item = &'a String>,
+) -> Vec<Input> {
+    let mut inputs = Vec::new();
+    if generated {
+        inputs.extend([Input::set(TESTED), Input::source("!**")]);
+    }
+    inputs.extend(files.map(|file| {
+        Input::source(literal(&frontseat_plugin::repository::join(
+            directory, file,
+        )))
+    }));
+    inputs
+}
+
 pub(super) const BUILT: &str = "module";
 pub(super) const FORMATTED: &str = "formatted";
-/// What is listed of a module: everything of it (`listed`), and what it
-/// is built and tested from (`IMPORTED`), each of its Go files but its
-/// tests given as far as its imports (`EXCERPTED`), as the go command
-/// reads one where it lists packages, so that an edit that keeps a
-/// file's imports lists nothing again.
+/// Both listings use the plugin's import and test discovery excerpts.
+/// Compilers and test runners use the full sources in TESTED.
 pub(super) const LISTED: &str = "listed";
 pub(super) const IMPORTED: &str = "imported";
 
-/// The Go files of a module the go command reads only as far as their
-/// imports where it lists packages (`crate::excerpt`): each but a test,
-/// which it reads whole for the tests it holds.
-pub(super) const EXCERPTED: &[&str] = &["**/*.go", "!**/*_test.go"];
-
-/// `EXCERPTED`, as a set says it.
 pub(super) fn excerpted() -> Vec<String> {
-    EXCERPTED
-        .iter()
-        .map(|pattern| pattern.to_string())
-        .collect()
+    vec!["**/*.go".into()]
 }
 
 /// The inputs of a module, by name, less each module nested in it, which
@@ -91,7 +100,7 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
             name: LISTED.into(),
             inputs: listed.collect(),
             accepts_generated: true,
-            excerpted: crate::graph::excerpted(""),
+            excerpted: excerpted(),
             placeholders: placeholders(),
         },
         InputSet {

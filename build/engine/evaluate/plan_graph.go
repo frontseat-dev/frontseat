@@ -8,6 +8,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/dice"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -79,16 +80,13 @@ func (p *planGraph) validate(ctx context.Context, src Source, files plan.Changes
 	})
 }
 
-// Evaluation outputs are injected by the grid batch. Build and query roots
+// Evaluation outputs are injected by the grid batch. Partial and complete roots
 // may hold different snapshots of the same label.
 type evaluationOutputs map[model.Label][]string
 type evaluationKey struct {
+	dice.InjectedKey[*pluginRevision, []string]
 	root  pluginRoot
 	label model.Label
 }
-
-// Only a grid result can supply this key. A missing assertion cannot
-// certify a retained plan.
-func (evaluationKey) Compute(*pluginContext) ([]string, error) { return nil, errReplyChanged }
 
 func (evaluationKey) Equal(a, b []string) bool { return slices.Equal(a, b) }

@@ -321,7 +321,8 @@ REAPI integration checks. Report any checks that could not run.
   or `~/.config/frontseat`. Never trust settings writable by others.
 - **An observed action is kept by what it touched.** Every action that
   reaches no network runs where what it touches of its input root is
-  recorded (`observe=v1`): every file it read by content and mode, every
+  recorded (`observe=v2`): every file it read by content and mode, each
+  proven metadata-only file lookup by kind, size and executable bit, every
   name it looked for and did not find, every directory it listed by its
   members and their kinds, every link. Each such action but a test
   given services is observed, and looked up by it: by its exact key,

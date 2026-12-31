@@ -18,8 +18,12 @@ func ComputeOpaque[I, T any, K Key[I, T]](c reader[I], k K) (OpaqueValue[I, T, K
 	key := query[I, T, K]{k}
 	var err error
 	if scope, ok := c.(*Computations[I]); ok {
+		scope.finishChild()
 		r := scope.reads
 		if r.failed == nil {
+			if r.activity != nil {
+				r.activity.edge(key)
+			}
 			_, r.failed = r.worker.get(key)
 		}
 		err = r.failed
@@ -77,6 +81,5 @@ func (k projected[I, T, V, K, P]) Compute(c *Computations[I]) (V, error) {
 
 func (k projected[I, T, V, K, P]) Equal(a, b V) bool { return k.part.Equal(a, b) }
 func (k projected[I, T, V, K, P]) Valid(v V) bool {
-	valid, ok := any(k.part).(interface{ Valid(V) bool })
-	return !ok || valid.Valid(v)
+	return validValue(k.part, v)
 }

@@ -296,7 +296,7 @@ func (a *attempt) replayEdge(i int) (Ending, bool) {
 	if a.tasks != nil {
 		ctx = a.tasks[i]
 	}
-	unchanged := a.DependenciesMatch(i, a.Unchanged)
+	unchanged := a.DependenciesUnchanged(i)
 	var handed []Handed
 	if !unchanged {
 		var err error

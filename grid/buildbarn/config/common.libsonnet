@@ -41,7 +41,7 @@ local base = [
   recordingPlatforms: [
     { properties: base +
       (if writable then [{ name: 'changes', value: 'v1' }] else []) +
-      [{ name: 'observe', value: 'v1' }] }
+      [{ name: 'observe', value: 'v2' }] }
     for writable in [false, true]
   ],
   queues: [

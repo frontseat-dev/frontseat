@@ -102,7 +102,7 @@ func Frontseat(dir string, shape Shape) error {
 // around it, as around frontseat's.
 //
 // Held is what the workers that reach no network add to the platform
-// they serve (on the local stack, observe=v1): each action that is no
+// they serve (on the local stack, observe=v2): each action that is no
 // fetch says it, as frontseat sends one there, and a fetch says instead
 // where it may reach the network.
 type Grid struct {

@@ -360,11 +360,12 @@ func excerptFiles(ctx context.Context, plugin *pluginhost.Plugin, files []*plugi
 	if _, _, err := plugin.CallWritten(ctx, nil, "Excerpt", request, response); err != nil {
 		return err
 	}
-	if err := pluginhost.CheckExcerpt(plugin.Description.GetName(), request, response); err != nil {
+	contents, err := plugin.ResolveExcerpts(ctx, request, response)
+	if err != nil {
 		return err
 	}
 	for n, each := range asked {
-		each.content = response.GetFiles()[n].GetContent()
+		each.content = contents[n]
 	}
 	return nil
 }

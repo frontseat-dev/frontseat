@@ -31,13 +31,67 @@ func TestGridRunsOnlyResolvedEvaluationDependencies(t *testing.T) {
 		}
 		return nil
 	})
-	if _, left, err := grid.run(t.Context(), nil, nil, roots); err == nil || calls != 0 ||
+	if _, left, err := grid.run(t.Context(), nil, nil, roots, nil); err == nil || calls != 0 ||
 		!left[root.Label].Unrun || !errors.Is(left[root.Label].Failed, err) {
 		t.Fatalf("missing producer: calls %d, results %v, error %v", calls, left, err)
 	}
 	actions := []plan.Action{producer, {Label: model.Label{Name: "unrelated"}}}
-	if _, _, err := grid.run(t.Context(), nil, actions, roots); err != nil || calls != 1 {
+	if _, _, err := grid.run(t.Context(), nil, actions, roots, nil); err != nil || calls != 1 {
 		t.Fatalf("resolved producer: calls %d, error %v", calls, err)
+	}
+}
+
+func TestReplanningConsumesOnlyAnIdenticalSuccessfulGridBatch(t *testing.T) {
+	root, _, producer := generatingInto()
+	root.Needs = []model.Label{producer.Label}
+	producer.Declared = &pluginv1.Action{Name: "generate"}
+	other := plan.Action{Label: model.Label{Path: "other", Plugin: "go", Name: "evaluate"}}
+	roots := []plan.Action{root, other}
+	for _, test := range []string{"identical", "ordered roots", "binding", "declaration", "fresh", "fresh fetch", "failed", "missing"} {
+		t.Run(test, func(t *testing.T) {
+			actions := []plan.Action{producer}
+			previous := plan.CloneActions(actions)
+			request := plan.CloneActions(roots)
+			left := map[model.Label]Evaluated{root.Label: evaluatedOf("first"), other.Label: evaluatedOf("second")}
+			switch test {
+			case "ordered roots":
+				slices.Reverse(request)
+			case "binding":
+				previous[0].WorkspaceFiles = []string{"different.lock"}
+			case "declaration":
+				previous[0].Declared.Name = "generate/other"
+			case "fresh":
+				previous[0].Fresh = true
+				actions = previous
+			case "fresh fetch":
+				previous[0].Declared.Kind = &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{Fresh: true}}
+				actions = previous
+			case "failed":
+				left[other.Label] = Evaluated{Failed: errors.New("failed")}
+			case "missing":
+				delete(left, other.Label)
+			}
+			selected, err := plan.With(previous, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := checkedBatch{request, selected, left}
+			calls := 0
+			grid := Grid(func(context.Context, Source, []plan.Action, []plan.Action) map[model.Label]Evaluated {
+				calls++
+				return nil
+			})
+			for i := range 2 {
+				_, got, err := grid.run(t.Context(), nil, actions, roots, &checked)
+				want := i + 1
+				if test == "identical" {
+					want--
+				}
+				if err != nil || (got != nil) != (want == 0) || calls != want {
+					t.Fatalf("round %d, calls %d, results %v, error %v", i, calls, got, err)
+				}
+			}
+		})
 	}
 }
 

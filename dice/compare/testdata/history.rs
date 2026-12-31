@@ -28,6 +28,10 @@ impl PagableTypeTag for Derived {
 impl Key for Derived {
     type Value = u32;
 
+    fn validity(value: &Self::Value) -> bool {
+        *value != u32::MAX
+    }
+
     fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
         NoValueSerialize::<Self::Value>::new()
     }
@@ -51,6 +55,31 @@ impl Key for Derived {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let dice = Dice::builder().build(DetectCycles::Enabled);
+    assert!(
+        dice.updater()
+            .changed_to([(Derived::Mid, u32::MAX)])
+            .is_err()
+    );
+    assert!(dice.updater().changed([Leaf(0)]).is_err());
+    // epoch/tests/general.rs, set_injected_multiple_times_per_commit.
+    // Drop rejected updaters before the history begins.
+    for second in [1, 2] {
+        let mut u = dice.updater();
+        u.changed_to([(Leaf(0), 1), (Leaf(1), 2)]).unwrap();
+        assert!(u.changed_to([(Leaf(0), second)]).is_err());
+    }
+    for (first, second) in [(true, false), (false, true), (false, false)] {
+        let mut u = dice.updater();
+        let mut update = |supply| {
+            if supply {
+                u.changed_to([(Derived::Mid, 1)])
+            } else {
+                u.changed([Derived::Mid])
+            }
+        };
+        update(first).unwrap();
+        assert!(update(second).is_err());
+    }
     let mut versions = Vec::new();
     let mut top = Derived::Top;
     for line in std::io::stdin().lines() {

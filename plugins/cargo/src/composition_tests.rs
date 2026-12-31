@@ -1066,6 +1066,21 @@ fn wasm_context(wasm: bool) -> TestContext {
 }
 
 #[test]
+fn wasm_packaging_skips_the_packages_native_binary() {
+    let host = with_module("[lib]\ncrate-type = [\"cdylib\"]\n")
+        .with("module/src/main.rs", "fn main() {}\n");
+    let (_, plan) = planned("mixed", &host, &wasm_context(true), "module");
+    let action = |name: &str| plan.actions.iter().find(|a| a.name == name).unwrap();
+    let native = action("compile");
+    assert!(native
+        .depfiles
+        .iter()
+        .any(|d| d.target.ends_with("/my-module")));
+    assert!(!argues(native, "--lib"));
+    assert!(argues(action("package/wasm32-wasip1"), "--lib"));
+}
+
+#[test]
 fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
     let host = with_module("[lib]\ncrate-type = [\"cdylib\"]\n");
     let (_, got) = planned("cdylib", &host, &wasm_context(true), "module");

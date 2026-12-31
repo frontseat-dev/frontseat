@@ -335,6 +335,15 @@ func TestAnEditThatKeepsAFilesImportsListsNothingAgain(t *testing.T) {
 		edit   func()
 		listed bool
 	}{
+		{"a test added", func() {
+			write(t, workspace, "hello/main_test.go", "package main\nimport \"testing\"\n// first\nfunc TestHello(t *testing.T) { t.Log(1) }\n")
+		}, true},
+		{"a test body and comment changed", func() {
+			write(t, workspace, "hello/main_test.go", "package main\nimport \"testing\"\n// second\nfunc TestHello(t *testing.T) { t.Log(2) }\n")
+		}, false},
+		{"a test renamed", func() {
+			write(t, workspace, "hello/main_test.go", "package main\nimport \"testing\"\n// second\nfunc TestRenamed(t *testing.T) { t.Log(2) }\n")
+		}, true},
 		{"a body changed", func() { write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(\"hello\") }\n") }, false},
 		{"a comment beneath the imports changed", func() {
 			write(t, workspace, "hello/main.go", "package main\n\n// main says hello.\nfunc main() { println(\"hello\") }\n")

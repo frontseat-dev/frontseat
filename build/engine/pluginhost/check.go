@@ -1651,6 +1651,9 @@ func CheckExcerpt(plugin string, asked *pluginv1.ExcerptRequest, answer *pluginv
 		return fmt.Errorf("plugin %s excerpted %d files, asked %d", plugin, len(answer.GetFiles()), len(asked.GetFiles()))
 	}
 	for i, file := range answer.GetFiles() {
+		if file.GetValue() == nil {
+			return fmt.Errorf("plugin %s omitted excerpt for %q", plugin, asked.Files[i].GetPath())
+		}
 		if file.GetPath() != asked.GetFiles()[i].GetPath() {
 			return fmt.Errorf("plugin %s answered an excerpt out of the order it was asked: the %dth is of another file", plugin, i+1)
 		}

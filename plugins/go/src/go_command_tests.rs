@@ -2194,7 +2194,13 @@ fn ending(written: &Written) -> String {
 /// xargs does, whichever xargs it is.
 #[test]
 fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwise_is_not() {
-    let written = crate::programs::written("passed-by", LONE);
+    // The dependency layer only runs go test for a module with tests.
+    let mut files = LONE.to_vec();
+    files.push((
+        "app/lone_test.go",
+        "package lone\nimport \"testing\"\nfunc TestLone(t *testing.T) {}\n",
+    ));
+    let written = crate::programs::written("passed-by", &files);
     let plugin = crate::test_plugin();
     let context = plugin.context(Profile::Production);
     let (project, actions) = written.planned(&plugin, &context, "app");

@@ -175,7 +175,6 @@ func TestEqualInjectedInputKeepsConsumersClean(t *testing.T) {
 	commit := func(text string) *Transaction[*inputs] {
 		t.Helper()
 		u := e.Updater(in)
-		Changed(u, file("x"))
 		ChangedTo(u, file("x"), text)
 		tx, err := u.Commit(t.Context())
 		if err != nil {
@@ -192,8 +191,8 @@ func TestEqualInjectedInputKeepsConsumersClean(t *testing.T) {
 	if e.graph.revision != revision {
 		t.Fatal("identical observation advanced graph revision")
 	}
-	for _, n := range e.graph.nodes {
-		if n.dirty {
+	for k, n := range e.graph.allNodes() {
+		if !e.graph.current(k, n) {
 			t.Fatal("identical observation dirtied a consumer")
 		}
 	}

@@ -69,13 +69,7 @@ fn of_tests(os: &str, arch: &str) -> String {
 /// as its Go files' imports: a module of a go before graphs were pruned
 /// that replaces another by a directory, whose go command reads the
 /// go.mod of each module of its graph before it lists anything.
-fn asking(
-    name: String,
-    os: &str,
-    arch: &str,
-    arguments: Vec<String>,
-    whole: Option<&str>,
-) -> Action {
+fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>, whole: bool) -> Action {
     // The module alone: a workspace's go.work, which an evaluation is not
     // given anyway, would make it list others.
     let command = listing(arguments, os, arch).env("GOWORK", "off");
@@ -83,7 +77,7 @@ fn asking(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .inputs([Input::set(crate::inputs::LISTED)])
-        .inputs(whole.map(crate::graph::discovery))
+        .inputs(whole.then(crate::graph::discovery))
 }
 
 /// A go command that lists, offline and without cgo as every action of
@@ -116,13 +110,7 @@ const SEARCHED: &str = concat!("set -e\n", searched!(), "exec \"$@\"\n");
 /// that holds a directive line (`SEARCHED`); one a Plan asks further,
 /// where the graph could not say the packages, does not, its module's
 /// first listing having said it.
-pub(super) fn evaluate(
-    os: &str,
-    arch: &str,
-    tags: &[String],
-    whole: Option<&str>,
-    first: bool,
-) -> Action {
+pub(super) fn evaluate(os: &str, arch: &str, tags: &[String], whole: bool, first: bool) -> Action {
     let listing: &[&str] = &["go", "list", "-e", "-find", ASKED];
     let arguments = match first {
         true => of_every_package(
@@ -418,7 +406,7 @@ pub(super) fn read(
     evaluations: &[Evaluation],
     graphs: &crate::graph::Graphs,
     tags: &[String],
-    given_whole: Option<&str>,
+    given_whole: bool,
 ) -> Result<Listed, Error> {
     let manifest = join(root, "go.mod");
     let left = |name: &str| {
@@ -607,7 +595,7 @@ fn planning_rejects_wrong_platform_in_graph_and_direct_listings() {
                     &evaluations,
                     &crate::graph::Graphs::new("app", &evaluations),
                     &[],
-                    None,
+                    false,
                 )
                 .map(|_| ())
             };

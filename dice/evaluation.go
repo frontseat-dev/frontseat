@@ -15,8 +15,10 @@ type Evaluation[K comparable, V any] struct {
 type phase uint8
 
 const (
-	waiting phase = iota
+	waiting        phase = iota
+	waitingChanged       // at least one completed prerequisite changed
 	ready
+	readyChanged
 	blocked
 	succeeded
 	reused
@@ -63,6 +65,12 @@ func (e *Evaluation[K, V]) BlockedBy(i int) (int, bool) {
 
 func (p phase) successful() bool { return p == succeeded || p == reused }
 
+func (p phase) runnable() bool { return p == ready || p == readyChanged }
+
+// DependenciesUnchanged reports whether a released computation has only
+// unchanged prerequisites. The verdict lasts until publication.
+func (e *Evaluation[K, V]) DependenciesUnchanged(i int) bool { return e.state[i] == ready }
+
 // Unchanged is relative to this evaluation's baseline. It never travels
 // with a value copied into another evaluation.
 func (e *Evaluation[K, V]) Unchanged(i int) bool { return e.state[i] == reused }
@@ -101,11 +109,11 @@ func (e *Evaluation[K, V]) Publish(i int, result Resolution[V], release func(int
 	if result.slot != &e.state[i] {
 		panic("dice: resolution belongs to another evaluation or key")
 	}
-	if e.state[i] != ready && e.state[i] != blocked {
+	if !e.state[i].runnable() && e.state[i] != blocked {
 		panic("dice: publication without release")
 	}
 	e.values[i] = result.value
-	if e.state[i] == ready && result.state.successful() {
+	if e.state[i] != blocked && result.state.successful() {
 		e.state[i] = result.state
 	} else {
 		e.state[i] = failed
@@ -118,22 +126,33 @@ func (e *Evaluation[K, V]) Publish(i int, result Resolution[V], release func(int
 // Resume at the first unresolved prerequisite. An out-of-order completion
 // can wake a node multiple times, but only one transition releases it.
 func (e *Evaluation[K, V]) advance(i int, release func(int)) {
-	if e.state[i] != waiting {
+	changed := e.state[i] == waitingChanged
+	if !changed && e.state[i] != waiting {
 		return
 	}
 	for e.next[i] < len(e.needs[i]) {
 		j := e.needs[i][e.next[i]]
-		if !e.Complete(j) {
-			return
-		}
-		if e.state[j] == failed {
+		switch e.state[j] {
+		case reused:
+		case succeeded:
+			changed = true
+		case failed:
 			e.state[i] = blocked
 			release(i)
+			return
+		default:
+			if changed {
+				e.state[i] = waitingChanged
+			}
 			return
 		}
 		e.next[i]++
 	}
-	e.state[i] = ready
+	if changed {
+		e.state[i] = readyChanged
+	} else {
+		e.state[i] = ready
+	}
 	release(i)
 }
 
@@ -166,7 +185,7 @@ func (e *Evaluation[K, V]) Resolve(i int, previous *Snapshot[K, V], compute func
 	if e.Complete(i) {
 		return Resolution[V]{&e.state[i], e.values[i], e.state[i]}
 	}
-	if e.state[i] != ready {
+	if !e.state[i].runnable() {
 		panic("dice: computation without release")
 	}
 	result := e.Result(i, compute(i))

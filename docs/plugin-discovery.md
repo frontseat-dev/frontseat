@@ -79,7 +79,7 @@ inputs unless more precise dependencies can be established.
 | Action | What it receives and why |
 | --- | --- |
 | Go module discovery | Module and workspace manifests, sums and vendor indexes across the repository. Local replacements can lead to other modules. |
-| Go package discovery | Listings keep import excerpts, whole tests in the current module, Go module and workspace metadata, vendor indexes and files whose headers can carry build constraints. Other matching paths are placeholders. Go identifies embedded files for compilation. |
+| Go package discovery | Listings keep import excerpts, test declarations and line breaks from the embedded Go parser (whole files for examples, directives or parse errors), Go module and workspace metadata, vendor indexes and files whose headers can carry build constraints. Other matching paths are placeholders. Go identifies embedded files for compilation. |
 | Cargo metadata | Workspace membership and implicit targets depend on paths. Cargo receives manifests, configuration (including TOML includes), lockfiles and tool settings in full. Other matching paths are placeholders. |
 | Cargo in-place builds | Build scripts and macros such as `include_str!` can read outside the package. |
 | pytest discovery | Lock, project manifests, local distributions and settings up to the repository root. Explicit uv workspaces also get their tree so uv detects directories missing a manifest. |

@@ -55,34 +55,36 @@ func TestModuleMustNameAPath(t *testing.T) {
 	}
 }
 
-func TestEachManifestIsIndependentOfItsBatch(t *testing.T) {
-	batch := func(files ...string) [][]byte {
-		var input, output bytes.Buffer
-		for _, file := range files {
-			input.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(file))))
-			input.WriteString(file)
-		}
-		if err := serve(&input, &output); err != nil {
-			t.Fatal(err)
-		}
-		var values [][]byte
-		for output.Len() != 0 {
-			size := binary.LittleEndian.Uint32(output.Next(4))
-			values = append(values, output.Next(int(size)))
-		}
-		if len(values) != len(files) {
-			t.Fatal("wrong reply count")
-		}
-		return values
+func batch(t *testing.T, args []string, files ...string) [][]byte {
+	t.Helper()
+	var input, output bytes.Buffer
+	for _, file := range files {
+		input.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(file))))
+		input.WriteString(file)
 	}
+	if err := serve(&input, &output, args); err != nil {
+		t.Fatal(err)
+	}
+	var values [][]byte
+	for output.Len() != 0 {
+		size := binary.LittleEndian.Uint32(output.Next(4))
+		values = append(values, output.Next(int(size)))
+	}
+	if len(values) != len(files) {
+		t.Fatal("wrong reply count")
+	}
+	return values
+}
+
+func TestEachManifestIsIndependentOfItsBatch(t *testing.T) {
 	const file = "module example.org/app"
-	first := batch(file)
-	together := batch("module a", file, "invalid")
-	changed := batch("module b", file, "module c")
+	first := batch(t, nil, file)
+	together := batch(t, nil, "module a", file, "invalid")
+	changed := batch(t, nil, "module b", file, "module c")
 	if !bytes.Equal(first[0], together[1]) || !bytes.Equal(first[0], changed[1]) {
 		t.Fatal("a neighbor affected the result")
 	}
-	if serve(bytes.NewReader([]byte{2, 0, 0, 0, 1}), &bytes.Buffer{}) == nil {
+	if serve(bytes.NewReader([]byte{2, 0, 0, 0, 1}), &bytes.Buffer{}, nil) == nil {
 		t.Fatal("accepted truncated input")
 	}
 }

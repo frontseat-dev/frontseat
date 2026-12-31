@@ -282,3 +282,30 @@ func TestExcerptRetriesOnlyTheFailedMiddleRead(t *testing.T) {
 		}
 	}
 }
+
+func TestGoTestDiscoveryRetainsSignaturesAndSkipsBodies(t *testing.T) {
+	e := &Excerpts{Plugins: []*pluginhost.Plugin{loadedPlugin(t, "go")}}
+	excerpt := func(name, body string) string {
+		t.Helper()
+		src := "package p\nimport \"testing\"\nfunc " + name + "(t *testing.T) { " + body + " }\n"
+		other := strings.Replace(src, name, "TestOther", 1)
+		files := []plan.Whole{toExcerpt("a_test.go", src), toExcerpt("a.go", src), toExcerpt("b_test.go", other)}
+		got, err := e.Excerpt(t.Context(), "go", files, func(path string) ([]byte, error) {
+			if path == "b_test.go" {
+				return []byte(other), nil
+			}
+			return []byte(src), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got[0]), name+"(t *testing.T)") || !strings.Contains(string(got[2]), "TestOther(t *testing.T)") || strings.Contains(string(got[1]), name) {
+			t.Fatalf("wrong excerpts in mixed batch: %q", got)
+		}
+		return string(got[0])
+	}
+	first := excerpt("TestA", "t.Log(1)")
+	if first != excerpt("TestA", "t.Log(2)") || first == excerpt("TestB", "t.Log(1)") {
+		t.Fatal("discovery must distinguish test names and ignore body-only edits")
+	}
+}

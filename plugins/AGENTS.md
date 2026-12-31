@@ -2,7 +2,7 @@
 
 Go dependency listings included whole provider files. Use the same import excerpts for handed sources and local sources in listings. `BenchmarkIncrementalGrid/Shared` and `SharedImport` check both consumers.
 
-Fixed Go build IDs made different binaries share a platform identifier. Pass the action ID to direct compile and link commands. `a_program_built_apart_is_the_program_the_go_command_builds` and `a_test_program_built_apart_is_the_program_go_test_builds` check the commands and embedded IDs.
+Fixed Go build IDs made different binaries share a platform identifier. Pass the action ID to the final link command. Omit it on package compiles so it cannot change the compiler's export data when only the implementation changes. `a_program_built_apart_is_the_program_the_go_command_builds` and `a_test_program_built_apart_is_the_program_go_test_builds` check the commands and embedded IDs.
 
 Go planning scanned the package listing for every import lookup. Index full package IDs once per decoded platform graph. `package_index_preserves_listing_order_and_full_test_ids` checks forward references, test variants, missing packages and the first duplicate.
 

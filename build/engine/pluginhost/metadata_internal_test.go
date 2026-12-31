@@ -64,6 +64,33 @@ func TestEmbeddedProviderIsolatedPerManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("excerpt provider contract", func(t *testing.T) {
+		req := &pluginv1.ExcerptRequest{Files: []*pluginv1.File{{Path: "a", Content: []byte("first")}, {Path: "b", Content: []byte("second")}}}
+		delegated := func(path, name string) *pluginv1.FileExcerpt {
+			return &pluginv1.FileExcerpt{Path: path, Value: &pluginv1.FileExcerpt_Embedded{Embedded: name}}
+		}
+		check := func(b *pluginv1.FileExcerpt) ([][]byte, error) {
+			return p.ResolveExcerpts(t.Context(), req, &pluginv1.ExcerptResponse{Files: []*pluginv1.FileExcerpt{delegated("a", "echo"), b}})
+		}
+		for _, bad := range []*pluginv1.FileExcerpt{nil, {Path: "b"}, delegated("a", "echo"), delegated("b", "unknown")} {
+			if got, err := check(bad); err == nil || got != nil {
+				t.Fatalf("accepted invalid second excerpt %v: %q, %v", bad, got, err)
+			}
+		}
+		got, err := check(delegated("b", "echo"))
+		if err != nil || string(got[0]) != "first" || string(got[1]) != "second" {
+			t.Fatalf("valid batch: %q, %v", got, err)
+		}
+		req.Files[1].Content = make([]byte, 32)
+		if got, err := check(delegated("b", "echo")); err == nil || got != nil {
+			t.Fatalf("partial excerpt result: %q, %v", got, err)
+		}
+		req.Files[1].Content = make([]byte, ReadAtMost+1)
+		got, err = check(delegated("b", "echo"))
+		if err != nil || string(got[0]) != "first" || len(got[1]) != ReadAtMost+1 {
+			t.Fatalf("oversized input should stay whole: %v", err)
+		}
+	})
 	for _, in := range []string{"one", "other", "", "a\x00b"} {
 		got, err := p.runProvider(t.Context(), "echo", []byte(in))
 		if err != nil || string(got) != in {

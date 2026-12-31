@@ -120,8 +120,13 @@ pub(super) fn kept_of(written: &Written) -> PathBuf {
 /// the repository, beside what each action it reads left and the
 /// workspace arranged for it, and keeps what it left. Whether it passed
 /// and what it printed.
-fn run(written: &Written, project: &Project, action: &Action) -> (bool, String) {
-    run_under(&[], written, project, action, &|module| {
+fn run(
+    actions: &[Action],
+    written: &Written,
+    project: &Project,
+    action: &Action,
+) -> (bool, String) {
+    run_under(actions, written, project, action, &|module| {
         std::fs::write(module.join("go.work"), "go 1.24\n\nuse .\n").unwrap();
     })
 }
@@ -338,7 +343,7 @@ fn vetted_apart(
     let mut found = BTreeSet::new();
     let mut configs = Vec::new();
     for action in in_order(actions) {
-        let (ok, printed) = run(written, project, action);
+        let (ok, printed) = run(actions, written, project, action);
         for file in &action.files {
             if file.path.ends_with("vet.cfg") {
                 configs.push(String::from_utf8(file.content.clone()).unwrap());
@@ -361,6 +366,32 @@ fn vetted_apart(
         }
     }
     (passed, found, configs)
+}
+
+#[test]
+fn a_helper_importing_the_module_root_is_copied_for_its_external_tests() {
+    let written = written("vet-root-copy", &[
+        ("app/main.go", "package v\nfunc F() {}\n"),
+        ("app/main_test.go", "package v\nfunc Internal() {}\n"),
+        ("app/helper/helper.go", "package helper\nimport \"example.com/v\"\nfunc Call() { v.F() }\n"),
+        ("app/x_test.go", "package v_test\nimport (\"testing\"; \"example.com/v/helper\")\nfunc TestX(t *testing.T) { helper.Call() }\n"),
+    ]);
+    let (project, actions) = planned(&written, &[]);
+    let copy = named(&actions, "compile/helper@for");
+    let tested = named(&actions, "compile/.@test");
+    let export = tested
+        .outputs
+        .iter()
+        .find(|o| o.path.ends_with(".x"))
+        .unwrap();
+    assert!(copy.inputs.contains(&Input::output(&export.path)));
+    let external = named(&actions, "lint/.@xtest");
+    assert!(external
+        .inputs
+        .contains(&Input::output("vet-facts/helper@for")));
+    let (passed, apart, _) = vetted_apart(&written, &project, &actions);
+    assert!(passed.values().all(|ok| *ok));
+    assert_eq!(apart, vetted_whole(&written, &project).0);
 }
 
 /// What vet finds of a module vetted apart is what `go vet` finds of it
@@ -397,6 +428,10 @@ fn what_vet_finds_of_each_package_apart_is_what_go_vet_finds_of_the_module() {
             );
         }
         assert!(!names.contains(&"lint"), "{name}: {names:?}");
+        let layer = crate::go_command_tests::named(&actions, "compile-dependencies");
+        let script = &layer.command.as_ref().unwrap().arguments[2];
+        assert!(!script.contains("go vet -json"));
+        assert!(script.contains("go test -c"));
         let (passed, apart, told) = vetted_apart(&written, &project, &actions);
         let (whole, configs) = vetted_whole(&written, &project);
         assert_eq!(apart, whole, "{name}");

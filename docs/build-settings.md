@@ -145,7 +145,7 @@ publish:
 Only `version`, `plugins` and `grid.address` must be said. Told no
 platform, the daemon asks for Linux on its machine's architecture; told
 nothing of TLS, it uses plaintext. The optional Compose grid uses those
-defaults. An explicit platform is sent as configured. Set `observe: v1`
+defaults. An explicit platform is sent as configured. Set `observe: v2`
 only for workers supporting the fixed execution root and input observation.
 All named platforms must use the same observation setting.
 

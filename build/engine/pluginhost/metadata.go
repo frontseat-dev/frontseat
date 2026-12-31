@@ -103,8 +103,8 @@ func (w *metadataOutput) Write(data []byte) (int, error) {
 }
 
 // runProvider passes a framed batch on stdin. No filesystem,
-// arguments, environment, repository imports or other manifests are available.
-func (p *Plugin) runProvider(ctx context.Context, name string, input []byte) ([]byte, error) {
+// environment or repository imports are available. Only excerpt calls get arguments.
+func (p *Plugin) runProvider(ctx context.Context, name string, input []byte, args ...string) ([]byte, error) {
 	provider := p.providers[name]
 	if provider == nil {
 		return nil, fmt.Errorf("unknown embedded metadata provider %q", name)
@@ -120,7 +120,7 @@ func (p *Plugin) runProvider(ctx context.Context, name string, input []byte) ([]
 	var stderr printed
 	var stdout metadataOutput
 	call := Plugin{host: p.host, rt: provider.rt, compiled: provider.compiled}
-	call.config = wazero.NewModuleConfig().WithName("").WithStartFunctions().WithStdin(bytes.NewReader(input)).WithStdout(&stdout)
+	call.config = wazero.NewModuleConfig().WithName("").WithStartFunctions().WithStdin(bytes.NewReader(input)).WithStdout(&stdout).WithArgs(args...)
 	instance, running, err := call.instantiate(ctx, &stderr)
 	if err != nil {
 		return nil, fmt.Errorf("starting metadata provider %s: %w", name, err)
@@ -160,8 +160,7 @@ func (p *Plugin) WarmMetadata(ctx context.Context, src Source, name string, file
 	if e == nil {
 		return fmt.Errorf("undeclared metadata provider %q", name)
 	}
-	var batch []manifestInput
-	size := 0
+	var batch providerBatch
 	for _, file := range files {
 		content, found, err := src.Read(ctx, file)
 		if err != nil {
@@ -174,20 +173,18 @@ func (p *Plugin) WarmMetadata(ctx context.Context, src Source, name string, file
 		if _, ok := e.cached(digest); ok {
 			continue
 		}
-		if len(batch) >= 512 || size+4+len(content) > ReadAtMost+4 {
-			if err := p.warmBatch(ctx, name, batch); err != nil {
+		if batch.full(content) {
+			if err := p.warmBatch(ctx, name, batch.files); err != nil {
 				return err
 			}
-			batch = nil
-			size = 0
+			batch = providerBatch{}
 		}
-		batch = append(batch, manifestInput{digest, content})
-		size += len(content) + 4
+		batch.add(digest, content)
 	}
-	if len(batch) == 0 {
+	if len(batch.files) == 0 {
 		return nil
 	}
-	return p.warmBatch(ctx, name, batch)
+	return p.warmBatch(ctx, name, batch.files)
 }
 
 // A provider can expand its input. Keep each invocation bounded without
@@ -202,6 +199,22 @@ func (p *Plugin) warmBatch(ctx context.Context, name string, batch []manifestInp
 		return err
 	}
 	return p.warmBatch(ctx, name, batch[mid:])
+}
+
+// Each input has a four-byte length prefix. The caller handles individual
+// files too large for the provider before adding them.
+type providerBatch struct {
+	files []manifestInput
+	size  int
+}
+
+func (b *providerBatch) full(content []byte) bool {
+	return len(b.files) >= 512 || b.size+len(content) > ReadAtMost
+}
+
+func (b *providerBatch) add(digest string, content []byte) {
+	b.files = append(b.files, manifestInput{digest, content})
+	b.size += len(content) + 4
 }
 
 type manifestInput struct {
@@ -230,12 +243,35 @@ func (p *Plugin) resolveMetadata(ctx context.Context, name, digest string, input
 // Validate the entire response before publishing any individual result.
 // The first result also serves a single on-demand lookup.
 func (p *Plugin) parseBatch(ctx context.Context, name string, batch []manifestInput) ([]byte, error) {
+	answers, err := p.providerReplies(ctx, name, batch)
+	if err != nil {
+		return nil, err
+	}
+	e := p.providers[name]
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, q := range batch {
+		if _, ok := e.answers[q.digest]; ok {
+			continue
+		}
+		if e.answers == nil || len(e.answers) >= 8192 || e.size+len(answers[i]) > 16<<20 {
+			e.answers = make(map[string][]byte)
+			e.size = 0
+		}
+		e.answers[q.digest] = answers[i]
+		e.size += len(answers[i])
+	}
+	return answers[0], nil
+}
+
+// providerReplies validates all frames before either caller publishes results.
+func (p *Plugin) providerReplies(ctx context.Context, name string, batch []manifestInput, args ...string) ([][]byte, error) {
 	var input []byte
 	for _, f := range batch {
 		input = binary.LittleEndian.AppendUint32(input, uint32(len(f.content)))
 		input = append(input, f.content...)
 	}
-	output, err := p.runProvider(ctx, name, input)
+	output, err := p.runProvider(ctx, name, input, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -255,19 +291,5 @@ func (p *Plugin) parseBatch(ctx context.Context, name string, batch []manifestIn
 	if len(output) > 0 {
 		return nil, fmt.Errorf("metadata provider %s returned trailing data", name)
 	}
-	e := p.providers[name]
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for i, q := range batch {
-		if _, ok := e.answers[q.digest]; ok {
-			continue
-		}
-		if e.answers == nil || len(e.answers) >= 8192 || e.size+len(answers[i]) > 16<<20 {
-			e.answers = make(map[string][]byte)
-			e.size = 0
-		}
-		e.answers[q.digest] = answers[i]
-		e.size += len(answers[i])
-	}
-	return answers[0], nil
+	return answers, nil
 }

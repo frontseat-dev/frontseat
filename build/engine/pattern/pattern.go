@@ -556,6 +556,11 @@ func Excludes(patterns []string, directory string) bool {
 			continue
 		}
 		if excluding {
+			// A later positive pattern that could reach this directory
+			// would already have returned false.
+			if p == "**" {
+				return true
+			}
 			if above, whole := strings.CutSuffix(p, "/**"); whole {
 				if at, _, plain := literalOf(above); plain && (directory == at || strings.HasPrefix(directory, at+"/")) {
 					return true

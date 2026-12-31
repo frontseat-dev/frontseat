@@ -205,11 +205,14 @@ func (runner Runner) confirmedInputs(ctx context.Context, a plan.Action, done ex
 			reported[name] = true
 		}
 	}
-	var observed map[string]execution.Entry
+	var observed, metadata map[string]execution.Entry
 	if done.Observation != nil {
-		observed = done.Observation.Files
+		if done.Observation.ExactOnly {
+			return nil, 0
+		}
+		observed, metadata = done.Observation.Files, done.Observation.Metadata
 	}
-	if len(reported) == 0 && len(observed) == 0 {
+	if len(reported) == 0 && len(observed) == 0 && len(metadata) == 0 {
 		return nil, 0
 	}
 	compilerCount := 0
@@ -218,7 +221,8 @@ func (runner Runner) confirmedInputs(ctx context.Context, a plan.Action, done ex
 		if reported[name] {
 			compilerCount++
 		}
-		if _, seen := observed[name]; seen || reported[name] {
+		_, looked := metadata[name]
+		if _, seen := observed[name]; seen || looked || reported[name] {
 			kept[name] = true
 		}
 	}

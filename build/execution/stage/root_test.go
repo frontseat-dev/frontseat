@@ -48,12 +48,12 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 
 // Every action that reaches no network runs at the grid's one root and
 // is recorded: a Go test, one given the whole repository and one that
-// names the root alike are staged on one platform, the grid's with observe=v1, which
+// names the root alike are staged on one platform, the grid's with observe=v2, which
 // only the runners that run at that root and record serve, and the
 // confiner is told the root, to refuse to run it anywhere else. The
 // controls are what reaches the network, a fetch and a program, even
 // one that names the root: each is staged on the grid's platform that
-// reaches it, with no observe=v1, and the confiner is told no root.
+// reaches it, with no observe=v2, and the confiner is told no root.
 func TestEveryActionThatReachesNoNetworkRunsAtTheRootRecorded(t *testing.T) {
 	observed := greetTest("")
 	observed.Declared.Inputs = append(observed.Declared.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}})
@@ -92,7 +92,7 @@ func TestEveryActionThatReachesNoNetworkRunsAtTheRootRecorded(t *testing.T) {
 // run at once: it is held to no root, and one whose arguments or
 // environment name the root is refused by name. The control is such a
 // test that names no root, staged on the services runner with no
-// observe=v1 and no root told.
+// observe=v2 and no root told.
 func TestATestGivenServicesIsHeldToNoRoot(t *testing.T) {
 	served := func(argument string) plan.Action {
 		action := greetTest("")
@@ -108,7 +108,7 @@ func TestATestGivenServicesIsHeldToNoRoot(t *testing.T) {
 		t.Fatalf("the control: %v", err)
 	}
 	if _, observed := platform[execution.ObserveProperty]; observed || told != "" {
-		t.Errorf("the control: a test given services is staged on %v and told the root %q, want no observe=v1 and no root: two run at once", platform, told)
+		t.Errorf("the control: a test given services is staged on %v and told the root %q, want no observe=v2 and no root: two run at once", platform, told)
 	}
 }
 

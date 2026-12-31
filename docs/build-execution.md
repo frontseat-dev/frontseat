@@ -329,6 +329,15 @@ A changed result invalidates the plan. A failed validation restores the
 original observations under the request's version, so cancelling an old
 request cannot overwrite newer evidence.
 
+Grid evaluation results and staged definitions embed
+[`dice.InjectedKey`](../dice/key.go). As in [Buck2's injected keys](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice/src/api/injected.rs),
+only a supplied replacement can update them. A missing input returns
+`ErrMissingInjectedValue` in Go. A plugin file observation is a computed
+key throughout its lifetime. Its first computation uses the plugin's
+recorded read. Once cleared, it reads current source again.
+`TestPluginObservationsAreComputedWhileGridOutputsAreInjected` checks
+that clearing the graph preserves grid evidence and drops file observations.
+
 When DICE rejects a plugin observation, the answer cache skips that
 specific answer. A replacement still needs validation. Each retained
 Plan request replaces its previous answer only after the entire plan
@@ -400,12 +409,23 @@ work was avoided.
 | [Action calculation](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/app/buck2_build_api/src/actions/calculation.rs) makes a build action a DICE key. Only successful results are valid, and equality compares outputs. | Frontseat resolves action keys directly in the declared DICE evaluation, which owns readiness, failure propagation and successful output snapshots. Cross-attempt reuse depends on validated groups and selected output comparisons. The cache owns answer residency and the runner handles tool and grid errors. `TestChangedEnvironmentOnlyRestagesItsReaders` and `TestReplacingOneCachedAnswerKeepsIndependentReplay` check isolation. |
 
 [Buck2 interns injected values across revisions](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice/src/core/graph.rs#L154-L174).
-Frontseat retains an older injected value while a dependency edge still
-references it. When an input returns from B to A, a consumer that last
+Frontseat retains an older injected value while a dependency edge or a
+compatible open snapshot holds it. An index by key tracks superseded
+inputs even before their first read. As in Buck2, supplying a new value
+may compare it with every distinct retained value for that key. Closing
+a snapshot merges adjacent edits and releases superseded observations.
+The overlap replays exercise both early and late
+first reads. When an input returns from B to A, a consumer that last
 read A can reuse its result. A consumer that read B must revalidate
 against A. `TestRestorationRespectsEachParallelReadersRevision` covers
 both cases. Computed results still compare against the resident value.
-Frontseat also copies the node index on the first overlapping write.
+An overlapping writer copies only the node buckets it touches and records
+changes on its own branch. Claim objects and unchanged read lists remain
+shared. As in [Buck2's premise interface](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice_core/src/env.rs),
+the certificate exposes ordered dependencies independently of their
+storage. Go allocates the first claim, its certificate and a single
+premise together. A longer list has its own backing array. A revalidated
+claim can reuse the certificate without retaining the worker or result.
 Measure this separately from overlapping reads with
 `go test ./dice -run '^$' -bench 'Benchmark(SnapshotCommit|OverlappingValueEdit)' -benchmem`.
 These comparisons establish specific properties. They do not establish
@@ -426,32 +446,39 @@ independently. The last waiter cancels and drains unfinished work.
 Atomic batches take exclusive access to the shared graph. Separate
 snapshots can still run the same calculation independently.
 
-When only supplied inputs change under that same pointer and context,
-the new snapshot can also reuse a result published after the fork.
-An index by key identifies the nearest older live snapshot that published
-a durable result after its fork. Fork order determines which version is
-eligible even when workers finish out of order. The index holds weak
+Under that same input pointer and context, overlapping snapshots can
+reuse a result published after the fork. An index by key identifies the
+nearest earlier and later live publishers of a durable result. The reader
+checks the earlier one first, regardless of worker completion order. The index holds weak
 graph references. Closing the last view of a snapshot removes its entries
-and leaves older live sources reachable. Pruning, forced invalidation
-and a different input pointer or commit context break the chain.
+and leaves older live sources reachable. Pruning and a different input
+pointer or commit context break the chain.
+
+Following Buck2’s [untracked input history](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice_core/src/resolve.rs),
+a force ends reuse for that key even if it has yet to publish. Each
+snapshot retains its own token across intermediate closes. Unrelated keys remain eligible. Between forces a durable
+result can serve readers in either direction when all its reads match.
 
 DICE checks the selected result's reads in order. A supplied
 input must still name the same observation. A computed dependency
-must have been imported from that predecessor or verified in the
+must have been imported from that exact publication or verified in the
 history shared by both snapshots. Verification advances even when an
 equal value keeps its old revision. This prevents a temporary provider
 from carrying its consumer across an edit. The new graph records local
 dependency revisions so later edits invalidate the imported result.
-Missing evidence, empty read lists and explicit invalidations require
-ordinary evaluation. A reader never waits for a previous
+If neither candidate qualifies, DICE evaluates the key locally. A reader never waits for a previous
 computation to finish.
 
 The last reader closing or a change to the inputs retires temporary
 values and all their consumers from the next graph. DICE follows reverse
 edges from the temporary keys. Independent results stay resident, and
 older readers keep their snapshots. Reasserting the same input leaves
-the version live. An explicit `ChangedTo` supplies an input directly and
-bypasses the computed key's validity check.
+the version live. As in [Buck2's updater](https://github.com/facebook/buck2/blob/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice/src/updater.rs),
+`ChangedTo` checks validity before accepting a supplied value. A temporary
+value returns `ErrInvalidChange`. A second update to the same key in one
+transaction returns `ErrDuplicateChange`. In Go either error also prevents
+`Commit` from publishing any changes. Plugin validation combines shared
+file notifications by observation key before submitting them.
 
 An ordinary Go error permits an immediate retry. For an individual
 `ComputeContext` request, successful dependencies that have already
@@ -552,19 +579,85 @@ Pass the path to a clean Buck2 checkout at the revision in
 `dice/compare/buck2.rev` to compare both engines. The DICE comparison
 workflow runs on relevant pull requests and can be dispatched manually.
 
-The [core comparison](../dice/compare/core-tests.md) covers selected cases
-of branching and invalidation. The Go references in
+The [core comparison](../dice/compare/core-tests.md) maps the pinned
+Rust tests to Go assertions and describes the scope of each mapping. The Go references in
 `TestBuck2ComputeResultsOutliveContextBorrows` stay usable across two
 joins and a sequential read. Rust's compile-time lifetime rules have no
 Go equivalent. The Go runtime supports opaque reads, clearing, opt-in
 invalidation paths and opt-in paging. Normal builds use opaque projections
 to compare staged excerpts. They keep DICE values in memory and leave
-invalidation diagnostics disabled. The graph
-fork test uses an open transaction. Arbitrary branching from
-retired historical versions, Buck2's certificate resolution and pin counts
-remain outside these checks. Frontseat tests the observable result of
-cycle detection and retention using its own graph representation.
-`FuzzLateComputedReads` varies which predecessors remain open
+invalidation diagnostics disabled.
+
+The [Go port of Buck2’s DICE core](../dice/resident.go) decides whether
+a resident result is valid. Its certificate records the result revision,
+the input revisions it read and the token of the last forced change. An
+edit closes affected claims through the reverse index that also identifies
+which reads need validation. When those reads still match, the worker
+reattaches the existing certificate. A batch publishes its dependencies
+before its consumers. Failed batches publish no new claims.
+
+Overlapping transactions share a frozen branch at the fork point. The
+first writer on either side creates a child that records its own edits
+and reads unchanged claims from its ancestors. The value index copies
+only buckets touched by a writer, so a replaced value can be collected
+when its last reader closes. After eight levels the next writer merges
+the newest two layers. It includes older layers while their entry count
+fits within the accumulated edits. If the mandatory pair alone would
+repeatedly copy the larger of two uneven layers, one extra layer can
+join the merge at up to twice the pair's size. Larger ancestors stay
+shared. Explicit retention builds a new root.
+When an expired key is still held by an ancestor, the idle head keeps
+only the keys with resident values. Compaction copies the oldest indexes
+in the merge and applies the edits from each child in order. The immutable
+claims and input histories remain shared. This works because a resident
+branch exposes only its head. The compacted sequence is at least as high
+as every contributing head, so closed claims remain closed.
+
+During invalidation the first edge to an attached consumer closes its
+claim and queues it. Other changed inputs still update the range of reads
+to verify, even when the consumer is already queued. A live branch needs
+no separate visited set for these consumers. The historical core keeps
+the set to remove reverse edges from unaffected premises.
+
+The live publication index holds weak references to graphs. A reader can
+import a result from another live version after checking its forced-change
+token and every premise. When a publisher closes, it also offers results
+to the farthest live version in each direction. If that version cannot
+take all the results, the publisher also tries the adjacent reader on
+that side. It uses the existing publication list entry to preserve order
+without scanning other readers. An idle recipient may fill
+an empty slot using the same checks and its resident dependencies. It
+records local reverse edges so later edits invalidate the imported result.
+An active recipient continues its work uninterrupted.
+
+This covers a subset of Buck2's historical writes. The Go runtime leaves
+existing slots and frozen ancestors alone. Intermediate versions import
+on demand. A single request or parallel batch that reads a placed
+result registers its dependencies first, then the result itself. Each
+snapshot records that order once, even when it inherited the result
+and the parent has already closed. A weak reference limits registration
+to the original history. Closing the snapshot offers only requested
+results to other readers. Unused placements stop there. A result may need to be recomputed if no
+live version kept a supported copy. The low-level Go core tests also
+exercise multi-branch placement and historical forks in isolation.
+
+Run `go test ./dice -run '^$' -bench '^BenchmarkOverlapping(Sparse|Value)Edit$' -benchmem`
+to measure an edit to one independent input and an edit that affects every
+consumer. Both measurements include periodic compaction.
+
+The source comparisons that informed snapshot storage are listed below.
+
+| Source at revision | Decision for Frontseat |
+|---|---|
+| Buck2 `903bfd7a61`, [DICE branch, slot and resolution code](https://github.com/facebook/buck2/tree/903bfd7a617becda675b3d71a0b23ae4e3668df1/dice/dice_core/src) | Follow parent versions to resolve the nearest claim. Share immutable certificates. |
+| Bazel `94776af184`, `InMemoryGraphImpl.java` and Please `1419d4aa`, `src/core/graph.go` | Both index nodes by identity. Keep direct keyed lookup for resident values. |
+| Pants `511d4a7de5`, `src/rust/graph/src/entry.rs` | Track the generations read by each consumer when validating dependencies. |
+| Nx `995f5ba0f9`, `create-task-graph.ts`, moon `97113e0783`, `crates/action-graph/src/action_graph.rs` and bob `b7a57f2`, `pkg/nix/dependency.go` | These represent task dependencies separately from execution. Keep the snapshot index independent of task types. |
+| rules_go `f9689452`, `compilepkg.bzl`, rules_rust `d46392a`, `rustc.bzl`, Buck2's Go prelude and Pants's Go backend at the revisions above | The language rules choose tool inputs. Keep discovery outside the graph store. |
+
+The two core fuzz targets check generated histories against an independent
+model of which revisions can be justified.
+`FuzzLateComputedReads` varies the order of reads and which predecessors remain open
 and compares parallel queries with a fresh forward pass. Temporary values
 are covered separately by deterministic tests.
 

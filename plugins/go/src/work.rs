@@ -32,6 +32,21 @@ struct Replacement {
 }
 
 impl Workspace {
+    /// The main module directories are what files() stages. A missing
+    /// workspace member may be the one that raised a selected version.
+    pub(super) fn members_listed(&self, listed: &Listed) -> bool {
+        let dirs: BTreeSet<_> = listed
+            .modules
+            .iter()
+            .filter(|m| m.main)
+            .filter_map(|m| m.dir.as_deref())
+            .collect();
+        dirs.len() == self.uses.len()
+            && self.uses.iter().all(|path| {
+                resolve(self.directory(), path).is_some_and(|dir| dirs.contains(dir.as_str()))
+            })
+    }
+
     pub(super) fn custom_settings(&self) -> bool {
         self.settings.as_ref().is_none_or(|s| !s.is_empty())
     }
@@ -40,6 +55,16 @@ impl Workspace {
         self.replacements
             .iter()
             .any(|replacement| replacement.name == name)
+    }
+
+    /// An exact version takes precedence over an unversioned directive.
+    pub(super) fn replacement(&self, name: &str, version: &str) -> Option<(&str, &str)> {
+        let mut selected = self.replacements.iter().filter(|r| r.name == name);
+        let r = selected
+            .clone()
+            .find(|r| r.old_version.as_deref() == Some(version))
+            .or_else(|| selected.find(|r| r.old_version.is_none()))?;
+        Some((&r.target, r.version.as_deref()?))
     }
 
     /// Predict which siblings need only their file names for the first
@@ -344,6 +369,14 @@ pub(super) fn workspace_sums(repo: &Repository, sum: &str) -> Result<Vec<u8>, Er
 /// The name of the evaluation of a module's graph of modules.
 pub(super) const MODULES: &str = "evaluate/modules";
 
+// Both go list -m and the package graph expose the selected module.
+macro_rules! replacement_fields {
+    () => {
+        r#"{{with .Replace}}R{{.Path}}{{"\x00"}}{{with .Version}}r{{.}}{{"\x00"}}{{end}}{{end}}"#
+    };
+}
+pub(super) use replacement_fields;
+
 /// What the evaluation asks of each module of the graph, a letter and a
 /// value each ended by a NUL: M its path, which begins it; V its
 /// version; m where it is a main module; R and r the path and version of
@@ -352,7 +385,7 @@ pub(super) const MODULES: &str = "evaluate/modules";
 const ASKED: &str = concat!(
     r#"-f=M{{.Path}}{{"\x00"}}{{with .Version}}V{{.}}{{"\x00"}}{{end}}"#,
     r#"{{if .Main}}m{{"\x00"}}{{end}}"#,
-    r#"{{with .Replace}}R{{.Path}}{{"\x00"}}{{with .Version}}r{{.}}{{"\x00"}}{{end}}{{end}}"#,
+    replacement_fields!(),
     r#"{{with .Dir}}D{{.}}{{"\x00"}}{{end}}"#,
 );
 
@@ -700,6 +733,27 @@ pub(super) struct Narrowed<'a> {
     pub(super) metadata: Vec<&'a Entry>,
     /// The entries whose archive each action reads.
     pub(super) archives: Vec<&'a Entry>,
+    pub(super) selected: Selection,
+}
+
+/// One index shared by archive selection and every platform's package graph.
+/// A replacement changes the archive, not the version Go selected for the
+/// original module path.
+#[derive(Default)]
+pub(super) struct Selection(BTreeMap<String, Selected>);
+
+struct Selected {
+    version: String,
+    replace: Option<(String, String)>,
+    archive: String,
+}
+
+impl Selection {
+    pub(super) fn matches(&self, of: &crate::graph::Of) -> bool {
+        self.0.get(&of.path).is_some_and(|selected| {
+            selected.version == of.version && selected.replace == of.replace
+        })
+    }
 }
 
 /// What `Narrowed` says, of a lock, the graph of modules and the paths a
@@ -714,6 +768,7 @@ pub(super) fn narrowed<'a>(
     // one place this is read, that is every go.mod locked
     // (`crate::work::locked`).
     let all = || Narrowed {
+        selected: Selection::default(),
         metadata: locked.entries.iter().filter(|entry| entry.go_mod).collect(),
         archives: locked
             .entries
@@ -730,15 +785,20 @@ pub(super) fn narrowed<'a>(
     // What the graph selects of each module path, as what is fetched.
     let mut selected = BTreeMap::new();
     for of in listed.modules.iter().filter(|of| !of.main) {
-        match &of.replace {
-            Some((_, version)) if version.is_empty() => {}
-            Some((path, version)) => {
-                selected.insert(of.path.clone(), format!("{path}@{version}"));
-            }
-            None if !of.version.is_empty() => {
-                selected.insert(of.path.clone(), format!("{}@{}", of.path, of.version));
-            }
-            None => {}
+        let (path, version) = of
+            .replace
+            .as_ref()
+            .map_or((&of.path, &of.version), |(p, v)| (p, v));
+        if version.is_empty() {
+            continue;
+        }
+        let module = Selected {
+            version: of.version.clone(),
+            replace: of.replace.clone(),
+            archive: format!("{path}@{version}"),
+        };
+        if selected.insert(of.path.clone(), module).is_some() {
+            return all();
         }
     }
     let mut wanted = BTreeSet::new();
@@ -746,7 +806,7 @@ pub(super) fn narrowed<'a>(
         let mut prefix = path.as_str();
         loop {
             if let Some(chosen) = selected.get(prefix) {
-                wanted.insert(chosen.as_str());
+                wanted.insert(chosen.archive.as_str());
             }
             match prefix.rsplit_once('/') {
                 Some((up, _)) => prefix = up,
@@ -754,16 +814,25 @@ pub(super) fn narrowed<'a>(
             }
         }
     }
-    let replacing: BTreeSet<_> = selected.values().map(String::as_str).collect();
+    let replacing: BTreeSet<_> = selected.values().map(|m| m.archive.as_str()).collect();
     // The go.mod of each module of the graph, and of each that replaces
     // one by a version: each where it is fetched, as above.
     let read = |entry: &&Entry| {
         entry.go_mod && (graph.contains(&entry.module) || replacing.contains(entry.module.as_str()))
     };
     let held = |entry: &&Entry| entry.archive && wanted.contains(entry.module.as_str());
+    let metadata = locked.entries.iter().filter(read).collect();
+    let archives: Vec<_> = locked.entries.iter().filter(held).collect();
+    let staged: BTreeSet<_> = archives
+        .iter()
+        .filter(|e| e.go_mod)
+        .map(|e| e.module.as_str())
+        .collect();
+    selected.retain(|_, m| !m.version.is_empty() && staged.contains(m.archive.as_str()));
     Narrowed {
-        metadata: locked.entries.iter().filter(read).collect(),
-        archives: locked.entries.iter().filter(held).collect(),
+        metadata,
+        archives,
+        selected: Selection(selected),
     }
 }
 

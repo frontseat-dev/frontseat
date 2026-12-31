@@ -47,6 +47,9 @@ func TestAResultAgreesWhereItLeftWhatIsStagedThatTheRecordDoesNotName(t *testing
 		agrees bool
 	}{
 		"everything left as it is staged, and what it made": {execution.Observation{}, same(func(map[string]execution.Thing) {}), true},
+		"a metadata lookup cannot justify different output bytes": {execution.Observation{Metadata: map[string]execution.Entry{"web/target/classes/A.class": fileHolding("a", false).Entry}}, same(func(l map[string]execution.Thing) {
+			l["web/target/classes/A.class"] = fileHolding("b", false)
+		}), false},
 		"a file left otherwise": {execution.Observation{}, same(func(l map[string]execution.Thing) {
 			l["web/target/classes/A.class"] = fileHolding("b", false)
 		}), false},

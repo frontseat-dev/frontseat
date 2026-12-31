@@ -849,7 +849,7 @@ func parsed(read *inputrootaccess.Record) record {
 // of no digest are errors. What it ran, where, and what recorded it are
 // not the record's to say, and are left out.
 func Observed(read *inputrootaccess.Record) (execution.Observation, error) {
-	out := execution.Observation{Files: map[string]execution.Entry{}, Links: map[string]string{}, Listings: map[string][]execution.Member{}}
+	out := execution.Observation{ExactOnly: read.GetExactOnly(), Files: map[string]execution.Entry{}, Links: map[string]string{}, Listings: map[string][]execution.Member{}}
 	// A directory can be both looked up and listed, once each. Reject
 	// duplicates before a later observation overwrites an earlier one.
 	looked := make(map[string]bool, len(read.GetLookups()))
@@ -871,7 +871,14 @@ func Observed(read *inputrootaccess.Record) (execution.Observation, error) {
 			if !sound {
 				return execution.Observation{}, fmt.Errorf("the record's lookup %d is of a file of no digest", n+1)
 			}
-			out.Files[at] = execution.Entry{Digest: execution.Digest{Hash: file.Hash, Size: file.Size}, Executable: result.File.GetIsExecutable()}
+			files := out.Files
+			if result.File.GetMetadataOnly() {
+				if out.Metadata == nil {
+					out.Metadata = map[string]execution.Entry{}
+				}
+				files = out.Metadata
+			}
+			files[at] = execution.Entry{Digest: execution.Digest{Hash: file.Hash, Size: file.Size}, Executable: result.File.GetIsExecutable()}
 		case *inputrootaccess.Lookup_Directory:
 			out.Directories = append(out.Directories, at)
 		case *inputrootaccess.Lookup_Symlink_:

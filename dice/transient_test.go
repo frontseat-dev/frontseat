@@ -122,17 +122,22 @@ func TestTransientExpiryDoesNotInvalidateEarlierReaders(t *testing.T) {
 }
 
 // An explicitly supplied input can be equal in content to a temporary
-// value. Its lifetime belongs to the supplier.
+// value. Only a persistent replacement may be supplied.
 type temporaryObject bool
 
-func (k temporaryObject) Compute(c *Computations[*inputs]) (*output, error) {
+type objectValue struct {
+	number    int
+	temporary bool
+}
+
+func (k temporaryObject) Compute(c *Computations[*inputs]) (*objectValue, error) {
 	if k {
 		return Compute(c, temporaryObject(false))
 	}
-	return &output{number: 1}, nil
+	return &objectValue{number: 1, temporary: true}, nil
 }
-func (temporaryObject) Equal(a, b *output) bool { return a.number == b.number }
-func (k temporaryObject) Valid(*output) bool    { return bool(k) }
+func (temporaryObject) Equal(a, b *objectValue) bool { return a.number == b.number }
+func (k temporaryObject) Valid(v *objectValue) bool  { return bool(k) || !v.temporary }
 
 func TestSuppliedInputCannotAdoptAnExpiredInstance(t *testing.T) {
 	for _, k := range []temporaryObject{false, true} {
@@ -142,7 +147,7 @@ func TestSuppliedInputCannotAdoptAnExpiredInstance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		replacement := &output{number: original.number}
+		replacement := &objectValue{number: original.number}
 		u := e.Updater(new(inputs))
 		ChangedTo(u, k, replacement)
 		next := commitSnapshot(t, u)
