@@ -139,7 +139,7 @@ const LISTED: &[(&str, &str)] = &[
 
 /// What the graph's evaluation printed, and the test mains it left, of
 /// the module staged as the host stages it: given whole, or its Go files
-/// but its tests given as their excerpts.
+/// given as import and test discovery excerpts.
 fn listed(
     written: &Written,
     project: &Project,
@@ -169,16 +169,29 @@ fn listed(
         let empty = select(&listed.placeholders);
         let imports = select(&listed.excerpted);
         assert!(empty.iter().any(|p| p == "app/a/static/s.md"));
+        let mut reduced = Vec::new();
         for file in files {
             if empty.contains(&file) {
                 std::fs::write(written.root.join(&file), []).unwrap();
             } else if imports.contains(&file) {
                 let at = written.root.join(&file);
                 let content = std::fs::read(&at).unwrap();
-                let cut = crate::plugin::GoPlugin.excerpt(&file, &content).unwrap();
+                let cut = match crate::plugin::GoPlugin.excerpt(&file, &content).unwrap() {
+                    frontseat_plugin::Excerpt::Content(bytes) => bytes,
+                    frontseat_plugin::Excerpt::Embedded(name) => {
+                        assert_eq!(name, "modfile");
+                        crate::run_provider(&content, &["--excerpt"])
+                    }
+                };
+                if cut.len() < content.len() {
+                    reduced.push(file);
+                }
                 std::fs::write(&at, cut).unwrap();
             }
         }
+        assert!(reduced.len() >= 5, "files cut: {reduced:?}");
+        assert!(reduced.iter().any(|p| p == "app/a/x_test.go"));
+        assert!(!reduced.iter().any(|p| p == "app/a/a_test.go"));
     }
     let printed = written.run(project, action, &[]);
     assert!(
@@ -199,17 +212,6 @@ fn listed(
 fn the_go_command_lists_the_same_of_a_module_given_its_excerpts() {
     let written = crate::programs::written("excerpt-listed", LISTED);
     let (project, _) = crate::vet_tests::planned(&written, &[]);
-    let mut excerpted = 0;
-    for file in written.selected(
-        &project,
-        named(&project.actions, "evaluate/graph/linux-amd64"),
-    ) {
-        let content = std::fs::read(written.repository.join(&file)).unwrap();
-        if file.ends_with(".go") && excerpt(&content).len() < content.len() {
-            excerpted += 1;
-        }
-    }
-    assert!(excerpted >= 5, "only {excerpted} files were cut");
     for platform in [
         "linux-amd64",
         "linux-arm64",

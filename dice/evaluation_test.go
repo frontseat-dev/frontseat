@@ -5,12 +5,18 @@ import (
 	"testing"
 )
 
-func TestDeclaredEvaluationReleasesEachConsumerOnce(t *testing.T) {
-	deps := [][]int{nil, nil, nil, {0, 1, 2}, {3}, {0, 2}, {5, 5}}
+func declaredTopology(t testing.TB, deps [][]int) *Topology[int] {
+	t.Helper()
 	g, err := Compile(len(deps), func(i int) (int, []int) { return i, deps[i] })
 	if err != nil {
 		t.Fatal(err)
 	}
+	return g
+}
+
+func TestDeclaredEvaluationReleasesEachConsumerOnce(t *testing.T) {
+	deps := [][]int{nil, nil, nil, {0, 1, 2}, {3}, {0, 2}, {5, 5}}
+	g := declaredTopology(t, deps)
 	for _, failure := range []bool{true, false} {
 		e := NewEvaluation(g, func(value int) bool { return value > 0 })
 		var ready []int
@@ -55,10 +61,7 @@ func TestDeclaredEvaluationReleasesEachConsumerOnce(t *testing.T) {
 
 func TestDeclaredFailureUsesFirstFailedDependencyInReadOrder(t *testing.T) {
 	deps := [][]int{nil, nil, {0, 1}}
-	g, err := Compile(len(deps), func(i int) (int, []int) { return i, deps[i] })
-	if err != nil {
-		t.Fatal(err)
-	}
+	g := declaredTopology(t, deps)
 	e := NewEvaluation(g, func(ok bool) bool { return ok })
 	var ready []int
 	release := func(i int) { ready = append(ready, i) }
@@ -196,5 +199,66 @@ func TestDeclaredPublicationRequiresItsOwnResolution(t *testing.T) {
 			}()
 			e.Publish(i, r, func(int) {})
 		})
+	}
+}
+
+func BenchmarkDeclaredReplay(b *testing.B) {
+	const width = 256
+	deps := make([]int, width)
+	for i := range deps {
+		deps[i] = i
+	}
+	g, err := Compile(2*width, func(i int) (int, []int) {
+		if i < width {
+			return i, nil
+		}
+		return i, deps
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		e := NewEvaluation(g, func(v int) bool { return v > 0 })
+		for i := range width {
+			e.Seed(i, 1)
+		}
+		released := 0
+		e.Start(func(i int) {
+			if !e.DependenciesUnchanged(i) {
+				b.Fatal(i)
+			}
+			released++
+		})
+		if released != width {
+			b.Fatal(released)
+		}
+	}
+}
+
+func TestDeclaredDependencyVerdictAtRelease(t *testing.T) {
+	deps := [][]int{nil, nil, nil, nil, {0, 1, 2, 3}, {0, 2, 3}, {1, 2}, {1, 3}, {4}}
+	g := declaredTopology(t, deps)
+	e := NewEvaluation(g, func(v int) bool { return v > 0 })
+	e.Seed(0, 1)
+	var released []int
+	release := func(i int) {
+		released = append(released, i)
+		_, blocked := e.BlockedBy(i)
+		want := !blocked && e.DependenciesMatch(i, e.Unchanged)
+		if got := e.DependenciesUnchanged(i); got != want {
+			t.Fatalf("key %d unchanged = %v, want %v", i, got, want)
+		}
+	}
+	e.Start(release)
+	e.Publish(1, e.Result(1, 2), release)
+	e.Publish(3, e.Replay(3, 1), release)
+	if e.DependenciesUnchanged(5) {
+		t.Fatal("accepted an unresolved dependency")
+	}
+	e.Publish(2, e.Replay(2, 1), release)
+	e.Publish(4, e.Resolve(4, nil, func(int) int { return 0 }, nil), release)
+	if !slices.Equal(released, []int{1, 2, 3, 7, 4, 5, 6, 8}) {
+		t.Fatal(released)
 	}
 }

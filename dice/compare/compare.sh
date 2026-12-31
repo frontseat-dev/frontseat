@@ -2,13 +2,13 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+pin=$(cat "$here/buck2.rev")
 if [[ $# -gt 1 ]]; then
     echo "usage: bash dice/compare/compare.sh [path-to-buck2]" >&2
     exit 2
 fi
 if [[ $# -eq 1 ]]; then
     buck=$(cd "$1" && pwd)
-    pin=$(cat "$here/buck2.rev")
     actual=$(git -C "$buck" rev-parse HEAD)
     dirty=$(git -C "$buck" status --porcelain)
     if [[ $actual != "$pin" || -n $dirty ]]; then
@@ -19,10 +19,67 @@ if [[ $# -eq 1 ]]; then
 fi
 
 cd "$here/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export LC_ALL=C
+# Both modes use the same inventories. A Go test can cover several Rust
+# cases, but each Rust case must have exactly one row in its own table.
+check_inventory() {
+    local table=$1 column=$2 runtime=${3:-0}
+    grep -Fq "/buck2/tree/$pin/" "$table" || {
+        echo "Review $table for Buck2 $pin" >&2
+        exit 1
+    }
+    awk -F'|' -v runtime="$runtime" -v col="$column" -v names="$tmp/go-cases" '
+        /^\| Rust (test|case) \|/ { next }
+        /^\|---/ { rows = 1; next }
+        /^$/ { rows = 0 }
+        rows || /^[[:space:]]*\|/ {
+            gap = runtime && $3 == " Rust-only "
+            if (NF != col+2 || $1 != "" || $NF != "" ||
+                $2 !~ /^ `[[:alnum:]_]+(::[[:alnum:]_]+)+` $/ || seen[$2]++ ||
+                (col == 4 && !gap && $3 != " Match ") ||
+                (gap ? $col != " — " : $col !~ /^ `Test[[:alnum:]_]+` $/) || $(col+1) !~ /^ [^[:space:]]/) {
+                print "Invalid or duplicate mapping in " FILENAME ": " $0 > "/dev/stderr"
+                exit 1
+            }
+            print substr($2, 3, length($2)-4)
+            if (!gap) print substr($col, 3, length($col)-4) >> names
+        }
+    ' "$table" | sort
+}
+check_inventory "$here/unit-tests.md" 4 > "$tmp/inventory"
+check_inventory "$here/core-tests.md" 3 > "$tmp/core-cases"
+check_inventory "$here/runtime-tests.md" 4 1 > "$tmp/runtime-cases"
+test -s "$tmp/runtime-cases" && test -s "$tmp/inventory" && test -s "$tmp/core-cases" || {
+    echo "Empty DICE inventory" >&2
+    exit 1
+}
+if ! go test -v -count=1 ./dice > "$tmp/go-results"; then
+    cat "$tmp/go-results" >&2
+    exit 1
+fi
+awk '
+    NR == FNR { required[$1] = 1; next }
+    /^[[:space:]]*--- SKIP: Test/ {
+        split($3, path, "/")
+        if (path[1] in required) {
+            print "Skipped Go counterpart: " $3 > "/dev/stderr"
+            missing = 1
+        }
+    }
+    /^--- PASS: Test/ && ($3 in required) { required[$3] = 0 }
+    END {
+        for (name in required) if (required[name]) {
+            print "Go counterpart did not run and pass: " name > "/dev/stderr"
+            missing = 1
+        }
+        exit missing
+    }
+' "$tmp/go-cases" "$tmp/go-results"
 drivers=(history counts)
 overlap="$here/testdata/overlap/main_test.go"
 if [[ $# -eq 0 ]]; then
-    go test -count=1 ./dice -run '^TestBuck2'
     for driver in "${drivers[@]}"; do
         go run "$here/testdata/$driver/main.go"
     done
@@ -30,33 +87,6 @@ if [[ $# -eq 0 ]]; then
     exit
 fi
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-export LC_ALL=C
-# Require the inventory to account for every upstream case. Run all
-# referenced Go tests, including partial counterparts outside TestBuck2.
-inventory="$here/unit-tests.md"
-core="$here/core-tests.md"
-for table in "$inventory" "$core"; do
-    grep -Fq "/buck2/tree/$pin/" "$table" || {
-        echo "Review $table for Buck2 $pin" >&2
-        exit 1
-    }
-done
-awk -F'`' '/^\| `/ {print $2}' "$inventory" | sort > "$tmp/inventory"
-awk -F'`' '/^\| `/ {print "tests::" $2}' "$core" > "$tmp/core-cases"
-grep -hoE '`Test[A-Za-z0-9_]+`' "$inventory" "$core" | tr -d '`' | sort -u > "$tmp/go-cases"
-if ! go test -json -count=1 ./dice > "$tmp/go-results"; then
-    jq -r '.Output // empty' "$tmp/go-results" >&2
-    exit 1
-fi
-jq -r 'select(.Action=="pass" and .Test) | .Test' "$tmp/go-results" > "$tmp/go-list"
-while read -r name; do
-    grep -Fxq "$name" "$tmp/go-list" || {
-        echo "Go counterpart did not run and pass: $name" >&2
-        exit 1
-    }
-done < "$tmp/go-cases"
 (
     cd "$buck"
     # Resolve the actual artifacts built for dice_tests, even when several
@@ -64,18 +94,27 @@ done < "$tmp/go-cases"
     cargo test --locked -p dice_tests --message-format=json-render-diagnostics |
         tee "$tmp/report" | sed '/^{/d'
     grep '^{' "$tmp/report" > "$tmp/artifacts"
-    awk '$1 == "test" && $3 == "..." && $4 == "ok" {print $2}' "$tmp/report" |
-        sort > "$tmp/upstream"
+    # Rust appends "- should panic" to expected panics. Require the
+    # success suffix and compare the complete lists, including duplicates.
+    passed() {
+        awk '
+            $1 == "test" && $2 != "result:" {
+                if ($(NF-1) != "..." || $NF != "ok") {
+                    print "Rust case did not pass: " $0 > "/dev/stderr"
+                    exit 1
+                }
+                print $2
+            }
+        ' "$1" | sort
+    }
+    passed "$tmp/report" > "$tmp/upstream"
     diff -u "$tmp/inventory" "$tmp/upstream"
-    # The core inventory covers selected cases. Require each to run and
-    # pass, while allowing the upstream library to have additional tests.
     cargo test --locked -p dice_core --lib | tee "$tmp/core-report"
-    while read -r name; do
-        grep -Fxq "test $name ... ok" "$tmp/core-report" || {
-            echo "Missing or skipped Buck2 core test $name" >&2
-            exit 1
-        }
-    done < "$tmp/core-cases"
+    passed "$tmp/core-report" > "$tmp/core-upstream"
+    diff -u "$tmp/core-cases" "$tmp/core-upstream"
+    cargo test --locked -p dice --lib | tee "$tmp/runtime-report"
+    passed "$tmp/runtime-report" > "$tmp/runtime-upstream"
+    diff -u "$tmp/runtime-cases" "$tmp/runtime-upstream"
     args=()
     for name in allocative async_trait derive_more dice dice_futures pagable tokio; do
         file=$(jq -ers --arg name "$name" '

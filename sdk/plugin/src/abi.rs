@@ -303,11 +303,10 @@ fn excerpt(plugin: &dyn Plugin, request: &[u8]) -> Result<Vec<u8>, Error> {
     let req = wire::ExcerptRequest::decode(request).map_err(invalid_request)?;
     let mut files = Vec::with_capacity(req.files.len());
     for file in req.files {
-        let content = plugin.excerpt(&file.path, &file.content)?;
-        files.push(wire::File {
+        let value = plugin.excerpt(&file.path, &file.content)?;
+        files.push(wire::FileExcerpt {
             path: file.path,
-            content,
-            executable: false,
+            value: Some(value),
         });
     }
     Ok(wire::ExcerptResponse { files }.encode_to_vec())

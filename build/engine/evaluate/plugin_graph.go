@@ -13,7 +13,7 @@ import (
 )
 
 // One retained evaluation owns the engine. Roots advance independently:
-// a build and a query can still be held against different source snapshots.
+// partial and complete plans can refer to different source snapshots.
 type pluginSession struct {
 	metadata metadataIndex
 	engine   *dice.Engine[*pluginRevision]
@@ -23,8 +23,8 @@ type pluginSession struct {
 type pluginRoot int
 
 const (
-	buildRoot pluginRoot = iota
-	queryRoot
+	targetRoot pluginRoot = iota
+	wholeRoot
 	analysisRoot
 	rootCount
 )
@@ -92,7 +92,7 @@ type pluginRevision struct {
 	metadata metadataIndex
 	calls    []pluginCall
 	requests int
-	seeding  bool
+	seed     map[observationKey]*pluginhost.Read
 	view     func(int) Source
 	ask      func(int) ([]pluginhost.Read, error)
 	updates  map[int][]pluginhost.Read
@@ -102,7 +102,10 @@ type pluginContext = dice.Computations[*pluginRevision]
 
 func (k observationKey) Compute(ctx *pluginContext) (pluginhost.Read, error) {
 	r := ctx.Input
-	if r.seeding {
+	if r.seed != nil {
+		if read := r.seed[k]; read != nil {
+			return *read, nil
+		}
 		return pluginhost.Read{}, errReplyChanged
 	}
 	return pluginhost.Observe(ctx.Context, repositoryView{metadata: r.metadata, source: r.view(k.index), repository: k.repository}, pluginhost.Read{Import: k.op, Directory: k.directory, Argument: k.argument})
@@ -122,7 +125,7 @@ func (k callKey) Compute(ctx *pluginContext) (validated, error) {
 	r := ctx.Input
 	call := r.calls[k.index]
 	inputs := call.reads
-	if !r.seeding {
+	if r.seed == nil {
 		var err error
 		inputs, err = r.ask(k.index)
 		if err != nil {
@@ -132,7 +135,7 @@ func (k callKey) Compute(ctx *pluginContext) (validated, error) {
 	if err := call.link(inputs, ctx); err != nil {
 		return validated{}, err
 	}
-	if !r.seeding {
+	if r.seed == nil {
 		if r.updates == nil {
 			r.updates = make(map[int][]pluginhost.Read)
 		}
@@ -145,14 +148,14 @@ func (callKey) Equal(validated, validated) bool { return true }
 
 func (root pluginRoot) Compute(ctx *pluginContext) (validated, error) {
 	r := ctx.Input
-	if !r.seeding {
+	if r.seed == nil {
 		return validated{}, errReplyChanged
 	}
 	for label, value := range r.baseline {
 		if len(value) == 0 {
 			return validated{}, errReplyChanged
 		}
-		if _, err := dice.Compute(ctx, evaluationKey{root, label}); err != nil {
+		if _, err := dice.Compute(ctx, evaluationKey{root: root, label: label}); err != nil {
 			return validated{}, err
 		}
 	}
@@ -215,12 +218,9 @@ func (p *pluginGraph) seed(ctx context.Context) error {
 	if s.engine == nil {
 		s.engine = dice.NewEngine[*pluginRevision]()
 	}
-	u := s.engine.Updater(&pluginRevision{calls: p.calls, requests: p.requests, seeding: true, baseline: p.outputs})
+	u := s.engine.Updater(&pluginRevision{calls: p.calls, requests: p.requests, seed: p.observed, baseline: p.outputs})
 	for label, value := range p.outputs {
-		dice.ChangedTo(u, evaluationKey{p.root, label}, value)
-	}
-	for key, value := range p.observed {
-		dice.ChangedTo(u, key, *value)
+		dice.ChangedTo(u, evaluationKey{root: p.root, label: label}, value)
 	}
 	tx, err := u.Commit(ctx)
 	if err != nil {
@@ -323,21 +323,30 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 	revision := &pluginRevision{metadata: p.session.metadata, calls: p.calls, view: view, ask: ask}
 	u := p.session.engine.Updater(revision)
 	for label, value := range outputs {
-		dice.ChangedTo(u, evaluationKey{p.root, label}, value)
+		dice.ChangedTo(u, evaluationKey{root: p.root, label: label}, value)
+	}
+	// Calls can share reads, and one edit can be reported more than once.
+	// Submit each observation once, preserving distinct guarded views.
+	seen := make(map[observationKey]bool)
+	invalidate := func(key observationKey) {
+		if !seen[key] {
+			seen[key] = true
+			dice.Changed(u, key)
+		}
 	}
 	if full {
 		for _, call := range p.calls {
 			for _, in := range call.reads {
-				dice.Changed(u, call.key(in))
+				invalidate(call.key(in))
 			}
 		}
 	} else {
 		for repo, names := range files {
 			for _, name := range names {
 				key := p.fileKey(repo, name)
-				dice.Changed(u, key)
+				invalidate(key)
 				for _, alias := range p.aliases[key] {
-					dice.Changed(u, alias)
+					invalidate(alias)
 				}
 			}
 		}
@@ -354,7 +363,7 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 		// Preserve the request version even when the caller cancelled.
 		restore := p.session.engine.Updater(nil)
 		for label := range outputs {
-			dice.ChangedTo(restore, evaluationKey{p.root, label}, p.outputs[label])
+			dice.ChangedTo(restore, evaluationKey{root: p.root, label: label}, p.outputs[label])
 		}
 		prior, restoreErr := restore.Commit(context.WithoutCancel(ctx))
 		if restoreErr != nil {
@@ -362,7 +371,7 @@ func (p *pluginGraph) validate(ctx context.Context, files plan.Changes, full boo
 		}
 		prior.Close()
 	}
-	if errors.Is(err, errReplyChanged) {
+	if errors.Is(err, errReplyChanged) || errors.Is(err, dice.ErrMissingInjectedValue) {
 		return false, ctx.Err()
 	}
 	if err != nil {

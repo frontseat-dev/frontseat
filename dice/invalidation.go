@@ -77,7 +77,7 @@ func (s *invalidations[K]) own() {
 func (g *Graph[K, V]) pruneInvalidations() {
 	if s := g.invalidations; s != nil {
 		s.own()
-		maps.DeleteFunc(s.sources, func(k K, _ uint64) bool { return g.nodes[k] == nil })
+		maps.DeleteFunc(s.sources, func(k K, _ uint64) bool { return g.node(k) == nil })
 	}
 }
 
@@ -103,6 +103,7 @@ func (q query[I, T, K]) invalidationKey() any { return q.k }
 // InvalidationUnknown for both paths. Treat these as diagnostics only.
 // Reuse depends on key values, so equal values can skip a computation.
 func (c *Computations[I]) InvalidationPaths() InvalidationPaths {
+	c.finishChild()
 	w := c.reads.worker
 	tracker := w.graph.invalidations
 	if tracker == nil {
@@ -147,7 +148,7 @@ func (c *Computations[I]) InvalidationPaths() InvalidationPaths {
 	return InvalidationPaths{Normal: path(normal), High: path(high)}
 }
 
-func keyOf[I any](k dependency[I]) any {
+func keyOf(k any) any {
 	return k.(interface{ invalidationKey() any }).invalidationKey()
 }
 
@@ -166,12 +167,14 @@ func (w *worker[K, V]) invalidationReads(k K) []edge[K, V] {
 	if w.lookup != nil {
 		w.graph.publish.Lock()
 		defer w.graph.publish.Unlock()
-	} else if w.pool != nil {
+		return w.graph.node(k).deps
+	}
+	if w.pool != nil {
 		w.pool.mu.Lock()
 		defer w.pool.mu.Unlock()
 	}
 	if r := w.pending[k]; r != nil {
 		return r.deps
 	}
-	return w.graph.nodes[k].deps
+	return w.graph.lookupNode(k).deps
 }

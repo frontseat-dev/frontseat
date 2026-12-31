@@ -235,3 +235,11 @@ func TestOnlyStagedPrerequisitesOfTheRequestedTargetAreConfirmed(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataLookupsRemainDependencies(t *testing.T) {
+	done := execution.Result{Observation: &execution.Observation{Metadata: map[string]execution.Entry{"lookup": {}}}}
+	kept, n := (Runner{}).confirmedInputs(t.Context(), plan.Action{}, done, []string{"lookup", "other"})
+	if n != 0 || len(kept) != 1 || !kept["lookup"] {
+		t.Fatalf("confirmed %v, compiler count %d", kept, n)
+	}
+}

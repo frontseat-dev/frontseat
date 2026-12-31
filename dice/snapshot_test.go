@@ -98,15 +98,15 @@ func TestOverlappingDynamicReadsStayIsolated(t *testing.T) {
 	edited := snapshot("a", "1234")
 	check(edited, 4)
 	key := query[*inputs, string, file]{"a"}
-	original := a.graph.nodes[key].users
-	if reflect.ValueOf(original).Pointer() != reflect.ValueOf(edited.graph.nodes[key].users).Pointer() {
+	original := a.graph.node(key).users
+	if reflect.ValueOf(original).Pointer() != reflect.ValueOf(edited.graph.node(key).users).Pointer() {
 		t.Fatal("a value edit copied unchanged reverse edges")
 	}
 	b := snapshot("b", "22")
 	c := snapshot("a", "333")
 	check(c, 3)
 	check(b, 2)
-	if len(original) != 1 || len(edited.graph.nodes[key].users) != 1 || len(b.graph.nodes[key].users) != 0 {
+	if len(original) != 1 || len(edited.graph.node(key).users) != 1 || len(b.graph.node(key).users) != 0 {
 		t.Fatal("replacing a dependency changed an earlier reverse edge")
 	}
 	check(edited, 4)
@@ -149,7 +149,7 @@ func TestClosedSnapshotReusesGraphAndOpenOneSharesUnchangedNodes(t *testing.T) {
 	}
 	defer c.Close()
 	x, y := query[*inputs, string, file]{"x"}, query[*inputs, string, file]{"y"}
-	if b.graph == c.graph || b.graph.nodes[x] == c.graph.nodes[x] || b.graph.nodes[y] != c.graph.nodes[y] {
+	if b.graph == c.graph || b.graph.node(x) == c.graph.node(x) || b.graph.node(y) != c.graph.node(y) {
 		t.Fatal("unexpected snapshot sharing")
 	}
 }
@@ -255,7 +255,7 @@ func TestOverlappingReadersShareIndexUntilEitherPublishes(t *testing.T) {
 		}
 		a, b := start(), start()
 		shared := func() bool {
-			return reflect.ValueOf(a.graph.nodes).Pointer() == reflect.ValueOf(b.graph.nodes).Pointer()
+			return a.graph.nodes == b.graph.nodes
 		}
 		if _, err := Compute(b, file("stable")); err != nil || !shared() {
 			t.Fatalf("read copied the index: %v", err)
@@ -267,7 +267,7 @@ func TestOverlappingReadersShareIndexUntilEitherPublishes(t *testing.T) {
 		if _, err := Compute(writer, file("new")); err != nil {
 			t.Fatal(err)
 		}
-		if shared() || len(reader.graph.nodes) != 1 || len(writer.graph.nodes) != 2 {
+		if shared() || reader.graph.nodeCount() != 1 || writer.graph.nodeCount() != 2 {
 			t.Fatal("publication escaped its snapshot")
 		}
 		if v, err := Compute(reader, file("stable")); err != nil || v != "supplied" {
@@ -354,7 +354,6 @@ func TestReassertingLiveInputKeepsWorkers(t *testing.T) {
 		base.Close()
 		assert := func(value int) *Transaction[*blockingInput] {
 			u := e.Updater(in)
-			Changed(u, blockingKey(1))
 			ChangedTo(u, blockingKey(1), value)
 			ChangedTo(u, blockingKey(2), 33)
 			tx, err := u.Commit(t.Context())

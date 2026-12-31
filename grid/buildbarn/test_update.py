@@ -89,6 +89,10 @@ class GridPins(unittest.TestCase):
         for header in ("frontseat-cpu", "frontseat-memory-bytes"):
             self.assertIn(f'"{header}": incomingGRPCMetadata."{header}"', frontend)
 
+    def test_storage_checks_chunk_presence_before_reporting_a_hit(self):
+        storage = Path("grid/buildbarn/config/storage.jsonnet").read_text()
+        self.assertRegex(storage, r"chunkMappingStorage:\s*\{\s*chunkMappingValidating:")
+
     def test_worker_and_runner_must_match(self):
         text = Path("grid/buildbarn/compose.yaml").read_text()
         with self.assertRaises(ValueError):

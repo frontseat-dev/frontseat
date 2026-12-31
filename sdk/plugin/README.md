@@ -233,9 +233,16 @@ a build or evaluation can use the consuming plugin's `Excerpt` result.
 The patterns apply through transitive dependencies. A whole-file request
 takes precedence. Generated files and artifacts always keep their contents.
 
+Return `Excerpt::Content(bytes)` for an inline excerpt. To delegate to an
+embedded WASI parser, return `Excerpt::Embedded(name)` with the name of a
+declared embedded metadata provider. The host invokes it with `--excerpt`
+using the metadata framing and original file bytes. Each reply depends only
+on its own input. Leave a file whole whenever discovery might need more.
+Files over 4 MiB bypass the embedded parser.
+
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABI 57. A plugin
+The host in this checkout loads Wasm plugins built for ABI 59. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.

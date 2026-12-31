@@ -152,10 +152,10 @@ impl Module {
     /// Where its listings are to be given the whole repository: a module
     /// of a go before graphs were pruned (1.17) that replaces another by
     /// a directory, whose go command reads the go.mod of each module of
-    /// its graph, there, before it lists anything. Its root, where so.
-    pub(super) fn unpruned_replacing<'a>(&self, root: &'a str) -> Option<&'a str> {
+    /// its graph, there, before it lists anything.
+    pub(super) fn unpruned_replacing(&self) -> bool {
         let numbers = crate::graph::numbers(&self.go);
-        (!self.replacements.is_empty() && numbers.as_slice() < [1, 17].as_slice()).then_some(root)
+        !self.replacements.is_empty() && numbers.as_slice() < [1, 17].as_slice()
     }
 
     /// Whether it replaces a module by a directory.

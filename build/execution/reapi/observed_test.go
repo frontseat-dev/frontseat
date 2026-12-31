@@ -1191,3 +1191,22 @@ func TestRemoteSetupRequiresScriptRead(t *testing.T) {
 		t.Fatal("reused a result whose record omits the setup script")
 	}
 }
+
+func TestMetadataRemainsDistinctFromFileReads(t *testing.T) {
+	lookup := fileOf("input", "old")
+	lookup.GetFile().MetadataOnly = true
+	record := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{lookup}}
+	seen, err := reapi.Observed(record)
+	if err != nil || len(seen.Files) != 0 || len(seen.Metadata) != 1 {
+		t.Fatal(seen, err)
+	}
+	cone := execution.Cone{Files: map[string]execution.Entry{"input": {Digest: execution.Digest{Hash: hashOf("new"), Size: 3}}}}
+	if !seen.Holds(cone) {
+		t.Fatal("same metadata must hold")
+	}
+	record.ExactOnly = true
+	seen, err = reapi.Observed(record)
+	if err != nil || seen.Holds(cone) {
+		t.Fatal("directory transfer allowed weak reuse", err)
+	}
+}

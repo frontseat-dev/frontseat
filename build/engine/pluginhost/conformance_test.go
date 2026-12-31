@@ -51,7 +51,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"release":           releaseFixture(),
 		"github":            githubFixture(),
 		"go": {
-			ABI: 58, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.work", "!**/testdata/**"}, Metadata: []*pluginv1.MetadataProvider{{Filename: "go.mod", Embedded: "modfile"}, {Filename: "go.work", Tool: "go", Arguments: []string{"work", "edit", "-json"}, Environment: map[string]string{"GOTOOLCHAIN": "local", "GOWORK": "off"}}}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
+			ABI: 59, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.work", "!**/testdata/**"}, Metadata: []*pluginv1.MetadataProvider{{Filename: "go.mod", Embedded: "modfile"}, {Filename: "go.work", Tool: "go", Arguments: []string{"work", "edit", "-json"}, Environment: map[string]string{"GOTOOLCHAIN": "local", "GOWORK": "off"}}}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
 			Absent: files{}, Malformed: fixtureSource(t, "go", "malformed"), ErrorCode: "INVALID_MANIFEST",
 			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: slices.Concat(expectedGoStandardLibrary(), expectedGoEvaluations()), InputSets: []*pluginv1.InputSet{{Name: "listed", AcceptsGenerated: true, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: "**"}}}, Excerpted: goExcerpted, Placeholders: []string{"**", "!**/*.{go,c,cc,cpp,cxx,m,h,hh,hpp,hxx,f,F,for,f90,s,S,sx,swig,swigcxx}", "!**/go.mod", "!**/go.sum", "!**/go.work", "!**/go.work.sum", "!**/vendor/modules.txt", "!**/mise.toml", "!**/mise.lock"}}, {Name: "imported", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}, Excerpted: goExcerpted}, {Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}, {Name: "formatted", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("!**/testdata/**")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
@@ -216,9 +216,9 @@ func plannedGoModule(t *testing.T, asked *pluginv1.Context, want []*pluginv1.Act
 	return planned
 }
 
-// goExcerpted are the Go files the Go plugin gives what lists a module
-// as far as their imports: each but a test.
-var goExcerpted = []string{"**/*.go", "!**/*_test.go"}
+// Listing uses excerpts for all Go files. The embedded Go parser keeps
+// the declarations needed for test discovery in test files.
+var goExcerpted = []string{"**/*.go"}
 
 // The actions planned of the conformance fixture's module.
 func expectedGoPlan() []*pluginv1.Action {
@@ -233,8 +233,7 @@ func expectedGoPlan() []*pluginv1.Action {
 	// and a go.mod that requires each module one is of.
 	list := action("list-dependencies", []string{"sh", "-c", listing, "list-dependencies", "go", "list", "-e", "-deps", "-test", builtWithAsked, "./..."})
 	list.Command.Environment["LC_ALL"] = "C"
-	// It is given the module's Go files as far as their imports, but its
-	// tests, as the go command reads them where it lists.
+	// The module and its dependencies use the same excerpts for listing.
 	list.Inputs[0] = pluginhost.SetInput("imported")
 	list.Inputs[1].GetDependency().Excerpted = goExcerpted
 	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/go.mod"}, {Path: "~/built-with/go.sum"}, {Path: "~/built-with/packages"}, {Path: "~/built-with/external"}, {Path: "~/built-with-workspace"}}
@@ -574,7 +573,7 @@ func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
 func githubFixture() conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_PRODUCTION, Tools: map[string]string{"gh": "2.105.0"}}
 	fixture := arrangingNothing(context, conformance.Fixture{
-		Name: "github", ABI: 58, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
+		Name: "github", ABI: 59, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
 		Source: files{"frontseat.yaml": "plugins:\n  github: {}\n"}, Absent: files{},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{""}},
 		Projects: []*pluginv1.Project{{Kind: "github-repository", Name: "github", Manifest: "frontseat.yaml", Actions: []*pluginv1.Action{{

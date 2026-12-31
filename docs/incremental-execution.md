@@ -1,7 +1,7 @@
 # Incremental execution
 
-Each retained evaluation uses one DICE engine for plugin analysis,
-build planning and query planning. Source listing validation has its own
+Each retained evaluation uses one DICE engine for plugin analysis and
+planning across build, query and run. Source listing validation has its own
 graph. An ordinary build can validate a group of successful
 actions together and report their results without putting them in the
 ready queue.
@@ -221,8 +221,12 @@ edit.
 ## Validating plugin calls
 
 One engine has three roots. Analysis validates eligible `Analyze` and
-`Arrange` calls. Build and query roots validate their respective `Plan`
-calls. Each root holds its own observations because its baseline may
+`Arrange` calls. One root validates `Plan` calls for the whole workspace.
+Build, query and run share those results. Each command still selects its
+own actions and checks the failures it reaches. A separate root holds a
+partial plan for the same targets only. If planning expands to the
+whole workspace, the result goes into the shared root.
+Each root holds its own observations because its baseline may
 come from a different build. A plan checks for conflicting observations
 when recorded. Before creating dependency edges, each root checks
 localized edits against its original reads, including alternate spellings
@@ -258,7 +262,7 @@ Analysis can use the snapshot captured after fresh planning. This lets it
 recognize edits to files first read while staging evaluations. A localized
 edit that leaves all analysis observations unchanged can keep the earlier
 baseline even while the edited file settles. Publishing a replacement
-evaluation immediately releases both build and query plans, including
+evaluation immediately releases both complete and partial plans, including
 when the requested target subsequently fails selection.
 
 ## Reusing dependency order
@@ -466,7 +470,14 @@ The Go plugin leaves other projects' debug settings alone.
 
 ### Go build IDs
 
-Direct Go compile and link actions pass `-buildid {frontseat.action_id}`.
+Direct Go package compiles use `go tool compile -o package.x -linkobj package.a`.
+The compiler writes its export data and linker object in one invocation.
+An action ID in the export file would invalidate every importer on every
+edit. These compiles omit the ID and let Go decide which changes affect
+the export data, including changes to inlineable functions. DICE tracks
+the two output paths separately.
+
+Direct Go links pass `-buildid {frontseat.action_id}`.
 The host hashes the REAPI action with the placeholder intact, then puts
 that digest in the command before computing the final cache key. This
 uses the existing Merkle root. Changing even an unread declared input
@@ -476,6 +487,9 @@ Daemon identity still checks the executable bytes.
 
 | Source revision | Implementation | Approach |
 | --- | --- | --- |
+| Buck2 903bfd7a61 | `prelude/go/package_builder.bzl` | Split compiler and linker outputs with `-linkobj` and omit compiler build IDs. |
+| rules_go f9689452ce | `go/tools/builders/compilepkg.go` | Emit the interface and link object from one compile. |
+| rules_rust d46392a2c9 | `rust/private/rustc.bzl` | Use metadata for compilation when object code is unnecessary. |
 | Buck2 903bfd7 | `prelude/go/link.bzl`, `prelude/go/tools/buildid.go` | Reserve and rewrite a GNU build ID on Linux. |
 | Bazel 94776af184 with rules_go f9689452 | `go/tools/builders/buildid.go` | Rewrite Go and platform IDs from linked content. |
 | Pants 511d4a7de5 | `src/python/pants/backend/go/util_rules/link.py` | Derive the link ID from inputs and configuration. |
@@ -541,7 +555,7 @@ exercise its own contracts.
 | Keys and early cutoff | key.rs, epoch/worker.rs define computation, equality and validity | `dice/key.go`, `graph.go` record dynamic reads and preserve the changed revision for equal values. Failed computations stay uncached. No per-key validity policy. |
 | Independent outputs | projection.rs exposes a projection interface | `build/execution/schedule/outputs.go` uses path keys within a retained consumer. Different consumers can repeat work on the same output. |
 | Transactions | transaction.rs, versions.rs track multiple active versions | `dice/transaction.go` keeps live snapshots isolated. `TestCommitWhileOlderRootRuns` covers late publication. `BenchmarkSnapshotCommit` compares serial and overlapping commits. |
-| Shared tasks | epoch/tests/general.rs tests parallel requests and cancellation with multiple interested callers | `ComputeContext` shares a root in one transaction. The last caller to cancel waits for the task to stop. `ComputeMany` evaluates an ordered batch with bounded parallelism and shared dependencies. Separate evaluations within one transaction still serialize. |
+| Shared tasks | epoch/tests/general.rs tests parallel requests and cancellation with multiple interested callers | `ComputeContext` shares a root in one transaction. Canceling the last reader signals the worker and returns immediately. A retry waits for the worker to stop. Closing the owning transaction drains outstanding work. `ComputeMany` evaluates an ordered batch with bounded parallelism and shared dependencies. Separate evaluations within one transaction still serialize. |
 | Filesystem inputs | app/buck2_common/src/file_ops/dice.rs compares successful directory listings. The notify watcher treats lost events as a fresh instance. | `build/engine/source/layout.go` verifies names and types each time. The existing file metadata and settling rules still govern content reuse. |
 
 Run `go test -race -shuffle=on -count=30 ./dice/...` for the graph tests.
@@ -560,8 +574,9 @@ Within a typed key, `ComputeJoin` records independent dependencies in
 request order. A `ComputeMany` batch splits its worker limit among roots
 and nested joins. Each join runs one branch inline. With a single worker
 the reads run sequentially. Use ordinary `Compute` when a value decides
-which key to read next. Revalidation still checks previous dependencies
-in order until the first changed value. The build's plugin replay mutates
+which key to read next. Revalidation follows the original sequence. It checks independent members
+of a join together within the worker budget. A changed earlier read stops
+validation before the next group. The build's plugin replay mutates
 shared state and remains sequential.
 
 | Source revision | Code reviewed | Lesson |

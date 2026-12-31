@@ -6,6 +6,145 @@
 use crate::work::{rebased, up_to};
 use frontseat_plugin::prelude::*;
 
+fn workspace_project(
+    plugin: &frontseat_plugin_test::TestPlugin<impl frontseat_plugin::Plugin>,
+    written: &frontseat_plugin_test::Written,
+    go: &str,
+    worker: &str,
+) -> (
+    frontseat_plugin_test::TestContext,
+    frontseat_plugin_test::TestHost,
+    Project,
+) {
+    let context = written.context(
+        plugin
+            .context(Profile::Production)
+            .tool("go", go)
+            .execution_platform(worker),
+    );
+    let host = plugin.prepare(written.host());
+    let mut analysis = plugin.analyze(&host, &context, &["app"]).answered();
+    (context, host, analysis.analyses[0].projects.remove(0))
+}
+
+#[test]
+fn workspace_packages_use_the_versions_selected_and_staged_by_go() {
+    use crate::go_command_tests::{fetched, named};
+    use crate::vet_tests::{evaluated, left_of};
+    let written = crate::programs::written(
+        "selected-workspace",
+        &[
+            ("app/go.mod", "module example.org/app\ngo 1.24\nrequire example.org/x v1.0.0\n"),
+            ("app/main.go", "package main\nimport _ \"example.org/x\"\nfunc main() {}\n"),
+            ("lib/go.mod", "module example.org/lib\ngo 1.24\nrequire example.org/x v1.1.0\nrequire example.org/y v1.2.0\n"),
+        ],
+    );
+    let (go, worker) = crate::vet_tests::go_host(&written);
+    let work = written.repository.canonicalize().unwrap().join("go.work");
+    std::fs::write(
+        &work,
+        format!(
+            "go {go}\nuse (\n ./app\n ./lib\n)\nreplace example.org/y => example.org/fork v1.3.0\n"
+        ),
+    )
+    .unwrap();
+    fetched(
+        &written,
+        "example.org/x",
+        "v1.0.0",
+        &[("x.go", "package x\n")],
+    );
+    fetched(
+        &written,
+        "example.org/x",
+        "v1.1.0",
+        &[("x.go", "package x\nimport _ \"example.org/y\"\n")],
+    );
+    fetched(
+        &written,
+        "example.org/fork",
+        "v1.3.0",
+        &[("y.go", "package y\n")],
+    );
+    let listed = crate::programs::go_command(&written.kept, "go")
+        .args(["list", "-deps", "."])
+        .env("GOWORK", &work)
+        .env("GOMODCACHE", written.kept.join("path/pkg/mod"))
+        .env("GOSUMDB", "off")
+        .current_dir(written.repository.join("app"))
+        .output()
+        .unwrap();
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let plugin = crate::test_plugin();
+    let (context, host, project) = workspace_project(&plugin, &written, &go, &worker);
+    let project = &project;
+    let (os, arch) = worker.split_once('/').unwrap();
+    let evaluate = |name: &str| {
+        left_of(
+            name,
+            evaluated(&written, project, named(&project.actions, name), &[]),
+        )
+    };
+    let modules = evaluate(crate::work::MODULES);
+    let graph = evaluate(&crate::graph::evaluation(os, arch));
+    let plan = |results: &[_]| plugin.plan(&host, &context, "app", results).answered();
+    let good = plan(&[modules.clone(), graph.clone()]);
+    named(&good.actions, "lint/.");
+    named(&good.actions, "link/app");
+    let deps = named(&good.actions, crate::vet::VET_DEPENDENCIES);
+    for input in [
+        Input::source("../go.work"),
+        Input::source("../lib/go.mod"),
+        Input::output(crate::work::GATHERED),
+        Input::output("fetch/example.org/x@v1.1.0"),
+        Input::output("fetch/example.org/fork@v1.3.0"),
+    ] {
+        assert!(
+            deps.inputs.contains(&input),
+            "missing {input:?} in {:?}",
+            deps.inputs
+        );
+    }
+    assert!(!deps
+        .inputs
+        .contains(&Input::output("fetch/example.org/x@v1.0.0")));
+    let listing = String::from_utf8(modules.content).unwrap();
+    for (from, to) in [
+        ("Vv1.1.0\0", "Vv1.0.0\0"),
+        ("Vv1.2.0\0", "Vv1.2.1\0"),
+        ("Rexample.org/fork\0", "Rexample.org/else\0"),
+        ("rv1.3.0\0", "rv1.3.1\0"),
+        ("/lib\0", "/absent\0"),
+    ] {
+        assert!(listing.contains(from), "{listing:?}");
+        let other = left_of(crate::work::MODULES, listing.replace(from, to).into_bytes());
+        let refused = plan(&[other, graph.clone()]);
+        named(&refused.actions, "lint");
+        named(&refused.actions, "compile");
+    }
+    named(&plan(std::slice::from_ref(&graph)).actions, "lint");
+    // The package listing still names y, but a go.mod-only lock cannot
+    // stage its archive, even when the workspace selected that version.
+    let sum = written.repository.join("go.work.sum");
+    let held = std::fs::read_to_string(&sum).unwrap();
+    let without_archive: String = held
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("example.org/fork v1.3.0 "))
+        .collect();
+    assert_ne!(held, without_archive);
+    std::fs::write(sum, without_archive).unwrap();
+    let other = crate::prepared(written.host());
+    let original = left_of(crate::work::MODULES, listing.into_bytes());
+    let refused = plugin
+        .plan(&other, &context, "app", &[original, graph])
+        .answered();
+    named(&refused.actions, "lint");
+}
+
 #[test]
 fn a_workspace_import_without_a_requirement_expands_the_listing() {
     use crate::vet_tests::{evaluated, left_of};
@@ -21,15 +160,8 @@ fn a_workspace_import_without_a_requirement_expands_the_listing() {
     );
     let plugin = crate::test_plugin();
     let (go, worker) = crate::vet_tests::go_host(&written);
-    let context = written.context(
-        plugin
-            .context(Profile::Production)
-            .tool("go", &go)
-            .execution_platform(&worker),
-    );
-    let host = crate::prepared(written.host());
-    let analysis = plugin.analyze(&host, &context, &["app"]).answered();
-    let project = &analysis.analyses[0].projects[0];
+    let (context, host, project) = workspace_project(&plugin, &written, &go, &worker);
+    let project = &project;
     let modules = crate::go_command_tests::named(&project.actions, crate::work::MODULES);
     let (os, arch) = worker.split_once('/').unwrap();
     let graph =
@@ -325,6 +457,35 @@ fn a_workspace_fetches_what_any_of_its_sums_locks() {
             "fetch/github.com/evanphx/json-patch@v5.9.11+incompatible/go.mod",
         ]
     );
+}
+
+#[test]
+fn a_workspace_replacement_is_selected_for_the_required_version() {
+    let plugin = crate::test_plugin();
+    let raw = "go 1.21
+use ./app
+replace a.com/m => b.com/m v1.2.0
+replace a.com/m v1.0.0 => c.com/m v1.3.0
+replace a.com/m v1.1.0 => ./local
+replace a.com/n v1.0.0 => b.com/n v1.0.0
+";
+    let host = plugin.prepare(frontseat_plugin_test::TestHost::new(
+        frontseat_plugin_test::Files::new().with("go.work", raw),
+    ));
+    let context = plugin.context(Profile::Development);
+    let work = crate::work::of(&context.repository(&host), "app")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        work.replacement("a.com/m", "v1.0.0"),
+        Some(("c.com/m", "v1.3.0"))
+    );
+    assert_eq!(
+        work.replacement("a.com/m", "v1.2.0"),
+        Some(("b.com/m", "v1.2.0"))
+    );
+    assert_eq!(work.replacement("a.com/m", "v1.1.0"), None);
+    assert_eq!(work.replacement("a.com/n", "v1.1.0"), None);
 }
 
 /// A go.work led from a module beneath it names what it named: a `use`

@@ -2,6 +2,7 @@ package stage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -659,6 +660,9 @@ func TestProjectionRevisionsKeepTheirOwnFilesAndRetry(t *testing.T) {
 	defer later.Close()
 	if !changed[0] {
 		t.Fatal("second reused the first file")
+	}
+	if err := dice.Changed(graph.engine.Updater(nil), stagedKey{position: 0}); !errors.Is(err, dice.ErrInjectedKeyInvalidated) {
+		t.Fatal("staged definition accepted a forced recomputation", err)
 	}
 	for attempt, want := range map[*Comparisons]bool{earlier: true, later: false} {
 		match, err := dice.Compute(attempt.Transaction(), actionDefinitionKey(0))

@@ -214,8 +214,8 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .unwrap()
                 .excerpted
         };
-        assert_eq!(excerpted("imported"), &["**/*.go", "!**/*_test.go"]);
-        assert_eq!(excerpted("listed"), &["**/*.go", "!**/*_test.go"]);
+        assert_eq!(excerpted("imported"), &["**/*.go"]);
+        assert_eq!(excerpted("listed"), &["**/*.go"]);
         assert_eq!(
             project
                 .input_sets

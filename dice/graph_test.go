@@ -207,13 +207,13 @@ func TestRetainKeepsOnlyReachableDependencies(t *testing.T) {
 	if err := g.Retain(t.Context(), []int{0}); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.nodes) != 2 || len(g.nodes[2].users) != 1 {
+	if g.nodeCount() != 2 || len(g.node(2).users) != 1 {
 		t.Fatal("did not drop discarded edges")
 	}
 	if _, err := g.Evaluate(t.Context(), []int{2}, []int{0, 1}, compute); err != nil || calls != 5 {
 		t.Fatalf("calls %d: %v", calls, err)
 	}
-	if err := g.Retain(t.Context(), nil); err != nil || len(g.nodes) != 0 {
+	if err := g.Retain(t.Context(), nil); err != nil || g.nodeCount() != 0 {
 		t.Fatal("graph was not cleared")
 	}
 }
@@ -246,7 +246,7 @@ func TestOnlyAffectedDependenciesNeedValidation(t *testing.T) {
 	}
 	eval(nil, []int{root})
 	eval([]int{700}, nil)
-	if deps := g.nodes[root].affected(); len(deps) != 1 || deps[0].key != 700 {
+	if deps := g.node(root).affected(); len(deps) != 1 || deps[0].key != 700 {
 		t.Fatalf("checking %d dependencies for one edit", len(deps))
 	}
 	values[20] = 2

@@ -24,15 +24,18 @@ type Read[K comparable, V any] func(K) (V, error)
 // Requests run one revision at a time. A caller waiting for admission can
 // cancel without interrupting the active revision.
 type Graph[K comparable, V any] struct {
+	options *Options
 	// Publication and snapshot creation exclude each other. Key execution
 	// holds only the per-snapshot gate, so a new version can start meanwhile.
+	core          *coreState[K]
 	invalidations *invalidations[K]
 	publish       sync.Mutex
 	late          *publication[K, V]
 	owner         *ownership
 	gate          chan struct{}
 	equal         func(K, V, V) bool
-	nodes         map[K]*node[K, V]
+	nodes         *nodeIndex[K, V]
+	pages         *pageIndex[K]
 	transient     map[K]struct{} // directly temporary keys only
 	shared        bool           // another snapshot may still read this index
 	revision      uint64
@@ -44,7 +47,7 @@ func New[K comparable, V any](equal func(V, V) bool) *Graph[K, V] {
 }
 
 func newGraph[K comparable, V any](equal func(K, V, V) bool) *Graph[K, V] {
-	return &Graph[K, V]{equal: equal, gate: make(chan struct{}, 1), nodes: make(map[K]*node[K, V])}
+	return &Graph[K, V]{core: newResidentCore[K](), equal: equal, gate: make(chan struct{}, 1), nodes: newNodeIndex[K, V]()}
 }
 
 // A distinct nonzero-sized token identifies a writable set of nodes.
@@ -58,8 +61,16 @@ func (g *Graph[K, V]) fork(late *publication[K, V]) *Graph[K, V] {
 		late.forkRevision = g.revision
 		g.late = late
 	}
-	next := newGraph(g.equal)
+	next := &Graph[K, V]{options: g.options, equal: g.equal, gate: make(chan struct{}, 1)}
+	if late != nil {
+		next.late = next.register(late.index, late.position+1)
+	}
 	next.nodes = g.nodes
+	if g.pages != nil {
+		pages := *g.pages
+		next.pages = &pages
+	}
+	next.core = g.core
 	next.invalidations = g.invalidations.fork()
 	next.transient = maps.Clone(g.transient)
 	g.shared, next.shared = true, true
@@ -74,7 +85,9 @@ func (g *Graph[K, V]) fork(late *publication[K, V]) *Graph[K, V] {
 // its graph exclusively until it hands out the transaction.
 func (g *Graph[K, V]) ownIndex() {
 	if g.shared {
-		g.nodes = maps.Clone(g.nodes)
+		index := *g.nodes
+		g.nodes = &index
+		g.core = g.core.forkResident()
 		g.shared = false
 	}
 }
@@ -82,14 +95,14 @@ func (g *Graph[K, V]) ownIndex() {
 // writable copies only node metadata on the first mutation
 // after a fork. Published values and dependency slices are immutable.
 func (g *Graph[K, V]) writable(k K) *node[K, V] {
-	n := g.nodes[k]
+	n := g.node(k)
 	if n.owner != g.owner {
 		g.ownIndex()
 		copy := *n
 		copy.owner = g.owner
 		copy.sharedUsers = n.users != nil
 		n = &copy
-		g.nodes[k] = n
+		g.putNode(k, n)
 	}
 	return n
 }
@@ -102,8 +115,9 @@ type node[K comparable, V any] struct {
 	// users maps each consumer to its first read of this node.
 	users map[K]int
 	// Half-open range of reads that could have changed since validation.
-	first, last                      int
-	dirty, force, sharedUsers, paged bool
+	first, last        int
+	sharedUsers, paged bool
+	keepResident       bool // no new paging attempts after eviction or codec refusal
 }
 
 // Value changes and invalidation only read reverse edges. Copy them
@@ -119,15 +133,22 @@ func (g *Graph[K, V]) writableUsers(k K) map[K]int {
 	return n.users
 }
 
+// A join spans independent reads in an otherwise ordered dependency list.
+// Boundaries stay immutable across forks and late publication.
+type joinSpan struct{ first, end int }
+
 type result[K comparable, V any] struct {
 	value     V
 	changed   uint64
 	deps      []edge[K, V]
+	joins     []joinSpan
 	asserted  *V
 	transient bool
-	// A late value was checked against this exact predecessor. The
+	// A late value was checked against this exact publication. The
 	// witness must not keep that graph or its earlier history alive.
-	from weak.Pointer[Graph[K, V]]
+	from weak.Pointer[publication[K, V]]
+	// Forks may publish a placed result only within its original history.
+	placement weak.Pointer[history[K, V]]
 }
 
 type edge[K comparable, V any] struct {
@@ -165,7 +186,7 @@ func (g *Graph[K, V]) EvaluateParallel(ctx context.Context, changed, roots []K, 
 
 // evaluate runs with the graph gate held, including transaction admission.
 func (g *Graph[K, V]) evaluate(ctx context.Context, changed, roots []K, limit int, compute func(context.Context, K, *reads[K, V]) (V, error)) ([]V, error) {
-	g.invalidate(changed)
+	g.invalidate(changed, nil)
 	r := revision[K, V]{graph: g, ctx: ctx, compute: compute, number: g.revision + 1}
 	out := make([]V, len(roots))
 	if limit > 1 && len(roots) > 0 {
@@ -193,45 +214,17 @@ func (g *Graph[K, V]) evaluate(ctx context.Context, changed, roots []K, limit in
 	return out, nil
 }
 
-// Only direct invalidations force computation. Consumers check the version
-// of each dependency first. Stop at a dirty node since its users already
-// know they need validation.
-func (g *Graph[K, V]) invalidate(keys []K) {
-	var todo []*node[K, V]
-	for _, k := range keys {
-		if n := g.nodes[k]; n != nil {
-			n = g.writable(k)
-			n.force = true
-			if !n.dirty {
-				n.dirty = true
-				todo = append(todo, n)
-			}
-		}
-	}
-	for len(todo) > 0 {
-		last := len(todo) - 1
-		n := todo[last]
-		todo = todo[:last]
-		for k, index := range n.users {
-			user := g.writable(k)
-			if !user.dirty {
-				user.first, user.last = index, index+1
-				user.dirty = true
-				todo = append(todo, user)
-			} else if !user.force {
-				user.first = min(user.first, index)
-				user.last = max(user.last, index+1)
-			}
-		}
-	}
-}
-
 // published returns an immutable observation without holding the
 // publication lock during recursive validation.
 func (g *Graph[K, V]) published(k K) (result[K, V], bool) {
 	g.publish.Lock()
 	defer g.publish.Unlock()
-	if n := g.nodes[k]; n != nil && !n.dirty && !n.transient {
+	return g.resident(k)
+}
+
+// Caller holds the publication lock.
+func (g *Graph[K, V]) resident(k K) (result[K, V], bool) {
+	if n := g.node(k); g.current(k, n) && !n.paged && !n.transient {
 		return n.result, true
 	}
 	return result[K, V]{}, false
@@ -239,27 +232,48 @@ func (g *Graph[K, V]) published(k K) (result[K, V], bool) {
 
 // A shared value revision can survive a switch to a temporary provider.
 // Only a verification that predates the fork proves the reads are shared.
-func (g *Graph[K, V]) inherited(key K, fork uint64) bool {
+func (g *Graph[K, V]) inherited(key K, fork uint64, source *publication[K, V]) bool {
 	g.publish.Lock()
 	defer g.publish.Unlock()
-	n := g.nodes[key]
-	return n != nil && !n.dirty && !n.transient && n.verified <= fork
+	if source != nil && g.late != source {
+		return false
+	}
+	n := g.node(key)
+	return g.current(key, n) && !n.transient && n.verified <= fork
 }
 
-// restore searches only revisions still referenced by a consumer. Readers
+// restore checks revisions held by consumers or open snapshots. Readers
 // of one injected revision share its value, so compare it just once.
-func (g *Graph[K, V]) restore(k K, prior *node[K, V], next *result[K, V]) {
+func (g *Graph[K, V]) restore(k K, prior *node[K, V], next *result[K, V], previous *inputVersion[K, V]) {
+	matches := func(value *V, changed uint64) bool {
+		if _, paged := any(*value).(page); paged || changed == prior.changed || !g.equal(k, *value, next.value) {
+			return false
+		}
+		next.value, next.changed, next.asserted = *value, changed, value
+		return true
+	}
+	var live map[*V]heldInput
+	if previous != nil {
+		live = previous.index.inputs[k]
+		for value, held := range live {
+			if matches(value, held.changed) {
+				return
+			}
+		}
+	}
 	seen := make(map[uint64]struct{})
 	for user, index := range prior.users {
-		read := g.nodes[user].deps[index]
+		read := g.node(user).deps[index]
 		if read.asserted == nil || read.changed == prior.changed {
+			continue
+		}
+		if _, ok := live[read.asserted]; ok {
 			continue
 		}
 		if _, ok := seen[read.changed]; ok {
 			continue
 		}
-		if g.equal(k, *read.asserted, next.value) {
-			next.value, next.changed = *read.asserted, read.changed
+		if matches(read.asserted, read.changed) {
 			return
 		}
 		seen[read.changed] = struct{}{}
@@ -272,7 +286,8 @@ func (n *node[K, V]) affected() []edge[K, V] {
 
 type revision[K comparable, V any] struct {
 	number  uint64
-	lookup  func(K) (*result[K, V], error)
+	cancel  context.CancelCauseFunc // scoped to the batch or spawned child
+	lookup  func(context.Context, K) (*result[K, V], error)
 	graph   *Graph[K, V]
 	ctx     context.Context
 	compute func(context.Context, K, *reads[K, V]) (V, error)
@@ -285,10 +300,11 @@ func (r *worker[K, V]) get(k K) (*result[K, V], error) {
 		return nil, err
 	}
 	if r.lookup != nil {
-		return r.lookup(k)
+		return r.lookup(r.ctx, k)
 	}
-	n := r.graph.nodes[k]
-	if n != nil && !n.dirty {
+	n := r.graph.lookupNode(k)
+	if r.graph.current(k, n) && !n.paged {
+		r.graph.requestPlaced(k, n)
 		return &n.result, nil
 	}
 	if r.pool != nil {
@@ -304,31 +320,103 @@ func (r *worker[K, V]) get(k K) (*result[K, V], error) {
 		r.pending = make(map[K]*result[K, V])
 	}
 	r.pending[k] = nil
+	if r.cancel != nil {
+		// Only a spawned child can exit a serial read while its parent
+		// continues using the same pending map. Remove this frame's
+		// cycle marker on unwind, preserving all ancestor markers.
+		defer func() {
+			if r.pending[k] == nil {
+				delete(r.pending, k)
+			}
+		}()
+	}
 	v, err := r.resolve(k, n)
+	if err == nil {
+		err = r.ctx.Err()
+	}
+	if err != nil {
+		delete(r.pending, k)
+		return nil, err
+	}
 	r.pending[k] = v
 	return v, err
 }
 
-func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
-	if n != nil && !n.force {
-		// Validate in read order. Once a dependency changes, a subsequent
-		// dependency may no longer be read, so recompute before looking at it.
-		same := true
-		for _, dep := range n.affected() {
-			v, err := r.get(dep.key)
-			if err != nil {
-				return nil, err
-			}
-			if dep.changed != v.changed {
-				same = false
-				break
+// Only reads within a recorded join may be checked together. An earlier
+// changed read can make the entire following group irrelevant.
+func (r *worker[K, V]) checkDependencies(n *node[K, V], a *activity) (bool, <-chan error, error) {
+	joins := n.joins
+	for i := n.first; i < n.last; {
+		for len(joins) > 0 && joins[0].end <= i {
+			joins = joins[1:]
+		}
+		if r.limit > 1 && len(joins) > 0 && joins[0].first <= i {
+			end := min(n.last, joins[0].end)
+			if end-i > 1 {
+				same, remaining, err := r.checkJoin(n.deps[i:end], a)
+				if !same || err != nil {
+					return false, remaining, err
+				}
+				i = end
+				continue
 			}
 		}
+		dep := n.deps[i]
+		if a != nil {
+			a.edge(dep.key)
+		}
+		v, err := r.get(dep.key)
+		if err != nil || dep.changed != v.changed {
+			return false, nil, err
+		}
+		i++
+	}
+	return true, nil, nil
+}
+
+func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
+	if r.graph.options != nil {
+		return r.resolveTracked(k, n)
+	}
+	return r.resolveWith(k, n, nil)
+}
+
+func (r *worker[K, V]) resolveWith(k K, n *node[K, V], a *activity) (*result[K, V], error) {
+	if n != nil && n.paged && r.currentPage(k, n) {
+		if v, ok := n.hydrate(r.ctx, pageMatch); ok {
+			return v, nil
+		}
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if n.asserted != nil {
+			return nil, fmt.Errorf("dice: cannot restore supplied value for %v", k)
+		}
+	}
+	comparePage := false
+	if n != nil && r.canValidate(k) {
+		if a != nil {
+			a.emit(CheckDepsStarted)
+		}
+		same, remaining, err := r.checkDependencies(n, a)
+		if remaining != nil {
+			err = r.finishJoin(a, remaining)
+		} else if a != nil {
+			a.emit(CheckDepsFinished)
+		}
+		if err != nil {
+			return nil, err
+		}
+		comparePage = n.paged && !same
 		if same {
 			if !n.paged {
 				return &n.result, nil
 			}
-			if v, ok := n.hydrate(r.ctx); ok {
+			phase := pageMatch
+			if len(n.deps) > 0 {
+				phase = pageValidated
+			}
+			if v, ok := n.hydrate(r.ctx, phase); ok {
 				return v, nil
 			}
 			if err := r.ctx.Err(); err != nil {
@@ -336,12 +424,15 @@ func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
 			}
 		}
 	}
-	next := &result[K, V]{changed: r.number}
+	reads := &reads[K, V]{worker: r, activity: a}
+	next := &reads.result
+	next.changed = r.number
 	if n != nil {
 		next.deps = make([]edge[K, V], 0, len(n.deps))
 	}
-	reads := &reads[K, V]{worker: r, result: next}
 	value, err := r.compute(r.ctx, k, reads)
+	// The pending result outlives its computation, not its worker.
+	reads.worker, reads.activity = nil, nil
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +440,14 @@ func (r *worker[K, V]) resolve(k K, n *node[K, V]) (*result[K, V], error) {
 		return nil, reads.failed
 	}
 	next.value = value
-	if n != nil && !n.paged && !next.transient && r.graph.equal(k, n.value, value) {
+	if n != nil && r.adoptCertificate(k, n, next) {
+		return next, nil
+	}
+	if comparePage {
+		if err := n.comparePage(r.ctx, k, next, r.graph.equal); err != nil {
+			return nil, err
+		}
+	} else if n != nil && !n.paged && !next.transient && r.graph.equal(k, n.value, value) {
 		// Keep the resident instance and revision, but publish the
 		// dependencies read by this computation.
 		next.value = n.value
@@ -368,33 +466,59 @@ func (r *revision[K, V]) commit() {
 	for k := range r.pending {
 		g.ensureNode(k)
 	}
-	for k, v := range r.pending {
-		g.install(k, v)
+	// A batch is atomic. Install premises before their consumers regardless
+	// of completion order so the core can justify each certificate.
+	for k := range r.pending {
+		r.publish(k)
 	}
 }
 
+func (r *revision[K, V]) publish(k K) {
+	v := r.pending[k]
+	if v == nil {
+		return
+	}
+	delete(r.pending, k)
+	deps := v.deps
+	if n := r.graph.node(k); v == &n.result {
+		deps = n.affected()
+	}
+	for _, d := range deps {
+		r.publish(d.key)
+	}
+	r.graph.install(k, v, nil)
+}
+
 func (g *Graph[K, V]) ensureNode(k K) {
-	if g.nodes[k] == nil {
-		g.nodes[k] = &node[K, V]{owner: g.owner}
+	if g.node(k) == nil {
+		g.putNode(k, &node[K, V]{owner: g.owner})
 	}
 }
 
 // install publishes one result once every dependency has a graph slot.
 // Atomic batches reserve all slots up front. Concurrent requests resolve
 // their dependencies before publishing the key that reads them.
-func (g *Graph[K, V]) install(k K, v *result[K, V]) {
-	validated := v == &g.nodes[k].result
+func (g *Graph[K, V]) install(k K, v *result[K, V], from *publishedKey[K]) {
+	validated := v == &g.node(k).result
 	n := g.writable(k)
-	if g.late != nil && !v.transient && len(v.deps) > 0 {
-		g.late.record(k)
+	if g.late != nil && !v.transient && v.asserted == nil {
+		if from == nil && v.placement.Value() == g.late.index {
+			g.late.requestPlacement(g, k, v)
+		} else {
+			g.late.record(k, from)
+		}
 	}
 	n.verified = g.revision
-	n.force, n.dirty, n.paged = false, false, false
+	n.first, n.last, n.paged = 0, 0, validated && n.paged
+	g.certify(k, v, validated)
 	if validated {
 		return
 	}
 	old := n.deps
 	n.result = *v
+	if g.pages != nil {
+		g.indexPage(k, n)
+	}
 	if v.transient {
 		if g.transient == nil {
 			g.transient = make(map[K]struct{})
@@ -452,7 +576,7 @@ func (g *Graph[K, V]) retain(ctx context.Context, roots []K) error {
 		last := len(todo) - 1
 		k := todo[last]
 		todo = todo[:last]
-		n := g.nodes[k]
+		n := g.node(k)
 		if n == nil || live[k] != nil {
 			continue
 		}
@@ -466,7 +590,12 @@ func (g *Graph[K, V]) retain(ctx context.Context, roots []K) error {
 			delete(g.transient, k)
 		}
 	}
-	g.nodes = live
+	g.retainResident(maps.All(live))
+	g.nodes = newNodeIndex[K, V]()
+	g.pages = nil
+	for key, n := range live {
+		g.putNode(key, n)
+	}
 	g.pruneInvalidations()
 	g.shared = false
 	for key, n := range live {
@@ -493,16 +622,20 @@ func (g *Graph[K, V]) expire() {
 		last := len(pending) - 1
 		k := pending[last]
 		pending = pending[:last]
-		n := g.nodes[k]
+		n := g.node(k)
 		if n == nil {
 			continue
 		}
-		delete(g.nodes, k)
+		g.putNode(k, nil)
+		if g.pages != nil {
+			g.indexPage(k, nil)
+		}
+		g.core.expireResident(k, g.late != nil)
 		for user := range n.users {
 			pending = append(pending, user)
 		}
 		for _, dep := range n.deps {
-			if g.nodes[dep.key] != nil {
+			if g.node(dep.key) != nil {
 				delete(g.writableUsers(dep.key), k)
 			}
 		}
@@ -510,15 +643,19 @@ func (g *Graph[K, V]) expire() {
 }
 
 type reads[K comparable, V any] struct {
-	worker *worker[K, V]
-	result *result[K, V]
-	failed error
+	activity *activity
+	worker   *worker[K, V]
+	result   result[K, V]
+	failed   error
 }
 
 func (r *reads[K, V]) read(key K) (V, error) {
 	var zero V
 	if r.failed != nil {
 		return zero, r.failed
+	}
+	if r.activity != nil {
+		r.activity.edge(key)
 	}
 	v, err := r.worker.get(key)
 	if err != nil {

@@ -355,46 +355,16 @@ macro_rules! module_vet {
     };
 }
 
-/// What vet learns of each package compiled apart (its facts: which
-/// function is a printf wrapper, say), which it reads of every package
-/// a package it analyses imports, and the go command keeps in its build
-/// cache beside what it compiled: the lines a cache that lint and
-/// `compile-tests` are given holds them by, so that neither has vet
-/// analyse the standard library or a fetched module again.
-///
-/// The go command keeps the facts of a package by how it was vetted:
-/// whether as a package named to it or as one imported by such a
-/// package (Go 1.27.3, `src/cmd/go/internal/work/action.go:874-877`),
-/// and by the flags vet is given, which are the analyses `go test` runs
-/// rather than all of them, and others for the standard library under
-/// `go test`, and which hold the build tags as they are written to `go
-/// vet` (`work/exec.go:1349-1411`, `vet/vetflag.go`). So these are what
-/// a module that stands in for this one, of one package, has the go
-/// command learn: that package imports each package that was compiled
-/// and that any package may import (none of an `internal` directory),
-/// and is vetted as the module's lint vets and as the module's tests'
-/// compile vets, with the build tags written as each writes them; each
-/// package it imports, and each those import, is vetted as an import.
-/// What it says of itself is nothing, and the program `go test` links
-/// of it is no part of what is left.
-///
-/// A go command that ends with 1 (a package that could not be compiled,
-/// and what imports it, is not vetted) is passed by: lint and the
-/// tests' compile vet what is not found, as they do without a cache.
-/// One that ended otherwise fails the action. Each line, by its number:
-///
-/// 1. where anything was compiled;
-/// 2. to 4. the module that stands in, in the action's home, which is
-///    its own and where nothing was before it, requiring what the one
-///    listed does, at the same versions;
-/// 5. and 6. its one package, of a file of its own and of its tests,
-///    which imports each package compiled that may be imported, by a
-///    line each;
-/// 7. the build tags, as the module's lint and its tests' compile
-///    write them: none where there is none;
-/// 8. to 10. the package vetted, by `go vet` and by `go test`;
-/// 11. what was kept in the action's home is no more.
-const VETTED: &str = concat!(
+/// Only module-wide consumers use the synthetic package. Go keys vet
+/// facts by the analyzer flags, so module lint and test compilation
+/// each need their own invocation (cmd/go/internal/work/exec.go).
+/// Package-level lint obtains its facts from vet-dependencies instead.
+/// Exit 1 permits a partial cache. Other failures abort the action.
+fn vet_warmup(lint: bool, tests: bool) -> String {
+    if !lint && !tests {
+        return String::new();
+    }
+    let mut script = String::from(concat!(
     "if [ -s \"$HOME/loadable\" ]; then\n",
     "v=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\n",
     "cp go.mod \"$v/go.mod\"\n",
@@ -403,12 +373,17 @@ const VETTED: &str = concat!(
     "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\n",
     "bare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\n",
     "cd \"$v\"\n",
-    module_vet!(),
-    " \"$@\" . || [ $? -eq 1 ]\n",
-    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n",
-    "cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\n",
-    "fi\n",
-);
+    ));
+    if lint {
+        script.push_str(concat!(module_vet!(), " \"$@\" . || [ $? -eq 1 ]\n"));
+    }
+    if tests {
+        script
+            .push_str("go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n");
+    }
+    script.push_str("cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\nfi\n");
+    script
+}
 
 /// Which packages a cache is compiled of, and where the go command runs
 /// to compile them: the lines that say so, of the script that compiles
@@ -487,13 +462,13 @@ const IN_WORKSPACE: &str = "listed=$HOME/built-with-workspace\n";
 ///    well, which compile the same packages and their own;
 ///
 /// then, where it is told to, what vet learns of those packages
-/// (`VETTED`);
+/// (`vet_warmup`);
 ///
 /// 7. what was kept in the action's home is no more;
 /// 8. remove trim.txt and normalize the index. The virtual filesystem
 ///    can report the same modification time for new and inherited files.
 ///    On an unknown format leave an empty cache for the consuming build.
-fn alike_whichever_run(from: &str, vetted: bool) -> String {
+fn alike_whichever_run(from: &str, warmup: &str) -> String {
     format!(
         concat!(
             "set -e\n",
@@ -504,7 +479,7 @@ fn alike_whichever_run(from: &str, vetted: bool) -> String {
             "{from}",
             "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < \"$listed\" > \"$HOME/loadable\"; fi\n",
             "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n",
-            "{vetted}",
+            "{warmup}",
             "rm -f \"$HOME/loadable\"\n",
             "rm -f \"$cache/trim.txt\"\n",
             "{normalize}",
@@ -512,7 +487,7 @@ fn alike_whichever_run(from: &str, vetted: bool) -> String {
         from = from,
         normalize = NORMALIZE_CACHE,
         passed_by = PASSED_BY,
-        vetted = if vetted { VETTED } else { "" },
+        warmup = warmup,
     )
 }
 
@@ -530,7 +505,7 @@ fn alike_whichever_run(from: &str, vetted: bool) -> String {
 /// so one given a cache made otherwise, with other flags or for other
 /// sources, compiles what it does not find there and makes the same
 /// program. `flags` are those of the compile it is for, which the cache
-/// is kept by too. `vetted` where an action given it vets (`VETTED`):
+/// is kept by too. `warmup` where an action given it vets (`vet_warmup`):
 /// what vet learns of each package is kept beside it.
 ///
 /// The go command also keeps in its build cache what it read of each
@@ -556,12 +531,12 @@ fn compile_dependencies(
     flags: &[&str],
     tags: &[String],
     fetched: &[Input],
-    vetted: bool,
+    warmup: &str,
     std: Option<Input>,
 ) -> Action {
     // A shared standard library already contains every standard package.
     // Vet still needs the exact set of packages for which to learn facts.
-    let packages = if vetted || std.is_none() {
+    let packages = if !warmup.is_empty() || std.is_none() {
         ALL_PACKAGES
     } else {
         EXTERNAL
@@ -570,7 +545,7 @@ fn compile_dependencies(
         "{FROM_OUTSIDE}listed={}\n",
         packages.rsplit('/').next().unwrap()
     );
-    let mut action = compiling_apart(name, &from, flags, tags, vetted)
+    let mut action = compiling_apart(name, &from, flags, tags, warmup)
         .inputs([MODULE, SUMS, packages].map(Input::output))
         .inputs(std)
         .inputs(fetched.iter().cloned());
@@ -611,7 +586,7 @@ fn compile_workspace(
     locked: bool,
 ) -> Action {
     let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
-    compiling_apart(name, IN_WORKSPACE, flags, tags, false)
+    compiling_apart(name, IN_WORKSPACE, flags, tags, "")
         .inputs([Input::output(BUILT_IN_WORKSPACE), Input::output(over)])
         .inputs(named(&manifests[..if locked { 2 } else { 1 }]))
         .inputs(given.iter().flat_map(|inputs| inputs.iter().cloned()))
@@ -625,9 +600,9 @@ fn compiling_apart(
     from: &str,
     flags: &[&str],
     tags: &[String],
-    vetted: bool,
+    warmup: &str,
 ) -> Action {
-    compile_resources(Action::new(name, apart(name, from, flags, tags, vetted)))
+    compile_resources(Action::new(name, apart(name, from, flags, tags, warmup)))
         .tool("go")
         .output(Output::required(BUILD_CACHE))
 }
@@ -706,7 +681,7 @@ fn std_named(platform: Option<(&str, &str)>, unoptimized: bool, tags: &[String])
 /// The most bytes the host takes of a shared action's name
 /// (`SharedNameAtMost`): a library whose name would be longer is left to
 /// each layer to compile, as one of a tag no name may hold is.
-const SHARED_NAME_AT_MOST: usize = 1024;
+pub(super) const SHARED_NAME_AT_MOST: usize = 1024;
 
 /// The shared builds that compile the standard library for a module, as
 /// its layers are compiled (`compile_dependencies`): with the go
@@ -746,7 +721,7 @@ pub(super) fn standard_library(
         let mut sorted = tags.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
-        let mut command = apart(&name, STANDARD, flags, &sorted, false);
+        let mut command = apart(&name, STANDARD, flags, &sorted, "");
         // What compiles the library apart is told only what its key
         // must hold, as each of the actions that read it is told: no
         // module is fetched or installed, so what says how one would be
@@ -771,8 +746,8 @@ pub(super) fn standard_library(
 const ALIKE: [&str; 2] = ["CGO_ENABLED", "GODEBUG"];
 
 /// The command of what compiles a cache apart (`compiling_apart`).
-fn apart(name: &str, from: &str, flags: &[&str], tags: &[String], vetted: bool) -> Command {
-    let script = alike_whichever_run(from, vetted);
+fn apart(name: &str, from: &str, flags: &[&str], tags: &[String], warmup: &str) -> Command {
+    let script = alike_whichever_run(from, warmup);
     // The tags, to what lists and to what builds: none is written as
     // the go command reads none.
     let tags = format!("-tags={}", tags.join(","));
@@ -1166,6 +1141,14 @@ pub(super) fn actions(
     }
     // Each layer made for a platform, by its name.
     let mut made = std::collections::BTreeSet::new();
+    // Each test program linked apart, by its directory, where every one
+    // is.
+    let linked_tests: Option<Vec<(String, String)>> = linked.and_then(|linked| {
+        tested
+            .iter()
+            .map(|each| linked.testing(&each.directory))
+            .collect()
+    });
     let listed = (!packages.is_empty() || !tested.is_empty()) && !vendored;
     if listed {
         let mut list = if let Some(content) = dependencies {
@@ -1232,14 +1215,14 @@ pub(super) fn actions(
         // modules of the workspace, those compiled over it: what the
         // module's actions are given is the last.
         let mut layer =
-            |name: &str, flags: &[&str], vetted: bool, platform: Option<(&str, &str)>| {
+            |name: &str, flags: &[&str], warmup: &str, platform: Option<(&str, &str)>| {
                 let made = |action: Action| match platform {
                     Some((os, arch)) => made_for(action, os, arch),
                     None => action,
                 };
                 let std = std_input(repo, platform, flags.contains(&UNOPTIMIZED), tags);
                 layers.push(made(compile_dependencies(
-                    name, flags, tags, fetched, vetted, std,
+                    name, flags, tags, fetched, warmup, std,
                 )));
                 if handed.is_empty() {
                     return Input::output(name);
@@ -1255,10 +1238,11 @@ pub(super) fn actions(
                 )));
                 Input::output(over)
             };
-        // Lint and the tests' compile, which vet, are given the one
-        // compiled as the go command's own flags have it, and it alone
-        // keeps what vet learns.
-        let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
+        let warmup = vet_warmup(
+            apart.is_none(),
+            !tested.is_empty() && linked_tests.is_none(),
+        );
+        let given = layer(COMPILE_DEPENDENCIES, &[], &warmup, None);
         made.insert(COMPILE_DEPENDENCIES.to_string());
         plain = Some(given.clone());
         // Native vet and packaging read the optimized worker cache, even
@@ -1272,12 +1256,7 @@ pub(super) fn actions(
             {
                 given.clone()
             } else {
-                layer(
-                    COMPILE_DEPENDENCIES_UNOPTIMIZED,
-                    &[UNOPTIMIZED],
-                    false,
-                    None,
-                )
+                layer(COMPILE_DEPENDENCIES_UNOPTIMIZED, &[UNOPTIMIZED], "", None)
             },
         );
         // And once for each platform the module is packaged for, as a
@@ -1297,7 +1276,7 @@ pub(super) fn actions(
                     continue;
                 }
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-                let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
+                let given = layer(&name, &[], "", Some((os.as_str(), arch.as_str())));
                 if (os.as_str(), arch.as_str()) == crate::graph::vet_platform(repo) {
                     apart_cache = Some(given.clone());
                 }
@@ -1308,7 +1287,7 @@ pub(super) fn actions(
         if apart.is_some() && apart_cache.is_none() {
             let (os, arch) = crate::graph::vet_platform(repo);
             let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-            let given = layer(&name, &[], false, Some((os, arch)));
+            let given = layer(&name, &[], "", Some((os, arch)));
             made.insert(name);
             apart_cache = Some(given);
         }
@@ -1319,7 +1298,7 @@ pub(super) fn actions(
             let name = format!("{COMPILE_DEPENDENCIES}{piece}");
             if made.insert(name.clone()) {
                 let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
-                layer(&name, flags, false, platform);
+                layer(&name, flags, "", platform);
             }
         }
     }
@@ -1335,7 +1314,7 @@ pub(super) fn actions(
         shards,
         timeout,
         tags,
-        linked,
+        linked_tests: linked_tests.as_deref(),
     };
     let tests = tests(&testing, &action)?;
     let mut compiling = crate::listed::of_every_package(compile(repo.profile()?), tags);
@@ -1550,7 +1529,7 @@ struct Testing<'a> {
     tags: &'a [String],
     /// How the module's tests are built one package at a time, where
     /// they are (`crate::link`): `compile-tests` is then no more.
-    linked: Option<&'a crate::link::Linked>,
+    linked_tests: Option<&'a [(String, String)]>,
 }
 
 /// A module's tests: one action for each package that has tests, which
@@ -1606,16 +1585,8 @@ fn tests(
         shards,
         timeout,
         tags,
-        linked,
+        linked_tests: apart,
     } = *testing;
-    // Each test program linked apart, by its directory, where every one
-    // is.
-    let apart: Option<Vec<(String, String)>> = linked.and_then(|linked| {
-        tested
-            .iter()
-            .map(|each| linked.testing(&each.directory))
-            .collect()
-    });
     let beneath = |directory: &str, package: &str| {
         directory.is_empty()
             || package == directory
@@ -1710,7 +1681,7 @@ fn tests(
             let mut program = format!("{TESTS}/{number}/{name}.test");
             // A program linked apart is left where its link says, always.
             let mut everywhere = each.everywhere;
-            if let Some(apart) = &apart {
+            if let Some(apart) = apart {
                 if let Some((_, at)) = tested
                     .iter()
                     .position(|other| other.directory == *directory)
@@ -2172,6 +2143,22 @@ mod tests {
                 linked: None,
             },
         )
+    }
+
+    #[test]
+    fn module_actions_only_prepare_dependency_warmups_for_consumers() {
+        let empty = TestHost::empty();
+        let repo = context().repository(&empty);
+        for tested in [vec![], vec![Tested::default()]] {
+            let actions = among(&repo, &["lib"], &tested).unwrap();
+            let layer = actions
+                .iter()
+                .find(|a| a.name == super::COMPILE_DEPENDENCIES)
+                .unwrap();
+            let script = &layer.command.as_ref().unwrap().arguments[2];
+            assert!(script.contains("go vet -json"));
+            assert_eq!(script.contains("go test -c"), !tested.is_empty());
+        }
     }
 
     /// A module of no package is built with nothing: nothing lists what

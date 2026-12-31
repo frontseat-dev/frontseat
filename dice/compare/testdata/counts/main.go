@@ -22,7 +22,7 @@ const (
 	consumer
 )
 
-type counts struct{ projections, consumers int }
+type counts struct{ selections, projections, consumers int }
 
 type parity struct{}
 
@@ -35,6 +35,7 @@ func (parity) Equal(a, b int) bool { return a == b }
 func (k key) Compute(c *dice.Computations[*counts]) (int, error) {
 	switch k {
 	case selected:
+		c.Input.selections++
 		side, err := dice.Compute(c, selector)
 		if err != nil {
 			return 0, err
@@ -58,27 +59,31 @@ func (key) Equal(a, b int) bool { return a == b }
 // Each row supplies all three inputs. Zero in the result column commits
 // without a read. Counts are per row, so extra work cannot cancel out.
 var trace = []struct {
-	side, left, right              int
-	result, projections, consumers int
+	side, left, right                          int
+	result, selections, projections, consumers int
 }{
-	{0, 2, 3, 10, 1, 1},
-	{0, 2, 3, 10, 0, 0}, // identical assertions
-	{0, 2, 4, 10, 0, 0}, // inactive input
-	{0, 6, 4, 10, 1, 0}, // different bytes, equal projection
-	{1, 6, 4, 10, 1, 0}, // equal answer, new dependency
-	{1, 7, 4, 10, 0, 0}, // dropped dependency
-	{1, 7, 5, 11, 1, 1},
-	{1, 7, 8, 0, 0, 0},
-	{1, 7, 5, 11, 0, 0}, // unobserved edit reverted
-	{0, 7, 5, 11, 1, 0},
-	{0, 7, 6, 11, 0, 0},
-	{0, 8, 6, 10, 1, 1},
-	{0, 9, 6, 0, 0, 0},
-	{0, 11, 6, 11, 1, 1}, // skipped edit followed by another edit
-	{1, 10, 8, 10, 1, 1},
-	{1, 12, 8, 10, 0, 0},
-	{1, 12, 10, 10, 1, 0},
-	{1, 12, 10, 10, 0, 0},
+	{0, 2, 3, 10, 1, 1, 1},
+	{0, 2, 3, 10, 0, 0, 0}, // identical assertions
+	{0, 2, 4, 10, 0, 0, 0}, // inactive input
+	{0, 6, 4, 10, 1, 1, 0}, // different bytes, equal projection
+	{1, 6, 4, 10, 1, 1, 0}, // equal answer, new dependency
+	{1, 7, 4, 10, 0, 0, 0}, // dropped dependency
+	{1, 7, 5, 11, 1, 1, 1},
+	{1, 7, 8, 0, 0, 0, 0},
+	{1, 7, 5, 11, 0, 0, 0}, // unobserved edit reverted
+	{0, 7, 5, 11, 1, 1, 0},
+	{0, 7, 6, 11, 0, 0, 0},
+	{0, 8, 6, 10, 1, 1, 1},
+	{0, 9, 6, 0, 0, 0, 0},
+	{0, 11, 6, 11, 1, 1, 1}, // skipped edit followed by another edit
+	{1, 10, 8, 10, 1, 1, 1},
+	{1, 12, 8, 10, 0, 0, 0},
+	{1, 12, 10, 10, 1, 1, 0},
+	{1, 12, 10, 10, 0, 0, 0},
+	{1, 10, 10, 10, 0, 0, 0}, // make the inactive provider equal
+	{0, 10, 10, 10, 1, 0, 0}, // switch providers, equal base
+	{0, 10, 11, 10, 0, 0, 0}, // old provider no longer matters
+	{0, 11, 11, 11, 1, 1, 1}, // new provider now drives the consumer
 }
 
 func main() {
@@ -87,7 +92,7 @@ func main() {
 	var extra []int
 	for i, row := range trace {
 		fmt.Fprintln(&input, row.side, row.left, row.right, row.result != 0)
-		fmt.Fprintln(&expected, row.result, row.projections, row.consumers)
+		fmt.Fprintln(&expected, row.result, row.selections, row.projections, row.consumers)
 		// The pinned Rust runtime evaluates the projection again on the
 		// synchronous consumer path after validation changed its value.
 		// Go shares the result. Hold both counts to an exact expectation.
@@ -96,7 +101,7 @@ func main() {
 			rust++
 			extra = append(extra, i+1)
 		}
-		fmt.Fprintln(&reference, row.result, rust, row.consumers)
+		fmt.Fprintln(&reference, row.result, row.selections, rust, row.consumers)
 		n := new(counts)
 		u := engine.Updater(n)
 		dice.ChangedTo(u, selector, row.side)
@@ -114,7 +119,7 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		fmt.Fprintln(&observed, result, n.projections, n.consumers)
+		fmt.Fprintln(&observed, result, n.selections, n.projections, n.consumers)
 	}
 	check("Go", observed.Bytes(), expected.Bytes())
 	if len(os.Args) == 2 {
@@ -131,7 +136,7 @@ func main() {
 
 func check(name string, got, want []byte) {
 	if !bytes.Equal(got, want) {
-		fmt.Fprintf(os.Stderr, "%s counts differ (result, projection calls, consumer calls)\ngot\n%swant\n%s", name, got, want)
+		fmt.Fprintf(os.Stderr, "%s counts differ (result, selection calls, projection calls, consumer calls)\ngot\n%swant\n%s", name, got, want)
 		os.Exit(1)
 	}
 	fmt.Printf("%s matched %d recomputation steps\n", name, len(trace))

@@ -20,7 +20,7 @@
 use crate::graph::{Admitted, Fallback, Node};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal};
+use frontseat_plugin::repository::join;
 use std::collections::BTreeMap;
 
 /// Where what vets a module apart leaves what it makes, beneath the
@@ -35,6 +35,10 @@ const VETTED: &str = "_vet";
 /// import from outside, and what it leaves.
 pub(super) const VET_DEPENDENCIES: &str = "vet-dependencies";
 const FROM_OUTSIDE: &str = "_vet/pkg/";
+
+fn outside_file(id: &str, suffix: &str) -> String {
+    format!("{FROM_OUTSIDE}{id}.{suffix}")
+}
 
 /// What `vet-dependencies` is told: the import path of each package it
 /// is to leave, a line each, sorted.
@@ -139,8 +143,11 @@ struct Unit {
     tested: bool,
     /// Whether it is the package of external tests.
     external: bool,
+    /// A dependency copied for the tests of another package.
+    test_copy: bool,
     main: bool,
     go_files: Vec<String>,
+    generated: crate::graph::Generated,
     ignored: Vec<String>,
     /// Each import, in order: as the source writes it and the package it
     /// is, by the listing's id.
@@ -155,8 +162,11 @@ impl Unit {
     /// Where what it is compiled to, and what vet learns of it, are
     /// left: beneath `test/` for the package with its tests.
     fn kept(&self, suffix: &str) -> String {
+        if self.test_copy {
+            return format!("{VETTED}/copies/{}@.{suffix}", self.piece);
+        }
         let beneath = if self.tested { "test" } else { "own" };
-        format!("{VETTED}/{beneath}/{}.{suffix}", self.path)
+        format!("{VETTED}/{beneath}/{}@.{suffix}", self.path)
     }
 
     fn named(&self, kind: &str) -> String {
@@ -232,7 +242,7 @@ pub(super) fn plan(
                 has(&format!("{tested} [{tested}.test]"))
                     || has(&format!("{tested}_test [{tested}.test]"))
             });
-        if main_of_tests || (!node.for_test.is_empty() && !tested && !external) {
+        if main_of_tests {
             continue;
         }
         let directory = node.directory(repo, root, &manifest)?;
@@ -251,9 +261,23 @@ pub(super) fn plan(
                 what: node.id.clone(),
             }));
         }
+        let test_copy = node.test_copy();
+        let piece = if test_copy {
+            let Some(copy) = admitted.copy_piece(node, &piece) else {
+                return Ok(Err(Fallback {
+                    reason: "unnamed",
+                    what: node.id.clone(),
+                }));
+            };
+            copy
+        } else {
+            piece
+        };
         // The package is checked with its tests where it has any of its
         // own, and the external tests as a package of their own.
-        let checked = if external || tested {
+        let checked = if test_copy {
+            false
+        } else if external || tested {
             true
         } else {
             !has(&format!("{path} [{path}.test]")) && !node.go_files.is_empty()
@@ -287,8 +311,10 @@ pub(super) fn plan(
                 path,
                 tested,
                 external,
+                test_copy,
                 main: node.name == "main",
                 go_files: node.go_files.clone(),
+                generated: admitted.generated(node),
                 ignored: node.ignored.clone(),
                 imports,
                 imported: false,
@@ -421,13 +447,8 @@ impl Planned {
     /// platform vet is for.
     pub(super) fn compiled_tests(&self, id: &str) -> Option<(String, String)> {
         let unit = self.units.get(id)?;
-        (unit.imported && unit.tested).then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
-    }
-
-    /// Whether a package of the module imports any from outside that
-    /// is compiled (`unsafe` is not), which `vet-dependencies` learns of.
-    fn learns(&self) -> bool {
-        self.outside.keys().any(|id| id != "unsafe")
+        (unit.imported && (unit.tested || unit.test_copy))
+            .then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
     }
 
     /// A path beneath the module, whole.
@@ -445,7 +466,8 @@ impl Planned {
         }
         Some(match self.units.get(id) {
             Some(unit) => self.whole(&unit.kept(suffix)),
-            None => self.whole(&format!("{FROM_OUTSIDE}{id}.{suffix}")),
+            // Outside packages come from go list -export as combined archives.
+            None => self.whole(&outside_file(id, if suffix == "x" { "a" } else { suffix })),
         })
     }
 
@@ -464,7 +486,7 @@ impl Planned {
         for (raw, id) in &unit.imports {
             let path = id.split(" [").next().unwrap_or(id).to_string();
             import_map.insert(raw.clone(), path.clone());
-            if let Some(file) = self.kept(id, "a") {
+            if let Some(file) = self.kept(id, "x") {
                 package_file.insert(path.clone(), file);
             }
             if let Some(file) = self.kept(id, "vetx") {
@@ -528,7 +550,7 @@ impl Planned {
     fn importcfg(&self, unit: &Unit) -> String {
         let mut out = String::from("# import config\n");
         for (_, id) in &unit.imports {
-            if let Some(file) = self.kept(id, "a") {
+            if let Some(file) = self.kept(id, "x") {
                 let path = id.split(" [").next().unwrap_or(id);
                 out.push_str(&format!("packagefile {path}={file}\n"));
             }
@@ -540,22 +562,29 @@ impl Planned {
     /// of the module it imports was compiled to (and, for vet, what vet
     /// learnt of it), and what `vet-dependencies` left.
     fn given(&self, unit: &Unit, facts: bool) -> Vec<Input> {
-        let mut inputs: Vec<Input> = unit
-            .go_files
-            .iter()
-            .chain(if facts { &unit.ignored[..] } else { &[] })
-            .map(|file| Input::source(literal(&join(&unit.directory, file))))
-            .collect();
+        let mut inputs = crate::inputs::package_files(
+            &unit.directory,
+            if facts {
+                unit.generated.vet
+            } else {
+                unit.generated.compile
+            },
+            unit.go_files
+                .iter()
+                .chain(if facts { &unit.ignored[..] } else { &[] }),
+        );
         for (_, id) in &unit.imports {
             if let Some(imported) = self.units.get(id) {
-                inputs.push(Input::output(imported.named(kinds::COMPILE)));
+                inputs.push(Input::output(imported.kept("x")));
                 if facts {
                     inputs.push(Input::output(imported.named(VET_FACTS)));
                 }
+            } else if id != "unsafe" {
+                inputs.push(Input::output(outside_file(id, "a")));
+                if facts {
+                    inputs.push(Input::output(outside_file(id, "vetx")));
+                }
             }
-        }
-        if self.learns() {
-            inputs.push(Input::output(VET_DEPENDENCIES));
         }
         inputs
     }
@@ -585,13 +614,13 @@ pub(super) fn actions(
     given: impl Fn(Action) -> Action,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    if planned.learns() {
-        let required: Vec<&str> = planned
-            .outside
-            .keys()
-            .map(String::as_str)
-            .filter(|id| *id != "unsafe")
-            .collect();
+    let mut required = planned
+        .outside
+        .keys()
+        .map(String::as_str)
+        .filter(|id| *id != "unsafe")
+        .peekable();
+    if required.peek().is_some() {
         let tags = format!("-tags={}", tags.join(","));
         let command = tool(
             planned,
@@ -603,18 +632,21 @@ pub(super) fn actions(
         .env("GOSUMDB", "off")
         .env("GODEBUG", "goindex=0")
         .env("MISE_GO_SET_GOBIN", "false");
-        let mut required = required.join("\n");
-        required.push('\n');
-        actions.push(
-            given(Action::new(VET_DEPENDENCIES, command).tool("go"))
-                .inputs([cache])
-                .output(Output::required(FROM_OUTSIDE))
-                .file(told(REQUIRED, required)),
-        );
+        let mut dependencies =
+            given(Action::new(VET_DEPENDENCIES, command).tool("go")).inputs([cache]);
+        let mut names = String::new();
+        for id in required {
+            names.push_str(id);
+            names.push('\n');
+            for suffix in ["a", "vetx"] {
+                dependencies = dependencies.output(Output::required(outside_file(id, suffix)));
+            }
+        }
+        actions.push(dependencies.file(told(REQUIRED, names)));
     }
     for unit in planned.units.values() {
         if unit.imported {
-            let pkgpath = if unit.main && !unit.tested {
+            let pkgpath = if unit.main && !unit.tested && !unit.test_copy {
                 "main".to_string()
             } else {
                 unit.path.clone()
@@ -641,6 +673,7 @@ pub(super) fn actions(
                     .tool("go")
                     .inputs(planned.given(unit, false))
                     .output(Output::required(unit.kept("a")))
+                    .output(Output::required(unit.kept("x")))
                     .file(told(IMPORTS, planned.importcfg(unit))),
             );
             actions.push(

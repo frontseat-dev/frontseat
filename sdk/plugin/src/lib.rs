@@ -60,6 +60,7 @@ pub use frontseat::r#type::v1alpha1::{
 /// given to be ready (`Service::timeout`).
 pub use prost_types::Duration;
 pub use wire::action::Kind as ActionKind;
+pub use wire::file_excerpt::Value as Excerpt;
 pub use wire::{
     Action, Analysis, BranchRequest, BranchResponse, Changes, Command, Coordinate, DependencyInput,
     Download, Edit, Entity, EntityDependencies, EntityRelation, Export, ExportRef, File,
@@ -84,7 +85,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 58;
+pub const ABI: u32 = 59;
 
 mod actions;
 mod contract;

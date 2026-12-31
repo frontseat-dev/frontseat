@@ -6,9 +6,8 @@ It counts Rust test functions once each. It excludes Buck2's internal
 `dice_core` and epoch tests, fuzz targets, benchmarks and comparison drivers.
 
 Each of the 18 upstream tests has a Go behavioral counterpart.
-A match checks the same behavior and decisive outcomes. Partial coverage
-exercises a related mechanism but leaves an assertion or operation untested.
-Missing means no Go test exercises the relevant contract. The table covers
+A match checks the same behavior and decisive outcomes. The comparison
+requires a match for every public case. The table covers
 these particular assertions only. The [shared traces](README.md) also
 measure a difference in the number of native projection calls.
 

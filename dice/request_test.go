@@ -24,8 +24,8 @@ func TestFailedBatchPublishesNothingAndClosedRootsAreRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := []file{"a", "b"}
-	if _, err := ComputeMany(tx, keys, 2); err == nil || len(e.graph.nodes) != 0 {
-		t.Fatalf("failed batch left %d nodes, error %v", len(e.graph.nodes), err)
+	if _, err := ComputeMany(tx, keys, 2); err == nil || e.graph.nodeCount() != 0 {
+		t.Fatalf("failed batch left %d nodes, error %v", e.graph.nodeCount(), err)
 	}
 	if got, err := ComputeContext(t.Context(), tx, keys[0]); err != nil || got != "one" {
 		t.Fatalf("retry = %q, %v", got, err)
@@ -94,20 +94,34 @@ func TestCancelOneSharedRequest(t *testing.T) {
 func TestCancelLastSharedRequestAndRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tx, in := blockingTransaction(t)
-		ctx, cancel := context.WithCancel(t.Context())
+		defer tx.Close()
+		var cancels [2]context.CancelFunc
 		result := make(chan error, 2)
-		for range 2 {
+		for i := range cancels {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancels[i] = cancel
 			go func() { _, err := ComputeContext(ctx, tx, blockingKey(3)); result <- err }()
 		}
 		synctest.Wait()
-		cancel()
-		for range 2 {
+		r := tx.requests[query[*blockingInput, int, blockingKey]{3}]
+		if r == nil || r.waiters != 2 {
+			t.Fatal("expected one worker shared by two waiters")
+		}
+		for i, cancel := range cancels {
+			cancel()
 			if err := <-result; !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
+			synctest.Wait()
+			if i == 0 && (r.waiters != 1 || r.owner == nil || r.owner.ctx.Err() != nil) {
+				t.Error("first cancellation terminated the shared task")
+			}
 		}
-		synctest.Wait()
-		if len(tx.engine.graph.nodes) != 0 || in.calls.Load() != 1 {
+		<-r.done
+		if r.waiters != 0 || r.owner != nil || r.value != nil || !errors.Is(r.err, context.Canceled) {
+			t.Fatal("abandoned worker must terminate without a value")
+		}
+		if tx.engine.graph.nodeCount() != 0 || in.calls.Load() != 1 {
 			t.Fatal("cancelled work published or repeated")
 		}
 		close(in.release)
@@ -250,5 +264,90 @@ func TestQueuedRequestCanCancelBehindBatch(t *testing.T) {
 		if in.calls.Load() != 2 {
 			t.Fatal("cancelled request ran")
 		}
+	})
+}
+
+// Buck2 epoch/worker/tests.rs::spawn_with_previously_cancelled_task_nested_cancelled.
+// The first worker holds its resources until the caller acknowledges cancellation.
+type cleanupKey int
+
+func (cleanupKey) Equal(a, b int) bool { return a == b }
+func (depth cleanupKey) Compute(c *Computations[*blockingInput]) (int, error) {
+	if depth > 0 {
+		return Compute(c, depth-1)
+	}
+	n := int(c.Input.calls.Add(1))
+	if n == 1 {
+		<-c.Done()
+		<-c.Input.release
+	}
+	return n, nil
+}
+
+func TestBuck2CancelledRetryWaitsForCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		defer tx.Close()
+		for attempt := range 2 {
+			ctx, cancel := context.WithCancel(t.Context())
+			result := make(chan error, 1)
+			go func() { _, err := ComputeContext(ctx, tx, cleanupKey(0)); result <- err }()
+			synctest.Wait()
+			cancel()
+			synctest.Wait()
+			if len(result) == 0 || !errors.Is(<-result, context.Canceled) {
+				t.Errorf("reader %d did not leave independently of cleanup", attempt)
+			}
+		}
+		done := make(chan int, 1)
+		go func() { v, _ := ComputeContext(t.Context(), tx, cleanupKey(0)); done <- v }()
+		synctest.Wait()
+		if len(done) != 0 || in.calls.Load() != 1 {
+			t.Error("retry overlapped the cancelled attempt")
+		}
+		close(in.release)
+		if got := <-done; got != 2 {
+			t.Fatal(got)
+		}
+		if v, err := Compute(tx, cleanupKey(0)); v != 2 || err != nil {
+			t.Fatal(v, err)
+		}
+	})
+}
+
+func TestCloseDrainsCancelledRequest(t *testing.T) {
+	for name, depth := range map[string]cleanupKey{"root": 0, "nested": 2} {
+		t.Run(name, func(t *testing.T) {
+			checkCancelledClose(t, depth)
+		})
+	}
+}
+
+func checkCancelledClose(t *testing.T, depth cleanupKey) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan struct{})
+		go func() { _, _ = ComputeContext(ctx, tx, depth); close(returned) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			close(in.release)
+			tx.Close()
+			t.Fatal("cancellation waited for worker cleanup")
+		}
+		closed := make(chan struct{})
+		go func() { tx.Close(); close(closed) }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("closed before the worker released its input")
+		default:
+		}
+		close(in.release)
+		<-closed
 	})
 }

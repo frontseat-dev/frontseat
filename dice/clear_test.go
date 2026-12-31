@@ -57,10 +57,10 @@ func TestClearDropsOnlyComputedValuesAndPreservesStagedUpdates(t *testing.T) {
 	u := e.Updater(new(inputs))
 	ChangedTo(u, layer{1, 0}, 3)
 	u.Clear()
-	if len(e.graph.nodes) != 2 || e.graph.revision <= old.graph.revision {
+	if e.graph.nodeCount() != 2 || e.graph.revision <= old.graph.revision {
 		t.Fatal("clear must keep only the two assertions in a new revision")
 	}
-	for _, n := range e.graph.nodes {
+	for _, n := range e.graph.allNodes() {
 		if n.asserted == nil || len(n.users) != 0 {
 			t.Fatal("clear kept computed dependencies")
 		}

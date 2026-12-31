@@ -60,10 +60,7 @@ type retainedEngine struct {
 	// workspace whose projects have evaluations is planned of nothing.
 	grid           Grid
 	root, platform string
-	// reached is what was planned of the evaluation kept for a request,
-	// a build's and a query's of the whole graph each (kind), kept while
-	// the evaluation is and what its evaluations left is the same
-	// (keptPlanning).
+	// Keep one complete plan and one target-specific plan for this analysis.
 	reached [2]*keptPlanning
 }
 
@@ -85,15 +82,16 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
 			out.projects = kept.evaluation.ProjectList()
 		}
-	case projectFacts:
+	case projectProgram:
+		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
+			_, span := telemetry.Start(ctx, "plan")
+			out.plan, selectionErr = kept.evaluation.program(targets[0])
+			telemetry.End(span, selectionErr)
+		}
+	case projectFacts, projectPlanned:
 		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
 			out.facts = kept.evaluation.Clone()
 			// Graph callers receive semantic facts, never stale per-run counters.
-			out.facts.Asked, out.facts.Again = 0, 0
-		}
-	case projectPlanned:
-		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
-			out.facts = kept.evaluation.Clone()
 			out.facts.Asked, out.facts.Again = 0, 0
 		}
 	case projectPlan, projectGenerating, projectUntested:
@@ -129,6 +127,7 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	selects := kind == projectPlan || kind == projectUntested
 	mode := planningMode{
 		build:    selects || kind == projectPlanned || kind == projectGenerating,
+		program:  kind == projectProgram,
 		selects:  selects,
 		targeted: selects && len(targets) > 0 && len(only) == 0,
 	}
@@ -140,7 +139,7 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	return out, err
 }
 
-type planningMode struct{ build, selects, targeted bool }
+type planningMode struct{ build, selects, targeted, program bool }
 
 // projected is one admitted request: it holds what is kept to src, or
 // evaluates again, plans where the request is for a plan (planned), and
@@ -241,13 +240,15 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 			return out, err
 		}
 	}
-	if len(result.evaluation.Evaluations) > 0 {
-		selecting := func() {
-			if planned {
-				endEvaluation(nil)
-				_, planning = telemetry.Start(parent, "plan")
-			}
+	selecting := func() {
+		if planned || mode.program {
+			endEvaluation(nil)
 		}
+		if planned {
+			_, planning = telemetry.Start(parent, "plan")
+		}
+	}
+	if len(result.evaluation.Evaluations) > 0 {
 		var kept retainedResult
 		var asked []plan.Action
 		kept, asked, out.work.PlanRetained, err = p.planEvaluations(ctx, src, result, targets, only, mode, &out.work, selecting)
@@ -265,9 +266,8 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 	if err := provided(&result.evaluation); err != nil {
 		return out, err
 	}
+	selecting()
 	if planned {
-		endEvaluation(nil)
-		_, planning = telemetry.Start(parent, "plan")
 		out.work.PlanRetained = p.planValid && slices.Equal(targets, p.targets) && slices.Equal(only, p.only)
 	}
 	asked := p.asked

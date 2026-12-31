@@ -310,7 +310,7 @@ pub(super) fn actions(
         let name = &lib.name;
         // The module is what a crate that is a wasm module ships.
         actions.push(
-            wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &[])
+            wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &["--lib"])
                 .output(Output::required(format!(
                     "{TARGET}/{WASM_TARGET}/release/{name}.wasm"
                 )))

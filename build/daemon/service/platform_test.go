@@ -41,7 +41,7 @@ func TestObservationIsSeparateFromWorkerRouting(t *testing.T) {
 				t.Fatalf("worker properties %v", p)
 			}
 		}
-		if observed && platform["observe"] != "v1" {
+		if observed && platform["observe"] != execution.ObserveVersion {
 			t.Fatal("modified caller settings")
 		}
 		cfg.Platforms["linux/arm64"] = map[string]string{"observe": "v1"}

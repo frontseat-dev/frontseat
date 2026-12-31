@@ -14,6 +14,7 @@ use dice_futures::cancellation::CancellationContext;
 use leaf::Leaf;
 use pagable::{Pagable, PagableTypeTag, pagable_typetag};
 
+static SELECTIONS: AtomicUsize = AtomicUsize::new(0);
 static PROJECTIONS: AtomicUsize = AtomicUsize::new(0);
 static CONSUMERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -62,6 +63,7 @@ impl Key for Counted {
     async fn compute(&self, ctx: &mut DiceComputations, _: &CancellationContext) -> Self::Value {
         match self {
             Self::Selected => {
+                SELECTIONS.fetch_add(1, Ordering::Relaxed);
                 let side = *ctx.compute(&Leaf(0)).await.unwrap();
                 *ctx.compute(&Leaf(1 + side)).await.unwrap()
             }
@@ -95,7 +97,8 @@ async fn main() {
         };
         drop(tx);
         println!(
-            "{result} {} {}",
+            "{result} {} {} {}",
+            SELECTIONS.swap(0, Ordering::Relaxed),
             PROJECTIONS.swap(0, Ordering::Relaxed),
             CONSUMERS.swap(0, Ordering::Relaxed)
         );

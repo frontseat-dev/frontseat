@@ -26,9 +26,8 @@ var ErrSessionClosed = errors.New("evaluation session is closed")
 // over source that reads the same is given what was evaluated, and what
 // changed is evaluated again. The daemon owns the source keeper and the
 // compiled plugins; Close joins all work that might use them before the
-// daemon releases them. A build is planned from its run's own snapshot; a
-// graph request takes a fresh one. A run and a release plan evaluate by
-// themselves (Evaluate), over the same Answers.
+// daemon releases them. Builds and programs supply their own snapshots.
+// A graph request takes a fresh one.
 type Session struct {
 	core   retainedEngine
 	source SourceProvider
@@ -53,8 +52,7 @@ type Session struct {
 // is refused.
 //
 // What plugins answered is kept in answers, which is the daemon's one
-// record of it: whatever else evaluates beside the session, a run or
-// a release plan, and what reports on a check, asks the same, so nothing
+// record of it. What reports on a check asks the same, so nothing
 // is asked or kept twice, and all of it beside what the evaluation rests
 // on is under the session's limits.
 func NewSession(plugins []*pluginhost.Plugin, limits RetentionLimits, admitted int, answers *Answers, source SourceProvider) (*Session, error) {
@@ -147,6 +145,12 @@ func (s *Session) PlannedFor(ctx context.Context, profile typev1.Profile) (Evalu
 // No mutable retained value or snapshot escapes from the engine.
 func (s *Session) Build(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
 	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan)
+}
+
+// Program selects a single runnable action and its prerequisites on the
+// run's snapshot. Only the plan is retained. Each run launches anew.
+func (s *Session) Program(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, target string) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, []string{target}, nil, projectProgram)
 }
 
 // Untested selects the ordinary build closure before copying its actions.

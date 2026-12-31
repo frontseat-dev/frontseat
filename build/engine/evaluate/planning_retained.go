@@ -3,22 +3,63 @@ package evaluate
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"google.golang.org/protobuf/proto"
 )
 
 // Grid runs the selected actions in dependency order and reports the
 // results of the requested evaluations by label.
 type Grid func(ctx context.Context, src Source, selected, evaluations []plan.Action) map[model.Label]Evaluated
 
+// One validation can supply another retained plan or the first round of
+// replanning on the same snapshot. Even identical roots can be given
+// different producer outputs.
+type checkedBatch struct {
+	roots, selected []plan.Action
+	left            map[model.Label]Evaluated
+}
+
+func (b *checkedBatch) take(selected, roots []plan.Action) map[model.Label]Evaluated {
+	if b == nil || b.left == nil {
+		return nil
+	}
+	prior := *b
+	*b = checkedBatch{}
+	if len(prior.left) != len(roots) || !slices.EqualFunc(prior.roots, roots, sameGridAction) ||
+		!slices.EqualFunc(prior.selected, selected, sameGridAction) {
+		return nil
+	}
+	for _, root := range roots {
+		v := prior.left[root.Label]
+		if v.Failed != nil || v.Unrun || v.SHA256 == "" || len(v.Blocked) != 0 {
+			return nil
+		}
+	}
+	return prior.left
+}
+
+func sameGridAction(a, b plan.Action) bool {
+	if a.Fresh || a.Declared.GetFetch().GetFresh() || a.Beside != nil || a.InPlace() || a.IsTest() || !a.Built() {
+		return false
+	}
+	// Compare messages by content. Their internal wire caches can differ.
+	if !proto.Equal(a.Declared, b.Declared) || !proto.Equal(a.Context, b.Context) {
+		return false
+	}
+	a.Declared, b.Declared, a.Context, b.Context = nil, nil, nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
 // Select once so retention records exactly the prerequisites sent for
 // execution. Whole and incremental planning report an invalid selection
 // against each unrun root. Initial retained planning also needs the error.
-func (g Grid) run(ctx context.Context, src Source, actions, roots []plan.Action) ([]plan.Action, map[model.Label]Evaluated, error) {
+func (g Grid) run(ctx context.Context, src Source, actions, roots []plan.Action, checked *checkedBatch) ([]plan.Action, map[model.Label]Evaluated, error) {
 	selected, err := plan.With(actions, roots)
 	if err != nil {
 		left := make(map[model.Label]Evaluated, len(roots))
@@ -26,6 +67,11 @@ func (g Grid) run(ctx context.Context, src Source, actions, roots []plan.Action)
 			left[root.Label] = Evaluated{Failed: err, Unrun: true}
 		}
 		return nil, left, err
+	}
+	if ctx.Err() == nil {
+		if left := checked.take(selected, roots); left != nil {
+			return selected, left, nil
+		}
 	}
 	return selected, g(ctx, src, selected, roots), nil
 }
@@ -42,7 +88,6 @@ var errNoGrid = errors.New("the workspace's projects ask their own tools what th
 // again, succeeds and leaves the same; what
 // is selected of it is kept for the request it was selected for.
 type keptPlanning struct {
-	scoped        bool
 	targets, only []string
 	// selected says what was planned was selected of for targets and
 	// only, and selectedFor that it was for a build, held to what
@@ -94,7 +139,7 @@ func (k *keptPlanning) hold(src Source) {
 }
 
 // planEvaluations plans the requested projects of a kept evaluation with an
-// evaluation, for a request (plannedReads): for a build, failing where
+// evaluation, for a request (planner.planned): for a build, failing where
 // an evaluation fails, and for a query of the whole graph, listing it.
 // It gives what was kept where that still holds: for the same request
 // as it was, and for another selected of it again.
@@ -104,7 +149,7 @@ func (k *keptPlanning) hold(src Source) {
 func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, mode planningMode, work *Work, selecting func()) (retainedResult, []plan.Action, bool, error) {
 	build, selects := mode.build, mode.selects
 	if p.grid == nil {
-		if build {
+		if build || mode.program {
 			return retainedResult{}, nil, false, errNoGrid
 		}
 		// A query asked where nothing runs evaluations lists what Analyze
@@ -112,9 +157,24 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		return result, nil, false, nil
 	}
 	var universe []plan.Action
-	slot := kind(build)
-	if kept := p.reached[slot]; kept != nil && (!kept.scoped || mode.targeted && slices.Equal(kept.targets, targets)) {
-		if held, err := kept.holds(ctx, src, p.grid, p.plugins, p.answers, work); err != nil {
+	var checked checkedBatch
+	// Prefer the complete plan so changing targets preserves the definitions
+	// shared by the last selection. If validating it would run unrelated
+	// evaluations, an exact partial plan can still answer the request.
+	for _, slot := range [...]pluginRoot{wholeRoot, targetRoot} {
+		kept := p.reached[slot]
+		if kept == nil {
+			continue
+		}
+		var narrow []string
+		if slot == targetRoot {
+			if !mode.targeted || !slices.Equal(kept.targets, targets) {
+				continue
+			}
+		} else if mode.targeted {
+			narrow = targets
+		}
+		if held, err := p.holds(ctx, src, kept, narrow, work, &checked); err != nil {
 			return retainedResult{}, nil, false, err
 		} else if held {
 			selecting()
@@ -145,7 +205,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		if closureErr != nil {
 			return nil
 		}
-		closure, left, err := p.grid.run(ctx, src, universe, evaluations)
+		closure, left, err := p.grid.run(ctx, src, universe, evaluations, &checked)
 		if err != nil {
 			closureErr = err
 			return nil
@@ -186,7 +246,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	if closureErr != nil {
 		return retainedResult{}, nil, false, closureErr
 	}
-	traced.scoped = planner.demand != nil
+
 	measured := answers.measured()
 	work.Asked += measured.Asked
 	work.Again += measured.Again
@@ -208,18 +268,23 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	if traced.held != nil {
 		p.trace.held = traced.held
 	}
-	kept := retainedResult{evaluation: e}
+	keptResult := retainedResult{evaluation: e}
 	for _, a := range e.Actions {
 		if a.IsPublish() {
-			kept.publishes = append(kept.publishes, a)
+			keptResult.publishes = append(keptResult.publishes, a)
 		}
 	}
 	selecting()
-	traced.result = kept
+	traced.result = keptResult
 	if build {
 		if err := p.selected(traced, targets, only, selects); err != nil {
 			return retainedResult{}, nil, false, err
 		}
+	}
+	// Planning can expand a targeted request to the whole workspace.
+	slot := wholeRoot
+	if planner.demand != nil {
+		slot = targetRoot
 	}
 	traced.plans, err = p.trace.session.plan(ctx, slot, reads, outputs)
 	if err != nil {
@@ -273,15 +338,6 @@ func reachesNone(kept *keptPlanning, selects bool) error {
 	return e.NeedsUnplanned(kept.result.actions)
 }
 
-// kind is where what was planned is kept for a request: a build's apart
-// from a query's of the whole graph, so that neither takes the other's.
-func kind(build bool) pluginRoot {
-	if build {
-		return buildRoot
-	}
-	return queryRoot
-}
-
 // holds says whether what was planned still holds: each evaluation that
 // ran, run again as it was given, leaves the same, none fails, and each
 // Plan read what it read, or, asked again as it was, answers what it
@@ -291,7 +347,7 @@ func kind(build bool) pluginRoot {
 // once every evaluation had run and passed (held), each is given what it
 // was given then, and leaves what it left then: none is run, nor made
 // ready to be, again.
-func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
+func (p *retainedEngine) holds(ctx context.Context, src Source, k *keptPlanning, narrow []string, work *Work, checked *checkedBatch) (bool, error) {
 	if k.retried || k.failed {
 		return false, nil
 	}
@@ -300,7 +356,18 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 	again := changes.again
 	var left map[model.Label]Evaluated
 	if len(again) > 0 {
-		_, left, _ = grid.run(ctx, src, k.needed, again)
+		// A complete plan is useful for narrower requests only while
+		// validating it would not schedule unrelated evaluations.
+		if demand := requestedProjects(&p.result.evaluation, narrow); demand != nil {
+			for _, a := range again {
+				if !demand[model.NewProjectRef(a.Repository, a.ProjectRoot, a.Label.Plugin)] {
+					return false, nil
+				}
+			}
+		}
+		var selected []plan.Action
+		selected, left, _ = p.grid.run(ctx, src, k.needed, again, checked)
+		*checked = checkedBatch{again, selected, left}
 		if err := snapshotError(again, left); err != nil {
 			return false, err
 		}
@@ -315,14 +382,14 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 	defer closeScopes(scopes)
 	same, err := k.plans.validate(ctx, view, changes.files, changes.full, outputs, func(ref model.ProjectRef) (*pluginv1.PlanResponse, []pluginhost.Read, error) {
 		asked := k.plans.calls[ref]
-		plugin := pluginhost.Named(plugins, ref.Plugin)
+		plugin := pluginhost.Named(p.plugins, ref.Plugin)
 		if plugin == nil {
 			return nil, nil, errReplyChanged
 		}
 		after := new(pluginv1.PlanResponse)
 		replay := scopes.view(ctx, view, ref.Repository, 0)
 		replay.metadata = k.plans.graph.session.metadata
-		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, replay, "Plan", asked.request, after, k.rested[asked.slot])
+		again, _, value, err := p.answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, replay, "Plan", asked.request, after, k.rested[asked.slot])
 		if err != nil {
 			return nil, nil, errReplyChanged
 		}

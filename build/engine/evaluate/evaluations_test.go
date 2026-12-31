@@ -735,7 +735,7 @@ func TestEarlierPlanningReadsDetermineTheEvaluationRounds(t *testing.T) {
 	if err != nil || rounds != 2 || len(*asked) != 2 {
 		t.Fatalf("rounds %d, requests %d, err %v", rounds, len(*asked), err)
 	}
-	g, err := new(pluginSession).plan(ctx, buildRoot, reads, nil)
+	g, err := new(pluginSession).plan(ctx, targetRoot, reads, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

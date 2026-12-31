@@ -112,7 +112,11 @@ func TestTargetedEvaluationIsScopedToTheRequestedProjects(t *testing.T) {
 	check(projectPlan, []string{"//app:evaluating.compile"}, "app")
 	check(projectPlan, []string{"lib/"}, "lib")
 	check(projectFacts, nil, "app,lib")
-	check(projectPlan, nil, "app,lib")
+	check(projectPlan, nil, "")
+	check(projectPlan, []string{"app/"}, "")
+	retainedWrite(t, root, "lib/first.txt", "edited\n")
+	check(projectPlan, []string{"app/"}, "app")
+	check(projectPlan, []string{"app/"}, "")
 }
 
 // A session keeps what it planned of a workspace whose projects have
@@ -175,6 +179,9 @@ func TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame(t *testing.T) {
 			}
 			grid.said = "build second.txt\n"
 			moved, plans := planned()
+			if grid.ran != 3 {
+				t.Errorf("three requests ran %d evaluations, want one per request including the changed reply", grid.ran)
+			}
 			if moved.work.PlanRetained || plans != 1 || compiles(moved) != "second.txt" {
 				t.Errorf("with the evaluation leaving something else: plan kept %v, %d plans, compiling %q; want it planned again, compiling second.txt", moved.work.PlanRetained, plans, compiles(moved))
 			}
@@ -233,8 +240,8 @@ func TestRetainedPlanGraphRechecksThePluginThatReadTheEditedManifest(t *testing.
 	}
 	engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid}
 	files := planRetainedApp(t, engine, root)
-	kept := engine.reached[kind(true)]
-	if kept == nil || kept.plans == nil || len(kept.ran) != 2 || kept.scoped {
+	kept := engine.reached[wholeRoot]
+	if kept == nil || kept.plans == nil || len(kept.ran) != 2 {
 		t.Fatal("Plan discovered a provider but did not expand to both projects")
 	}
 	// Another call can own the same answer. Replacing the current call
@@ -247,7 +254,7 @@ func TestRetainedPlanGraphRechecksThePluginThatReadTheEditedManifest(t *testing.
 		t.Helper()
 		work := new(Work)
 		src := &planDigestProbe{Snapshot: retainedTake(t, files, root)}
-		ok, err := kept.holds(t.Context(), src, grid, plugins, engine.answers, work)
+		ok, err := engine.holds(t.Context(), src, kept, nil, work, new(checkedBatch))
 		if !ok || err != nil || work.Asked != want {
 			t.Fatalf("held=%v work=%+v err=%v, want %d Plan calls", ok, work, err, want)
 		}
@@ -271,18 +278,20 @@ func TestRetainedPlanGraphRechecksThePluginThatReadTheEditedManifest(t *testing.
 	retainedWrite(t, root, "lib/evaluating.txt", "build first.txt\n")
 	manifests := call.manifests
 	call.manifests = []string{"missing"}
-	if ok, err := kept.holds(t.Context(), retainedTake(t, files, root), grid, plugins, engine.answers, new(Work)); ok || err != nil || !slices.Equal(before, kept.rested) {
+	if ok, err := engine.holds(t.Context(), retainedTake(t, files, root), kept, nil, new(Work), new(checkedBatch)); ok || err != nil || !slices.Equal(before, kept.rested) {
 		t.Fatalf("rejected Plan changed retained answers, held=%v err=%v", ok, err)
 	}
 	call.manifests = manifests
 	work := new(Work)
-	if ok, err := kept.holds(t.Context(), retainedTake(t, files, root), grid, plugins, engine.answers, work); !ok || err != nil || work.Again != 1 || kept.rested[call.slot] == before[call.slot] {
+	if ok, err := engine.holds(t.Context(), retainedTake(t, files, root), kept, nil, work, new(checkedBatch)); !ok || err != nil || work.Again != 1 || kept.rested[call.slot] == before[call.slot] {
 		t.Fatalf("retry failed to reuse a verified alternate, held=%v err=%v work=%+v", ok, err, work)
 	}
 }
 
 func TestNewEvaluationDiscardsBothPreviousPlansBeforeSelection(t *testing.T) {
 	plugins, root := evaluatingRoot(t)
+	retainedWrite(t, root, "lib/evaluating.txt", "build first.txt\n")
+	retainedWrite(t, root, "lib/first.txt", "first\n")
 	grid := &printing{said: "build first.txt\n"}
 	engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid.run}
 	files := new(source.Keeper)
@@ -300,8 +309,10 @@ func TestNewEvaluationDiscardsBothPreviousPlansBeforeSelection(t *testing.T) {
 			t.Fatal("control requires both plans")
 		}
 	}
-	if err := os.Remove(filepath.Join(root, "app", "evaluating.txt")); err != nil {
-		t.Fatal(err)
+	for _, project := range []string{"app", "lib"} {
+		if err := os.Remove(filepath.Join(root, project, "evaluating.txt")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := run(projectPlan); err == nil {
 		t.Fatal("removed target was selected")
@@ -331,7 +342,7 @@ func TestAnalysisLocalizesAnInputFirstReadByTheGrid(t *testing.T) {
 	files := planRetainedApp(t, engine, root)
 	retainedWrite(t, root, "app/grid.txt", "edited")
 	now := retainedTake(t, files, root)
-	for _, held := range []any{engine.reached[kind(true)].held, engine.trace.held} {
+	for _, held := range []any{engine.reached[wholeRoot].held, engine.trace.held} {
 		changed, ok := now.InputChanges(t.Context(), held)
 		if !ok || len(changed[""]) != 1 || changed[""][0] != "app/grid.txt" {
 			t.Fatalf("grid edit was not localized: %v %v", changed, ok)

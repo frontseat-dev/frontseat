@@ -13,9 +13,8 @@
 //! fails, when it reads all of it so that its parser says what is wrong;
 //! where it says `//go:debug` anywhere, which the evaluation looks for
 //! in the whole file (`crate::graph`); and where it holds `//go:generate`
-//! anywhere, whose lines the listing tests each (`crate::generate`). A test of a package listed is read
-//! whole as well, for its tests, and is no excerpt: the plugin does not
-//! excerpt it (`crate::graph::excerpted`).
+//! anywhere, whose lines the listing tests each (`crate::generate`). The plugin
+//! delegates test files to its embedded Go parser for test discovery.
 //!
 //! The reader is go/build's, byte for byte, so that what it stops at is
 //! where the go command stops: a cut anywhere else could end in a comment

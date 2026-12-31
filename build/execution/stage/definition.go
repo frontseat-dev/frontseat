@@ -3,7 +3,6 @@ package stage
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -206,7 +205,7 @@ func (g *Definitions) Begin(ctx context.Context, s *source.Snapshot, excerpts pl
 		for i, d := range e {
 			if !changed[i] {
 				d.want = maps.Clone(d.want)
-				dice.ChangedTo(u, stagedKey(i), d)
+				dice.ChangedTo(u, stagedKey{position: i}, d)
 				a.roots = append(a.roots, actionDefinitionKey(i))
 			}
 		}
@@ -276,17 +275,17 @@ func (k projectionKey) Project(values Inputs, _ *batch) projection {
 }
 func (projectionKey) Equal(a, b projection) bool { return a == b }
 
-type stagedKey int
-
-func (stagedKey) Compute(*dice.Computations[*batch]) (definition, error) {
-	return definition{}, errors.New("missing staged definition")
+type stagedKey struct {
+	dice.InjectedKey[*batch, definition]
+	position int
 }
+
 func (stagedKey) Equal(a, b definition) bool { return a.input == b.input && maps.Equal(a.want, b.want) }
 
 type actionDefinitionKey int
 
 func (k actionDefinitionKey) Compute(c *dice.Computations[*batch]) (bool, error) {
-	d, err := dice.Compute(c, stagedKey(k))
+	d, err := dice.Compute(c, stagedKey{position: int(k)})
 	if err != nil {
 		return false, err
 	}

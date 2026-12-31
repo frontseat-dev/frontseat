@@ -72,7 +72,7 @@ encoding do not belong in a plugin.
 | Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches, the standard library compiled once for the repository (`compile/std…`, below), its evaluation of what it is built of, whole, for `linux/amd64` (`src/graph.rs`), given the whole repository, its own listed set and its fetches, each Go file but the module's own tests as far as its imports (`Excerpt`), and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
 | Plan | Declares what lists and what compiles the packages the module is built with (below), lint (or, for a module the graph admits, a lint of each package, `lint/<dir>`, vetting it apart, `src/vet.rs`), format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
 | Arrange | Writes nothing for a module of the repository, which is handed where its directory is (`{root}`). For what a module requires by its coordinate alone, which nothing locks, its go.mod does not replace and no go.work uses, writes a `go.work` replacing each by where it is handed: a generated workspace from `go work edit -json`, with local paths rebased from the module and the original go.work.sum beside it, where it has one; else one of the module alone for the pinned Go | A missing tool pin (`unpinned-tool`) or invalid handover is refused. If Go omits `toolchain` or `godebug` from its JSON (before Go 1.27), Frontseat refuses to generate a workspace that would lose those settings. Builds using the original workspace keep them. |
-| Excerpt | Says what of a Go file the go command reads where it lists packages, as go/build's reader stops (`src/excerpt.rs`): as far as its imports, and what comments follow them; the whole file where it imports `embed`, says `//go:debug` anywhere or its header does not read. What lists the module and what it is built with (`listed`, `imported`) are given each Go file but a test so, so an edit that keeps a file's imports lists nothing again | A file that is not Go is answered whole; the differential spec holds the go command's listing of a module given its excerpts to its listing of the module given them whole (`src/excerpt_tests.rs`) |
+| Excerpt | Listings use import excerpts for regular Go files and the embedded Go parser for test declarations. Compilation and test execution receive full source. | The differential test compares native listings and generated test programs for full and excerpted source (`src/excerpt_tests.rs`). |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines (of a `lint/…` check, its path whole, made relative to the module) and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
 The host resolves project requirements. Users never write their own dependency
@@ -162,15 +162,19 @@ package is named as any other) that the go command can load there
 or, where the module is handed modules of the workspace, the cache
 `compile-workspace` makes over it (below), and compile the module, and
 what it is handed where they are given this one, and find the rest
-compiled. It keeps there too what vet learns of each of those packages
-(its facts, which vet reads of every package a package it analyses
-imports), so that lint and `compile-tests` vet the module, and what it
-is handed, and none of the rest: a package of one file and its test,
-in a module that stands in as the listed one does, imports each
-package compiled that any package may (none of an `internal`
-directory), and is vetted by `go vet -json -trimpath` and by `go test -c
--trimpath`, with the module's tags written as lint and `compile-tests`
-write them. The go command keeps facts by how a package was vetted: as
+compiled.
+
+The dependency action prepares vet facts only for module-wide consumers.
+It imports the loadable packages that an external module can import in
+a temporary package, using the same build tags as the consumer. Module
+lint needs `go vet -json -trimpath`. Module-wide `compile-tests` needs
+`go test -c -trimpath`. A module with no tests skips that second command.
+When the planner handles lint or test linking per package, it omits the
+corresponding command. If neither consumer needs facts, it skips the
+temporary package entirely. Package-level vet obtains its facts from
+`vet-dependencies`.
+
+The go command keeps facts by how a package was vetted: as
 an import, and with vet's flags, which `go test` chooses otherwise than
 `go vet`, and otherwise again for the standard library, and which hold
 the tags as written (Go 1.27.3, `src/cmd/go/internal/work/exec.go:1349-1411`,
@@ -480,6 +484,16 @@ Pass a literal directory separately from glob patterns. `repo.glob(root,
 patterns)` delegates selection to the host snapshot; it also records the scope
 for dependency replay. A name such as `pkg[1]` is not a pattern.
 
+## Test discovery
+
+`go list -test` reads test signatures and examples to generate the test
+program. The embedded provider uses `go/parser` to remove function body
+contents and ordinary standalone line comments after the package clause.
+It preserves newlines for diagnostics. Adding lines can still cause a
+new listing. Files with examples, directives, cgo, parse errors or a
+following declaration on the same line stay whole. Changes to imports,
+test names and signatures remain visible to Go.
+
 ## go generate
 
 Whether a module has a `//go:generate` directive is said by the listing
@@ -601,6 +615,37 @@ GitHub, Jest, npm, postgres, release) is held to the same real-wasm conformance 
 README says what it serves.
 
 ## Built as its checkout builds it
+
+For package-level builds, the workspace versions reported by
+`go list -m all` must agree with the packages reported by `go list -deps`.
+This includes transitive modules and versions raised by a sibling.
+The planner checks that each workspace member is present and each
+selected external module has its metadata and archive staged.
+A versioned replacement from `go.work` must
+match the path and version that `go list` selected. The linker records
+the original dependency and the replacement with its own checksum.
+Directory replacements and unresolved version differences keep the
+module on the Go driver's build path.
+
+When a package includes generated Go files, its compiler reads the
+files named by Go from the checkout and from the responsible producers.
+Vet also receives the files Go listed as ignored. A file excluded by a
+build tag therefore adds no producer dependency to the compile on its own.
+
+For packages compiled directly, Go produces an export file (`.x`) and
+a linker object (`.a`) in one invocation. Each compile reads its direct
+imports' export files. Vet reads these files and the corresponding facts.
+The linker consumes the objects. Imports built by the Go driver keep
+their combined archives. Each link selects the individual standard and
+module archives reachable through the imports reported by `go list`.
+The same traversal collects Go build information. It includes the runtime
+even for a program without imports, as Go's linker requires.
+
+When Go lists a helper again for a package's tests (`ForTest`), that
+copy has its own archive and vet facts. For example, `compile/helper@for/lib`
+imports the version of `lib` built with its internal tests. A copy for
+the module root uses `compile/helper@for`. The linker reuses the archive
+when the worker and vet platforms match.
 
 A module is built as the go command of its checkout builds it. Where its
 repository has a go.work above it, within the repository, the module's

@@ -3,6 +3,6 @@ plugins: /work/dist/plugins
 grid:
   address: frontend:8980
   assets: assets:8983
-platform: {OSFamily: linux, ISA: aarch64, observe: v1}
+platform: {OSFamily: linux, ISA: aarch64, observe: v2}
 platforms:
-  linux/arm64: {OSFamily: linux, ISA: aarch64, observe: v1}
+  linux/arm64: {OSFamily: linux, ISA: aarch64, observe: v2}

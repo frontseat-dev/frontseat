@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestPackageFilesBindOnlyTheirOwnGenerator(t *testing.T) {
+	a := model.Label{Path: "p", Plugin: "x", Name: "a"}
+	b := model.Label{Path: "p", Plugin: "x", Name: "b"}
+	actions := []Action{{Label: a}, {Label: b}, {
+		Label:       model.Label{Path: "app", Plugin: "go", Name: "compile/a"},
+		ProjectRoot: "app",
+		Sources: []pattern.Group{{
+			Directory: "app",
+			Patterns:  []string{"**/*.go", "!**", "a/generated.go"},
+			Generated: []pattern.Selection{{{"**/*.go"}}},
+		}},
+	}}
+	if err := BindGenerated(actions, []GeneratedSource{
+		{Producer: a, Directory: "app/a", Output: "out/", Patterns: []string{"**/*.go"}},
+		{Producer: b, Directory: "app/b", Output: "out/", Patterns: []string{"**/*.go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := actions[2]
+	if !slices.Equal(got.Needs, []model.Label{a}) || len(got.Artifacts) != 1 || !got.Artifacts[0].Accepts("a/generated.go") || got.Artifacts[0].Accepts("a/other.go") {
+		t.Fatalf("needs %v, artifacts %v", got.Needs, got.Artifacts)
+	}
+}
+
 func TestGeneratedRootAuthorityCannotOverlapChild(t *testing.T) {
 	for _, root := range []string{".", "root"} {
 		t.Run(root, func(t *testing.T) {

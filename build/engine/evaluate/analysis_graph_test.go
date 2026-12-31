@@ -286,7 +286,7 @@ func TestAnalysisAndPlanValidateOneDigestPerSnapshot(t *testing.T) {
 	reads := []pluginhost.Read{{Import: "read", Argument: file, Digest: digest, Found: true}}
 	trace := &retainedTrace{structural: &trackedReads{repositories: original.Repositories(), byRepository: map[string][]pluginhost.Read{"": reads}}}
 	ref := model.NewProjectRef("", "app", "tool")
-	plans, err := trace.session.plan(t.Context(), buildRoot, map[model.ProjectRef]*askedPlan{ref: {reads: reads}}, nil)
+	plans, err := trace.session.plan(t.Context(), targetRoot, map[model.ProjectRef]*askedPlan{ref: {reads: reads}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestAnalysisAndPlanValidateOneDigestPerSnapshot(t *testing.T) {
 	if ok, err := trace.same(ctx, s, nil, new(int), &Work{}); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if ok, err := k.holds(ctx, s, nil, nil, nil, &Work{}); !ok || err != nil {
+	if ok, err := new(retainedEngine).holds(ctx, s, k, nil, &Work{}, new(checkedBatch)); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	want := 1

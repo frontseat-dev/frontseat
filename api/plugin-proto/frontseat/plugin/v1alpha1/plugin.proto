@@ -376,10 +376,22 @@ message ExcerptRequest {
 
 // ExcerptResponse is the excerpt of each file asked about.
 message ExcerptResponse {
-  // Files are the excerpts, one for each file asked about, in the same
-  // order and by the same path: its content is what the action is given
-  // of the file. A file the tool reads whole is answered whole.
-  repeated File files = 1;
+  // Files match the request in order and path.
+  repeated FileExcerpt files = 1;
+}
+
+// FileExcerpt selects exactly one way to produce the staged bytes.
+message FileExcerpt {
+  // Path is the repository-relative path in the request.
+  string path = 1;
+  // Value supplies the bytes directly or delegates to a provider.
+  oneof value {
+    // Content is the complete excerpt, possibly empty.
+    bytes content = 2;
+    // Embedded names a declared WASI provider invoked with --excerpt
+    // on the original bytes, using the metadata batch framing.
+    string embedded = 3;
+  }
 }
 
 // CatalogRequest asks for the descriptors in one directory of the repository.

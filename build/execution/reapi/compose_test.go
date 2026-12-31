@@ -367,3 +367,65 @@ func exerciseWorkerBudget(t *testing.T, platform map[string]string) {
 		})
 	}
 }
+
+// A fresh client on each request forces reuse through the worker's index.
+// The two inputs start with identical bytes so sharing an inode would
+// let opening one accidentally upgrade or hide the other's lookup.
+func TestComposeMetadataReuse(t *testing.T) {
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		t.Skip("requires the Linux FUSE recording worker")
+	}
+	for _, tc := range []struct {
+		name, command string
+		output        bool
+	}{
+		{"lookup", "test -f dir/input && cat other", false},
+		{"read", "cat dir/input", false},
+		{"link", "ln dir/input out", true},
+		{"move", "mv dir out", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := shell(t.TempDir(), tc.command)
+			a.Arguments = append(a.Arguments, t.TempDir())
+			a.Platform = execution.Recorded(a.Platform)
+			a.Observed = true
+			a.Inputs = nil
+			a.Written = map[string]execution.Written{"other": {Content: []byte("one")}}
+			if tc.output {
+				a.Outputs = []string{"out"}
+			}
+			for i, value := range []string{"one", "two", "longer"} {
+				a.Written["dir/input"] = execution.Written{Content: []byte(value)}
+				grid := reapitest.Dial(t)
+				r, err := grid.Execute(t.Context(), a)
+				if err != nil || r.ExitCode != 0 || r.Observation == nil {
+					t.Fatalf("%s: %v exit=%d stderr=%s", value, err, r.ExitCode, r.Stderr)
+				}
+				if want := tc.name == "lookup" && i == 1; r.Cached != want {
+					t.Fatalf("%s: cached=%t, want %t", value, r.Cached, want)
+				}
+				switch tc.name {
+				case "lookup":
+					_, lookup := r.Observation.Metadata["dir/input"]
+					_, read := r.Observation.Files["other"]
+					if !lookup || !read || string(r.Stdout) != "one" {
+						t.Fatalf("incorrect lookup or read: %+v, stdout %q", r.Observation, r.Stdout)
+					}
+				case "read":
+					if string(r.Stdout) != value {
+						t.Fatalf("read %q, want %q", r.Stdout, value)
+					}
+				case "link":
+					if out := r.Outputs["out"]; out.Directory || out.Digest.Hash != hashOf(value) {
+						t.Fatalf("linked output does not contain %q", value)
+					}
+				case "move":
+					files, err := grid.List(t.Context(), r.Outputs["out"])
+					if err != nil || !r.Observation.ExactOnly || files["input"].Digest.Hash != hashOf(value) {
+						t.Fatalf("moved output for %q: files=%v exactOnly=%t err=%v", value, files, r.Observation.ExactOnly, err)
+					}
+				}
+			}
+		})
+	}
+}

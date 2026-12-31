@@ -298,10 +298,7 @@ func TestGroupedClosureMatchesFreshWalk(t *testing.T) {
 
 func retainedGraph(t *testing.T, deps [][]int) (GroupedClosure[int, int], func(int) int) {
 	t.Helper()
-	g, err := Compile(len(deps), func(i int) (int, []int) { return i, deps[i] })
-	if err != nil {
-		t.Fatal(err)
-	}
+	g := declaredTopology(t, deps)
 	var c GroupedClosure[int, int]
 	group := func(i int) int { return i }
 	c.Retain(g, group, func(int, int) bool { return true })

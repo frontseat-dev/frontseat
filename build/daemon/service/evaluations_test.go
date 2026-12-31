@@ -218,7 +218,7 @@ func TestPlanningFailureKeepsCompleteCharactersAndFallsBackToTheTail(t *testing.
 // The daemon tells every plugin the one root every action of its grid
 // runs at: the example's Plan, told it, declares a compile that prints
 // it. Every compile, which reaches no network, runs at that root,
-// recorded, its platform saying observe=v1 (and the confiner told the
+// recorded, its platform saying observe=v2 (and the confiner told the
 // root, which staging's specs hold). The control is a compile that names no root, run there alike.
 func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
 	t.Parallel()

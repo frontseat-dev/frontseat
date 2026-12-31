@@ -18,7 +18,12 @@ local access = { getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} } };
           chunkingParameters: { minChunkSizeBytes: 262144, horizonSizeBytes: 65536 },
         },
       },
-      chunkMappingStorage: { 'local': disk('mappings', 2 * 1024 * mib, 128 * mib) },
+      // The mapping can outlive its chunks in the separately evicted stores.
+      chunkMappingStorage: {
+        chunkMappingValidating: {
+          backend: { 'local': disk('mappings', 2 * 1024 * mib, 128 * mib) },
+        },
+      },
     },
     findMissingAuthorizer: { allow: {} },
   },

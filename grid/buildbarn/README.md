@@ -20,9 +20,20 @@ The ordinary offline and download queues use native directories. The
 recording worker pinned by `go.work` serves five offline slots. Each has
 its own FUSE mount, socket and runner, so concurrent actions see the same
 path at `/slot/build/action/root` in separate containers.
-Four slots share the `observe=v1` queue and record reads, missing paths,
+Four slots share the `observe=v2` queue and record reads, missing paths,
 links and directory listings. The `changes=v1` slot also records edits
 to private copies of inputs. Writable actions use exact cache keys.
+
+On Linux FUSE, a lookup of an immutable data file can be reused when
+the file stays regular and its size and executable bit stay the same.
+Opening, reading, hard-linking or moving the file requires matching
+contents. Moving an input directory requires the original input root.
+Workers without this distinction keep full content checks.
+
+When upgrading from `observe=v1`, update the daemon platform settings
+and restart the scheduler and recorder together. The new platform uses
+different action keys. Existing CAS blobs remain available.
+
 The recorder shares Buildbarn's in-memory caches for chunk data, chunk
 mappings and chunking parameters across slots for up to a minute.
 It also shares a 4 GiB disk read cache for immutable chunks. Concurrent
@@ -113,9 +124,9 @@ It uses a separate temporary configuration and leaves your settings alone.
   cat >"$XDG_CONFIG_HOME/frontseat/build.yaml" <<YAML
 version: 1
 plugins: "$root/dist/plugins"
-platform: {OSFamily: linux, ISA: aarch64, observe: v1}
+platform: {OSFamily: linux, ISA: aarch64, observe: v2}
 platforms:
-  linux/arm64: {OSFamily: linux, ISA: aarch64, observe: v1}
+  linux/arm64: {OSFamily: linux, ISA: aarch64, observe: v2}
 grid:
   address: 127.0.0.1:8980
   assets: 127.0.0.1:8983
@@ -185,7 +196,7 @@ mkdir -p "$XDG_CONFIG_HOME/frontseat"
 cat >"$XDG_CONFIG_HOME/frontseat/build.yaml" <<YAML
 version: 1
 plugins: "$PWD/dist/plugins"
-platform: {OSFamily: darwin, ISA: aarch64, observe: v1}
+platform: {OSFamily: darwin, ISA: aarch64, observe: v2}
 grid:
   address: 127.0.0.1:8980
   assets: 127.0.0.1:8983

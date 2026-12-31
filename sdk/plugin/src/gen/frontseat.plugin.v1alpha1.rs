@@ -485,11 +485,33 @@ pub struct ExcerptRequest {
 /// ExcerptResponse is the excerpt of each file asked about.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ExcerptResponse {
-    /// Files are the excerpts, one for each file asked about, in the same
-    /// order and by the same path: its content is what the action is given
-    /// of the file. A file the tool reads whole is answered whole.
+    /// Files match the request in order and path.
     #[prost(message, repeated, tag = "1")]
-    pub files: ::prost::alloc::vec::Vec<File>,
+    pub files: ::prost::alloc::vec::Vec<FileExcerpt>,
+}
+/// FileExcerpt selects exactly one way to produce the staged bytes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FileExcerpt {
+    /// Path is the repository-relative path in the request.
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    /// Value supplies the bytes directly or delegates to a provider.
+    #[prost(oneof = "file_excerpt::Value", tags = "2, 3")]
+    pub value: ::core::option::Option<file_excerpt::Value>,
+}
+/// Nested message and enum types in `FileExcerpt`.
+pub mod file_excerpt {
+    /// Value supplies the bytes directly or delegates to a provider.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Value {
+        /// Content is the complete excerpt, possibly empty.
+        #[prost(bytes, tag = "2")]
+        Content(::prost::alloc::vec::Vec<u8>),
+        /// Embedded names a declared WASI provider invoked with --excerpt
+        /// on the original bytes, using the metadata batch framing.
+        #[prost(string, tag = "3")]
+        Embedded(::prost::alloc::string::String),
+    }
 }
 /// CatalogRequest asks for the descriptors in one directory of the repository.
 /// Discovery is independent of project options, platforms and profile.

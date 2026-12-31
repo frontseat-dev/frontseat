@@ -46,7 +46,7 @@ func TestBuck2CyclesNeedAnIndependentValue(t *testing.T) {
 		for i := 0; i <= first; i++ {
 			k := redirect(i)
 			rejectCycle(t, cycle, k)
-			if cycle.graph.nodes[query[*inputs, int, redirect]{k}] != nil {
+			if cycle.graph.node(query[*inputs, int, redirect]{k}) != nil {
 				t.Fatalf("published cycle member %d", i)
 			}
 		}
@@ -93,11 +93,11 @@ func TestBuck2RetentionSeparatesLiveRevisions(t *testing.T) {
 	}
 	pruned := inject(t, e)
 	child, parent := query[*inputs, int, layer]{mid}, query[*inputs, int, layer]{root}
-	if pruned.graph.nodes[parent] != nil || len(pruned.graph.nodes[child].users) != 0 {
+	if pruned.graph.node(parent) != nil || len(pruned.graph.node(child).users) != 0 {
 		t.Fatal("retired consumer retained by its dependency")
 	}
 	for _, tx := range []*Transaction[*inputs]{old, newer} {
-		if _, ok := tx.graph.nodes[child].users[parent]; !ok {
+		if _, ok := tx.graph.node(child).users[parent]; !ok {
 			t.Fatal("pruning removed a live reader's edge")
 		}
 	}
@@ -292,7 +292,9 @@ func TestLateResultRequiresUnchangedPremises(t *testing.T) {
 			ChangedTo(u, layer{}, 1)
 			old := commitSnapshot(t, u)
 			u = e.Updater(in)
-			ChangedTo(u, layer{1, 0}, 2)
+			if other := (layer{1, 0}); tc.edit != other {
+				ChangedTo(u, other, 2)
+			}
 			if tc.force {
 				Changed(u, tc.edit)
 			} else {
@@ -447,10 +449,11 @@ func TestLateResultRejectsTemporaryAncestryAfterEqualRecompute(t *testing.T) {
 }
 
 // Each key selects a lower numbered provider or a negative literal.
-// Read the old graph only after its successor exists, then compare
+// Read overlapping versions in either order and compare
 // concurrent roots with a fresh forward pass over the supplied values.
 func FuzzLateComputedReads(f *testing.F) {
 	f.Add([]byte{0, 5, 3, 0, 1, 9, 2, 1, 0, 7})
+	f.Add([]byte{16, 0, 20, 3, 24, 1, 7, 4})
 	f.Add([]byte{3, 1, 5, 3, 4, 1, 5, 4, 1, 0})
 	f.Add([]byte{8, 0, 11, 2, 13, 7, 8, 3, 10, 1, 7, 6})
 	f.Fuzz(func(t *testing.T, program []byte) {
@@ -463,7 +466,7 @@ func FuzzLateComputedReads(f *testing.F) {
 		}
 		old := commitSnapshot(t, u)
 		roots := []redirect{7, 6, 5, 4}
-		check := func(tx *Transaction[*inputs]) {
+		check := func(tx *Transaction[*inputs], providers [8]int) {
 			t.Helper()
 			var want [len(providers)]int
 			for i, v := range providers {
@@ -485,23 +488,28 @@ func FuzzLateComputedReads(f *testing.F) {
 		}
 		for step := 0; len(program) >= 2 && step < 32; step++ {
 			closeOld := program[0]&8 == 0
+			newestFirst := program[0]&16 != 0
 			i := int(program[0]) % len(providers)
 			v := int(program[1])%(i+4) - 4
 			program = program[2:]
 			u = e.Updater(in)
 			ChangedTo(u, layer{i, 0}, v)
 			next := commitSnapshot(t, u)
-			check(old)
+			before := providers
 			providers[i] = v
-			if step%2 == 0 {
-				check(next)
+			if newestFirst {
+				check(next, providers)
+			}
+			check(old, before)
+			if !newestFirst && step%2 == 0 {
+				check(next, providers)
 			}
 			if closeOld {
 				old.Close()
 			}
 			old = next
 		}
-		check(old)
+		check(old, providers)
 	})
 }
 
@@ -512,9 +520,9 @@ func TestLateResultAcrossLiveVersions(t *testing.T) {
 	}{
 		{"open", 1, 2},
 		{"middle closed", 1, 2},
-		{"origin closed", 1, 4},
+		{"origin closed", 1, 2},
 		{"edited", 8, 4},
-		{"forced", 1, 4},
+		{"forced", 1, 3}, // Only the root was forced.
 		{"pruned", 1, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -620,25 +628,37 @@ func TestLateResultUsesForkOrderAndDropsClosedSources(t *testing.T) {
 	for i := 2; i >= 0; i-- {
 		expectValue(t, txs[i], key, -1)
 	}
-	if calls := txs[0].input.builds; calls != 3 {
-		t.Fatalf("a reader used a future publication, computed %d keys", calls)
+	if calls := txs[0].input.builds; calls != 1 {
+		t.Fatalf("readers with the same asserted input computed %d times", calls)
 	}
 	check := func(reader, source int) {
 		t.Helper()
 		tx := txs[reader]
 		expectValue(t, tx, key, -1)
-		n := tx.graph.nodes[query[*inputs, int, layer]{key}]
-		if n.from.Value() != txs[source].graph {
+		n := tx.graph.node(query[*inputs, int, layer]{key})
+		if n.from.Value() != txs[source].graph.late {
 			t.Fatalf("reader %d missed nearest live source %d", reader, source)
 		}
 	}
 	check(3, 2)
+	// A busy reader cannot accept eager placement. Closing its nearest
+	// publisher must leave it able to find the next live source.
+	if err := txs[4].graph.enter(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	txs[2].Close()
 	txs[3].Close()
+	txs[4].graph.leave()
 	check(4, 1)
 	txs[0].Close()
 	txs[1].Close()
-	if len(txs[4].history.index.byKey) != 0 {
+	h := txs[4].graph.late.index
+	sources := h.byKey[query[*inputs, int, layer]{key}]
+	if sources == nil || sources.Len() != 1 || sources.Front().Value != txs[4].graph.late {
+		t.Fatal("only the head should still publish the key")
+	}
+	txs[4].Close()
+	if len(h.byKey) != 0 {
 		t.Fatal("closed sources retained their keys")
 	}
 }
@@ -695,12 +715,261 @@ func BenchmarkLiveVersionHit(b *testing.B) {
 				}
 			}
 			key := query[*inputs, int, redirect]{0}
-			h := txs[n].history
 			for b.Loop() {
-				if _, g := h.find(key); g != txs[n-1].graph {
+				if txs[n].graph.candidates(key)[0].source != txs[n-1].graph.late {
 					b.Fatal("missing newest entry")
 				}
 			}
 		})
+	}
+}
+
+// retention.rs. The consumer and its exact injected observation must
+// survive as long as a reader can resolve that version. Neither should
+// be pinned by the replacement after that reader closes.
+func TestBuck2CoreReplacedRevisionLifetime(t *testing.T) {
+	e := NewEngine[*inputs]()
+	key := layer{0, 1}
+	id := query[*inputs, int, layer]{key}
+	old := inject(t, e, 1)
+	expectValue(t, old, key, 1)
+	result := weak.Make(old.graph.node(id))
+	observation := weak.Make(old.graph.node(id).deps[0].asserted)
+	current := inject(t, e, 2)
+	expectValue(t, current, key, 2)
+	runtime.GC()
+	if result.Value() != old.graph.node(id) || observation.Value() != old.graph.node(id).deps[0].asserted {
+		t.Fatal("live version lost its result or observation")
+	}
+	if current.graph.node(id) == result.Value() || current.graph.node(id).deps[0].asserted == observation.Value() {
+		t.Fatal("new revision still uses the previous result or observation")
+	}
+	expectValue(t, old, key, 1)
+	old.Close()
+	runtime.GC()
+	runtime.GC()
+	if result.Value() != nil || observation.Value() != nil {
+		t.Fatal("replacement pinned a retired result or observation")
+	}
+	expectValue(t, current, key, 2)
+	if current.input.builds != 1 {
+		t.Fatal("collection discarded the current result")
+	}
+}
+
+// retention.rs, take_forgets_claims_and_edges_but_keeps_histories.
+// Clear must preserve a forced key's source even after its node is gone.
+func TestBuck2CoreClearKeepsDirtySource(t *testing.T) {
+	e := NewTrackedEngine[*inputs]()
+	initial := inject(t, e, 1)
+	key := layer{0, 1}
+	leaf := query[*inputs, int, layer]{layer{}}
+	id := query[*inputs, int, layer]{key}
+	expectValue(t, initial, key, 1)
+	forced := dirtyLayer(t, e, key)
+	source := forced.graph.invalidations.sources[id]
+	if source == 0 || initial.graph.invalidations.sources[id] != 0 {
+		t.Fatal("incorrect invalidation history before clear")
+	}
+	u := e.Updater(new(inputs))
+	u.Clear()
+	current := commitSnapshot(t, u)
+	if current.graph.node(id) != nil || len(current.graph.node(leaf).users) != 0 || current.graph.invalidations.sources[id] != source {
+		t.Fatal("clear retained a computation or discarded the invalidation source")
+	}
+	if _, err := Compute(initial, key); !errors.Is(err, ErrCleared) {
+		t.Fatal("old snapshot still available after clear", err)
+	}
+	expectValue(t, current, layer{}, 1)
+	expectValue(t, current, key, 1)
+	if _, ok := current.graph.node(leaf).users[id]; !ok || current.input.builds != 1 {
+		t.Fatal("recomputation did not restore the edge")
+	}
+}
+
+// A force cuts only that key's window. A force after a reader's
+// version cannot hide an earlier publication from that reader.
+func TestBuck2CoreLateReadsRespectDirtyWindows(t *testing.T) {
+	e, in := NewEngine[*inputs](), new(inputs)
+	forced, other := layer{0, 1}, layer{1, 1}
+	u := e.Updater(in)
+	ChangedTo(u, layer{}, 1)
+	ChangedTo(u, layer{1, 0}, 2)
+	base := commitSnapshot(t, u)
+	change := func(k layer) *Transaction[*inputs] {
+		u := e.Updater(in)
+		Changed(u, k)
+		return commitSnapshot(t, u)
+	}
+	before := change(layer{9, 1})
+	boundary := change(forced)
+	after := change(layer{8, 1})
+	latest := change(forced)
+	for _, k := range []layer{forced, other} {
+		expectValue(t, base, k, k.input+1)
+	}
+	expectValue(t, before, forced, 1)
+	expectValue(t, latest, other, 2)
+	if in.builds != 2 {
+		t.Fatalf("unrelated dirties caused %d extra computations", in.builds-2)
+	}
+	expectValue(t, boundary, forced, 1)
+	expectValue(t, after, forced, 1)
+	if in.builds != 3 {
+		t.Fatalf("first dirty should add one computation, got %d", in.builds)
+	}
+	boundary.Close()
+	after.Close()
+	expectValue(t, latest, forced, 1)
+	if in.builds != 4 {
+		t.Fatalf("second dirty should add one computation, got %d", in.builds)
+	}
+}
+
+type constant int
+
+func (k constant) Compute(c *Computations[*inputs]) (int, error) {
+	c.Input.builds++
+	return int(k), nil
+}
+func (constant) Equal(a, b int) bool { return a == b }
+
+// Buck2 dice_core/src/tests/write.rs, a_certificate_without_premises_covers_the_whole_branch.
+func TestBuck2CoreNoPremisesCoverWholeBranch(t *testing.T) {
+	for _, order := range [][]int{{2, 0, 1}, {0, 1, 2}, {1, 2, 0}} {
+		txs := liveVersions(t, 3)
+		for _, i := range order {
+			expectValue(t, txs[i], constant(7), 7)
+		}
+		if calls := txs[0].input.builds; calls != 1 {
+			t.Fatalf("order %v computed %d times", order, calls)
+		}
+	}
+}
+
+func TestNoPremisesStopAtForce(t *testing.T) {
+	txs := liveVersions(t, 3)
+	first := txs[0]
+	u := first.engine.Updater(first.input)
+	Changed(u, constant(7))
+	head := commitSnapshot(t, u)
+	core := head.graph.core
+	txs[2].Close()
+	key := query[*inputs, int, constant]{constant(7)}
+	if first.graph.core.epsilon(key, first.graph.core.tip()) != 0 || core.epsilon(key, core.tip()) == 0 {
+		t.Fatal("middle close lost the core invalidation boundary")
+	}
+	expectValue(t, head, constant(7), 7)
+	expectValue(t, first, constant(7), 7)
+	expectValue(t, txs[1], constant(7), 7)
+	if first.input.builds != 2 {
+		t.Fatalf("want one computation on each side of the force, got %d", first.input.builds)
+	}
+	first.Close()
+	txs[1].Close()
+	if len(core.branches[core.tip().branch].dirties[key]) != 1 {
+		t.Fatal("expected only the current invalidation token")
+	}
+	u = head.engine.Updater(head.input)
+	Changed(u, constant(7))
+	next := commitSnapshot(t, u)
+	expectValue(t, next, constant(7), 7)
+	if head.input.builds != 3 || next.graph.core.epsilon(key, next.graph.core.tip()) == core.epsilon(key, core.tip()) {
+		t.Fatal("second force reused the retired version")
+	}
+}
+
+func TestClosedHeadCannotPublishReplacementToOlderReader(t *testing.T) {
+	txs := liveVersions(t, 2)
+	first, head := txs[0], txs[1]
+	first.input.files = map[file]string{"x": "original"}
+	read := func(tx *Transaction[*inputs], want string) {
+		t.Helper()
+		if value, err := Compute(tx, file("x")); err != nil || value != want {
+			t.Fatalf("got %q, %v, want %q", value, err, want)
+		}
+	}
+	read(head, "original")
+	graph := head.graph
+	head.Close()
+	u := first.engine.Updater(&inputs{files: map[file]string{"x": "replacement"}})
+	Changed(u, file("x"))
+	replacement := commitSnapshot(t, u)
+	if replacement.graph != graph {
+		t.Fatal("expected in-place advance of the closed head")
+	}
+	read(replacement, "replacement")
+	read(first, "original")
+}
+
+// Buck2 dice_core/src/tests/write.rs, a_certificate_written_after_take_covers_earlier_versions.
+// Advancing a different input leaves the first assertion in force.
+func TestBuck2CoreWriteCoversEarlierVersions(t *testing.T) {
+	txs := liveVersions(t, 3)
+	old, head := txs[0], txs[2]
+	stable, edited := layer{0, 1}, layer{1, 1}
+	expectValue(t, head, stable, -1)
+	expectValue(t, head, edited, 2)
+	for i, tx := range txs[:2] {
+		value, err := ComputeContext(t.Context(), tx, stable)
+		if err != nil || value != -1 {
+			t.Fatalf("version %d got %v, %v", i, value, err)
+		}
+		expectValue(t, tx, edited, i)
+		leaf := query[*inputs, int, layer]{layer{}}
+		key := query[*inputs, int, layer]{stable}
+		if _, ok := tx.graph.node(leaf).users[key]; !ok {
+			t.Fatalf("missing local edge at version %d", i)
+		}
+	}
+	if old.input.builds != 4 {
+		t.Fatalf("want one stable and three distinct computations, got %d", old.input.builds)
+	}
+}
+
+func TestEarlierVersionRejectsForcedOrAbsentPremise(t *testing.T) {
+	e := NewEngine[*inputs]()
+	in := &inputs{files: map[file]string{"selector": "old", "old": "old"}}
+	start := e.Updater(in)
+	ChangedTo(start, layer{}, -1)
+	old := commitSnapshot(t, start)
+	key := layer{0, 1}
+	u := old.engine.Updater(old.input)
+	Changed(u, key)
+	ChangedTo(u, file("selector"), "new")
+	ChangedTo(u, file("new"), "new data")
+	head := commitSnapshot(t, u)
+	expectValue(t, head, key, -1)
+	expectValue(t, head, length{}, 8)
+	expectValue(t, old, key, -1)
+	if old.input.builds != 2 {
+		t.Fatal("newer answer crossed a force")
+	}
+	expectValue(t, old, length{}, 3)
+}
+
+func TestEarlierVersionValidatesComputedChain(t *testing.T) {
+	for _, preread := range []bool{false, true} {
+		e, in := NewEngine[*inputs](), new(inputs)
+		start := e.Updater(in)
+		ChangedTo(start, layer{}, 1)
+		ChangedTo(start, layer{1, 0}, 2)
+		old := commitSnapshot(t, start)
+		if preread {
+			expectValue(t, old, layer{0, 2}, 1)
+		}
+		u := e.Updater(in)
+		ChangedTo(u, layer{1, 0}, 3)
+		head := commitSnapshot(t, u)
+		stable, edited := layer{0, 3}, layer{1, 3}
+		expectValue(t, head, stable, 1)
+		expectValue(t, head, edited, 3)
+		got, err := ComputeMany(old, []layer{stable, edited}, 1)
+		if err != nil || !slices.Equal(got, []int{1, 2}) {
+			t.Fatalf("older answers %v, %v", got, err)
+		}
+		if in.builds != 9 {
+			t.Fatalf("preread=%v: got %d computations, want three chains of three", preread, in.builds)
+		}
 	}
 }

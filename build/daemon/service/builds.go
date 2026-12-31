@@ -580,8 +580,10 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	evaluating := withTools(ctx, held)
 	var selection *plan.Selection
 	var closure []plan.Action
-	if r.running == nil {
-		var selected evaluate.BuildPlan
+	var selected evaluate.BuildPlan
+	if r.running != nil {
+		selected, err = bs.evaluation.Program(evaluating, snapshot, r.base, entities, r.state.GetTargets()[0])
+	} else {
 		// A build that generates is refused for a project that could not
 		// be planned only where a producer it keeps, or what one needs,
 		// reaches it (below); any other build where what it points at does.
@@ -592,27 +594,29 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			plans = bs.evaluation.Build
 		}
 		selected, err = plans(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
-		if err == nil {
-			ctx = selected.Version.Bind(ctx)
-			roots = selected.Roots
-			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
-			if !r.fix && !r.generates && !r.testsOnly && r.released == nil && !ruleOperation(r.operation) {
-				selection = selected.Selection
-			}
-			if selected.CloneUntested != nil {
-				closure = bs.retainedActions(selection)
-				if closure == nil {
-					closure = selected.CloneUntested()
-				}
-				needed = closure
-			}
-			r.owned(entities)
-			if r.released != nil {
-				r.mu.Lock()
-				r.publishes = &publishing{snapshot: snapshot, actions: selected.Publishes, entities: entities}
-				r.mu.Unlock()
-			}
+	}
+	if err == nil {
+		ctx = selected.Version.Bind(ctx)
+		roots = selected.Roots
+		needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
+		if !r.fix && !r.generates && !r.testsOnly && r.released == nil && !ruleOperation(r.operation) {
+			selection = selected.Selection
 		}
+		if selected.CloneUntested != nil {
+			closure = bs.retainedActions(selection)
+			if closure == nil {
+				closure = selected.CloneUntested()
+			}
+			needed = closure
+		}
+		r.owned(entities)
+		if r.released != nil {
+			r.mu.Lock()
+			r.publishes = &publishing{snapshot: snapshot, actions: selected.Publishes, entities: entities}
+			r.mu.Unlock()
+		}
+	}
+	if r.running == nil {
 		// A build of tests keeps what its plugins say runs tests, and
 		// is refused where there is none, as Bazel refuses one.
 		// Any other build, a release's among them, runs no test and
@@ -663,36 +667,6 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		// to the checkout as it is.
 		if err == nil && r.fix && !ruleOperation(r.operation) {
 			needed, asked = plan.Writing(needed, asked)
-		}
-	} else {
-		evaluating, evaluation := telemetry.Start(evaluating, "evaluate")
-		var evaluated evaluate.Evaluation
-		// What the workspace's projects are made of is planned as a
-		// build's is, from what their evaluations leave: a program a Plan
-		// declares is there, and what it needs is.
-		evaluated, err = evaluate.Planned(evaluating, snapshot, bs.plugins, bs.answers, r.base, entities, bs.executionRoot, bs.executionPlatform(), bs.evaluations)
-		evaluation.SetAttributes(attribute.Int("asked", evaluated.Asked), attribute.Int("again", evaluated.Again), attribute.Int("read", snapshot.Hashed()))
-		telemetry.End(evaluation, err)
-		if err == nil {
-			entities = evaluated.Entities
-			r.owned(entities)
-			_, planning := telemetry.Start(ctx, "plan")
-			var run plan.Action
-			// A program that reaches a project that could not be
-			// planned is refused; any other runs.
-			target := r.state.GetTargets()[0]
-			needed, run, err = plan.Program(evaluated.Actions, target)
-			if err == nil {
-				target = run.Label.String()
-			}
-			if problem := evaluated.ReachesUnplanned([]string{target}); problem != nil {
-				err = problem
-			}
-			if err == nil {
-				err = evaluated.NeedsUnplanned(needed)
-			}
-			asked = []plan.Action{run}
-			telemetry.End(planning, err)
 		}
 	}
 	hashed := snapshot.Hashed()

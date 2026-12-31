@@ -18,8 +18,6 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
-	"github.com/frontseat-dev/frontseat/common/record"
-	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 // EvaluationRounds is the most rounds evaluations run in, the first of
@@ -132,31 +130,10 @@ func covered(out Evaluation) error {
 	return nil
 }
 
-// plannedReads evaluates every project with an evaluation, for a build,
-// a run of a program or a release, plans each from what its evaluations
-// left (Plan), and adds what each Plan answers to out: its actions,
-// resolved among the others, and what its project requires and provides,
-// in place of what Analyze said. A file the tool says it read that its
-// evaluation was not given, a path of the worker's in the answer, an
-// evaluation that left more than plan.ReportAtMost, and a fifth round of
-// evaluations, each fail the plan by name. A workspace with no
-// evaluation is left as it is, at no cost. A project whose evaluation
-// failed, or what it reads before it runs (a producer of what is
-// generated into it), is kept in out.Unplanned, by its path, with why,
-// and the rest are planned: what is then built, run or released is
-// refused where it reaches that project (ReachesUnplanned,
-// NeedsUnplanned), and a query of the whole graph lists it. It says what
-// each Plan read of the repository, by which what was planned is held to
-// a later source.
-func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action) (map[model.ProjectRef]*askedPlan, error) {
-	if len(out.Evaluations) == 0 {
-		return nil, nil
-	}
-	p := newPlanner(src, plugins, answers, out, evaluate)
-	p.universe = universe
-	return p.planned(ctx)
-}
-
+// planned resolves each selected project from its evaluation outputs and
+// records the plugin reads needed to validate that plan. A project whose
+// evaluation or producer failed stays in Unplanned. Selection diagnoses
+// that failure only if the requested build, program or release reaches it.
 func (p *planner) planned(ctx context.Context) (map[model.ProjectRef]*askedPlan, error) {
 	err := p.run(ctx)
 	// An evaluation stopped because the request was given up failed for
@@ -1093,43 +1070,6 @@ func (p *planner) unplanned(e *Evaluation) {
 			e.Unplanned[project.Ref()] = why
 		}
 	}
-}
-
-// Planned evaluates a workspace as Evaluate does, every plugin told the
-// one root every action of the grid runs at (Context.root), and plans each project with an
-// evaluation from what its evaluations left, run on the grid. What a run
-// of a program and a release work on is planned as a build's is, so that
-// a program, an action or a member a Plan declares is there. A project
-// whose evaluation fails is kept unplanned (Unplanned), as a build keeps
-// it: what reaches it is refused (ReachesUnplanned, NeedsUnplanned). A
-// workspace with evaluations and no grid to run them on fails it by
-// name, as it fails a build. A workspace with no evaluation is
-// Evaluate's, at no cost more.
-func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root, platform string, grid Grid) (Evaluation, error) {
-	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, platform, grid)
-}
-
-// plannedWhole is Planned, of whatever answers.
-func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, platform string, grid Grid) (Evaluation, error) {
-	out, err := evaluateWithMetadata(ctx, src, plugins, answers, profile, entities, root, platform, &metadataPhase{src: src, grid: grid})
-	if err != nil {
-		return out, err
-	}
-	if len(out.Evaluations) == 0 {
-		// Nothing is planned anew, so what Analyze said is held to what
-		// the workspace provides here, as finish holds a Plan's.
-		return out, provided(&out)
-	}
-	if grid == nil {
-		return out, errNoGrid
-	}
-	var universe []plan.Action
-	evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
-		_, left, _ := grid.run(ctx, src, universe, evaluations)
-		return left
-	}
-	_, err = plannedReads(ctx, src, plugins, answers, &out, evaluator, &universe)
-	return out, err
 }
 
 func (p *planner) needsPlan(ref model.ProjectRef) bool {

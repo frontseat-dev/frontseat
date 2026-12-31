@@ -20,7 +20,6 @@ type worker[K comparable, V any] struct {
 type pool[K comparable, V any] struct {
 	mu     sync.Mutex // protects pending, active and wait edges
 	active map[K]*flight[K, V]
-	cancel context.CancelCauseFunc
 }
 
 type flight[K comparable, V any] struct {
@@ -31,9 +30,9 @@ type flight[K comparable, V any] struct {
 func (r *revision[K, V]) parallel(roots []K, out []V, limit int) error {
 	ctx, cancel := context.WithCancelCause(r.ctx)
 	defer cancel(nil)
-	r.ctx = ctx
+	r.ctx, r.cancel = ctx, cancel
 	r.pending = make(map[K]*result[K, V])
-	p := &pool[K, V]{active: make(map[K]*flight[K, V]), cancel: cancel}
+	p := &pool[K, V]{active: make(map[K]*flight[K, V])}
 	w := worker[K, V]{revision: r, pool: p, limit: limit}
 	return w.run(len(roots), func(w *worker[K, V], i int) error {
 		v, err := w.get(roots[i])
@@ -46,7 +45,7 @@ func (r *revision[K, V]) parallel(roots []K, out []V, limit int) error {
 
 // Partition the budget before forking. One branch always runs inline, so
 // even a deeply nested join never waits to acquire another worker.
-func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) error {
+func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) (result error) {
 	if count == 1 {
 		return task(w, 0)
 	}
@@ -64,27 +63,43 @@ func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) error
 	w.pool.mu.Unlock()
 	var next atomic.Int64
 	work := func(child *worker[K, V]) {
+		// An edge observer can terminate the goroutine before it owns a key.
+		returned := false
+		defer func() {
+			if !returned {
+				child.cancel(context.Canceled)
+			}
+		}()
 		for {
 			i := int(next.Add(1) - 1)
 			if i >= count {
-				return
+				break
 			}
 			if err := task(child, i); err != nil {
-				w.pool.cancel(err)
-				return
+				if child.ctx.Err() == nil {
+					child.cancel(err)
+				}
+				break
 			}
 		}
+		returned = true
 	}
 	var wg sync.WaitGroup
 	for i := 1; i < n; i++ {
-		wg.Go(func() { work(&children[i]) })
+		wg.Add(1)
+		w.graph.options.spawn(func() { defer wg.Done(); work(&children[i]) })
 	}
+	// Inline execution can unwind without returning. The batch must
+	// still own its children until they have all stopped.
+	defer func() {
+		wg.Wait()
+		w.pool.mu.Lock()
+		w.children = nil
+		w.pool.mu.Unlock()
+		result = context.Cause(w.ctx)
+	}()
 	work(&children[0])
-	wg.Wait()
-	w.pool.mu.Lock()
-	w.children = nil
-	w.pool.mu.Unlock()
-	return context.Cause(w.ctx)
+	return nil
 }
 
 // Called under pool.mu before adding a wait edge. Joined branches may
@@ -108,8 +123,38 @@ func (w *worker[K, V]) reaches(target *worker[K, V], seen map[*worker[K, V]]bool
 	return false
 }
 
+// As in Buck2's check_dependencies, the first changed branch decides the
+// result. The caller owns the remaining work until it receives its error.
+func (w *worker[K, V]) checkJoin(deps []edge[K, V], a *activity) (bool, <-chan error, error) {
+	first := make(chan struct{})
+	done := make(chan error, 1)
+	var changed atomic.Bool
+	w.graph.options.spawn(func() {
+		err := context.Canceled
+		defer func() { done <- err }()
+		err = w.run(len(deps), func(child *worker[K, V], i int) error {
+			dep := deps[i]
+			if a != nil {
+				a.edge(dep.key)
+			}
+			v, err := child.get(dep.key)
+			if err == nil && dep.changed != v.changed && changed.CompareAndSwap(false, true) {
+				close(first)
+			}
+			return err
+		})
+	})
+	select {
+	case <-first:
+		return false, done, nil
+	case err := <-done:
+		return !changed.Load(), nil, err
+	}
+}
+
 func (w *worker[K, V]) shared(k K, n *node[K, V]) (*result[K, V], error) {
 	p := w.pool
+retry:
 	p.mu.Lock()
 	if v := w.pending[k]; v != nil {
 		p.mu.Unlock()
@@ -133,6 +178,11 @@ func (w *worker[K, V]) shared(k K, n *node[K, V]) (*result[K, V], error) {
 		w.waiting = nil
 		v := w.pending[k]
 		p.mu.Unlock()
+		// An abandoned spawned child may have owned this flight. Only
+		// its own context was cancelled. A live waiter needs a new owner.
+		if v == nil && w.ctx.Err() == nil {
+			goto retry
+		}
 		return v, context.Cause(w.ctx)
 	}
 	if err := context.Cause(w.ctx); err != nil {
@@ -143,19 +193,47 @@ func (w *worker[K, V]) shared(k K, n *node[K, V]) (*result[K, V], error) {
 	p.active[k] = f
 	p.mu.Unlock()
 
-	v, err := w.resolve(k, n)
-	if err != nil {
-		p.cancel(err)
+	return w.resolveFlight(k, n, f)
+}
+
+// Goexit unwinds defers without returning a result. Complete the flight
+// and wake every waiter before this worker leaves its parallel group.
+func (w *worker[K, V]) resolveFlight(k K, n *node[K, V], f *flight[K, V]) (v *result[K, V], err error) {
+	p := w.pool
+	err = context.Canceled
+	defer func() {
+		if cause := context.Cause(w.ctx); cause != nil {
+			err = cause
+		} else if err != nil {
+			w.cancel(err)
+		}
+		p.mu.Lock()
+		delete(p.active, k)
+		f.owner = nil
+		if err == nil {
+			w.pending[k] = v
+		}
+		if f.done != nil {
+			close(f.done)
+		}
+		p.mu.Unlock()
+	}()
+	return w.resolve(k, n)
+}
+
+// Report a changed branch immediately. Always drain siblings before
+// releasing the worker, even if the observer exits the goroutine.
+func (w *worker[K, V]) finishJoin(a *activity, remaining <-chan error) (err error) {
+	returned := false
+	defer func() {
+		if !returned {
+			w.cancel(context.Canceled)
+		}
+		err = <-remaining
+	}()
+	if a != nil {
+		a.emit(CheckDepsFinished)
 	}
-	p.mu.Lock()
-	delete(p.active, k)
-	f.owner = nil
-	if err == nil {
-		w.pending[k] = v
-	}
-	if f.done != nil {
-		close(f.done)
-	}
-	p.mu.Unlock()
-	return v, err
+	returned = true
+	return nil
 }

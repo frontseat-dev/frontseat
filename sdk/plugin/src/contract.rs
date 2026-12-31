@@ -763,7 +763,9 @@ pub trait Plugin {
     /// content's digest. That the tool reads no more is the plugin's to
     /// hold, as the action is given the excerpt in place of the file. A
     /// plugin that declares no excerpt leaves this.
-    fn excerpt(&self, _path: &str, _content: &[u8]) -> Result<Vec<u8>, Error> {
+    /// Return [`crate::Excerpt::Embedded`] to run a declared WASI provider
+    /// with `--excerpt` on the original bytes.
+    fn excerpt(&self, _path: &str, _content: &[u8]) -> Result<crate::Excerpt, Error> {
         Err(Error::not_served("excerpt", "this plugin excerpts no file")
             .help("Only a plugin whose actions are given files as excerpts says what of a file its tool reads."))
     }
