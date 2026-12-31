@@ -172,9 +172,8 @@ func (g *Grid) found(action execution.Action, own execution.Digest, result known
 			}
 		}
 	}
-	if g.portable(action) {
-		// The environment is part of the staged setup script.
-		if _, read := seen.Files[setupFile]; !read {
+	if setup := g.setupPath(action); setup != "" {
+		if _, read := seen.Files[setup]; !read {
 			return
 		}
 	}
@@ -350,7 +349,7 @@ func (g *Grid) recorded(ctx context.Context, reference *inputrootaccess.RecordRe
 // not believed, is taken for nothing kept.
 func (g *Grid) observed(ctx context.Context, action execution.Action, own execution.Digest, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, known, error) {
 	program, directory := ranBy(action)
-	staged := &stagedRoot{grid: g, ctx: ctx, made: inputBlobs(blobs)}
+	staged := &stagedRoot{grid: g, ctx: ctx, made: inputBlobs(blobs), setup: g.setupPath(action)}
 	// What the daemon ran or found of the weak key is tried first, and
 	// not again from an index.
 	tried := 0
@@ -528,6 +527,11 @@ func (g *Grid) recordOver(ctx context.Context, reference *inputrootaccess.Record
 	if err != nil || !found || kept.refused != nil {
 		return record{}, nil, err
 	}
+	// Check both the index's record and the result's own record. A name
+	// or metadata lookup alone cannot establish the command environment.
+	if _, read := kept.observation.Files[staged.setup]; staged.setup != "" && !read {
+		return record{}, nil, nil
+	}
 	top, err := staged.directory(root)
 	return kept, top, err
 }
@@ -563,7 +567,7 @@ func recordedOutputParents(action execution.Action, seen execution.Observation, 
 // beneath the outputs is gathered once for every candidate, and each
 // tree a result left is read once for this and for held.
 func (g *Grid) agrees(ctx context.Context, action execution.Action, done *repb.ActionResult, root digest.Digest, staged *stagedRoot) (bool, error) {
-	if len(action.Outputs) == 0 && !g.portable(action) {
+	if len(action.Outputs) == 0 {
 		return true, nil
 	}
 	reference := &inputrootaccess.RecordReference{}
@@ -573,11 +577,6 @@ func (g *Grid) agrees(ctx context.Context, action execution.Action, done *repb.A
 	kept, top, err := g.recordOver(ctx, reference, root, staged)
 	if err != nil || top == nil {
 		return false, err
-	}
-	if g.portable(action) {
-		if _, read := kept.observation.Files[setupFile]; !read {
-			return false, nil
-		}
 	}
 	if ok, err := recordedOutputParents(action, kept.observation, top); err != nil || !ok {
 		return false, err
@@ -930,9 +929,10 @@ func plainPath(at string) bool {
 // to it: its directories, those made for it (made) and, beneath what is
 // held, those the grid's storage holds, read once for the daemon's life.
 type stagedRoot struct {
-	grid *Grid
-	ctx  context.Context
-	made map[digest.Digest]*uploadinfo.Entry
+	setup string
+	grid  *Grid
+	ctx   context.Context
+	made  map[digest.Digest]*uploadinfo.Entry
 	// there is what is staged beneath the action's outputs, gathered
 	// once (beneath); trees, each tree a result found left, read once.
 	there map[string]execution.Thing

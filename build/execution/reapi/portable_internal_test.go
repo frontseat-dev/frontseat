@@ -69,6 +69,32 @@ exit 5`}}
 	}
 }
 
+func TestWorkerWithGivenReceivesSetupOnce(t *testing.T) {
+	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := new(Grid)
+	for _, given := range []string{"", "worker-digest"} {
+		a := execution.Action{Arguments: []string{"tool"}, Platform: map[string]string{}, Told: setup}
+		if given != "" {
+			a.Platform["given"] = given
+		}
+		staged, err := g.withSetup(a, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := g.wireCommand(a)
+		if given == "" {
+			if len(staged.Written) != 1 || len(staged.Written[setupFile].Content) == 0 || cmd.Arguments[0] != "/bin/sh" {
+				t.Fatal("plain worker lost portable setup")
+			}
+		} else if len(staged.Written) != 1 || string(staged.Written[confine.ActionFile].Content) != string(setup) || cmd.Arguments[0] != "tool" {
+			t.Fatal("portable setup overrides the confiner's private temporary directory")
+		}
+	}
+}
+
 func TestServiceRunnerReceivesItsOwnSetup(t *testing.T) {
 	setup, err := confine.Encode(confine.Action{Home: "home", Temporary: "tmp"})
 	if err != nil {
