@@ -171,3 +171,54 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 		t.Fatal("marked Linux command")
 	}
 }
+
+func TestOnlyEgressReceivesWorkerMirrors(t *testing.T) {
+	const replacement = "{\"https://example.org/\":\"http://mirror/a b/* $(exit 42)\"}"
+	for _, test := range []struct {
+		name    string
+		network bool
+		worker  []string
+		want    string
+	}{
+		{"offline", false, []string{"GOPROXY=worker"}, "unset"},
+		{"absent", true, nil, "unset"},
+		{"empty", true, []string{"GOPROXY="}, ""},
+		{"mirror", true, []string{"GOPROXY=worker"}, "worker"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			a := execution.Action{Arguments: []string{"/bin/sh", "-ec", `
+test "${UNRELATED+x}" != x
+test "$npm_config_registry" = explicit
+test "$YARN_NPM_REGISTRY_SERVER" = setup
+test "${MAVEN_ARGS+x}" != x
+printf '%s|%s|%s' "${GOPROXY-unset}" "${MISE_URL_REPLACEMENTS-unset}" "${YARN_UNSAFE_HTTP_WHITELIST-unset}"
+`}, Environment: map[string]string{"npm_config_registry": "explicit"}}
+			want := test.want + "|unset|unset"
+			if test.network {
+				a.Platform = execution.Reaching(nil)
+				want = test.want + "|" + replacement + "|mirror"
+			}
+			script, err := setupScript(a, confine.Action{Home: "home", Temporary: "tmp", Environment: []confine.Variable{
+				{Name: "MAVEN_ARGS"}, {Name: "YARN_NPM_REGISTRY_SERVER", Parts: []string{"setup"}},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := filepath.Join(root, setupFile)
+			if err := os.MkdirAll(filepath.Dir(at), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(at, script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{at}, a.Arguments...)...)
+			cmd.Dir = root
+			cmd.Env = append([]string{"UNRELATED=secret", "npm_config_registry=worker", "YARN_NPM_REGISTRY_SERVER=worker", "MAVEN_ARGS=worker", "MISE_URL_REPLACEMENTS=" + replacement, "YARN_UNSAFE_HTTP_WHITELIST=mirror"}, test.worker...)
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != want {
+				t.Fatalf("got %q (%v), want %q", out, err, want)
+			}
+		})
+	}
+}
