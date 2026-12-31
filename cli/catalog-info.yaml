@@ -14,7 +14,7 @@ spec:
   frontseat:
     # The command line is shipped for where people and CI run it: each
     # platform is a program of its own in a release, frontseat-<os>-<arch>.
-    platforms: [linux/arm64]
+    platforms: [linux/arm64, linux/amd64, darwin/arm64]
     # Each test of cli/internal/cmd runs alone, since they share what the
     # package holds, and most of their time is spent waiting: its tests
     # are cut into four actions, which run at once, so that a change to
