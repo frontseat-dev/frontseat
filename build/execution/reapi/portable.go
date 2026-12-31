@@ -3,6 +3,7 @@ package reapi
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
@@ -129,6 +130,20 @@ root=$(cd -P "${0%/*}/.." && pwd -P)
 		b.WriteString("code=0\n")
 	}
 	b.WriteString("/usr/bin/env -i")
+	if a.Platform[execution.NetworkProperty] == execution.Egress {
+		// The worker supplies mirror routes after dispatch. Keep explicit
+		// action values and removals authoritative, even for empty values.
+		for _, name := range []string{
+			"MISE_URL_REPLACEMENTS", "GOPROXY", "MAVEN_ARGS",
+			"npm_config_registry", "YARN_NPM_REGISTRY_SERVER", "YARN_UNSAFE_HTTP_WHITELIST",
+		} {
+			if _, set := env[name]; set || slices.ContainsFunc(setup.Environment, func(v confine.Variable) bool { return v.Name == name }) {
+				continue
+			}
+			// One quoted assignment when present, no argument when unset.
+			fmt.Fprintf(&b, ` ${%[1]s+"%[1]s=$%[1]s"}`, name)
+		}
+	}
 	for _, name := range keys(env) {
 		if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "=\x00") {
 			return nil, fmt.Errorf("%s: invalid environment name", a.Label)
