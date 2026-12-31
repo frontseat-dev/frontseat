@@ -119,7 +119,7 @@ run = "cd sdk/go && GOWORK=off go mod tidy -diff"
 [tasks."check:provider"]
 hide = true
 # Exercise the full manifest under the production provider deadline.
-run = "go test -race=false -count=1 -run '^TestGoMetadataAtTheReadLimit$' ./build/engine/pluginhost"
+run = "go test -race=false -count=1 -run '^Test(GoMetadataAtTheReadLimit|EmbeddedWarmupSplitsLargeReplies)$' ./build/engine/pluginhost"
 
 [tasks."check:go"]
 depends = ["prepare:go-sdk"]

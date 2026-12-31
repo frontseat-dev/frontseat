@@ -175,16 +175,3 @@ func TestEmbeddedWarmupSkipsGeneratedManifests(t *testing.T) {
 		t.Fatalf("warmed %d files, want only a and b", src.read)
 	}
 }
-
-func TestEmbeddedWarmupSplitsLargeReplies(t *testing.T) {
-	plugin, _, _ := goWorkspaceInputs(t)
-	src := &counted{files: map[string]string{}}
-	// Each ampersand in the local directory becomes six bytes of JSON.
-	replacements := "a => ./" + strings.Repeat("&", 360000) + "\n"
-	for _, root := range []string{"a", "b"} {
-		src.files[root+"/go.mod"] = "module example.org/" + root + "\nreplace (\n" + replacements + ")\n"
-	}
-	if err := plugin.WarmMetadata(t.Context(), repositoryView{source: src}, "modfile", []string{"a/go.mod", "b/go.mod"}); err != nil {
-		t.Fatal(err)
-	}
-}
