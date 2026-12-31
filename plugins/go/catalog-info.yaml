@@ -15,7 +15,7 @@ spec:
   providesApis: [api:plugin-api]
   dependsOn: [component:plugin-sdk, component:plugin-test]
   frontseat:
-    platforms: [wasip1/wasm, linux/arm64]
+    platforms: [wasip1/wasm, linux/arm64, linux/amd64, darwin/arm64]
     # Its tests hold what it plans to what the go command itself builds
     # (plans_what_the_go_command_builds_and_gives_each_action_what_it_reads).
     test:
