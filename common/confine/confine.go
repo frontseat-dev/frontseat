@@ -826,6 +826,10 @@ func prepare(t told) (prepared, error) {
 	if err != nil {
 		return prepared{}, err
 	}
+	return prepareAt(t, here)
+}
+
+func prepareAt(t told, here string) (prepared, error) {
 	root := filepath.Join(here, t.up)
 	if root != t.root {
 		return prepared{}, errors.New("the way up from where the command runs leads elsewhere than the root the confiner is told: it is not run")
@@ -878,6 +882,9 @@ func prepare(t told) (prepared, error) {
 		return prepared{}, err
 	}
 	if t.program {
+		if !filepath.IsAbs(program) {
+			program = filepath.Join(here, program)
+		}
 		plain, err := filepath.EvalSymlinks(program)
 		if err != nil {
 			return prepared{}, err

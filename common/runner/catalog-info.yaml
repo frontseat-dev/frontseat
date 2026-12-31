@@ -9,7 +9,7 @@ spec:
   lifecycle: experimental
   owner: jbadeau
   system: grid
-  dependsOn: ['component:api', 'component:core', 'component:go-sdk']
+  dependsOn: ['component:confine', 'component:api', 'component:core', 'component:go-sdk']
   frontseat:
     # Generated here by the contracts' Buf workspace (api/buf.gen.*.yaml),
     # and nowhere else of this Component.

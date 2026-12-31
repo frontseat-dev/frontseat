@@ -19,6 +19,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	"github.com/frontseat-dev/frontseat/common/record"
+	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 )
 
 const digest = "docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
@@ -60,7 +61,7 @@ func TestAnAPIConsumersServicesComeFromItsProvider(t *testing.T) {
 				}},
 				{Entity: catalog.Entity{Ref: database}},
 			})
-			if err := services(&out, started, noneWaiting); err != nil {
+			if err := services(&out, started, nil, noneWaiting); err != nil {
 				t.Fatal(err)
 			}
 			beside := out.Actions[0].Beside
@@ -224,7 +225,7 @@ func TestRecursiveAPIProvidersHaveDirectBindingsAndRejectStartupCycles(t *testin
 		started[item.ref] = l
 	}
 	out := serviceCatalog(t, consumer, descriptors)
-	if err := services(&out, started, noneWaiting); err != nil {
+	if err := services(&out, started, nil, noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	beside := out.Actions[0].Beside
@@ -244,7 +245,7 @@ func TestRecursiveAPIProvidersHaveDirectBindingsAndRejectStartupCycles(t *testin
 	// requires dependencies to be ready first, diagnoses it separately.
 	descriptors[2].Relations = append(descriptors[2].Relations, catalog.DeclaredRelation{Type: "consumesApi", InverseType: "apiConsumedBy", Target: public})
 	cyclic := serviceCatalog(t, consumer, descriptors)
-	if err := services(&cyclic, started, noneWaiting); err == nil || !strings.Contains(err.Error(), "runtime service startup cycle") {
+	if err := services(&cyclic, started, nil, noneWaiting); err == nil || !strings.Contains(err.Error(), "runtime service startup cycle") {
 		t.Fatalf("want a runtime cycle diagnostic, got %v", err)
 	}
 }
@@ -411,14 +412,14 @@ func TestATestIsToldWhereItReachesEachServiceAndNoMore(t *testing.T) {
 		return map[entity.Ref]config.Service{provider: app, database: db}
 	}
 	control := serviceCatalog(t, consumer, descriptors)
-	if err := services(&control, given(false), noneWaiting); err != nil {
+	if err := services(&control, given(false), nil, noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	if told, found := control.Actions[0].Beside.Environment[endpointsVariable]; found {
 		t.Fatalf("services with no endpoint told the test %s=%s", endpointsVariable, told)
 	}
 	out := serviceCatalog(t, consumer, descriptors)
-	if err := services(&out, given(true), noneWaiting); err != nil {
+	if err := services(&out, given(true), nil, noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"component:default/orders-service":{"web":"http://127.0.0.1:8080/"},"resource:default/orders-db":{"sql":"postgres://127.0.0.1:5432/orders"}}`
@@ -451,7 +452,7 @@ func TestNoExportIsNamedWhereEndpointsAreTold(t *testing.T) {
 			db.Said.Endpoints = map[string]string{"sql": "{host}:{port.sql}"}
 		}
 		out := serviceCatalog(t, consumer, descriptors)
-		err := services(&out, map[entity.Ref]config.Service{database: db}, noneWaiting)
+		err := services(&out, map[entity.Ref]config.Service{database: db}, nil, noneWaiting)
 		if refused := err != nil && strings.Contains(err.Error(), endpointsVariable); refused != c.refused {
 			t.Errorf("an export %s, endpoints %v: %v", c.export, c.endpoints, err)
 		}
@@ -509,12 +510,12 @@ func TestAMistakeInATestsServicesIsSaidOfItsComponentsFile(t *testing.T) {
 		})
 	}
 	sound := catalogOf("app/catalog-info.yaml")
-	if err := services(&sound, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}, noneWaiting); err != nil {
+	if err := services(&sound, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}, nil, noneWaiting); err != nil {
 		t.Fatalf("a sound service: %v", err)
 	}
 	for _, manifest := range []string{"app/catalog-info.yaml", ""} {
 		out := catalogOf(manifest)
-		err := services(&out, map[entity.Ref]config.Service{db: exporting}, noneWaiting)
+		err := services(&out, map[entity.Ref]config.Service{db: exporting}, nil, noneWaiting)
 		var mistake *model.Mistake
 		if !errors.As(err, &mistake) || mistake.Where() != manifest {
 			t.Errorf("described in %q: %v, want a mistake of that file", manifest, err)
@@ -561,3 +562,16 @@ func TestAConsentNotItsToGiveIsNamedTheSameEachTime(t *testing.T) {
 // noneWaiting says of every reference that no project it names waits
 // for its Plan: the workspace is planned.
 func noneWaiting(plan.Reference) []string { return nil }
+
+func TestSetupArgumentsUseOnlyGrantedPorts(t *testing.T) {
+	db := resource("default", "db", map[string]int32{"sql": 5432, "admin": 8000})
+	db.Setup = &testservice.Setup{Image: db.Said.Image, Ports: []string{"sql"}, Arguments: []string{"{host}:{port.sql}"}, TimeoutSeconds: 30}
+	s, err := serviceSetup(db, nil)
+	if err != nil || s.Arguments[0] != "127.0.0.1:5432" || db.Setup.Arguments[0] != "{host}:{port.sql}" {
+		t.Fatalf("setup=%v error=%v", s, err)
+	}
+	db.Setup.Arguments[0] = "{port.admin}"
+	if _, err := serviceSetup(db, nil); err == nil {
+		t.Fatal("expanded an ungranted port")
+	}
+}

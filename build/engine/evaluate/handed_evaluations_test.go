@@ -234,3 +234,39 @@ func TestAnEntityDependsThroughUnownedProjectsAcrossRepositories(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+func TestAnAnalyzedActionOfAnUnplannedProject(t *testing.T) {
+	for _, mode := range []string{"deferred", "failed", "dropped by Plan"} {
+		t.Run(mode, func(t *testing.T) {
+			app := handedApp()
+			check := compile("app", nil, pluginhost.DependencyInput(coordinate("Lib"), "deps/{name}"))
+			check.Name, check.Outputs = "check", nil
+			app.Actions = append(app.Actions, check)
+			out, fake, _ := evaluated(t, compiles, app, built("lib", "Lib"))
+			grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")}}
+			p := newPlanner(nil, nil, fake, &out, grid.run)
+			switch mode {
+			case "deferred":
+				p.demand = requestedProjects(&out, []string{"lib/"})
+			case "failed":
+				grid.left[label("app", "evaluate")] = Evaluated{Failed: errors.New("broken manifest")}
+			}
+			err := p.run(t.Context())
+			if mode == "dropped by Plan" {
+				answeredAs(t, mode, err, "does not require")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "deferred" && len(grid.labelled()) != 0 {
+				t.Fatalf("ran %v", grid.labelled())
+			}
+			if mode == "failed" {
+				if why, _ := unplannedOf(out, "app"); !strings.Contains(why, "broken manifest") {
+					t.Fatal(out.Unplanned)
+				}
+			}
+		})
+	}
+}

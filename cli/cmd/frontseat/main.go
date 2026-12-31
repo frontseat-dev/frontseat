@@ -11,13 +11,35 @@ import (
 	"go.opentelemetry.io/otel/log"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
+	"github.com/frontseat-dev/frontseat/build/grid/embedded"
 	"github.com/frontseat-dev/frontseat/cli/internal/cmd"
+	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/servicebridge"
+	"github.com/frontseat-dev/frontseat/common/runner/services"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 )
 
 func main() {
+	if os.Args[0] == services.BridgePath {
+		servicebridge.Run()
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 1 && os.Args[0] == embedded.NativeRunnerProcess {
+		if err := embedded.ServeNative(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 1 && os.Args[0] == confine.ServiceProcess {
+		if err := services.Run(ctx, bridgeBinary); err != nil {
+			fmt.Fprintln(os.Stderr, "frontseat: test services:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	code, err := observedCommand(ctx, os.Args[1:])
 	if err != nil {
 		var said string

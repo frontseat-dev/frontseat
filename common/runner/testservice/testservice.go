@@ -190,23 +190,31 @@ func Check(l *typev1.Service) error {
 	if _, err := image.Read(l.GetImage()); err != nil {
 		return fmt.Errorf("service.image %v", err)
 	}
-	return endpoints(l)
+	return endpoints(l, true)
 }
 
 // Program checks runtime metadata for a prepared program. Its command and
 // compatible image come from preparation, never an image entrypoint override.
 func Program(l *typev1.Service) error {
+	if len(l.GetPorts()) == 0 {
+		return errors.New("service names no port")
+	}
+	return Application(l)
+}
+
+// Application also allows a window or other program checked only by command.
+func Application(l *typev1.Service) error {
 	if err := Shaped(l); err != nil {
 		return err
 	}
 	if l.GetImage() != "" || len(l.GetArguments()) != 0 {
 		return errors.New("a service that is a program names no image or arguments; its program supplies the command")
 	}
-	return endpoints(l)
+	return endpoints(l, false)
 }
 
-func endpoints(l *typev1.Service) error {
-	if len(l.GetPorts()) == 0 {
+func endpoints(l *typev1.Service, requirePort bool) error {
+	if requirePort && len(l.GetPorts()) == 0 {
 		return errors.New("service names no port")
 	}
 	if len(l.GetReady()) == 0 {
@@ -264,4 +272,42 @@ func PortOf(ready *typev1.ServiceReady) string {
 		return http.GetPort()
 	}
 	return ready.GetPort()
+}
+
+// Setup belongs to the worker. Provider plugins only supply the service.
+type Setup struct {
+	Command, Arguments, Ports []string
+	Image                     string
+	TimeoutSeconds            int32
+}
+
+// Check validates the shape before provider resolution and the grants once
+// the full set of listening ports is known.
+func (s Setup) Check(service *typev1.Service) error {
+	if s.TimeoutSeconds < 1 || s.TimeoutSeconds > 3600 {
+		return errors.New("timeoutSeconds must be an integer from 1 to 3600")
+	}
+	if len(s.Command) > 0 {
+		if s.Command[0] == "" || s.Image != "" || len(s.Ports) > 0 || len(s.Arguments) > 0 {
+			return errors.New("select a command or a container")
+		}
+		return nil
+	}
+	if _, err := image.Read(s.Image); err != nil {
+		return fmt.Errorf("container.image %w", err)
+	}
+	if len(s.Ports) == 0 || len(s.Ports) > 128 {
+		return errors.New("container.ports must name 1 to 128 ports")
+	}
+	seen := map[string]bool{}
+	for _, name := range s.Ports {
+		if !portName.MatchString(name) || seen[name] {
+			return errors.New("container.ports must name distinct service ports")
+		}
+		if service != nil && service.Ports[name] == 0 {
+			return fmt.Errorf("container.ports names unknown service port %s", name)
+		}
+		seen[name] = true
+	}
+	return nil
 }

@@ -23,7 +23,7 @@ import (
 // LocalRunner runs a staged action on a trusted host on a cache miss.
 type LocalRunner interface {
 	RecordsLocally() bool
-	Run(context.Context, *repb.Digest, *repb.Action, bool, int64, int64) (*repb.ActionResult, error)
+	Run(context.Context, *repb.Digest, *repb.Action, bool, bool, int64, int64) (*repb.ActionResult, error)
 }
 
 // Embedded owns a private CAS and ActionCache connection. The storage
@@ -39,6 +39,15 @@ func Embedded(ctx context.Context, storage *grpc.ClientConn, runner LocalRunner)
 	return &Grid{client: c, local: runner, files: filemetadata.NewNoopCache()}, nil
 }
 
+// ServiceImage uses the same pinned Debian base as grid/buildbarn/Dockerfile.
+// Legacy sandbox workers supply their own image through the platform.
+func (g *Grid) ServiceImage(native bool) string {
+	if g.local == nil && !native {
+		return ""
+	}
+	return "docker://docker.io/library/buildpack-deps:bookworm-scm@sha256:f72a59dae9cb6862c944362ab93ec2d99cda8d2b8dbbabfb4b0b8a2ae832ebae"
+}
+
 // RecordsLocally allows staging to request observation without fixing
 // the action's working directory to a remote worker path.
 func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsLocally() }
@@ -46,16 +55,26 @@ func (g *Grid) RecordsLocally() bool { return g.local != nil && g.local.RecordsL
 // RequiresPreparation ensures host tools are checked on in-memory hits.
 func (g *Grid) RequiresPreparation() bool { return g.local != nil }
 
+func servicePlatform(value string) bool {
+	return value == execution.RunnerSandboxes || value == execution.RunnerNative || value == execution.RunnerSetup
+}
+
 func (d *description) localAction(a execution.Action, request *repb.Action, hosts *hostReads) error {
 	version, record := a.Platform[execution.ObserveProperty]
 	if (a.Observed || record) && (version != execution.ObserveVersion || a.Platform[execution.NetworkProperty] != "") {
 		return fmt.Errorf("%s requires the local recorder platform and an offline action", a.Label)
 	}
-	if a.Changes || len(a.Prepared) != 0 {
-		return fmt.Errorf("%s requires worker support for in-place generation or services", a.Label)
+	if len(a.Prepared) != 0 && (!servicePlatform(a.Platform[execution.RunnerProperty]) || a.Told == nil) {
+		return fmt.Errorf("%s runs prepared service programs and requires a compatible remote worker", a.Label)
+	}
+	if a.Changes {
+		return fmt.Errorf("%s requires worker support for in-place generation", a.Label)
 	}
 	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
 	for k, v := range a.Platform {
+		if k == execution.RunnerProperty && servicePlatform(v) && a.Told != nil && !record {
+			continue
+		}
 		if k == execution.ObserveProperty {
 			continue
 		}
@@ -93,6 +112,20 @@ func (d *description) localAction(a execution.Action, request *repb.Action, host
 		})
 		if err != nil {
 			return fmt.Errorf("identify local executable %s: %w", host, err)
+		}
+		salt += ":" + hash
+	}
+	if servicePlatform(a.Platform[execution.RunnerProperty]) {
+		helper, err := confine.Services()
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.Label, err)
+		}
+		hash, err := hosts.hash(helper.Path, func(path string) (string, error) {
+			file, err := digest.NewFromFile(path)
+			return file.Hash, err
+		})
+		if err != nil {
+			return fmt.Errorf("identify service runner: %w", err)
 		}
 		salt += ":" + hash
 	}

@@ -11,7 +11,7 @@ import (
 // selective. Covering evaluations and services may introduce projects
 // outside the ordinary project graph, so plan those workspaces together.
 func requestedProjects(e *Evaluation, targets []string) map[model.ProjectRef]bool {
-	if len(targets) == 0 || e.Graph == nil || len(e.planning.assembly.started) > 0 {
+	if len(targets) == 0 || e.Graph == nil || len(e.planning.assembly.started) > 0 || len(applications(e.planning.assembly.tests)) > 0 {
 		return nil
 	}
 	for _, a := range e.Evaluations {
@@ -104,7 +104,28 @@ type deferredTests struct {
 	pending     map[model.Label]bool
 }
 
-func (d *deferredTests) reached(e *Evaluation) bool {
+func (d *deferredTests) reached(e *Evaluation, demand map[model.ProjectRef]bool) bool {
+	// A catalog input can resolve to an action from Analyze even when
+	// its project or a provider it needs still awaits planning.
+	if len(d.evaluations) > 0 {
+		outside := make(map[model.Label]bool)
+		for _, a := range e.Actions {
+			if !demand[model.NewProjectRef(a.Repository, a.ProjectRoot, a.Label.Plugin)] {
+				outside[a.Label] = true
+			}
+		}
+		for _, action := range e.Actions {
+			if !plainTest(action) {
+				continue
+			}
+			for _, need := range action.Needs {
+				if outside[need] {
+					d.pending[action.Label] = true
+					break
+				}
+			}
+		}
+	}
 	if len(d.pending) == 0 {
 		return false
 	}

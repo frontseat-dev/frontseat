@@ -38,7 +38,14 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		return execution.Action{}, err
 	}
 	programs := map[string]execution.Action{}
-	for _, service := range description.GetServices() {
+	var image string
+	if worker, ok := runner.Executor.(interface{ ServiceImage(bool) string }); ok {
+		image = worker.ServiceImage(stage.NativeWorker(&description, staged.Platform))
+	}
+	if description.Application != nil && image == "" {
+		return execution.Action{}, fmt.Errorf("test.application needs a worker with native application support")
+	}
+	for _, service := range stage.RuntimeEntries(&description) {
 		program, found := action.Beside.Programs[service.GetName()]
 		if !found {
 			continue
@@ -57,6 +64,9 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		prepared, err := stage.Program(ctx, snapshot, runner.Excerpts, program, tools, runner.Downloads, left, service.GetService().GetEnvironment())
 		if err != nil {
 			return execution.Action{}, err
+		}
+		if service != description.Application && image != "" {
+			prepared.Platform["container-image"] = image
 		}
 		programs[service.GetName()] = prepared
 	}

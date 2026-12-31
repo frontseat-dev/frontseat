@@ -29,6 +29,9 @@ message RunnerSandbox {
   // Routes are the ports of the services the test may reach, and no
   // others.
   repeated RunnerRoute routes = 2;
+  // The application under test runs on the test worker after services
+  // become ready. Its program has no container image.
+  RunnerService application = 3;
 }
 
 // RunnerService is one service of a runner sandbox.
@@ -50,6 +53,38 @@ message RunnerService {
   RunnerProgram program = 4;
   // Routes are the ports of other services this service may reach.
   repeated RunnerRoute routes = 5;
+  // Readiness applies to the service's existing ready checks.
+  ProbePolicy readiness = 6;
+  // Liveness continues until the attempt ends.
+  ProbePolicy liveness = 7;
+  // Live checks run in order under one shared deadline.
+  repeated frontseat.type.v1alpha1.ServiceReady live_checks = 8;
+  // Setup runs once after readiness and before this service is consumed.
+  RunnerSetup setup = 9;
+}
+
+// RunnerSetup selects either a command in the service or a one-shot image.
+message RunnerSetup {
+  // Command is an argument vector executed inside the ready service.
+  repeated string command = 1;
+  // Image is a digest-pinned image for a separate setup container.
+  string image = 2;
+  // Arguments replace the setup image's default arguments.
+  repeated string arguments = 3;
+  // Ports name the only service ports reachable by the setup image.
+  repeated string ports = 4;
+  // Timeout in seconds for this single attempt.
+  int32 timeout_seconds = 5;
+}
+
+// ProbePolicy bounds one round and consecutive failed rounds.
+message ProbePolicy {
+  // Minimum interval between round starts.
+  int32 period_seconds = 1;
+  // Maximum time for all checks in one round.
+  int32 timeout_seconds = 2;
+  // Consecutive failed rounds that end the attempt.
+  int32 failure_threshold = 3;
 }
 
 // RunnerRoute is one port of one service that a test or another service

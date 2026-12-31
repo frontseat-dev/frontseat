@@ -80,8 +80,17 @@ CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS = { value = "{% if tools['http:rust-std-was
 [tasks.build]
 description = "Build the CLI and WebAssembly plugins"
 run = [
-  "mkdir -p dist/bin",
-  "go build -ldflags='-s -w' -o dist/bin/frontseat ./cli/cmd/frontseat",
+  "mkdir -p dist/bin target",
+  "CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o target/bridge-$(go env GOARCH) ./common/runner/cmd/frontseat-services-bridge",
+  '''
+set -eu
+cli=cli/cmd/frontseat
+arch=$(go env GOARCH)
+overlay=$(mktemp target/overlay.XXXXXXXX)
+trap 'rm -f "$overlay"' EXIT
+printf '{"Replace":{"%s/bridge-linux":"target/bridge-%s"}}\n' "$cli" "$arch" > "$overlay"
+go build -overlay="$overlay" -tags=bundledbridge -ldflags='-s -w' -o dist/bin/frontseat "./$cli"
+''',
   'test "$(readlink dist/bin/fs)" = frontseat || { test ! -e dist/bin/fs && ln -s frontseat dist/bin/fs; }',
   "go run ./specs/cmd/prepare-modules -dist dist/plugins",
 ]

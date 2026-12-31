@@ -36,8 +36,241 @@ the recorded observations still hold and the outputs are available.
 Restarting the daemon clears these candidates. The storage service
 flushes exact results to disk on clean shutdown. Abrupt termination can
 lose recent entries. Actions with inputs overlapping their outputs use
-only the exact cache locally. Fixed roots, in-place generators and
-service tests require a compatible remote worker.
+only the exact cache locally. Fixed roots and in-place generators
+require a compatible remote worker.
+
+### Local container services
+
+An embedded test can use [container Resources](configuration.md) with
+digest-pinned images. Install the usual `frontseat` binary and plugins.
+On a cache miss the embedded worker starts another instance of the same
+executable to manage the service containers. Interrupting the CLI leaves
+the daemon's build running. The child removes the containers when the
+action ends or the daemon closes its pipe, including on daemon exit.
+The worker copies a Linux bridge into each service container. The container CPU
+architecture must match the build of Frontseat. Ordinary builds and
+tests without services need no container engine.
+
+The service process uses the Docker Engine API over a local Unix socket. It
+resolves the current Docker context with `docker context inspect`, including
+OrbStack contexts. An explicit `DOCKER_CONTEXT` takes precedence over
+`DOCKER_HOST`. With only `DOCKER_HOST` set, the service process uses it directly,
+so a compatible socket can be selected without installing the Docker CLI.
+Without either a context client or an explicit host it uses the default
+local socket. Restart the daemon after changing its environment. Pre-pull
+private images into the selected engine using your registry credentials.
+The service process can pull public images directly.
+
+A service declared with `program` runs in a Linux container too. The
+worker uses the pinned Debian base from the grid toolchain build. It
+copies each program's prepared inputs to a separate volume and starts
+the command in its declared working directory with the prepared environment.
+Only the ports granted to a dependent are mounted there. The test does
+not receive the programs' private input directories.
+
+On macOS the test command runs on the Mac. Use a Linux service image or
+prepare Linux executables for the container CPU, including any interpreters
+and native dependencies. A local build does not automatically cross-compile
+a program or replace macOS tools with Linux versions. If the service depends
+on native macOS outputs, run the build on a compatible Linux worker.
+Use `frontseat run` to start a development program directly on the Mac.
+
+On a cache miss Buildbarn stages the test. Each service starts as a
+non-root container with an isolated network namespace. The runner
+connects dependencies through private socket volumes and checks readiness
+in dependency order. The test runs as the local user and reaches its
+declared ports on IPv4 loopback. Treat the machine as trusted. Other local
+programs can reach these ports while the test runs. Tests sharing a port
+wait up to a minute for it. An unrelated program occupying that port can
+prevent the test from starting.
+
+The runner removes containers and anonymous volumes when the test finishes
+or is cancelled. Images remain in the engine. A cache hit starts no
+containers. For browser tests, declare a browser Resource and connect to
+the exported endpoint as in the [Playwright example](../plugins/playwright/README.md).
+The runner does not install a browser into the test's home directory.
+
+### Testing a native macOS application
+
+Declare the application under test in the Component's `catalog-info.yaml`.
+The embedded or native grid worker starts its service containers, gives their exported
+endpoints to the application, and waits for the application to be ready
+before starting the test. It stops the application and removes the containers
+when the attempt ends. A standalone application needs no container engine.
+
+This Playwright project uses a Swift executable built for the Mac at
+`bin/native-app`. The executable reads `BASE_URL`, fetches a greeting from
+the backend and serves it on loopback port 18184. The Component owns the
+program action. Its inputs are staged separately and contribute to the test
+cache key. Enable the Backstage, container and Playwright plugins.
+
+```yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: native-client}
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  dependsOn: [resource:backend]
+  frontseat:
+    actions:
+      serve:
+        kind: program
+        command: [bin/native-app]
+        inputs: [bin/native-app]
+    test:
+      application:
+        program: ":custom.serve"
+        ports: {http: 18184}
+        ready-timeout: 10s
+        ready: [{http: {port: http, path: /health, body: hello}}]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata: {name: backend}
+spec:
+  type: service
+  owner: team
+  frontseat:
+    service:
+      as: container
+      image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+      arguments: [sh, -ec, "echo hello > /tmp/index.html && exec httpd -f -p 18185 -h /tmp"]
+      ports: {http: 18185}
+      ready: [{http: {port: http, path: /, body: hello}}]
+      exports: {BASE_URL: "http://{host}:{port.http}"}
+      writable: [/tmp]
+```
+
+The test in `tests/greeter.spec.ts` can call the application directly.
+
+```typescript
+import { test, expect } from '@playwright/test';
+test('the worker started the native app', async ({ request }) => {
+ const response = await request.get("http://127.0.0.1:18184/");
+ expect(await response.text()).toContain('native: hello');
+});
+```
+
+Run `frontseat test //:playwright.test` on the Mac. The application runs as
+the worker's user, with the same access to the host as the test. Use trusted
+programs. The worker expects an executable for its own OS and CPU. This
+example assumes you have already compiled it. For remote execution, attach a [native worker](../grid/buildbarn/README.md#native-test-workers)
+of the matching OS and CPU. Supporting services still run in Linux containers.
+
+### Readiness and liveness
+
+An HTTP server might accept connections before it can serve requests.
+Use a readiness check to delay the test and dependent services. Add
+liveness checks when a running process might stop serving during the test.
+
+```yaml
+# Under spec.frontseat.service or spec.frontseat.test.application
+ports: {http: 8080}
+readiness:
+  checks:
+    - http: {port: http, path: /ready}
+  periodSeconds: 2
+  timeoutSeconds: 1
+  failureThreshold: 30
+liveness:
+  checks:
+    - http: {port: http, path: /live}
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+```
+
+The first readiness round starts immediately. Liveness starts one period
+after the test is released. A round runs its checks in order under one
+deadline. All must pass in that round. A successful round clears the
+failure count. A failed readiness threshold prevents startup. A failed
+liveness threshold stops the attempt and names the service and check.
+Frontseat never restarts a dependency during a test.
+
+Each block needs a nonempty `checks` list. The defaults for
+`periodSeconds`, `timeoutSeconds` and `failureThreshold` are 10, 10 and 3.
+Each takes a whole number from 1 to 3600. Periods are measured between
+round starts. A slow round finishes before the next starts. Existing
+`ready` and `ready-timeout` remain available together or with `liveness`.
+Choose either that startup syntax or `readiness`.
+
+### Service setup
+
+Use `spec.frontseat.service.setup` for a one-time operation such as seeding
+a database. The worker runs setup once per service in an uncached test
+attempt, after the service is ready and before starting its consumers.
+A cache hit starts nothing. A new attempt starts with a fresh service.
+Keep probes free of side effects because they run repeatedly.
+
+If the service image includes the tool and fixtures, give it an argument
+list. The executable runs inside the service container as the service user.
+This example assumes the database image contains the SQL file.
+
+```yaml
+setup:
+  command: [psql, -v, ON_ERROR_STOP=1, -f, /fixtures/users.sql]
+  timeoutSeconds: 30
+```
+
+For a separate tool, specify a digest-pinned image and the names of
+the service ports it needs. This example reads a page from a service
+whose port is named `http`. Replace the image and arguments with your
+migration tool when seeding data.
+
+```yaml
+setup:
+  container:
+    image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    ports: [http]
+    arguments: [wget, -qO-, "http://{host}:{port.http}/"]
+  timeoutSeconds: 30
+```
+
+The setup container keeps its image entrypoint. Optional `arguments`
+replace the image's default arguments. It receives only the named service
+ports on loopback and has its own temporary directory at `/tmp`. It runs
+as UID 10001 with a read-only root and does not inherit the service's
+environment, files or dependency routes. It must exit successfully before
+the test proceeds. The worker removes it and its private volumes.
+
+Choose exactly one mode. The timeout defaults to 30 seconds and accepts
+whole seconds from 1 to 3600. A nonzero exit or timeout fails the attempt
+without retrying setup. The error identifies the service and mode and
+omits arguments and output. The worker removes containers on failure and
+cancellation. Changes to external systems need their own cleanup strategy.
+On the grid, setup requires a [native-v2 worker](../grid/buildbarn/README.md#native-test-workers).
+
+### Testing a window
+
+A GUI application can use a command without opening a port. Here the
+program stages its own executable, which also accepts a mode that checks
+a window in the running app. The check exits zero once the window is
+visible. Supply the check with the program's inputs. The test framework
+drives the UI after readiness.
+
+```yaml
+# Under spec.frontseat
+actions:
+  serve:
+    kind: program
+    command: [bin/native-app]
+    inputs: [bin/native-app]
+test:
+  application:
+    program: ":custom.serve"
+    readiness:
+      checks: [{command: [bin/native-app, --check]}]
+      periodSeconds: 1
+      timeoutSeconds: 3
+      failureThreshold: 5
+```
+
+Use an interactive desktop session with the permissions your automation
+needs. Keep the app in the foreground process group. Launching through
+a desktop opener that exits immediately ends the attempt. The worker
+does not install a GUI driver or grant accessibility permissions.
 
 ### Local worker resources
 

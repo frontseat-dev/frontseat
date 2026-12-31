@@ -54,6 +54,10 @@ local runner(slot, properties=[]) = {
       },
       runners: [
         runner('plain'),
+        runner('services', [{ name: 'frontseat-runner', value: 'native-v1' }]),
+        runner('setup', [{ name: 'frontseat-runner', value: 'native-v2' }]) + {
+          endpoint: { address: 'unix://' + root + '/services.sock' },
+        },
         runner('egress', [{ name: 'network', value: 'egress' }]),
       ],
     },

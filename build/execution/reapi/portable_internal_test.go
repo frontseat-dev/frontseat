@@ -79,6 +79,14 @@ func TestServiceRunnerReceivesItsOwnSetup(t *testing.T) {
 	if err != nil || string(staged.Written[confine.ActionFile].Content) != string(setup) {
 		t.Fatalf("lost service setup: %v", err)
 	}
+	a.Prepared = map[string]execution.Action{".frontseat/runtime/app": {Told: setup}}
+	g := Grid{local: serviceRunner{}}
+	if !g.portable(a) || new(Grid).portable(a) {
+		t.Fatal("only the embedded test needs local setup")
+	}
+	if g.wireAction(a).PlatformMessage().GetProperties()[0].Value != execution.RunnerSandboxes {
+		t.Fatal("lost sandbox platform")
+	}
 }
 
 func TestFailedLaunchCannotReportNoTests(t *testing.T) {
@@ -169,5 +177,23 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 	a.Platform["OSFamily"] = "linux"
 	if len(g.wireCommand(a).Arguments) != len(a.Arguments)+2 {
 		t.Fatal("marked Linux command")
+	}
+}
+
+type serviceRunner struct{ LocalRunner }
+
+func TestNativeAndEmbeddedWorkersSupplyTheLocalServiceImage(t *testing.T) {
+	local := Grid{local: serviceRunner{}}
+	if local.ServiceImage(false) == "" || new(Grid).ServiceImage(false) != "" || new(Grid).ServiceImage(true) != local.ServiceImage(true) {
+		t.Fatal("incorrect service image selection")
+	}
+}
+
+func TestNativeWorkerUsesPortableTestSetup(t *testing.T) {
+	a := execution.Action{Arguments: []string{"test"}, Told: []byte("setup"), Platform: map[string]string{execution.RunnerProperty: "native-v1"}, Prepared: map[string]execution.Action{"app": {}}}
+	for _, g := range []*Grid{{}, {local: serviceRunner{}}} {
+		if !g.portable(a) || g.wireAction(a).Arguments[0] != "/bin/sh" {
+			t.Fatal("native worker received a bare test command")
+		}
 	}
 }

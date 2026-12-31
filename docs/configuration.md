@@ -266,6 +266,12 @@ for that repository. The files of another repository's project it is
 handed, and an artifact or a generated source given to it, are in its
 own project, where its tool looks for them.
 
+On embedded and native grid workers, `test.application` selects one native `program`
+owned by the Component. Declare its TCP or HTTP ports and checks, or use a command to check a window.
+You can set `ready-timeout` and additional `environment` values. The program
+receives the service endpoints exported to the test. Its environment cannot
+override those exports. See [Testing a native macOS application](build-settings.md#testing-a-native-macos-application).
+
 ### `generated`
 
 What the Component that owns a generated directory says of it. A
@@ -449,6 +455,9 @@ one of the two is written.
 | `environment` | both | map of name to text | `{}` | Variables it is started with, filled in as `arguments` is. |
 | `ports` | both | map of name to whole number | the plugin's | The ports it listens on, 1 to 65535, each under a name of lower-case letters, digits and dashes. At least one. |
 | `ready` | both | list of checks | the plugin's | When it is ready. At least one check, each one of `port: <name>`, `http: {port, path, body}` (`body` a regular expression) or `command: [...]`, whose arguments are filled in as `arguments` is. |
+| `setup` | both | one command or container | absent | Runs once after readiness, before consumers start. See [service setup](build-settings.md#service-setup). |
+| `readiness` | both | probe block | absent | Require all checks in one startup round. Replaces `ready` and `ready-timeout`. |
+| `liveness` | both | probe block | absent | Stop a running test on consecutive failed rounds. See [probe timing and examples](build-settings.md#readiness-and-liveness). |
 | `ready-timeout` | both | a length of time, as Go writes one (`90s`, `2m`, `1h`) | `2m` | How long it is given to be ready. In whole seconds, more than zero, at most `1h`. |
 | `exports` | Resource | map of name to text | the plugin's | Variables each test given the service is told, with `{host}` and `{port.<name>}` filled in. |
 | `apis` | Component | map of API to `{port, exports}` | | For each API the Component provides, written as a reference is (`orders-api`, `api:orders-api` or `api:<namespace>/orders-api`; the kind is `api` where none is written): the port it is served on, and the variables a test that consumes that API is told. |

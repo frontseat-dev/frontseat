@@ -18,7 +18,8 @@ const setupFile = ".frontseat/action.sh"
 func (g *Grid) portable(a execution.Action) bool {
 	// The upstream runner executes the command verbatim on either
 	// filesystem. A service runner owns setup in its prepared roots.
-	return a.Told != nil && len(a.Prepared) == 0 && a.Platform[execution.RunnerProperty] == ""
+	platform := a.Platform[execution.RunnerProperty]
+	return a.Told != nil && (platform == "" && len(a.Prepared) == 0 || platform == execution.RunnerNative || platform == execution.RunnerSetup || g.local != nil && platform == execution.RunnerSandboxes)
 }
 
 func (g *Grid) wireCommand(a execution.Action) *repb.Command {

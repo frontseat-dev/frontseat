@@ -53,3 +53,28 @@ test("invalid registries fail before pnpm runs without printing secrets", t => {
     }
     assert.equal(run({}, "--offline").status, 1);
 });
+
+test("macOS reads the fetched SQLite store without creating WAL files during offline install", t => {
+    const run = fixture(t);
+    const option = "--config.frozen-store=true";
+    const online = run({}, "--ignore-scripts");
+    assert.equal(online.status, 0, online.stderr);
+    assert.ok(!online.stdout.includes(option));
+    const offline = run({}, "--offline", "--frozen-lockfile");
+    assert.equal(offline.status, 0, offline.stderr);
+    assert.equal(offline.stdout.split("\n").includes(option), process.platform === "darwin");
+});
+
+test("a macOS standalone pnpm uses its own module even when its binary aliases pnpx", t => {
+    const cwd = fs.mkdtempSync(join(tmpdir(), "pnpm-alias-"));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    fs.mkdirSync(join(cwd, "dist"));
+    fs.writeFileSync(join(cwd, "pnpm"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+    fs.linkSync(join(cwd, "pnpm"), join(cwd, "pnpx"));
+    fs.writeFileSync(join(cwd, "dist/pnpm.mjs"), "console.log(process.argv[2])");
+    const result = spawnSync(process.execPath, ["--input-type=commonjs", "-e",
+        'Object.defineProperty(process, "platform", {value:"darwin"});' + launch,
+        "install", "--cache-dir", ".pnpm-cache"], { cwd, encoding: "utf8", env: { PATH: cwd } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "install");
+});

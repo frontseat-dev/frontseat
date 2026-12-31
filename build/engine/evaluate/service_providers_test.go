@@ -50,7 +50,7 @@ func TestAnInverseResourceRelationCannotStartItForAComponent(t *testing.T) {
 			descriptors[1].Relations = []catalog.DeclaredRelation{{Type: "dependencyOf", InverseType: "dependsOn", Target: component}}
 		}
 		out := serviceCatalog(t, component, descriptors)
-		if err := services(&out, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}, noneWaiting); err != nil {
+		if err := services(&out, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}, nil, noneWaiting); err != nil {
 			t.Fatal(err)
 		}
 		if direct && out.Actions[0].Beside == nil {

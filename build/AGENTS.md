@@ -276,6 +276,7 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 | A project with evaluations that generates source was admitted again once planned with the claims it had been admitted with already, and its planning was refused for two claims of one directory. | The project's claims go before it is admitted again (`TestEveryEvaluationIsGivenEveryClaimOfTheWorkspaceOnce`, which holds every evaluation, a further one among them, to every claim once). |
 | A generator reading a checked-in schema from another project could not supply a module evaluation. | Each planning round stages its generator’s selected sources. Providers must resolve in the same repository during analysis and supply no generated files or artifacts (`TestAGeneratorCanReadCheckedInSourcesBeforePlanning`). |
 | Which actions read a refused generator's region, and which projects a build reads of an in-place generator, were worked out from what patterns name before their first wildcard: ten reviews each found another selection it got wrong (a pattern of projects' directories, a later exclusion, a file named from the root, a test's own inputs), some passing a build over stale generated source and some failing a valid one. Found by review. | A refused generator fails every run that selects anything of its repository (`refusedRepositories`, `TestARefusedGeneratorFailsEveryBuildOfItsRepository`, its controls another repository and `.frontseatignore`), and which projects read an in-place generator is read of the checkout's files during evaluation (`readersOfInPlace`, `Action.ReadBy`), asked after the command's own filters (`BuildPlan.Verify`; `TestABuildHoldsAnInPlaceGeneratorWhoseFileItReadsByAPatternOfDirectories`, `TestABuildThatLeavesOutTheFileAnInPlaceGeneratorWritesDoesNotRunIt`). |
+| An unrelated test failed because a deferred or failed project’s action selected an installation after planning cleared its requirements. | Skip handoffs for ordinary actions of projects whose interfaces planning withheld. Evaluations still use Analyze and a completed Plan must declare each selected dependency (`TestAnAnalyzedActionOfAnUnplannedProject`). A selected test that reads an action already declared by Analyze brings its producer into planning too (`TestTargetedPlanningResolvesCatalogInputsForReachedTests`). |
 | A build failed on any project whose evaluation failed, whatever it pointed at: a lint of a malformed schema never ran, the generator that failed before the module it writes into could be planned failing the build first. | A failed evaluation, or a producer that failed before planning, fails only what reaches its project through its actions or a requirement (`reachingUnplanned`, `ReachesUnplanned`, `NeedsUnplanned`), a build, a run and a release alike (`TestAnEvaluationThatFailedFailsOnlyWhatReachesItsProject`, `TestAnEvaluationThatFailsFailsOnlyABuildThatReachesIt`, `TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName`, and the stack specs of `specs/build/unplanned_test.go`), what reaches it the control of each. |
 | What a run of a program or a release plans counted the plugins asked to find each project and not those asked to plan it, as a build counts both. | The planner counts each Plan it asks (`TestWhatIsPlannedForARunCountsThePlansItAsked`). |
 | A workspace whose kept answers were more than a daemon's limits (34.7 MB against 12 MiB, frontseat-enterprise's 97 evaluations) had its evaluation and plan let go of after every request, and was evaluated and planned again for each: 35 s a build in which nothing changed. Planning it was quadratic besides: each action given the whole repository looked through every other action's places, each computed again and its duplicates found by a search of those before it, 5,410 of them for each Go module's gathering, and doublestar validated a pattern again for every path it did not match. Measured by traces and profiles, not guessed. | The limits let go of answers nothing kept rests on, never the evaluation or a plan kept of it (`enforceRetention`; `TestAnEvaluatedWorkspaceOverWhatADaemonKeepsIsKeptForItsNextBuild`, of 13 MB kept); what the actions leave is read once into an index (`placesLeftOf`, held to the pairwise reading by `TestShadowingReadOfAnIndexIsShadowingReadPairByPair`, and budgeted by `TestBudgetOfShadowingAWorkspaceOfManyPlaces`); a pattern is validated once (`pattern.matches`, `TestAPatternValidatedOnceMatchesWhatMatchSays`). |
@@ -285,6 +286,61 @@ Intermediate plans can still have unresolved dependencies. Check the final provi
 | A kept plan ran and staged every evaluation again for every request, each given the whole repository, though nothing in the workspace had changed: 15.75 s of staging a no-op, summed. | A kept plan's evaluations are held to what the snapshot held once they had all run and passed (`source.Holding`, the keeper's evidence: the same listed files with matching inputs, each unsettled listed read checked again by content; `TestASnapshotHoldsWhatAnEarlierHeldUntilAnythingItReadChanges`, `TestUnsettledListedReadRechecksOnlyItsOwnContent`, `TestUnsettledUnlistedReadsAndWritesPreventHolding`), and run again only where it holds otherwise (`keptPlanning.holds`; `TestAnEvaluatedWorkspaceOverWhatADaemonKeepsIsKeptForItsNextBuild`, whose control changes a file only what is given the whole repository reads, `TestBudgetOfAnEvaluatedWorkspaceUnchanged`). |
 
 ## Execution, confinement and programs
+
+- A service with setup requires a setup-capable worker. Run its command
+  once after readiness, waiting for the original exec ID to finish. Give
+  a separate setup image only the requested service ports and keep it in
+  the attempt's cleanup budget until removal succeeds. Held by
+  `TestServiceSetupSelectsOneMode`, `TestSetupArgumentsUseOnlyGrantedPorts`,
+  `TestSetupRequiresCapableWorker`, `TestInvalidSetupIsRejectedBeforeLaunch`,
+  `TestOneTimeSetup`, `TestFailedSetupBlocksConsumers` and
+  `TestCancelledSetupRetainsCleanupOwnership`.
+
+- Native tests need an explicit worker queue, the same staged command on
+  both paths and a private build directory. A timed-out command must end
+  before another probe starts. Report exhausted probes as failed
+  preconditions so the client never retries the entire test. Held by `TestDarwinServiceUsesNativeQueue`,
+  `TestNativeWorkerUsesPortableTestSetup`,
+  `TestNativeWorkerRejectsInputOutsideItsBuildDirectory`,
+  `TestWindowReadinessNeedsNoPort`, `TestProbeBlocks`,
+  `TestNativeWindowProbeUsesApplicationEnvironment`,
+  `TestReadinessRequiresAllChecksInOneRound`,
+  `TestLivenessCountsConsecutiveFailures`,
+  `TestProbeFailureReachesTheClientWithoutAnExitStatus` and
+  `TestTimedOutCommandCannotOverlapTheNextRound`.
+
+- The embedded worker starts the Component's `test.application` in its own
+  root, preserving the program alias. Its ports and service routes share
+  reservations until cleanup, including when the daemon disconnects.
+  Supporting services stay in containers. Held by
+  `TestNativeTestApplicationSelectsAProgram`,
+  `TestNativeApplicationHasItsOwnRootWithoutAnImage`,
+  `TestNativeApplicationKeepsItsProgramAlias`,
+  `TestNativeApplicationCannotListenOnARoutedPort`,
+  `TestNativePortReservationCoversRoutesAndApplication` and
+  `TestNativeApplicationReadinessAndCleanup`.
+
+Embedded tests previously refused prepared services. Use a private
+Linux volume for each program, check its image and API, and mount only
+the granted endpoint sockets. Validate all grants before sharing a
+listener. Check links through the prepared root. Covered by
+`TestNativeAndEmbeddedWorkersSupplyTheLocalServiceImage`,
+`TestPreparedServiceRunsInItsOwnContainer`,
+`TestProgramRequiresItsOwnRootImageAndAPI`,
+`TestOnlyTheGrantedServiceSocketIsMounted`,
+`TestTwoAPIsSharingAnEndpointUseOneListener`,
+`TestServiceLinksStayInsideTheirOwnRoot` and
+`TestAMacServiceBinaryMustBeBuiltForLinux`.
+
+An installed CLI once needed a second host executable alongside it to
+run service tests. Start the same executable for cleanup even when the
+daemon exits, held by `TestServicesUseTheRunningExecutable`.
+
+The embedded worker refused tests declaring container Resources before
+Buildbarn could start them. Keep local test setup separate from remote
+setup and tie container lifetime to the staged Buildbarn run. Covered by
+`TestServiceRunnerReceivesItsOwnSetup`,
+`TestServiceRunnerFollowsBuildbarnRun` and `TestContainerResource`.
 
 | The mistake | The check |
 |---|---|

@@ -63,7 +63,7 @@ var policies = []policy{
 	{"cli/internal/ui/**", []string{"sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/ui/**"}},
 	// The binary is a thin main over the commands, which are the command
 	// line's own (cli/internal/cmd).
-	{"cli/cmd/frontseat", []string{"cli/internal/cmd", "core/telemetry"}},
+	{"cli/cmd/frontseat", []string{"build/grid/embedded", "cli/internal/cmd", "core/telemetry", "common/confine", "common/runner/services", "common/runner/servicebridge"}},
 
 	{"cli/internal/cmd", []string{"sdk/go/rules", "sdk/go/buildclient", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "cli/internal/machine", "cli/internal/ui/**", "core/telemetry", "core/plain", "build/daemon/lifecycle"}},
 	{"core/telemetry", []string{}},
@@ -92,6 +92,9 @@ var policies = []policy{
 	// its shape alone, for whoever writes it and whoever reads it.
 	{"common/record/buildfile", []string{"common/record/records"}},
 	// What a test service is held to: one check, for the daemon and the grid's runner.
+	{"common/runner/services", []string{"core/lockfile", "common/runner/servicebridge", "common/confine", "core/image", "common/runner/runnerapi/**", "common/runner/testservice", "sdk/go/api/**", "sdk/go/entity"}},
+	{"common/runner/servicebridge", []string{"common/confine"}},
+	{"common/runner/cmd/frontseat-services-bridge", []string{"common/runner/servicebridge"}},
 	{"common/runner/testservice", []string{"sdk/go/api/**", "sdk/go/entity", "core/image", "core/plain"}},
 	// The service reads the directory and delegates actions to execution.
 	{"build/daemon/service", []string{"build/execution/cache", "sdk/go/rules", "sdk/go/api/**", "sdk/go/entity", "sdk/go/enum", "core/poll", "build/engine/pluginapi/**", "build/execution/publish", "build/execution/tools", "core/telemetry", "build/daemon/service", "build/engine/evaluate", "build/engine/graph", "build/engine/plan", "build/engine/release", "build/engine/source", "build/execution", "build/execution/access", "build/execution/download", "build/execution/program", "build/execution/run", "build/engine/history", "build/engine/model", "build/engine/wire", "build/engine/pluginhost", "common/record", "common/vcs", "build/daemon/directory", "common/record/manifest", "core/page", "core/refusal"}},

@@ -18,6 +18,7 @@ import (
 // keep the catalog's existing scope. Commands and test selection belong to
 // the plugin. Tools name the repository's mise pins, never versions.
 type TestRuntime struct {
+	Application *Service
 	// Repository is the repository it is written in; File the catalog
 	// file, relative to it.
 	Repository, File, Directory string
@@ -32,7 +33,7 @@ func readTestRuntime(file place, directory string, ref entity.Ref, node *yaml.No
 		return TestRuntime{}, file.at(line, format, args...)
 	}
 	if node.Kind != yaml.MappingNode {
-		return wrong(node.Line, "spec.frontseat.test is a map of inputs, inputsByAction, tools and environment")
+		return wrong(node.Line, "spec.frontseat.test is a map of application, inputs, inputsByAction, tools and environment")
 	}
 	if err := componentOnly(ref, node, "spec.frontseat.test"); err != nil {
 		return TestRuntime{}, file.in(err)
@@ -41,6 +42,22 @@ func readTestRuntime(file place, directory string, ref entity.Ref, node *yaml.No
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, said := node.Content[i], node.Content[i+1]
 		switch key.Value {
+		case "application":
+			if said.Kind != yaml.MappingNode {
+				return wrong(said.Line, "test.application must select a program")
+			}
+			for j := 0; j < len(said.Content); j += 2 {
+				switch said.Content[j].Value {
+				case "program", "ports", "ready", "ready-timeout", "environment", "readiness", "liveness":
+				default:
+					return wrong(said.Content[j].Line, "test.application takes no key %s", said.Content[j].Value)
+				}
+			}
+			app, err := readProgramOrService(file, directory, ref, said, testservice.Application)
+			if err != nil {
+				return TestRuntime{}, err
+			}
+			out.Application = &app
 		case "inputs", "tools":
 			items, err := testList(key.Value, said)
 			if err != nil {
@@ -84,7 +101,7 @@ func readTestRuntime(file place, directory string, ref entity.Ref, node *yaml.No
 				out.Environment[name.Value] = value
 			}
 		default:
-			return TestRuntime{}, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "spec.frontseat.test takes no key " + key.Value, Help: "it takes inputs, inputsByAction, tools and environment"}
+			return TestRuntime{}, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: "spec.frontseat.test takes no key " + key.Value, Help: "it takes application, inputs, inputsByAction, tools and environment"}
 		}
 	}
 	return out, nil
