@@ -88,6 +88,10 @@ var errNoGrid = errors.New("the workspace's projects ask their own tools what th
 // again, succeeds and leaves the same; what
 // is selected of it is kept for the request it was selected for.
 type keptPlanning struct {
+	// Only plans with conditional evaluations depend on the request.
+	conditional   bool
+	kind          projectionKind
+	filtered      bool
 	targets, only []string
 	// selected says what was planned was selected of for targets and
 	// only, and selectedFor that it was for a build, held to what
@@ -163,7 +167,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	// evaluations, an exact partial plan can still answer the request.
 	for _, slot := range [...]pluginRoot{wholeRoot, targetRoot} {
 		kept := p.reached[slot]
-		if kept == nil {
+		if kept == nil || !kept.matches(mode, targets, only) {
 			continue
 		}
 		var narrow []string
@@ -238,8 +242,8 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	answers := &retainedAsking{Answers: p.answers, observed: &trackedSource{}}
 	planner := newPlanner(src, p.plugins, answers, &e, tracing)
 	planner.universe = &universe
+	planner.mode, planner.targets, planner.only = mode, targets, only
 	if mode.targeted {
-		planner.targets = targets
 		planner.demand = requestedProjects(&e, targets)
 	}
 	reads, err := planner.planned(ctx)
@@ -252,6 +256,12 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	work.Again += measured.Again
 	if err != nil {
 		return retainedResult{}, nil, false, err
+	}
+	if planner.active != nil {
+		traced.conditional, traced.kind, traced.filtered = true, mode.kind, mode.filter != nil
+		if !build {
+			traced.targets, traced.only = slices.Clone(targets), slices.Clone(only)
+		}
 	}
 	traced.rested, traced.generated = answers.rested, plan.CloneGenerated(e.Generated)
 	for _, call := range reads {

@@ -261,11 +261,16 @@ impl Files {
                 .ancestors()
                 .any(|p| p.to_str().is_some_and(|p| leaves.contains(p)))
         };
+        let root = if action.is_shared_build() {
+            ""
+        } else {
+            &project.root
+        };
         self.0
             .keys()
             .filter(|file| repository.is_none() || !excluded(file))
             .filter(|file| {
-                glob::listed(&project.root, file, &selecting)
+                glob::listed(root, file, &selecting)
                     || repository
                         .as_ref()
                         .is_some_and(|patterns| glob::listed("", file, patterns))
@@ -1346,6 +1351,22 @@ mod tests {
     /// lists of it, beyond its project and beneath no directory whose
     /// name begins with a dot. The control: one given its project's
     /// files alone.
+    #[test]
+    fn shared_build_sources_start_at_the_repository_root() {
+        let files = Files::new().with("lib.rs", "").with("app/lib.rs", "");
+        let project = frontseat_plugin::Project {
+            root: "app".into(),
+            ..Default::default()
+        };
+        let action = frontseat_plugin::Action::shared_build(
+            "compile/lib",
+            frontseat_plugin::Command::new(["true"]),
+            ["~/lib"],
+        )
+        .inputs([frontseat_plugin::Input::source("lib.rs")]);
+        assert_eq!(files.selected(&project, &action), ["lib.rs"]);
+    }
+
     #[test]
     fn an_action_given_the_whole_repository_selects_what_the_host_lists() {
         let files = Files::new()

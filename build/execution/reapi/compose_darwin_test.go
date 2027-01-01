@@ -34,7 +34,7 @@ cat read`)
 			case "egress":
 				a.Platform[execution.NetworkProperty] = execution.Egress
 			case "observe":
-				a.Platform = execution.Recorded(a.Platform)
+				a.Platform = execution.Recorded(a.Platform, execution.WorkerRoot(a.Platform))
 				a.Observed = true
 			}
 			for _, step := range []struct {

@@ -10,19 +10,22 @@ import (
 
 // ResolveInputs expands named input sets after applying the shared cycle checks.
 func ResolveInputs(inputs []*pluginv1.Input, sets map[string][]*pluginv1.Input) ([]*pluginv1.Input, error) {
-	return resolve(inputs, sets, nil)
+	var path [8]string
+	out, err := resolve(inputs, sets, path[:0], nil)
+	if len(out) == 0 {
+		return nil, err
+	}
+	return out, err
 }
 
-// GeneratedInputs retains the selections that explicitly accept generated
-// source. Their union is intersected with the final resolved input patterns;
-// sibling snapshot-only selections never widen it.
-func GeneratedInputs(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSet) ([]pattern.Selection, error) {
-	raw := make(map[string][]*pluginv1.Input, len(sets))
-	for name, set := range sets {
-		raw[name] = set.GetInputs()
-	}
-	if _, err := ResolveInputs(inputs, raw); err != nil {
-		return nil, err
+// ResolveSelections validates and expands inputs once, retaining the scopes
+// that explicitly accept generated source. A snapshot-only sibling must
+// never widen these scopes. As for Takings, raw must contain precisely
+// the inputs of each declaration in sets, indexed by the same name.
+func ResolveSelections(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSet, raw map[string][]*pluginv1.Input) ([]*pluginv1.Input, []pattern.Selection, error) {
+	resolved, err := ResolveInputs(inputs, raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	var selections []pattern.Selection
 	var visit func([]*pluginv1.Input, pattern.Selection) error
@@ -33,6 +36,12 @@ func GeneratedInputs(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSe
 				continue
 			}
 			set := sets[name]
+			// A snapshot-only leaf cannot contribute a generated scope.
+			if !set.GetAcceptsGenerated() && !slices.ContainsFunc(set.GetInputs(), func(in *pluginv1.Input) bool {
+				return in.GetInputSet() != ""
+			}) {
+				continue
+			}
 			scopes, err := within(set, raw, enclosing)
 			if err != nil {
 				return err
@@ -45,24 +54,29 @@ func GeneratedInputs(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSe
 		}
 		return nil
 	}
-	err := visit(inputs, nil)
-	return selections, err
+	err = visit(inputs, nil)
+	return resolved, selections, err
 }
 
 // within is what a set selects, within the selections that enclose it.
 func within(set *pluginv1.InputSet, raw map[string][]*pluginv1.Input, enclosing pattern.Selection) (pattern.Selection, error) {
-	resolved, err := ResolveInputs(set.GetInputs(), raw)
+	var buf [16]*pluginv1.Input
+	var path [8]string
+	resolved, err := resolve(set.GetInputs(), raw, path[:0], buf[:0])
 	if err != nil {
 		return nil, err
 	}
 	patterns, _ := SplitInputs(resolved)
-	return append(slices.Clone(enclosing), patterns), nil
+	scopes := make(pattern.Selection, len(enclosing)+1)
+	copy(scopes, enclosing)
+	scopes[len(enclosing)] = patterns
+	return scopes, nil
 }
 
 // resolve replaces input-set selections with their contents, preserving the
 // kinds of every other input. Source patterns never become references.
-func resolve(inputs []*pluginv1.Input, sets map[string][]*pluginv1.Input, within []string) ([]*pluginv1.Input, error) {
-	var out []*pluginv1.Input
+func resolve(inputs []*pluginv1.Input, sets map[string][]*pluginv1.Input, within []string, out []*pluginv1.Input) ([]*pluginv1.Input, error) {
+	out = slices.Grow(out, len(inputs))
 	for _, input := range inputs {
 		_, isSet := input.GetKind().(*pluginv1.Input_InputSet)
 		if !isSet {
@@ -77,11 +91,11 @@ func resolve(inputs []*pluginv1.Input, sets map[string][]*pluginv1.Input, within
 		if slices.Contains(within, name) {
 			return nil, fmt.Errorf("the input set %q reads itself", name)
 		}
-		resolved, err := resolve(set, sets, append(within, name))
+		var err error
+		out, err = resolve(set, sets, append(within, name), out)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, resolved...)
 	}
 	return out, nil
 }

@@ -83,12 +83,13 @@ type Config struct {
 
 // Grid is a grid a daemon runs its actions on.
 type Grid struct {
-	address string
-	disk    *outputCache
-	local   LocalRunner
-	hosts   hostReads
-	uploads uploads
-	client  *client.Client
+	prioritizeSetup bool
+	address         string
+	disk            *outputCache
+	local           LocalRunner
+	hosts           hostReads
+	uploads         uploads
+	client          *client.Client
 	// reads are the other instances an action is looked up in, in order,
 	// after the client's own.
 	reads []string
@@ -165,8 +166,19 @@ func Dial(ctx context.Context, config Config) (*Grid, error) {
 	// and a digest remembered by a file's path would be sent for the file
 	// after it changed: the build would be of source that is no longer
 	// there.
-	return &Grid{address: config.Address, client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads)), batchAtMost: capabilities.GetCacheCapabilities().GetMaxBatchTotalSizeBytes()}, nil
+	g := &Grid{address: config.Address, client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads)), batchAtMost: capabilities.GetCacheCapabilities().GetMaxBatchTotalSizeBytes()}
+	for _, r := range capabilities.GetExecutionCapabilities().GetExecutionPriorityCapabilities().GetPriorities() {
+		if r != nil && r.MinPriority <= setupPriority && setupPriority <= r.MaxPriority {
+			g.prioritizeSetup = true
+			break
+		}
+	}
+	return g, nil
 }
+
+// REAPI uses lower numbers for higher priority. Request one step above
+// the default so shared prerequisites can unblock their consumers.
+const setupPriority = -1
 
 // nothing is the digest of bytes that are no Action message, and so of
 // no action any instance kept: what an instance answers for it says
@@ -528,7 +540,7 @@ func (g *Grid) execute(ctx context.Context, action execution.Action, made descri
 					"frontseat-cpu", strconv.FormatInt(action.CPU, 10),
 					"frontseat-memory-bytes", strconv.FormatInt(action.MemoryBytes, 10))
 			}
-			done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
+			done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh, action.SharedSetup)
 		}
 		telemetry.End(ran, err)
 		if err != nil {
@@ -845,12 +857,16 @@ func digestOf(given *repb.Digest) (digest.Digest, bool) {
 // sent skip_cache_lookup, and a grid that answers it from its cache all
 // the same (cached_result) is refused: what a release ships is made for
 // it.
-func (g *Grid) run(ctx context.Context, label string, action digest.Digest, fresh bool) (*repb.ActionResult, bool, error) {
-	operation, err := g.client.ExecuteAndWait(ctx, &repb.ExecuteRequest{
+func (g *Grid) run(ctx context.Context, label string, action digest.Digest, fresh, sharedSetup bool) (*repb.ActionResult, bool, error) {
+	request := &repb.ExecuteRequest{
 		InstanceName:    g.client.InstanceName,
 		ActionDigest:    action.ToProto(),
 		SkipCacheLookup: fresh,
-	})
+	}
+	if sharedSetup && g.prioritizeSetup {
+		request.ExecutionPolicy = &repb.ExecutionPolicy{Priority: setupPriority}
+	}
+	operation, err := g.client.ExecuteAndWait(ctx, request)
 	if err != nil {
 		// A grid may say in the call itself, before any operation, that it
 		// no longer holds something the action was handed, as it may in

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/source"
@@ -181,6 +182,10 @@ func (g *outputGrid) Prepare(_ context.Context, a execution.Action) (execution.P
 	}
 	key := a.Label + fmt.Sprint(a.Held)
 	var result execution.Result
+	if a.Label == "//:x.compile/sdk" {
+		key += g.library
+		result.Outputs = map[string]execution.Held{".frontseat/home/lib": file(g.library)}
+	}
 	if a.Label == "//:x.lint" {
 		result.Stderr = []byte(g.warning)
 	}
@@ -413,5 +418,40 @@ func TestReplacingOneCachedAnswerKeepsIndependentReplay(t *testing.T) {
 	next := run()
 	if next.keys[0] == first.keys[0] || next.keys[1] != first.keys[1] {
 		t.Fatal("replacement replayed or independent evidence discarded")
+	}
+}
+
+func TestSharedBuildReplaysOnlyUntilItsRepositoryInputChanges(t *testing.T) {
+	root := t.TempDir()
+	testpins.Go(t, root)
+	producer := model.Label{Plugin: "x", Name: "compile/sdk"}
+	consumer := model.Label{Path: "app", Plugin: "x", Name: "compile"}
+	actions := []plan.Action{
+		{Label: producer, Sources: []pattern.Group{{Patterns: []string{"sdk.rs"}, Committed: true}}, Declared: &pluginv1.Action{Name: producer.Name, Command: &pluginv1.Command{Arguments: []string{"build"}}, Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}, Outputs: []*pluginv1.Output{{Path: "~/lib"}}}},
+		{Label: consumer, ProjectRoot: "app", Needs: []model.Label{producer}, Reads: []plan.Read{{From: producer}}, Declared: &pluginv1.Action{Name: consumer.Name, Command: &pluginv1.Command{Arguments: []string{"link"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}},
+	}
+	grid := &outputGrid{executed: make(chan string, 6)}
+	r := Runner{Selection: checkedSelection(t, actions), Staging: new(Staging), Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform()}
+	keeper := new(source.Keeper)
+	for _, edit := range []struct {
+		file, value string
+		want        int
+	}{{"sdk.rs", "one", 2}, {"other", "other", 0}, {"sdk.rs", "two", 2}} {
+		if edit.file == "sdk.rs" {
+			grid.library = edit.value
+		}
+		if err := os.WriteFile(filepath.Join(root, edit.file), []byte(edit.value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := sourcetest.Existing(t, keeper, root)
+		if err := r.Run(t.Context(), snapshot, actions, told(make(chan buildv1.Outcome, 2))); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(grid.executed); got != edit.want {
+			t.Fatalf("after writing %s=%s ran %d actions, want %d", edit.file, edit.value, got, edit.want)
+		}
+		for len(grid.executed) > 0 {
+			<-grid.executed
+		}
 	}
 }

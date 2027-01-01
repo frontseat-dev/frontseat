@@ -54,7 +54,7 @@ local slots = ['observe', 'observe-2', 'observe-3', 'observe-4', 'changes'];
       maximumFilePoolFileCount: 1000000,
       maximumFilePoolSizeBytes: quota,
       recordInputRootAccesses: true,
-      platform: common.offline,
+      platform: common.recording,
       workerId: common.workerId('compose', slot, import '/host.json'),
     }],
   } for slot in slots],

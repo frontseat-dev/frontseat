@@ -17,6 +17,16 @@ or host imports of its own.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
+ABI 60 lets Plan defer a follow-up evaluation with `Evaluate.when_selected`.
+Its names refer to build or package actions of the same project. Selecting
+one directly or as a dependency runs the evaluation and supplies its result
+to Plan. A graph query uses the initial plan.
+
+ABI 60 allows Analyze and Plan to declare shared builds with literal
+repository source paths and named shared action dependencies. All declarations
+of one shared label must agree, including their inputs. Shared fetches remain
+independent of repository files.
+
 ABI 59 gives each `FileExcerpt` a choice of inline content or the name
 of an embedded provider declared in `DescribeResponse.metadata`. The host
 runs that WASI command with arguments `<name> --excerpt` on the original
@@ -85,7 +95,7 @@ its inputs are unchanged. An older host could reuse a stale audit result.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 59. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 60. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -640,13 +650,13 @@ the import configuration a compiler is given for one package, or what a
 shared fetch is told of the lock entry it fetches. Only a build, a
 package, a check with no fix, a fresh fetch, a shared fetch and what publishes are told files.
 
-A shared build (ABI 36) is a step of a build that belongs to no
-project, as a shared fetch is a fetch that belongs to none: it reads no
-source and nothing another action left, runs its command with its
-tools in a directory of its own, and is one action, by one key,
-whichever project of the repository declared it, so a run makes it
-once. Unlike a shared fetch it reaches no network. It runs only where an
-action the run asked for reads what it leaves, by its name.
+A shared build belongs to the repository. It runs offline at the
+repository root with its declared tools. It may select individual files
+by literal repository-relative source paths and consume outputs by the
+name of another shared action declared by the same plugin in that project.
+It cannot use project input sets or project-local outputs. The host
+runs it once when a selected consumer needs it. Declarations of the same
+label must agree across projects and planning rounds.
 
 ## What a project ships
 

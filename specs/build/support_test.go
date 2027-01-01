@@ -2091,7 +2091,7 @@ func (b *Build) diagnostics() string {
 // crate through the workspace's dependencies.
 func (spec *scenario) cargoWorkspace() *Workspace {
 	spec.Helper()
-	return spec.fixtureWorkspace("cargo", "plugins:\n  cargo: {}\n")
+	return spec.fixtureWorkspace("cargo", "plugins:\n  cargo: {}\n", nil)
 }
 
 // apkoWorkspace is the apko plugin's fixture workspace, pinned as this
@@ -2101,15 +2101,22 @@ func (spec *scenario) cargoWorkspace() *Workspace {
 // layout, so that a spec sees what the build left through the API.
 func (spec *scenario) apkoWorkspace() *Workspace {
 	spec.Helper()
-	workspace := spec.fixtureWorkspace("apko", "plugins:\n  apko: {}\n  backstage: {}\n")
+	workspace := spec.fixtureWorkspace("apko", "plugins:\n  apko: {}\n  backstage: {}\n", nil)
 	return workspace.write("app/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: app\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      layout:\n        command: [cat, oci/aarch64/oci-layout, oci/aarch64/index.json]\n        inputs: [\":apko.image/aarch64\"]\n")
+}
+
+func (w *Workspace) mountOn(platform map[string]string, names ...string) {
+	w.scenario.Helper()
+	w.at = buildtest.MountedWith(w.scenario.TB, w.directory, buildtest.Options{
+		PluginNames: names, Platform: platform, Rewrites: w.scenario.rewrites,
+	})
 }
 
 // fixtureWorkspace is a plugin's fixture (plugins/<name>/testdata/valid)
 // as a mounted checkout, pinned as this repository is, with the
 // frontseat.yaml given and a daemon that loads the plugin, and each
 // other plugin named (also) that is none of the real plugins it loads.
-func (spec *scenario) fixtureWorkspace(plugin, configuration string, also ...string) *Workspace {
+func (spec *scenario) fixtureWorkspace(plugin, configuration string, platform map[string]string, also ...string) *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Own(spec.TB, directory)
@@ -2135,7 +2142,7 @@ func (spec *scenario) fixtureWorkspace(plugin, configuration string, also ...str
 	})).To(Succeed())
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte(configuration), 0o644)).To(Succeed())
 	modules := spec.plugins(append([]string{plugin}, also...)...)
-	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: modules, Rewrites: spec.rewrites})}
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: modules, Rewrites: spec.rewrites, Platform: platform})}
 }
 
 // helmWorkspace is a checkout that pins Helm (testpins.Helm), which lists

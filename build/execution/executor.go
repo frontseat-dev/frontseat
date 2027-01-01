@@ -115,6 +115,9 @@ func Reaching(platform map[string]string) map[string]string {
 type Action struct {
 	// CPU and MemoryBytes are scheduling estimates only.
 	CPU, MemoryBytes int64
+	// SharedSetup marks a prerequisite shared by waiting actions. It affects
+	// scheduling only, never the action or cache key.
+	SharedSetup bool
 	// Label is the action's label, for what the executor reports.
 	Label string
 	// Root is the directory the inputs are read from, where the daemon

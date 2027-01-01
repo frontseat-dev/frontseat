@@ -287,7 +287,7 @@ func (n *node[K, V]) affected() []edge[K, V] {
 type revision[K comparable, V any] struct {
 	number  uint64
 	cancel  context.CancelCauseFunc // scoped to the batch or spawned child
-	lookup  func(context.Context, K) (*result[K, V], error)
+	lookup  func(*worker[K, V], K) (*result[K, V], error)
 	graph   *Graph[K, V]
 	ctx     context.Context
 	compute func(context.Context, K, *reads[K, V]) (V, error)
@@ -300,7 +300,7 @@ func (r *worker[K, V]) get(k K) (*result[K, V], error) {
 		return nil, err
 	}
 	if r.lookup != nil {
-		return r.lookup(r.ctx, k)
+		return r.lookup(r, k)
 	}
 	n := r.graph.lookupNode(k)
 	if r.graph.current(k, n) && !n.paged {

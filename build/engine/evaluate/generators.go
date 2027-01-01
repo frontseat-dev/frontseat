@@ -266,9 +266,16 @@ func (out *Evaluation) readersOfInPlace(ctx context.Context, src Source) error {
 			return slices.ContainsFunc(generator.Unchangeable, func(unchangeable string) bool { return plan.Beneath(file, unchangeable) })
 		})
 		readers := []model.ProjectRef{model.NewProjectRef(generator.Repository, root, "")}
+		var shared []model.Label
 		if len(files) > 0 {
 			for _, action := range out.Actions {
-				if action.IsShared() || action.Label == generator.Label {
+				if action.IsShared() {
+					if len(action.Sources) > 0 && plan.Selects(action, generator.Repository, files) {
+						shared = append(shared, action.Label)
+					}
+					continue
+				}
+				if action.Label == generator.Label {
 					continue
 				}
 				ref := model.NewProjectRef(action.Repository, path.Clean(action.ProjectRoot), "")
@@ -278,6 +285,7 @@ func (out *Evaluation) readersOfInPlace(ctx context.Context, src Source) error {
 			}
 		}
 		generator.ReadBy = readers
+		generator.SharedReaders = shared
 	}
 	return nil
 }

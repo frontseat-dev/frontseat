@@ -147,7 +147,12 @@ platform, the daemon asks for Linux on its machine's architecture; told
 nothing of TLS, it uses plaintext. The optional Compose grid uses those
 defaults. An explicit platform is sent as configured. Set `observe: v2`
 only for workers supporting the fixed execution root and input observation.
-All named platforms must use the same observation setting.
+All named platforms must use the same observation setting and fixed root.
+Frontseat adds the reserved REAPI property `fixedRoot` to recorded grid
+actions. It selects `/slot/build/action/root` on Linux and
+`/private/tmp/frontseat-grid.noindex/build/action/root` on macOS. Leave
+`fixedRoot` out of the settings. Embedded recording uses private mount
+paths and requests no fixed root.
 
 An action whose tool makes what it ships only for the machine it runs
 on, as a package manager builds a native module for its own, says the

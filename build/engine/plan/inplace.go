@@ -38,7 +38,11 @@ func Verifying(actions, runs []Action) ([]Action, error) {
 		}
 		var more []Action
 		for _, action := range actions {
-			if action.InPlace() && !running[action.Label] && slices.ContainsFunc(action.ReadBy, func(ref model.ProjectRef) bool { return read[ref] }) {
+			if !action.InPlace() || running[action.Label] {
+				continue
+			}
+			if slices.ContainsFunc(action.ReadBy, func(ref model.ProjectRef) bool { return read[ref] }) ||
+				slices.ContainsFunc(action.SharedReaders, func(label model.Label) bool { return running[label] }) {
 				more = append(more, action)
 			}
 		}

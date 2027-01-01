@@ -36,6 +36,7 @@ func Direct(grid execution.Executor, platform map[string]string, config Config) 
 	}
 	network := execution.Reaching(platform)
 	delete(network, execution.ObserveProperty)
+	delete(network, execution.FixedRootProperty)
 	open, shut := context.WithCancel(context.Background())
 	return &Client{rewrites: compiled, open: open, shut: shut, access: config.Access,
 		direct: &direct{grid: grid, platform: network, slots: make(chan struct{}, 16)}}, nil

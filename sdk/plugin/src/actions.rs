@@ -421,10 +421,10 @@ impl Action {
     /// A shared build: a step of a build that belongs to no project, made
     /// once for every project of the repository that declares it alike,
     /// as the standard library a compiler is given is the same for every
-    /// module built with the same flags. It reads nothing, reaches no
-    /// network, runs `command` with the tools it names, and leaves each
-    /// of `outputs`, in its home (`~/...`), which it must. Its command
-    /// says everything that makes what it leaves differ. An action reads
+    /// module built with the same flags. It runs offline at the repository
+    /// root and leaves `outputs` in its home (`~/...`). Inputs may name
+    /// individual repository files and other shared actions by name.
+    /// Every declaration of the same shared build must agree. An action reads
     /// what it leaves by its name ([`Input::output`]), and it runs only
     /// where one the build asked for does:
     ///
@@ -582,6 +582,14 @@ impl Action {
     #[must_use]
     pub fn evaluate(mut self, result: ResultSource) -> Self {
         self.evaluation().result = Some(result);
+        self
+    }
+
+    /// Run this follow-up evaluation when the build selects one of these
+    /// build or package actions of the same project, including prerequisites.
+    #[must_use]
+    pub fn when_selected(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.evaluation().when_selected = names.into_iter().map(Into::into).collect();
         self
     }
 

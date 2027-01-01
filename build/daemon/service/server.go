@@ -166,11 +166,17 @@ func newDaemon(config configuration) (*Daemon, error) {
 // chooses its target platform. Network and service actions use the base
 // properties. Only actions actually recorded request observation.
 func (c *configuration) workerPlatforms() (string, error) {
+	if _, set := c.Platform[execution.FixedRootProperty]; set {
+		return "", fmt.Errorf("platform.fixedRoot is reserved for recording workers, configure platform.observe instead")
+	}
 	mode, observed := c.Platform[execution.ObserveProperty]
 	if observed && mode != execution.ObserveVersion {
 		return "", fmt.Errorf("unsupported platform.observe %q", mode)
 	}
 	for name, p := range c.Platforms {
+		if _, set := p[execution.FixedRootProperty]; set {
+			return "", fmt.Errorf("platforms.%s.fixedRoot is reserved for recording workers, configure observe instead", name)
+		}
 		if observed && execution.WorkerRoot(p) != execution.WorkerRoot(c.Platform) {
 			return "", fmt.Errorf("platforms.%s requires a different fixed worker root than platform", name)
 		}

@@ -135,6 +135,23 @@ func encoded(buffer []byte, declared *pluginv1.Action) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.MarshalAppend(buffer, declared)
 }
 
+// actionInputs resolves sources and producer names relative to the action root.
+func actionInputs(repository, root, name string, inputs []*pluginv1.Input) ([]string, []plan.Reference, error) {
+	patterns, named := pluginhost.SplitInputs(inputs)
+	var references []plan.Reference
+	if len(named) > 0 {
+		references = make([]plan.Reference, 0, len(named))
+	}
+	for _, input := range named {
+		reference, err := model.ParseReference(repository, root, input)
+		if err != nil {
+			return nil, nil, err
+		}
+		references = append(references, plan.Reference{Reference: reference, Plugin: name, Shared: repository})
+	}
+	return patterns, references, nil
+}
+
 // share takes a shared action a project declared. The first project to
 // declare it gives it to the run; another that declares it alike shares
 // it, and one that declares it differently is refused, naming both: the
@@ -168,15 +185,22 @@ func (out *Evaluation) share(repository, plugin, root string, declared *pluginv1
 		}
 		return &model.Mistake{Message: fmt.Sprintf("%s is declared differently by the projects at %q and %q: they lock it differently, and one fetch cannot be both", label, roots[0], roots[1])}
 	}
+	action := plan.Action{Label: label, Repository: repository, Declared: declared}
+	if len(declared.GetInputs()) > 0 {
+		patterns, refs, err := actionInputs(repository, "", plugin, declared.GetInputs())
+		if err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		action.References = refs
+		if len(patterns) > 0 {
+			action.Sources = []pattern.Group{{Patterns: patterns, Committed: true}}
+		}
+	}
 	if out.shared == nil {
 		out.shared = map[model.Label]sharedAt{}
 	}
 	out.shared[label] = sharedAt{declared: declared, root: root, wire: slices.Clone(wire)}
-	out.Actions = append(out.Actions, plan.Action{
-		Label:      label,
-		Repository: repository,
-		Declared:   declared,
-	})
+	out.Actions = append(out.Actions, action)
 	return nil
 }
 
@@ -1608,14 +1632,12 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			provided.Artifacts = append(provided.Artifacts, graph.Produced{Action: artifact.GetAction(), Output: artifact.GetOutput(), Optional: empty})
 		}
 		if set := provide.GetSources(); set != "" {
-			resolved, err := pluginhost.ResolveInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, sets)
+			resolved, generated, err := pluginhost.ResolveSelections([]*pluginv1.Input{pluginhost.SetInput(set)}, declaredSets, sets)
 			if err != nil {
 				return fmt.Errorf("plugin %s: %s: what it hands: %w", name, project.GetRoot(), err)
 			}
 			provided.Sources, _ = pluginhost.SplitInputs(resolved)
-			if provided.Generated, err = pluginhost.GeneratedInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, declaredSets); err != nil {
-				return err
-			}
+			provided.Generated = generated
 		}
 		// Each file its Plan names is handed as itself, beneath a
 		// directory whose name begins with a dot too (pattern.All), and
@@ -1636,6 +1658,7 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		})
 	}
 	out.Projects = append(out.Projects, found)
+	at := path.Join(repository, project.GetRoot())
 	for index, declared := range project.GetActions() {
 		// A platform an action runs on is one its project is shipped for,
 		// as its plugin was told; a shared action says none.
@@ -1661,31 +1684,18 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			declared = proto.CloneOf(declared)
 			declared.Refusal = bound
 		}
-		inputs, err := pluginhost.ResolveInputs(declared.GetInputs(), sets)
+		inputs, generatedInputs, err := pluginhost.ResolveSelections(declared.GetInputs(), declaredSets, sets)
 		if err != nil {
 			return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
 		}
-		generatedInputs, err := pluginhost.GeneratedInputs(declared.GetInputs(), declaredSets)
-		if err != nil {
-			return err
-		}
-		at := path.Join(repository, project.GetRoot())
 		// What it names of other actions, ":what", is the
 		// plugin's own: an action of the project, or a shared
 		// one, which is the repository's whichever project
 		// declared it. It is resolved among the workspace's
 		// actions (plan.Resolve); the patterns stay inputs.
-		patterns, named := pluginhost.SplitInputs(inputs)
-		var references []plan.Reference
-		if len(named) > 0 {
-			references = make([]plan.Reference, 0, len(named))
-		}
-		for _, input := range named {
-			reference, err := model.ParseReference(repository, project.GetRoot(), input)
-			if err != nil {
-				return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
-			}
-			references = append(references, plan.Reference{Reference: reference, Plugin: name, Shared: repository})
+		patterns, references, err := actionInputs(repository, project.GetRoot(), name, inputs)
+		if err != nil {
+			return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
 		}
 		// What it reads of an export is of the action that exports it,
 		// where the export sits (pluginhost.ExportedAt).

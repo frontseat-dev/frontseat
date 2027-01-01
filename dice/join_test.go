@@ -3,6 +3,7 @@ package dice
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -363,4 +364,74 @@ func drainEagerKeys(seen chan eagerKey) []eagerKey {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+func TestRequestJoinOverlapsAndSharesInputs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tx, in := blockingTransaction(t)
+		defer tx.Close()
+		done := make(chan error, 1)
+		go func() {
+			got, err := ComputeContext(t.Context(), tx, joined(0))
+			if err == nil && !slices.Equal(got, []int{2, 1, 2}) {
+				t.Errorf("order %v", got)
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		if n := in.calls.Load(); n != 2 {
+			t.Errorf("got %d concurrent reads, want two", n)
+		}
+		close(in.release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ComputeContext(t.Context(), tx, joined(1)); !errors.Is(err, ErrCycle) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestRequestValidationObserverExitDrainsJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		exited := make(chan struct{})
+		e := NewEngineWithOptions[*blockingInput](Options{Event: func(ev Event) {
+			if ev.Kind == CheckDepsFinished && ev.Key == joined(0) {
+				close(exited)
+				runtime.Goexit()
+			}
+		}})
+		in := &blockingInput{started: make(chan int, 4), release: make(chan struct{})}
+		close(in.release)
+		tx, err := e.Updater(in).Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ComputeContext(t.Context(), tx, joined(0)); err != nil {
+			t.Fatal(err)
+		}
+		tx.Close()
+		next := &blockingInput{started: make(chan int, 4), release: make(chan struct{})}
+		u := e.Updater(next)
+		if err := ChangedTo(u, blockingKey(2), 9); err != nil {
+			t.Fatal(err)
+		}
+		if err := Changed(u, blockingKey(1)); err != nil {
+			t.Fatal(err)
+		}
+		tx, err = u.Commit(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Close()
+		_, err = ComputeContext(t.Context(), tx, joined(0))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		select {
+		case <-exited:
+		default:
+			t.Error("observer did not exit")
+		}
+	})
 }

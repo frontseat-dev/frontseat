@@ -25,10 +25,9 @@ func sharedBuilding() *pluginv1.AnalyzeResponse {
 }
 
 // A shared build belongs to no project, as a shared fetch does, and is
-// held as one: nothing of a project reaches it, it leaves only what its
+// held as one: only repository inputs reach it, it leaves only what its
 // home holds and says nowhere it runs; and it runs a command, is never
-// versioned, and is never declared by a Plan, as nothing that belongs to
-// no project is. The control is the sound one, accepted.
+// versioned, and takes no project context. The control is the sound one, accepted.
 func TestASharedBuildIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	t.Parallel()
 	roots := []string{"services"}
@@ -37,10 +36,10 @@ func TestASharedBuildIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	}
 	for name, change := range map[string]func(*pluginv1.AnalyzeResponse){
 		"one that runs nothing": func(a *pluginv1.AnalyzeResponse) { lastAction(a).Command = nil },
-		"one that reads source": func(a *pluginv1.AnalyzeResponse) {
-			lastAction(a).Inputs = []*pluginv1.Input{pluginhost.SourceInput("go.mod")}
+		"one that reads above the repository": func(a *pluginv1.AnalyzeResponse) {
+			lastAction(a).Inputs = []*pluginv1.Input{pluginhost.SourceInput("../go.mod")}
 		},
-		"one that reads what another left": func(a *pluginv1.AnalyzeResponse) {
+		"one that reads a project fetch": func(a *pluginv1.AnalyzeResponse) {
 			lastAction(a).Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("fetch")}
 		},
 		"one that leaves in a project": func(a *pluginv1.AnalyzeResponse) { lastAction(a).Outputs[0].Path = "bin/" },
@@ -55,14 +54,32 @@ func TestASharedBuildIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	} {
 		refused(t, name, "go", roots, sharedBuilding, change)
 	}
-	// Only Analyze declares a shared build. The control is the same
-	// Plan without it.
-	planned := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
-	if _, err := pluginhost.CheckPlan("evaluating", handing(), planned); err != nil {
-		t.Fatalf("the control Plan was refused: %v", err)
+}
+
+func TestSharedBuildInputsBelongToTheRepository(t *testing.T) {
+	a := sharedBuilding()
+	build := lastAction(a)
+	fetch := lastAction(shared())
+	build.Inputs = []*pluginv1.Input{pluginhost.SourceInput("sdk/lib.rs"), pluginhosttest.OutputInput(fetch.Name)}
+	project := a.Analyses[0].Projects[0]
+	project.Actions = append(project.Actions, fetch)
+	if err := pluginhost.CheckAnalysis("go", []string{"services"}, a); err != nil {
+		t.Fatal(err)
 	}
-	planned.Actions = append(planned.Actions, lastAction(sharedBuilding()))
-	if _, err := pluginhost.CheckPlan("evaluating", handing(), planned); err == nil {
-		t.Error("a Plan that declares a shared build was accepted")
+	planned := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
+	planned.Actions = append(planned.Actions, build, fetch)
+	if _, err := pluginhost.CheckPlan("evaluating", handing(), planned); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []*pluginv1.Input{
+		pluginhost.SourceInput("../escape"), pluginhost.SourceInput("**"),
+		pluginhost.SourceInput(".git/config"), pluginhost.SourceInput("!excluded"),
+		pluginhosttest.OutputInput(build.Name), pluginhosttest.OutputInput(fetch.Outputs[0].Path),
+		pluginhost.SetInput("module"),
+	} {
+		build.Inputs[0] = bad
+		if _, err := pluginhost.CheckPlan("evaluating", handing(), planned); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
 	}
 }

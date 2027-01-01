@@ -38,6 +38,7 @@ type Answering struct {
 	// ExecutesNothing, where set, has it answer that it runs no action
 	// (no execution capabilities enabled).
 	ExecutesNothing bool
+	Priorities      *repb.PriorityCapabilities
 	// BatchLimit is the most its storage says a batch carries; 0, as
 	// Buildbarn says, sets no limit.
 	BatchLimit int64
@@ -57,7 +58,7 @@ func (a *Answering) GetCapabilities(ctx context.Context, _ *repb.GetCapabilities
 		}
 		return nil, status.Error(a.Code, words)
 	}
-	return &repb.ServerCapabilities{ExecutionCapabilities: &repb.ExecutionCapabilities{ExecEnabled: !a.ExecutesNothing, DigestFunction: repb.DigestFunction_SHA256}, CacheCapabilities: &repb.CacheCapabilities{DigestFunctions: []repb.DigestFunction_Value{repb.DigestFunction_SHA256}, MaxBatchTotalSizeBytes: a.BatchLimit}}, nil
+	return &repb.ServerCapabilities{ExecutionCapabilities: &repb.ExecutionCapabilities{ExecEnabled: !a.ExecutesNothing, ExecutionPriorityCapabilities: a.Priorities, DigestFunction: repb.DigestFunction_SHA256}, CacheCapabilities: &repb.CacheCapabilities{DigestFunctions: []repb.DigestFunction_Value{repb.DigestFunction_SHA256}, MaxBatchTotalSizeBytes: a.BatchLimit}}, nil
 }
 
 // asked notes a call of any service and admits it or not.

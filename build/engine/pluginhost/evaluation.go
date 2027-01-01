@@ -136,6 +136,16 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	n := action.GetName()
 	what := "the evaluation " + n
 	evaluate := action.GetEvaluate()
+	for i, name := range evaluate.GetWhenSelected() {
+		if slices.Contains(evaluate.GetWhenSelected()[:i], name) {
+			return fmt.Errorf("%s repeats selected action %q", what, name)
+		}
+		if !slices.ContainsFunc(project.GetActions(), func(candidate *pluginv1.Action) bool {
+			return candidate.GetName() == name && (candidate.GetBuild() != nil || candidate.GetPackage() != nil)
+		}) {
+			return fmt.Errorf("%s requires selection of %q, which is not a build or package action of its project", what, name)
+		}
+	}
 	given := false
 	for _, input := range action.GetInputs() {
 		switch kind := input.GetKind().(type) {
@@ -265,8 +275,8 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 // what it provides, kept as they are; or the Plan's, in place of
 // Analyze's, which are not taken, so that a Plan that replaces them with
 // none provides and requires none. A Plan that says neither is refused.
-// Shared fetches follow the same checks as in Analyze. A shared build,
-// an action name already declared by the project and an absolute path
+// Shared actions follow the same checks as in Analyze.
+// An action name already declared by the project and an absolute path
 // for an input or output are refused. Which projects of the workspace
 // it may name, and which further evaluations it may declare, are held
 // where the workspace is known (evaluate).
@@ -311,16 +321,14 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 	default:
 		return nil, wrong("it says neither that it keeps what Analyze said the project provides and needs, nor what replaces it")
 	}
-	for _, action := range answer.GetActions() {
-		if action.GetSharedBuild() != nil {
-			return nil, wrong("the action %s is a shared build: a Plan declares none, as Analyze declares what belongs to no project", action.GetName())
-		}
-	}
 	// What a Plan's action reads above its project, as a fetch reads the
 	// project files restoring reads, is held as a pattern of where it
 	// leads; the rest as any action's inputs are.
 	checked, cloned := answer.GetActions(), false
 	for i, action := range answer.GetActions() {
+		if IsShared(action) {
+			continue
+		} // Already repository-relative. Never rebase "../".
 		for j, input := range action.GetInputs() {
 			selection := input.GetSource()
 			if !strings.HasPrefix(selection, "../") {

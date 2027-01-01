@@ -85,7 +85,8 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 	}
 	// One module on the configured worker has one graph evaluation,
 	// six actions and two standard library compiles. They share one
-	// tool installation across six distinct environments.
+	// tool installation across six distinct environments. The requesting
+	// action prepares them before staging its input tree.
 	if got, want := countSpans(spans), "BUILD build |, POST |, action |||||||||, environment ||||||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage |||||||||, tool |"; got != want {
 		t.Errorf("the run's spans are %s, want %s", got, want)
 	}
@@ -99,7 +100,7 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 			t.Errorf("%s is in a trace of its own", span.Name())
 		}
 		above := byID[span.Parent().SpanID().String()]
-		want := map[string]string{"POST": "", "BUILD build": "POST", "snapshot": "BUILD build", "evaluate": "BUILD build", "plan": "BUILD build", "execute": "BUILD build", "plugin": "evaluate", "action": "execute", "stage": "action", "tool": "stage", "environment": "stage"}[span.Name()]
+		want := map[string]string{"POST": "", "BUILD build": "POST", "snapshot": "BUILD build", "evaluate": "BUILD build", "plan": "BUILD build", "execute": "BUILD build", "plugin": "evaluate", "action": "execute", "stage": "action", "tool": "action", "environment": "action"}[span.Name()]
 		if got := ""; above != nil {
 			got = above.Name()
 			// The plugin is asked under evaluate, and, what a check found,

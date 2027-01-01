@@ -82,7 +82,7 @@ func TestDirectArchiveVerifiesBeforePublishing(t *testing.T) {
 			}))
 			defer mirror.Close()
 			grid := runDownload(t)
-			client, err := Direct(grid, execution.Recorded(map[string]string{"worker": "test"}), Config{Rewrites: []Rewrite{{From: "^https://.*$", To: mirror.URL + "/private/download"}}})
+			client, err := Direct(grid, execution.Recorded(map[string]string{"worker": "test"}, execution.HeldRoot), Config{Rewrites: []Rewrite{{From: "^https://.*$", To: mirror.URL + "/private/download"}}})
 			if err != nil {
 				t.Fatal(err)
 			}

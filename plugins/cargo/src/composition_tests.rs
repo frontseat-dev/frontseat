@@ -45,7 +45,8 @@ fn written(name: &str, files: &Files) -> Written {
         let mut command = std::process::Command::new(program);
         command
             .env("CARGO_HOME", kept.join("home"))
-            .env_remove("CARGO_TARGET_DIR");
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR");
         command
     })
 }
@@ -616,11 +617,22 @@ fn a_package_a_member_depends_on_by_path_is_a_member_as_cargo_has_it() {
     let repo = context(&[("rust", "1.99.1")]);
     let (project, plan) = planned("path-member", &files, &repo, "greet");
     assert_eq!(project.name, "greet");
-    assert_eq!(names(&plan.actions), ["compile", "test", "lint", "format"]);
+    assert_eq!(
+        names(&plan.actions),
+        [
+            "compile",
+            "test",
+            "lint",
+            "format",
+            "compile-dependencies/native",
+            "evaluate/resolved"
+        ]
+    );
     // Built in its workspace, from its lock, as a member is.
     assert!(plan
         .actions
         .iter()
+        .filter(|a| a.as_evaluation().is_none())
         .all(|a| a.inputs.contains(&Input::whole_repository())));
     let alone = files.with(
         "hello/Cargo.toml",
@@ -1319,6 +1331,142 @@ fn cargo_metadata_reads_the_packages_own_configuration() {
 }
 
 #[test]
+fn library_dependencies_are_built_in_their_consumers_role_and_private_directory() {
+    let files = Files::new()
+        .with("Cargo.toml", "[workspace]\nmembers=['app','dep']\nresolver='2'\n")
+        .with("Cargo.lock", "version = 4\n[[package]]\nname='app'\nversion='0.1.0'\ndependencies=['dep']\n[[package]]\nname='dep'\nversion='0.1.0'\n")
+        .with("app/Cargo.toml", "[package]\nname='app'\nversion='0.1.0'\nedition='2021'\n[dependencies]\ndep={path='../dep'}\n")
+        .with("dep/Cargo.toml", "[package]\nname='dep'\nversion='0.1.0'\nedition='2021'\n")
+        .with("app/src/lib.rs", "const _: () = assert!(dep::VALUE == 1);")
+        .with("dep/src/lib.rs", "pub const VALUE: u8 = if option_env!(\"CARGO_PRIMARY_PACKAGE\").is_some() {0} else {1};");
+    for (path, content) in [
+        ("app/build.rs", "fn main() {}"),
+        ("dep/build.rs", "fn main() {}"),
+        (".cargo/config.toml", "paths = ['alt']"),
+        ("app/.cargo/config", "paths = ['../alt']"),
+        ("Cargo.toml", "[workspace]\nmembers=['app','dep']\nresolver='2'\n[patch.crates-io]\ndep={path='dep'}\n"),
+        ("Cargo.toml", "[workspace]\nmembers=['app','dep']\nresolver='2'\n[replace]\n'dep:0.1.0'={path='dep'}\n"),
+        (
+            "dep/Cargo.toml",
+            "[package]\nname='dep'\nversion='0.1.0'\nedition='2021'\n[lib]\nproc-macro=true\n",
+        ),
+    ] {
+        let configured = files.clone().with(path, content);
+        let (_, plan) = planned(
+            "inseparable",
+            &configured,
+            &context(&[("rust", "1.99.1")]),
+            "app",
+        );
+        assert_eq!(
+            names(&plan.actions),
+            ["compile", "test", "lint", "format"],
+            "{path}"
+        );
+    }
+    let staged = written("library-deps", &files);
+    let (project, actions) = staged.planned(&plugin(), &context(&[("rust", "1.99.1")]), "app");
+    let producer = actions
+        .iter()
+        .find(|a| a.name == "compile-dependencies/native")
+        .unwrap();
+    let mut consumer = actions
+        .iter()
+        .find(|a| a.name == "compile")
+        .unwrap()
+        .clone();
+    let mut inputs = producer.inputs.clone();
+    inputs.push(Input::output(&producer.name));
+    assert_eq!(consumer.inputs, inputs);
+    assert_eq!(producer.tools, consumer.tools);
+    assert_eq!(
+        producer.command.as_ref().unwrap().environment,
+        consumer.command.as_ref().unwrap().environment
+    );
+    consumer
+        .command
+        .as_mut()
+        .unwrap()
+        .arguments
+        .push("--message-format=json".into());
+    staged.stage(&staged.selected(&project, producer));
+    let run = |action: &Action| {
+        let output = staged.run(&project, action, &[]);
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(producer);
+    let app = staged.root.join("app");
+    assert!(!app.join(".frontseat-cargo").exists());
+    std::fs::write(
+        app.join("src/lib.rs"),
+        "const _: () = assert!(dep::VALUE == 1); pub fn changed() {}",
+    )
+    .unwrap();
+    let output = run(&consumer);
+    let fresh = |name: &str| {
+        output
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|v| v["reason"] == "compiler-artifact" && v["target"]["name"] == name)
+            .unwrap()["fresh"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(fresh("dep"));
+    assert!(!fresh("app"));
+}
+
+#[test]
+fn cargo_keeps_intermediate_files_in_the_actions_private_target_directory() {
+    let files = Files::new()
+        .with(
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with("app/src/lib.rs", "")
+        .with(
+            "app/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .with(
+            "app/.cargo/config.toml",
+            "[build]\nbuild-dir = \"shared\"\n",
+        );
+    let staged = written("private-build-dir", &files);
+    let (project, plan) =
+        staged.answered_with(&plugin(), &context(&[("rust", "1.99.1")]), "app", &[]);
+    let compile = &plan.actions[0];
+    let app = staged.root.join("app");
+    let run = |action: &Action| {
+        staged.stage(&staged.selected(&project, action));
+        let output = staged.run(&project, action, &[]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let mut control = compile.clone();
+    control
+        .command
+        .as_mut()
+        .unwrap()
+        .environment
+        .remove("CARGO_BUILD_BUILD_DIR");
+    run(&control);
+    assert!(app.join("shared").is_dir());
+    run(compile);
+    assert!(!app.join("shared").exists());
+    assert!(app.join(".frontseat-cargo/debug/libapp.rlib").is_file());
+}
+
+#[test]
 fn a_feature_gated_wasm_example_is_only_kept_if_cargo_builds_it() {
     let files = Files::new()
         .with(
@@ -1443,4 +1591,28 @@ cfg-if = "1"
         .requires
         .iter()
         .any(|r| r.coordinate == Some(Coordinate::file("hello/tool/out/module.wasm"))));
+}
+
+#[test]
+fn only_selecting_a_library_build_resolves_its_registry_graph() {
+    let repo = context(&[("rust", "1.99.1")]);
+    let (_, plan) = planned("registry-selection", &valid(), &repo, "greet");
+    let resolve = plan
+        .actions
+        .iter()
+        .find(|a| a.name == "evaluate/resolved")
+        .unwrap();
+    assert_eq!(
+        resolve.as_evaluation().unwrap().when_selected,
+        ["compile", "compile-dependencies/native"]
+    );
+    assert!(argues(resolve, "--locked") && argues(resolve, "--offline"));
+    assert!(!argues(resolve, "--no-deps"));
+    assert!(resolve.inputs.contains(&Input::output("fetch/itoa@1.0.18")));
+    assert!(names(&plan.actions).contains(&"compile-dependencies/native"));
+    assert!(!plan.actions[0]
+        .inputs
+        .contains(&Input::output("compile-dependencies/native")));
+    let (_, binary) = planned("registry-binary", &valid(), &repo, "hello");
+    assert!(!names(&binary.actions).contains(&"evaluate/resolved"));
 }

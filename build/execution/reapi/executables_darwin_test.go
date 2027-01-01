@@ -36,7 +36,7 @@ func TestSharedExecutableRecordsEachAction(t *testing.T) {
 	}
 	for _, install := range []string{confine.MiseInstalls + "/gofmt/1", "unmarked"} {
 		shared := install != "unmarked"
-		a := execution.Action{Root: t.TempDir(), Label: "//test:tool", Observed: true, Platform: execution.Recorded(map[string]string{"OSFamily": "darwin", "ISA": "aarch64"}), Told: setup,
+		a := execution.Action{Root: t.TempDir(), Label: "//test:tool", Observed: true, Platform: execution.Recorded(map[string]string{"OSFamily": "darwin", "ISA": "aarch64"}, ""), Told: setup,
 			Arguments: []string{"/bin/sh", "-ec", `/usr/bin/stat -f %i "$1/tool"; "$1/tool" "$1/config" input`, rand.Text(), install}}
 		var inode string
 		for _, step := range []struct {

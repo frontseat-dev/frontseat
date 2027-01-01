@@ -134,7 +134,7 @@ var policies = []policy{
 	{"build/execution/access", []string{}},
 	{"build/execution/reapi", []string{"core/telemetry", "build/execution", "build/execution/access", "common/confine"}},
 	{"build/execution/download", []string{"core/telemetry", "build/execution", "build/execution/access"}},
-	{"build/execution/tools", []string{"build/execution/cache", "core/telemetry", "build/execution", "build/engine/pins", "common/runner/testservice", "common/confine"}},
+	{"build/execution/tools", []string{"dice", "build/execution/cache", "core/telemetry", "build/execution", "build/engine/pins", "common/runner/testservice", "common/confine"}},
 	{"build/execution/tools/toolstest", []string{"build/execution"}},
 	// It tells the host where a test program keeps what it compiles
 	// (KeepCompiled), and knows nothing else of the build.

@@ -24,8 +24,8 @@ import (
 
 // The plugin ABIs this host loads.
 const (
-	MinABI = 59
-	MaxABI = 59
+	MinABI = 60
+	MaxABI = 60
 )
 
 // memoryLimitPages bounds a module's memory, in 64 KiB pages: 256 MiB.
@@ -459,11 +459,14 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 // whoever keeps the answer keeps as they are, rather than encoding again
 // what was just decoded.
 func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, request, response proto.Message) (reads []Read, written []byte, err error) {
-	ctx, span := telemetry.Start(ctx, "plugin", attribute.String("plugin", p.Description.GetName()), attribute.String("method", method))
-	defer func() {
-		span.SetAttributes(attribute.Int("reads", len(reads)))
-		telemetry.End(span, err)
-	}()
+	if telemetry.Tracer(ctx) != nil {
+		traced, span := telemetry.Start(ctx, "plugin", attribute.String("plugin", p.Description.GetName()), attribute.String("method", method))
+		ctx = traced
+		defer func() {
+			span.SetAttributes(attribute.Int("reads", len(reads)))
+			telemetry.End(span, err)
+		}()
+	}
 	unanswered := func(format string, args ...any) error {
 		return fmt.Errorf("pluginhost: plugin %s: %s: %w", p.named(), method, fmt.Errorf(format, args...))
 	}
@@ -480,7 +483,7 @@ func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, req
 	}
 	ctx = context.WithValue(ctx, callKey{}, state)
 
-	stderr := &printed{}
+	stderr := &state.stderr
 	// A module is ended where its caller has gone, and is told nothing
 	// of a read the host could not serve: neither is the module's bug,
 	// whatever the module did after. This holds of every step a module

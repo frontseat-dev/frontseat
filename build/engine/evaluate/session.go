@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/record"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
@@ -144,18 +145,18 @@ func (s *Session) PlannedFor(ctx context.Context, profile typev1.Profile) (Evalu
 // to use after this method returns. Source acquisition belongs to run lifetime.
 // No mutable retained value or snapshot escapes from the engine.
 func (s *Session) Build(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
-	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan)
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan, nil)
 }
 
 // Program selects a single runnable action and its prerequisites on the
 // run's snapshot. Only the plan is retained. Each run launches anew.
 func (s *Session) Program(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, target string) (BuildPlan, error) {
-	return s.selectedPlan(ctx, src, profile, entities, []string{target}, nil, projectProgram)
+	return s.selectedPlan(ctx, src, profile, entities, []string{target}, nil, projectProgram, nil)
 }
 
 // Untested selects the ordinary build closure before copying its actions.
 func (s *Session) Untested(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
-	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectUntested)
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectUntested, nil)
 }
 
 // Generating plans as Build does, for a build that keeps what generates
@@ -164,18 +165,30 @@ func (s *Session) Untested(ctx context.Context, src Source, profile typev1.Profi
 // and what they need, to that (BuildPlan.Unplanned), so that an
 // evaluation that failed fails it only where a producer reaches it.
 func (s *Session) Generating(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string) (BuildPlan, error) {
-	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectGenerating)
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectGenerating, nil)
 }
 
-// selectedPlan is the plan of a projection kind, the request admitted as
-// one of the session's.
-func (s *Session) selectedPlan(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string, kind projectionKind) (BuildPlan, error) {
+// Diagnose gives PointedAt the whole workspace's planning failures
+// without selecting any action or activating a consumer's evaluations.
+func (s *Session) Diagnose(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, nil, nil, projectDiagnosis, nil)
+}
+
+// Filtered plans as Build does, applying the caller's action filter to
+// determine which follow-up evaluations a test or rule request needs.
+// The filter reads the provisional plan and must not mutate its actions.
+// As for Build, callers apply the filter to the returned final plan.
+func (s *Session) Filtered(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string, filter func(needed, asked []plan.Action) ([]plan.Action, error)) (BuildPlan, error) {
+	return s.selectedPlan(ctx, src, profile, entities, targets, only, projectPlan, filter)
+}
+
+func (s *Session) selectedPlan(ctx context.Context, src Source, profile typev1.Profile, entities []record.Located, targets, only []string, kind projectionKind, filter selectionFilter) (BuildPlan, error) {
 	ctx, finish, err := s.start(ctx)
 	if err != nil {
 		return BuildPlan{}, err
 	}
 	defer finish()
-	out, err := s.core.operationSelected(ctx, src, profile, targets, only, kind, entities)
+	out, err := s.core.operationFiltered(ctx, src, profile, targets, only, kind, entities, filter)
 	return BuildPlan{Version: out.version, CloneUntested: out.cloneUntested, Roots: out.roots, Selection: out.selection, Needed: out.plan.Needed, Asked: out.plan.Asked, Publishes: out.publishes, Entities: out.plan.Entities, Found: out.found, Unplanned: out.unplanned, PointedAt: out.pointedAt, Verify: out.verify, Work: out.work}, err
 }
 

@@ -7,6 +7,7 @@ use crate::actions::{fetches, report, RUST, WASM};
 use crate::inputs::input_sets;
 use crate::lock::{Fetching, Lock};
 use crate::manifest::{read, workspace_root, Read};
+use crate::metadata::{self, Dependencies};
 
 pub(super) struct CargoPlugin;
 
@@ -26,6 +27,27 @@ const AT_THE_ROOT: &[&str] = &[
 /// and in each above it: the package's own, and, for the workspace, of
 /// each directory above the package up to the repository's root.
 pub(crate) const CONFIGURATION: &[&str] = &[".cargo/config.toml", ".cargo/config"];
+
+fn configurations(root: &str) -> impl Iterator<Item = String> + '_ {
+    std::iter::successors(Some(root), |dir| {
+        (!dir.is_empty()).then(|| dir.rsplit_once('/').map_or("", |(parent, _)| parent))
+    })
+    .flat_map(|dir| CONFIGURATION.iter().map(move |name| join(dir, name)))
+}
+
+/// Cargo metadata --no-deps lists declared paths even when Cargo will
+/// substitute a different crate at build time. Check for overrides only
+/// when the reported graph would otherwise allow a separate build.
+fn unmodified_paths(repo: &Repository, root: &str, workspace: &str) -> Result<bool, Error> {
+    for path in configurations(root) {
+        if repo.read(&path)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(repo
+        .toml_table(&join(workspace, "Cargo.toml"))?
+        .is_some_and(|table| !table.contains_key("patch") && !table.contains_key("replace")))
+}
 
 impl Plugin for CargoPlugin {
     fn describe(&self) -> Description {
@@ -242,12 +264,38 @@ impl Plugin for CargoPlugin {
         }
         requires.append(&mut said.artifacts);
         let mut actions = std::mem::take(&mut said.further);
+        let mut dependencies = said.dependencies;
+        if dependencies == Dependencies::Resolve
+            && !(matches!(&found.fetching, Fetching::Crates(crates) if !crates.is_empty())
+                && (found.in_place || found.workspace == root))
+        {
+            dependencies = Dependencies::Together;
+        }
+        if dependencies != Dependencies::Together
+            && !unmodified_paths(repo, root, &found.workspace)?
+        {
+            dependencies = Dependencies::Together;
+        }
+        if dependencies == Dependencies::Resolve {
+            if let Some(graph) = evaluations
+                .iter()
+                .find(|e| e.root == root && e.action == metadata::RESOLVED)
+            {
+                let absolute = join(repo.root().trim_end_matches('/'), &manifest);
+                dependencies = if metadata::resolved_dependencies(&graph.content, &absolute)? {
+                    Dependencies::Separate
+                } else {
+                    Dependencies::Together
+                };
+            }
+        }
         actions.extend(crate::actions::actions(
             repo,
             &manifest,
             &said.targets,
             &found.fetching,
             found.in_place,
+            dependencies,
         )?);
         Ok(Plan::replace(
             actions,
@@ -267,11 +315,8 @@ impl Plugin for CargoPlugin {
         if ws_dir != root {
             asked.extend(AT_THE_ROOT.iter().map(|name| join(ws_dir, name)));
         }
-        let mut above = root;
-        while !above.is_empty() {
-            above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
-            asked.extend(CONFIGURATION.iter().map(|name| join(above, name)));
-        }
+        // The package's own configuration is already in its input set.
+        asked.extend(configurations(root).skip(CONFIGURATION.len()));
         for path in asked {
             if repo.read(&path)?.is_some() {
                 workspace_files.push(path);

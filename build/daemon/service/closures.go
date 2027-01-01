@@ -99,6 +99,11 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 	for project, why := range evaluated.Unplanned {
 		out.unplanned[path.Join(project.Repository, project.Root)] = why
 	}
+	type sharedInput struct {
+		place string
+		label model.Label
+	}
+	seen := map[sharedInput]bool{}
 	for _, action := range evaluated.Actions {
 		if !action.Built() || action.IsShared() || only(action.Label.String(), map[string]bool{}) {
 			continue
@@ -108,15 +113,19 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 		// What it needs of another place: an action whose result it
 		// reads or waits for, and the files of a project it is handed.
 		var others []string
-		for _, need := range slices.Concat(action.Needs, action.ArtifactOnly, action.WholeOnly) {
-			needed, known := byLabel[need.String()]
+		queue := slices.Concat(action.Needs, action.ArtifactOnly, action.WholeOnly)
+		for i := 0; i < len(queue); i++ {
+			needed, known := byLabel[queue[i].String()]
 			switch {
 			case !known:
 			case needed.IsShared():
-				// A shared action is no entity's: needing it requires no
-				// one, and what it is given is the needing place's input.
-				if !slices.ContainsFunc(out.shared[at], func(a plan.Action) bool { return a.Label == needed.Label }) {
+				// Shared actions belong to no entity. Follow their inputs
+				// once for each place that ships what they build.
+				key := sharedInput{at, needed.Label}
+				if !seen[key] {
+					seen[key] = true
 					out.shared[at] = append(out.shared[at], needed)
+					queue = append(queue, needed.Needs...)
 				}
 			default:
 				others = append(others, placeOf(needed))

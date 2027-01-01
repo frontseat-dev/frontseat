@@ -111,6 +111,9 @@ type Action struct {
 	// has it, its own among them (evaluate's readersOfInPlace): a build of
 	// one holds it (Verifying).
 	ReadBy []model.ProjectRef
+	// SharedReaders identifies shared builds reading these in-place files.
+	// They have no project, so only their exact labels trigger verification.
+	SharedReaders []model.Label
 	// Unchangeable are the directories, relative to its repository and
 	// beneath its project, that an action that generates source in place
 	// changes nothing of though its patterns select them: each generated

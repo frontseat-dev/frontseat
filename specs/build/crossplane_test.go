@@ -125,7 +125,7 @@ func TestWhatValidateFindsInAnExampleIsSaidAtTheExample(t *testing.T) {
 // package is no object of it.
 func (spec *scenario) crossplaneWorkspace() *Workspace {
 	spec.Helper()
-	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  backstage: {}\n")
+	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  backstage: {}\n", nil)
 	// This repository pins no crossplane: the fixture is pinned it as a
 	// test's alone is.
 	testpins.Crossplane(spec.TB, workspace.directory)
@@ -192,7 +192,7 @@ func TestACrossplaneProjectPackagesItsFunctionFromItsRuntimeImages(t *testing.T)
 // package's digest.
 func (spec *scenario) crossplaneProjectWorkspace() *Workspace {
 	spec.Helper()
-	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  gib: {}\n  backstage: {}\n", "gib")
+	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  gib: {}\n  backstage: {}\n", nil, "gib")
 	testpins.Crossplane(spec.TB, workspace.directory)
 	testpins.Gib(spec.TB, workspace.directory)
 	workspace.write("fn/crossplane-project.yaml", "apiVersion: dev.crossplane.io/v1alpha1\nkind: Project\nmetadata:\n  name: fleet\nspec:\n  repository: ghcr.io/example/fleet\n  architectures: [amd64, arm64]\n  schemas:\n    languages: [go, json]\n  functions:\n    - source: Tarball\n      tarball:\n        name: function\n        pathPrefix: runtime/fn-runtime-linux\n")

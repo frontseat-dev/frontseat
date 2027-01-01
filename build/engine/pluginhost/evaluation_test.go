@@ -230,3 +230,24 @@ func TestAnEvaluationReadsWhatAFetchLeavesThoughASharedBuildLeavesThereToo(t *te
 	refusedAs(t, "the control: the shared build by its name", CheckAnalysis("dotnet", []string{"app"}, analysis("compile/std")),
 		`the evaluation evaluate reads what compile/std leaves: an evaluation is given the repository and what a fetch left`)
 }
+
+func TestSelectedEvaluationNamesAnActionOfItsProject(t *testing.T) {
+	for _, tc := range []struct {
+		names []string
+		valid bool
+	}{
+		{[]string{"compile"}, true},
+		{[]string{"unknown"}, false},
+		{[]string{"compile", "compile"}, false},
+		{[]string{"evaluate"}, false},
+		{[]string{"fetch"}, false},
+	} {
+		project := evaluationProject(func(a *pluginv1.Action) {
+			a.GetEvaluate().WhenSelected = tc.names
+		})
+		err := checkEvaluation(project, project.Actions[2])
+		if (err == nil) != tc.valid {
+			t.Errorf("when_selected %v: %v", tc.names, err)
+		}
+	}
+}

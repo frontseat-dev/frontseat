@@ -494,6 +494,43 @@ func TestAHookTheConfigurationNamesIsNotRun(t *testing.T) {
 	}
 }
 
+func TestPinnedOriginRequiresOneDestinationBeforeContact(t *testing.T) {
+	dir := initialized(t)
+	ctx := t.Context()
+	check := func() error {
+		_, err := git.In(ctx, dir, git.Options{Told: true, Remote: "/chosen"}).Run(ctx, "rev-parse", "--git-dir")
+		return err
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	if err := check(); err != nil {
+		t.Errorf("no saved origin: %v", err)
+	}
+	plain(t, dir, "remote", "add", "origin", "/original")
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"remote.origin.url", "remote.origin.pushurl"} {
+		t.Setenv("GIT_CONFIG_COUNT", "2")
+		t.Setenv("GIT_CONFIG_KEY_0", key)
+		t.Setenv("GIT_CONFIG_VALUE_0", "/chosen")
+		t.Setenv("GIT_CONFIG_KEY_1", key)
+		t.Setenv("GIT_CONFIG_VALUE_1", "/private-address")
+		if err := check(); err == nil || !strings.Contains(err.Error(), "origin") || strings.Contains(err.Error(), "private-address") {
+			t.Errorf("ambiguous %s must be refused without disclosing addresses, got %v", key, err)
+		}
+	}
+	dir = t.TempDir()
+	plain(t, dir, "init", "--bare", "--quiet")
+	plain(t, dir, "remote", "add", "origin", "/original")
+	if err := check(); err == nil {
+		t.Error("a bare repository accepted multiple push destinations")
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	if err := check(); err != nil {
+		t.Errorf("bare repository with one destination: %v", err)
+	}
+}
+
 // A push goes to the remote git was given, sends what it was asked to
 // send, and says and runs nothing the repository adds: its settings name
 // no other address for the remote (by the remote's own address as its

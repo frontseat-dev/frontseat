@@ -11,10 +11,11 @@ import (
 // Its budget includes its own goroutine.
 type worker[K comparable, V any] struct {
 	*revision[K, V]
-	pool     *pool[K, V]
-	waiting  *flight[K, V]
-	limit    int
-	children []worker[K, V]
+	pool      *pool[K, V]
+	requestMu *sync.Mutex // request wait edges are owned by the snapshot
+	waiting   *flight[K, V]
+	limit     int
+	children  []worker[K, V]
 }
 
 type pool[K comparable, V any] struct {
@@ -49,6 +50,18 @@ func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) (resu
 	if count == 1 {
 		return task(w, 0)
 	}
+	// Requests share the snapshot wait graph. Each joined branch must
+	// own its wait edge, and failure cancels only this join's readers.
+	rev := w.revision
+	mu := w.requestMu
+	if mu == nil {
+		mu = &w.pool.mu
+	} else {
+		local := *rev
+		local.ctx, local.cancel = context.WithCancelCause(rev.ctx)
+		defer local.cancel(nil)
+		rev = &local
+	}
 	n := min(count, w.limit)
 	children := make([]worker[K, V], n)
 	for i := range children {
@@ -56,11 +69,11 @@ func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) (resu
 		if i < w.limit%n {
 			budget++
 		}
-		children[i] = worker[K, V]{revision: w.revision, pool: w.pool, limit: budget}
+		children[i] = worker[K, V]{revision: rev, pool: w.pool, requestMu: w.requestMu, limit: budget}
 	}
-	w.pool.mu.Lock()
+	mu.Lock()
 	w.children = children
-	w.pool.mu.Unlock()
+	mu.Unlock()
 	var next atomic.Int64
 	work := func(child *worker[K, V]) {
 		// An edge observer can terminate the goroutine before it owns a key.
@@ -93,10 +106,10 @@ func (w *worker[K, V]) run(count int, task func(*worker[K, V], int) error) (resu
 	// still own its children until they have all stopped.
 	defer func() {
 		wg.Wait()
-		w.pool.mu.Lock()
+		mu.Lock()
 		w.children = nil
-		w.pool.mu.Unlock()
-		result = context.Cause(w.ctx)
+		mu.Unlock()
+		result = context.Cause(rev.ctx)
 	}()
 	work(&children[0])
 	return nil

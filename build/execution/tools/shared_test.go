@@ -27,6 +27,9 @@ type counting struct {
 }
 
 func (c *counting) Execute(ctx context.Context, action execution.Action) (execution.Result, error) {
+	if action.SharedSetup != toolstest.Asks(action) {
+		return execution.Result{}, errors.New("only the shared environment request should have setup priority")
+	}
 	if toolstest.Asks(action) {
 		c.asked.Add(1)
 		// As a grid does, it gives up on what is given up on.
@@ -113,9 +116,11 @@ func TestActionsThatAskAtOnceAreGivenOneEnvironment(t *testing.T) {
 func TestAnActionThatGivesUpWaitingTakesTheEnvironmentFromNoOther(t *testing.T) {
 	grid := &counting{}
 	root, p, action := pinnedGo(t, grid)
-	// The tool is installed first, so that both wait on the environment.
-	installedGo(t, p, root)
 	synctest.Test(t, func(t *testing.T) {
+		// Open the transaction inside the bubble so its cancellation channel
+		// belongs to the same clock as the two callers and the grid.
+		defer p.Join()
+		installedGo(t, p, root)
 		impatient, giveUp := context.WithCancel(context.Background())
 		var joined sync.WaitGroup
 		var gaveUp, waited error

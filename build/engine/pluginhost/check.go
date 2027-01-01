@@ -144,6 +144,11 @@ func CheckAnalysis(plugin string, roots []string, a *pluginv1.AnalyzeResponse) e
 			if err := checkProject(plugin, analysis.GetRoot(), project, found); err != nil {
 				return err
 			}
+			for _, action := range project.GetActions() {
+				if len(action.GetEvaluate().GetWhenSelected()) > 0 {
+					return fmt.Errorf("plugin %s: only Plan can defer evaluation %q until action selection", plugin, action.GetName())
+				}
+			}
 			// What files a project hands is known once its tool is asked:
 			// only a Plan says them (Provision.files).
 			for _, provide := range project.GetProvides() {
@@ -409,12 +414,12 @@ func checkReferences(project *pluginv1.Project) error {
 	if !referenced {
 		return nil
 	}
-	leaves := map[string]bool{}
+	leaves := map[string]*pluginv1.Action{}
 	// How many actions of the project declare each output: one that
 	// several declare names no one of them.
 	outputs := map[string]int{}
 	for _, action := range project.GetActions() {
-		leaves[action.GetName()] = len(action.GetOutputs()) > 0
+		leaves[action.GetName()] = action
 		if action.GetSharedBuild() != nil {
 			// What a shared build leaves is read by its name alone.
 			continue
@@ -453,7 +458,9 @@ func checkReferences(project *pluginv1.Project) error {
 				return fmt.Errorf("the action %q reads %q, which names no action of the project and nothing one leaves", action.GetName(), ":"+input.GetOutput())
 			case left > 1:
 				return fmt.Errorf("the action %q reads %q, which more than one action of the project leaves: name the action whose it is", action.GetName(), ":"+input.GetOutput())
-			case named && !leaves[place]:
+			case action.GetSharedBuild() != nil && (!IsShared(leaves[place]) || rest != place || place == action.GetName()):
+				return fmt.Errorf("the shared build %q must name another shared action, got %q", action.GetName(), rest)
+			case named && len(leaves[place].GetOutputs()) == 0:
 				return fmt.Errorf("the action %q reads %q, which leaves nothing", action.GetName(), ":"+input.GetOutput())
 			}
 		}
@@ -518,7 +525,10 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		contents[set.GetName()] = set.GetInputs()
 	}
 	for _, set := range project.GetInputSets() {
-		if _, err := ResolveInputs([]*pluginv1.Input{SetInput(set.GetName())}, contents); err != nil {
+		var path [8]string
+		var scratch [16]*pluginv1.Input
+		path[0] = set.GetName()
+		if _, err := resolve(set.GetInputs(), contents, path[:1], scratch[:0]); err != nil {
 			return wrong("%v", err)
 		}
 	}
@@ -965,10 +975,8 @@ func IsShared(action *pluginv1.Action) bool {
 	return action.GetSharedFetch() != nil || action.GetSharedBuild() != nil
 }
 
-// checkShared holds a shared action to what no project gives it: it
-// reads no source, is handed nothing, needs nothing, leaves only what its
-// home holds, and is given files of its own directory alone. A shared
-// build is given no files and downloads nothing: it runs its command.
+// A shared action has no declaring project's context. Only builds can
+// take repository inputs. checkReferences checks each named producer.
 func checkShared(action *pluginv1.Action) error {
 	n := action.GetName()
 	shared := action.GetSharedFetch()
@@ -980,7 +988,7 @@ func checkShared(action *pluginv1.Action) error {
 		return fmt.Errorf("the shared action name %q is not a kind, a slash and what it is of", n)
 	case kind == "test":
 		return fmt.Errorf("the shared action %q is named as a piece of a project's tests, which only a test is", n)
-	case len(action.GetInputs()) > 0:
+	case shared != nil && len(action.GetInputs()) > 0:
 		return fmt.Errorf("the shared action %q reads source, which no project gives it", n)
 	case action.GetSharedBuild() != nil && len(action.GetCommand().GetArguments()) == 0:
 		return fmt.Errorf("the shared build %q runs nothing: a shared build runs its command", n)
@@ -988,6 +996,15 @@ func checkShared(action *pluginv1.Action) error {
 		return fmt.Errorf("the shared action %q downloads and runs a command; one that downloads runs nothing of its own", n)
 	case len(shared.GetDownloads()) > 0 && len(action.GetTools()) > 0:
 		return fmt.Errorf("the shared action %q downloads and names tools; one that downloads runs nothing of its own", n)
+	}
+	for _, input := range action.GetInputs() {
+		if input.GetOutput() != "" {
+			continue
+		}
+		file := input.GetSource()
+		if !PlainFile(file) || strings.HasPrefix(file, "!") || pattern.Literal(file) != file {
+			return fmt.Errorf("the shared build %q requires a literal repository file or a shared action name", n)
+		}
 	}
 	for _, output := range action.GetOutputs() {
 		rest, home := strings.CutPrefix(output.GetPath(), "~/")

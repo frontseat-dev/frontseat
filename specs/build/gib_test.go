@@ -429,7 +429,7 @@ spec:
 // through the API.
 func (spec *scenario) gibWorkspace() *Workspace {
 	spec.Helper()
-	workspace := spec.fixtureWorkspace("gib", "plugins:\n  gib: {}\n  backstage: {}\n")
+	workspace := spec.fixtureWorkspace("gib", "plugins:\n  gib: {}\n  backstage: {}\n", nil)
 	// gib needs none of this repository's pins.
 	workspace.remove("mise.toml").remove("mise.lock")
 	// gib pulls a base of a registry itself: no crane is pinned.

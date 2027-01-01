@@ -45,7 +45,7 @@ func TestRuleFixLeavesUnselectedPrerequisiteUntouched(t *testing.T) {
 		action := plan.Action{Repository: "x", Label: model.Label{Plugin: "catalog", Name: "depends-on"}, InStep: &plan.InStep{File: "catalog-info.yaml", From: before, Fixed: []byte("after")}}
 		runner := Runner{Fix: true, FixOnly: map[string]bool{action.Label.String(): selected}}
 		finished := make(chan buildv1.Outcome, 1)
-		_, _, err = runner.run(t.Context(), told(finished), snapshot, nil, fix.Runner{}, nil, action, nil)
+		_, _, err = runner.run(t.Context(), told(finished), snapshot, nil, fix.Runner{}, nil, action, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

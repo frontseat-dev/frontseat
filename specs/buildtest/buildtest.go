@@ -114,6 +114,8 @@ type Options struct {
 	// Rewrites send a download's address elsewhere (the settings'
 	// grid.rewrites): a regular expression over it to what replaces it.
 	Rewrites map[string]string
+	// Platform overrides the default worker properties for this daemon.
+	Platform map[string]string
 	// Platforms are the workers it is told of for an action that says
 	// the platform it runs on (the settings' platforms): an <os>/<arch>
 	// to the properties of the workers that run it.
@@ -184,11 +186,15 @@ func Serve(t testing.TB, workspace string, mounted bool, options Options) *Serve
 		ordered = append(ordered, service.Rewrite{From: from, To: rewrites[from]})
 	}
 
+	platform := options.Platform
+	if platform == nil {
+		platform = testgrid.Platform()
+	}
 	daemon, err := service.New(ctx, service.Config{
 		Workspace: workspace, Mounted: mounted, System: chosen.System(),
 		Plugins:  append(append([][]byte(nil), modules...), options.Plugins...),
 		Grid:     service.Grid{Address: testgrid.Address(t), Assets: testgrid.Assets(t), Rewrites: ordered},
-		Platform: testgrid.Platform(), Platforms: options.Platforms, Builds: t.TempDir(), Telemetry: signals,
+		Platform: platform, Platforms: options.Platforms, Builds: t.TempDir(), Telemetry: signals,
 	})
 	if err != nil {
 		t.Fatal(err)

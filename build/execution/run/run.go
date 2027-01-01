@@ -260,14 +260,14 @@ type gone struct {
 
 // note records an action that was handed what the grid let go, and
 // reports whether the run starts over for it.
-func (g *gone) note(label string, err error) bool {
+func (g *gone) note(label model.Label, err error) bool {
 	if g == nil || !errors.Is(err, execution.ErrNotKept) {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.label == "" {
-		g.label, g.reason = label, err.Error()
+		g.label, g.reason = label.String(), err.Error()
 	}
 	return true
 }
@@ -317,16 +317,18 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 	if ing.runner.Selection != nil {
 		action = plan.CloneAction(action)
 	}
-	if refused, conflicting := ing.conflicts[action.Label.String()]; conflicting {
-		ing.events.Started(action.Label.String())
-		ing.events.Finished(&buildv1.ActionResult{
-			Label:   action.Label.String(),
-			Entity:  ing.events.owner(action),
-			Name:    action.Name(),
-			Outcome: buildv1.Outcome_OUTCOME_ERRORED,
-			Message: refused,
-		})
-		return schedule.Ending{Outcome: schedule.Errored}
+	if len(ing.conflicts) != 0 {
+		if refused, conflicting := ing.conflicts[action.Label.String()]; conflicting {
+			ing.events.Started(action.Label.String())
+			ing.events.Finished(&buildv1.ActionResult{
+				Label:   action.Label.String(),
+				Entity:  ing.events.owner(action),
+				Name:    action.Name(),
+				Outcome: buildv1.Outcome_OUTCOME_ERRORED,
+				Message: refused,
+			})
+			return schedule.Ending{Outcome: schedule.Errored}
+		}
 	}
 	// An action with nothing to do is not run, and fails nothing: what
 	// waits for it goes on.
@@ -340,8 +342,14 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 		})
 		return schedule.Ending{Outcome: schedule.Passed}
 	}
-	outcome, left, err := ing.runner.run(ctx, ing.events, ing.source, ing.tools, ing.fixer, ing.fixed, action, handed)
-	if ing.gone.note(action.Label.String(), err) {
+	return ing.execute(ctx, action, handed, nil)
+}
+
+// Setup failures use the same result, rule and evaluation reporting as
+// staging failures, including the restart when a grid input was evicted.
+func (ing running) execute(ctx context.Context, action plan.Action, handed []schedule.Handed, setupErr error) schedule.Ending {
+	outcome, left, err := ing.runner.run(ctx, ing.events, ing.source, ing.tools, ing.fixer, ing.fixed, action, handed, setupErr)
+	if ing.gone.note(action.Label, err) {
 		ing.stop()
 	}
 	return schedule.Ending{Outcome: ended[outcome], Left: left, Err: err}
@@ -615,7 +623,7 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 // and records what it did. It returns how it ended, what it left, by
 // where each thing sits in the workspace, and why it could not be run
 // where it could not.
-func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Snapshot, held *tools.Provisioner, fixer fix.Runner, wrote *fixed, action plan.Action, handed []schedule.Handed) (buildv1.Outcome, map[string]execution.Held, error) {
+func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Snapshot, held *tools.Provisioner, fixer fix.Runner, wrote *fixed, action plan.Action, handed []schedule.Handed, setupErr error) (buildv1.Outcome, map[string]execution.Held, error) {
 	label := action.Label.String()
 	if runner.FixOnly != nil {
 		runner.Fix = runner.Fix && runner.FixOnly[label]
@@ -686,7 +694,11 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if action.Beside != nil {
 		handed = forNeeds(handed, action.Beside.TestNeeds)
 	}
-	selected, err := runner.selectOutputs(ctx, snapshot.Tree, action, handed)
+	var selected selectedOutputs
+	err := setupErr
+	if err == nil {
+		selected, err = runner.selectOutputs(ctx, snapshot.Tree, action, handed)
+	}
 	if err == nil {
 		key, done, answered, err = runner.reuse(ctx, snapshot, held, action, selected)
 		if answered && key.replayable {
@@ -953,7 +965,7 @@ type fixed struct {
 // wroteBy is an action and what of it wrote: its check's fix, or the
 // copies of what it generated (drift).
 type wroteBy struct {
-	label string
+	label model.Label
 	by    int
 }
 
@@ -970,14 +982,14 @@ func (f *fixed) wrote(action plan.Action, by int, proposals []proposal) {
 	if f.done == nil {
 		f.done = map[wroteBy][]proposal{}
 	}
-	f.done[wroteBy{action.Label.String(), by}] = proposals
+	f.done[wroteBy{action.Label, by}] = proposals
 }
 
 // of is what of an action wrote, where the run wrote it.
 func (f *fixed) of(action plan.Action, by int) ([]proposal, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	done, was := f.done[wroteBy{action.Label.String(), by}]
+	done, was := f.done[wroteBy{action.Label, by}]
 	return done, was
 }
 

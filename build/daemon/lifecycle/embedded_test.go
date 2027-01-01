@@ -307,7 +307,7 @@ func TestEmbeddedRecordingUsesTheActionCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := execution.Action{
-		Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Label: "//demo:read", Told: setup,
+		Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil, ""), Label: "//demo:read", Told: setup,
 		Arguments:   []string{"/bin/sh", "-ec", "test -d \"$HOME\" && test -d \"$TMPDIR\" && test \"$DEMO\" = ready || exit 13; cat read; if test -e absent;then cat absent;fi; ls d; echo ok > out"},
 		Environment: map[string]string{"PATH": "/bin:/usr/bin"}, Outputs: []string{"out"},
 		Written: map[string]execution.Written{"unused": {Content: []byte("other")}, "d/one": {Content: []byte("one")}},
@@ -372,7 +372,7 @@ func TestEmbeddedRecordingSeparatesHostExecutables(t *testing.T) {
 		t.Skip("no usable recording mount")
 	}
 	tool := filepath.Join(t.TempDir(), "tool")
-	a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{tool}, Written: map[string]execution.Written{"unused": {}}}
+	a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil, ""), Arguments: []string{tool}, Written: map[string]execution.Written{"unused": {}}}
 	for i, word := range []string{"first", "first", "other"} {
 		if err := os.WriteFile(tool, []byte("#!/bin/sh\necho "+word+"\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -391,7 +391,7 @@ func TestEmbeddedRecordingOutputInputs(t *testing.T) {
 		t.Skip("no usable recording mount")
 	}
 	t.Run("removed staged output", func(t *testing.T) {
-		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{"/bin/sh", "-ec", "mkdir -p out; echo done > out/new"}, Outputs: []string{"out"}, Written: map[string]execution.Written{"out/old": {}, "out/keep": {}}}
+		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil, ""), Arguments: []string{"/bin/sh", "-ec", "mkdir -p out; echo done > out/new"}, Outputs: []string{"out"}, Written: map[string]execution.Written{"out/old": {}, "out/keep": {}}}
 		first, err := g.Execute(ctx, a)
 		if err != nil || first.ExitCode != 0 || !first.Outputs["out"].Digest.Valid() {
 			t.Fatalf("%+v %v", first, err)
@@ -403,7 +403,7 @@ func TestEmbeddedRecordingOutputInputs(t *testing.T) {
 		}
 	})
 	t.Run("new input in output parent", func(t *testing.T) {
-		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil), Arguments: []string{"/bin/sh", "-ec", "if test -f d/in; then cat d/in; else echo absent; fi; echo ok > d/out"}, Outputs: []string{"d/out"}, Written: map[string]execution.Written{"unused": {}}}
+		a := execution.Action{Root: t.TempDir(), Observed: true, Platform: execution.Recorded(nil, ""), Arguments: []string{"/bin/sh", "-ec", "if test -f d/in; then cat d/in; else echo absent; fi; echo ok > d/out"}, Outputs: []string{"d/out"}, Written: map[string]execution.Written{"unused": {}}}
 		first, err := g.Execute(ctx, a)
 		if err != nil || first.ExitCode != 0 || string(first.Stdout) != "absent\n" {
 			t.Fatalf("%+v %v", first, err)

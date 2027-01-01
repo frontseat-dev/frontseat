@@ -714,6 +714,73 @@ func further(name, command string, covers ...*pluginv1.Coverage) *pluginv1.Actio
 	return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/tests.txt"), Covers: covers}}}
 }
 
+func TestFollowUpEvaluationOnlyRunsForSelectedConsumers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string
+		only   []string
+		kind   projectionKind
+		want   int
+	}{
+		{"query", "", nil, projectFacts, 1},
+		{"inspect", "", nil, projectPlanned, 1},
+		{"diagnose", "", nil, projectDiagnosis, 1},
+		{"generate without producers", "compile", nil, projectGenerating, 1},
+		{"direct", "compile", nil, projectPlan, 2},
+		{"prerequisite", "package", nil, projectPlan, 2},
+		{"unrelated", "format", nil, projectPlan, 1},
+		{"build", "", nil, projectUntested, 2},
+		{"only", "", []string{"format"}, projectUntested, 1},
+		{"filter", "", nil, projectPlan, 1},
+	} {
+		out, fake, asked := evaluated(t, func(req *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+			resolve := further("evaluate/resolve", "-resolve")
+			resolve.GetEvaluate().WhenSelected = []string{"compile"}
+			resolve.Inputs = append(resolve.Inputs, pluginhosttest.OutputInput("fetch"))
+			format := compile("app", nil)
+			format.Name, format.Inputs, format.Outputs = "format", []*pluginv1.Input{whole()}, nil
+			pack := compile("app", nil, pluginhosttest.OutputInput("compile"))
+			pack.Name, pack.Outputs = "package", nil
+			build := compile("app", nil)
+			if len(req.GetEvaluations()) == 2 {
+				build.Command.Arguments = append(build.Command.Arguments, string(req.GetEvaluations()[1].GetContent()))
+			}
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{build, format, pack, resolve}}
+		}, dotnet("app", "App", true))
+		grid := &leaving{left: map[model.Label]Evaluated{
+			label("app", "evaluate"): evaluatedOf("base"), label("app", "evaluate/resolve"): evaluatedOf("resolved"),
+		}}
+		p := newPlanner(workspaceOf(nil), nil, fake, &out, grid.run)
+		p.mode.kind, p.only = tc.kind, tc.only
+		if tc.target != "" {
+			p.targets = []string{"//app:evaluating." + tc.target}
+			p.demand = requestedProjects(&out, p.targets)
+		}
+		if tc.name == "filter" {
+			p.mode.filter = func(needed, asked []plan.Action) ([]plan.Action, error) {
+				for _, action := range asked {
+					if action.Label.Name == "format" {
+						return plan.With(needed, []plan.Action{action})
+					}
+				}
+				return nil, errors.New("missing format action")
+			}
+		}
+		if err := p.run(t.Context()); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(grid.rounds) != tc.want || len(*asked) != tc.want || len((*asked)[tc.want-1].GetEvaluations()) != tc.want {
+			t.Errorf("%s: rounds %v, plan requests %v", tc.name, grid.labelled(), *asked)
+		}
+		got := slices.ContainsFunc(out.Actions, func(a plan.Action) bool {
+			return a.Label == label("app", "compile") && slices.Contains(a.Declared.GetCommand().GetArguments(), "resolved")
+		})
+		if got != (tc.want == 2) {
+			t.Errorf("%s: compile resolved = %t", tc.name, got)
+		}
+	}
+}
+
 func TestEarlierPlanningReadsDetermineTheEvaluationRounds(t *testing.T) {
 	ctx := t.Context()
 	out, fake, asked := evaluated(t, nil, dotnet("app", "App", true))
@@ -1450,7 +1517,7 @@ func TestPlansShareOnlyIdenticalFetches(t *testing.T) {
 
 func TestAPlannedSharedFetchIsUnambiguousBeforeEvaluation(t *testing.T) {
 	const name = "fetch/nuget/tiny@1.0.0"
-	for _, mode := range []string{"same", "changed", "collision", "replaced", "indirect"} {
+	for _, mode := range []string{"same", "changed", "collision", "replaced", "indirect", "shared-build", "changed-build"} {
 		t.Run(mode, func(t *testing.T) {
 			projects := []*pluginv1.Project{dotnet("app", "App", true)}
 			if mode == "collision" {
@@ -1478,6 +1545,14 @@ func TestAPlannedSharedFetchIsUnambiguousBeforeEvaluation(t *testing.T) {
 					restored.Inputs[1] = pluginhosttest.OutputInput(group.Name)
 					return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, group, restored, compile("app", nil, pluginhosttest.OutputInput(name))}}
 				}
+				if mode == "shared-build" || mode == "changed-build" {
+					source := "sdk/lib.rs"
+					if round > 1 && mode == "changed-build" {
+						source = "sdk/other.rs"
+					}
+					build := &pluginv1.Action{Name: "compile/sdk", Command: &pluginv1.Command{Arguments: []string{"compile"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput(source), pluginhosttest.OutputInput(name)}, Outputs: []*pluginv1.Output{{Path: "~/sdk/"}}, Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}}
+					return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, restored, build, compile("app", nil, pluginhosttest.OutputInput(build.Name))}}
+				}
 				return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{fetch, restored, compile("app", nil, pluginhosttest.OutputInput(name))}}
 			}, projects...)
 			grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("app", "evaluate/restored"): evaluatedOf("{}")})
@@ -1487,7 +1562,13 @@ func TestAPlannedSharedFetchIsUnambiguousBeforeEvaluation(t *testing.T) {
 				}
 				return
 			}
-			if mode == "same" {
+			if mode == "changed-build" {
+				if err == nil || !strings.Contains(err.Error(), "compile/sdk") {
+					t.Fatalf("changed shared build: %v", err)
+				}
+				return
+			}
+			if mode == "same" || mode == "shared-build" {
 				if err != nil || len(grid.rounds) != 2 {
 					t.Fatalf("same fetch: %v, rounds %v", err, grid.labelled())
 				}
@@ -1497,5 +1578,43 @@ func TestAPlannedSharedFetchIsUnambiguousBeforeEvaluation(t *testing.T) {
 				t.Errorf("want refusal naming fetch before use, got %v, rounds %v", err, grid.labelled())
 			}
 		})
+	}
+}
+
+func TestFailedOrWithdrawnFollowUpCannotExecuteTheProvisionalProducer(t *testing.T) {
+	for _, tc := range []struct {
+		result Evaluated
+		want   string
+	}{
+		{evaluatedOf("allow"), ""},
+		{Evaluated{Failed: errors.New("cannot resolve")}, "cannot resolve"},
+		{evaluatedOf("withdraw"), "compile-dependencies/native"},
+	} {
+		const producer = "compile-dependencies/native"
+		out, fake, _ := evaluated(t, func(req *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+			reply := compiles(req)
+			if len(req.GetEvaluations()) > 1 && string(req.GetEvaluations()[1].GetContent()) == "withdraw" {
+				return reply
+			}
+			dep := compile("app", nil)
+			dep.Name, dep.Outputs = producer, []*pluginv1.Output{{Path: "deps/"}}
+			resolve := further("evaluate/resolve", "-resolve")
+			resolve.GetEvaluate().WhenSelected = []string{"compile", producer}
+			reply.Actions = append(reply.Actions, dep, resolve)
+			return reply
+		}, dotnet("app", "App", true))
+		grid := &leaving{left: map[model.Label]Evaluated{
+			label("app", "evaluate"): evaluatedOf("initial"), label("app", "evaluate/resolve"): tc.result,
+		}}
+		p := newPlanner(workspaceOf(nil), nil, fake, &out, grid.run)
+		p.targets = []string{label("app", producer).String()}
+		p.mode = planningMode{kind: projectUntested, build: true, selects: true}
+		err := p.run(t.Context())
+		if err == nil {
+			err = builtOf(out, p.targets...)
+		}
+		if len(grid.rounds) != 2 || (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("grid %v, producer error %v, want %q", grid.labelled(), err, tc.want)
+		}
 	}
 }

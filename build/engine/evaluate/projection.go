@@ -32,6 +32,7 @@ const (
 	// what it builds is only the producers it holds and what they need,
 	// which its caller holds to it (BuildPlan.Unplanned).
 	projectGenerating
+	projectDiagnosis
 )
 
 // Work belongs to one operation, never to a retained evaluation. Counters are

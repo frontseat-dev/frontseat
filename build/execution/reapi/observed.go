@@ -749,9 +749,9 @@ func ranBy(action execution.Action) (program, directory string) {
 		return "", directory
 	}
 	word := command[0]
-	root := execution.WorkerRoot(action.Platform)
+	root := action.Platform[execution.FixedRootProperty]
 	switch {
-	case strings.HasPrefix(word, root+"/"):
+	case root != "" && strings.HasPrefix(word, root+"/"):
 		program = path.Clean(strings.TrimPrefix(word, root+"/"))
 	case path.IsAbs(word) || !strings.Contains(word, "/"):
 		return "", directory
@@ -848,7 +848,13 @@ func parsed(read *inputrootaccess.Record) record {
 // of no digest are errors. What it ran, where, and what recorded it are
 // not the record's to say, and are left out.
 func Observed(read *inputrootaccess.Record) (execution.Observation, error) {
-	out := execution.Observation{ExactOnly: read.GetExactOnly(), Files: map[string]execution.Entry{}, Links: map[string]string{}, Listings: map[string][]execution.Member{}}
+	out := execution.Observation{
+		ExactOnly:                     read.GetExactOnly(),
+		BuildDirectoryOutputsConfined: read.GetBuildDirectoryOutputsConfined(),
+		Files:                         map[string]execution.Entry{},
+		Links:                         map[string]string{},
+		Listings:                      map[string][]execution.Member{},
+	}
 	// A directory can be both looked up and listed, once each. Reject
 	// duplicates before a later observation overwrites an earlier one.
 	looked := make(map[string]bool, len(read.GetLookups()))

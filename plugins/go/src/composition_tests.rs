@@ -121,7 +121,11 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .unwrap()
                 .inputs
         };
-        assert!(set("module").contains(&Input::source("!**/*_test.go")));
+        assert_eq!(
+            set("module"),
+            &[Input::set("sources"), Input::source("!**/*_test.go")]
+        );
+        assert!(set("sources").contains(&Input::source("!tools/**")));
         // The go command is asked of all of the module, beneath a
         // directory whose name begins with a dot too, and nothing of the
         // module nested in it.
@@ -226,13 +230,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             crate::inputs::placeholders()
         );
         assert!(excerpted("sources").is_empty() && excerpted("module").is_empty());
-        let imported = &project
-            .input_sets
-            .iter()
-            .find(|set| set.name == "imported")
-            .unwrap()
-            .inputs;
-        assert_eq!(imported, set("sources"));
+        assert_eq!(set("imported"), &[Input::set("sources")]);
         let listing = &list.command.as_ref().unwrap().arguments;
         assert_eq!(listing[..2], ["sh", "-c"]);
         assert_eq!(

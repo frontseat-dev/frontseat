@@ -61,6 +61,7 @@ func TestEveryActionThatReachesNoNetworkRunsAtTheRootRecorded(t *testing.T) {
 	naming.Declared.Command.Arguments = append(naming.Declared.Command.Arguments, "-trimpath-map="+fixedRoot+"=/_")
 	held := maps.Clone(installed().Platform)
 	held[execution.ObserveProperty] = execution.ObserveVersion
+	held[execution.FixedRootProperty] = fixedRoot
 	for name, action := range map[string]plan.Action{"a Go test": greetTest(""), "an action given the whole repository": observed, "an action that names the root": naming} {
 		key, platform, told, err := heldAt(t, action, fixedRoot)
 		if err != nil {
@@ -181,6 +182,9 @@ func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.Platform["fixedRoot"] != fixedRoot {
+		t.Errorf("recording worker must guarantee %q, got %v", fixedRoot, got.Platform)
+	}
 	if !got.Observed || got.Platform[execution.ObserveProperty] != execution.ObserveVersion {
 		t.Errorf("an action at the root is staged observed %v on %v, want observed with %s=%s", got.Observed, got.Platform, execution.ObserveProperty, execution.ObserveVersion)
 	}
@@ -194,6 +198,9 @@ func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
 		got, err := Of(t.Context(), snapshot, nil, c.action, c.provisioner, nil, nil)
 		if err != nil {
 			t.Fatalf("the control, %s: %v", name, err)
+		}
+		if _, fixed := got.Platform["fixedRoot"]; fixed {
+			t.Errorf("%s requested a fixed root on %v", name, got.Platform)
 		}
 		if got.Observed {
 			t.Errorf("the control, %s: staged observed", name)
@@ -220,6 +227,9 @@ func TestLocalRecordingUsesNoFixedRoot(t *testing.T) {
 		var told confine.Action
 		if err := json.Unmarshal(got.Told, &told); err != nil {
 			t.Fatal(err)
+		}
+		if _, fixed := got.Platform["fixedRoot"]; fixed {
+			t.Fatalf("embedded worker requested a fixed root on %v", got.Platform)
 		}
 		if got.Observed != tc.record || (got.Platform[execution.ObserveProperty] == execution.ObserveVersion) != tc.record || told.Root != "" {
 			t.Fatalf("want recorded=%v, got recorded=%v platform=%v root=%q", tc.record, got.Observed, got.Platform, told.Root)

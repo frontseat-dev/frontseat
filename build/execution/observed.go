@@ -24,6 +24,9 @@ import (
 const (
 	ObserveProperty = "observe"
 	ObserveVersion  = "v2"
+	// FixedRootProperty binds scheduling and both cache keys to the
+	// absolute input root guaranteed by the recording worker.
+	FixedRootProperty = "fixedRoot"
 )
 
 // HeldRoot is the fixed root inside a Linux worker's slot.
@@ -39,16 +42,19 @@ func WorkerRoot(platform map[string]string) string {
 	return HeldRoot
 }
 
-// Recorded returns the platform of the workers that run an action at the
-// grid's root (HeldRoot) and record what it touches: platform with
-// ObserveProperty. Every action that reaches no network is sent there,
-// whether or not it is looked up by what it touched.
-func Recorded(platform map[string]string) map[string]string {
+// Recorded selects workers that observe reads. An empty root requests
+// recording alone, as on an embedded worker with a private mount.
+func Recorded(platform map[string]string, root string) map[string]string {
 	out := maps.Clone(platform)
 	if out == nil {
 		out = map[string]string{}
 	}
 	out[ObserveProperty] = ObserveVersion
+	if root != "" {
+		out[FixedRootProperty] = root
+	} else {
+		delete(out, FixedRootProperty)
+	}
 	return out
 }
 
@@ -86,10 +92,15 @@ type Observation struct {
 	// It is a dependency but cannot serve as proof of a read.
 	Metadata  map[string]Entry
 	ExactOnly bool
-	Files     map[string]Entry
-	Absent    []string
-	Listings  map[string][]Member
-	Links     map[string]string
+	// BuildDirectoryOutputsConfined reports that the worker found no final
+	// entry changes outside declared outputs and stdout/stderr in its private
+	// action directory. False includes missing evidence. External effects
+	// are outside the scope of this report.
+	BuildDirectoryOutputsConfined bool
+	Files                         map[string]Entry
+	Absent                        []string
+	Listings                      map[string][]Member
+	Links                         map[string]string
 	// Directories are the names it looked up that were directories.
 	Directories []string
 }

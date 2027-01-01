@@ -219,25 +219,24 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	if left, err = placed(snapshot.Tree, action.Repository, left); err != nil {
 		return execution.Action{}, fmt.Errorf("%s: %w", action.Label, err)
 	}
-	// A shared action reads no source: it is what it was declared, with
-	// its files and its tools, whichever project declared it.
-	var files []string
-	if !action.IsShared() {
-		var err error
-		if files, err = snapshot.Select(ctx, action.Repository, action.Sources); err != nil {
-			return execution.Action{}, err
-		}
+	// A shared build's source groups are relative to the repository.
+	files, err := snapshot.Select(ctx, action.Repository, action.Sources)
+	if err != nil {
+		return execution.Action{}, err
 	}
 	// What a group reads as committed is given as committed, generated
 	// source included: nothing generates it for the action.
 	var committed map[string]bool
 	for i, group := range action.Sources {
-		if !group.Committed || action.IsShared() {
+		if !group.Committed {
 			continue
 		}
-		read, err := snapshot.Select(ctx, action.Repository, action.Sources[i:i+1])
-		if err != nil {
-			return execution.Action{}, err
+		read := files
+		if len(action.Sources) > 1 {
+			read, err = snapshot.Select(ctx, action.Repository, action.Sources[i:i+1])
+			if err != nil {
+				return execution.Action{}, err
+			}
 		}
 		if committed == nil {
 			committed = make(map[string]bool, len(read))
@@ -499,10 +498,10 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	if action.IsShared() && len(arguments) == 0 {
 		arguments, environment, fetch = download.Unpacking(), nil, false
 	}
-	declared := action.Outputs()
+	declared := action.Declared.GetOutputs()
 	outputs := make([]string, 0, len(declared))
 	for _, output := range declared {
-		_, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), output)
+		asked, err := askedOutput(action.ProjectRoot, command.GetDirectory(), output.GetPath())
 		if err != nil {
 			return execution.Action{}, err
 		}
@@ -905,7 +904,7 @@ func Left(tree source.Tree, action plan.Action, outputs map[string]execution.Hel
 	for _, output := range action.Declared.GetOutputs() {
 		// Asked of the grid from where it ran, its repository at the top
 		// of its root; kept by where it sits in the workspace.
-		_, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), output.GetPath())
+		asked, err := askedOutput(action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), output.GetPath())
 		if err != nil {
 			return nil, "", err
 		}
@@ -919,6 +918,17 @@ func Left(tree source.Tree, action plan.Action, outputs map[string]execution.Hel
 		}
 	}
 	return left, "", nil
+}
+
+// A clean project-relative output already has the spelling the grid
+// expects when the command runs at the project root.
+func askedOutput(projectRoot, directory, output string) (string, error) {
+	name := strings.TrimSuffix(output, "/")
+	if directory == "" && !strings.HasPrefix(name, "~/") && !strings.Contains(name, "\\") && pattern.Local(name) && path.Clean(name) == name {
+		return name, nil
+	}
+	_, asked, err := Sits(own, projectRoot, directory, output)
+	return asked, err
 }
 
 // Sits returns where an output of an action sits in the action's root,

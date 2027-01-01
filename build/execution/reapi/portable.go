@@ -77,8 +77,12 @@ func setupScript(a execution.Action, setup confine.Action) ([]byte, error) {
 	if wd := path.Clean(a.WorkingDirectory); path.IsAbs(wd) || wd == ".." || strings.HasPrefix(wd, "../") {
 		return nil, fmt.Errorf("%s: working directory outside the action root", a.Label)
 	}
-	if setup.Root != "" && a.Platform[execution.ObserveProperty] != execution.ObserveVersion {
-		return nil, fmt.Errorf("%s requires a fixed root", a.Label)
+	root := a.Platform[execution.FixedRootProperty]
+	if setup.Root != "" && setup.Root != root {
+		return nil, fmt.Errorf("%s requires a fixed root %q, worker platform specifies %q", a.Label, setup.Root, root)
+	}
+	if root != "" && a.Platform[execution.ObserveProperty] != execution.ObserveVersion {
+		return nil, fmt.Errorf("%s requires a recording worker for fixed root %q", a.Label, root)
 	}
 	if len(a.Arguments) == 0 || a.Arguments[0] == "" || strings.HasPrefix(a.Arguments[0], "-") || strings.Contains(a.Arguments[0], "=") {
 		return nil, fmt.Errorf("%s: invalid executable", a.Label)
@@ -92,8 +96,8 @@ root=$(cd -P "${0%/*}/.." && pwd -P)
 	if n := len(toolTrees(a)); n > 0 {
 		fmt.Fprintf(&b, "shift %d\n", n)
 	}
-	if setup.Root != "" {
-		fmt.Fprintf(&b, "test \"$root\" = %s || { echo 'unexpected fixed root' >&2; exit 1; }\n", literal(setup.Root))
+	if root != "" {
+		fmt.Fprintf(&b, "test \"$root\" = %s || { echo 'unexpected fixed root' >&2; exit 1; }\n", literal(root))
 	}
 	// Refuse symlink parents before setup can create or delete anything.
 	checked := map[string]bool{}
@@ -135,6 +139,16 @@ root=$(cd -P "${0%/*}/.." && pwd -P)
 			parts[i] = literal(s)
 		}
 		env[v.Name] = strings.Join(parts, `"$root"`)
+	}
+	if root == execution.HeldRoot && !setup.SayRoot {
+		// The environment query above must keep TMPDIR under the root
+		// it prints so derived values can be relocated by tools.exported.
+		// The Linux recording slot owns a private /tmp. Its input mount
+		// cannot represent POSIX modes. Like the confiner, override the
+		// staged TMPDIR after merging the environment. Never adopt a
+		// directory or link left by a previous invocation.
+		fmt.Fprintf(&b, "mkdir -m 700 %s\n", literal(confine.RootTemporary))
+		env["TMPDIR"] = literal(confine.RootTemporary)
 	}
 	env["PWD"] = `"$PWD"`
 	if setup.NoTests == 0 {

@@ -135,9 +135,12 @@ type edgeReplayer interface {
 }
 
 type attempt struct {
-	history *History
-	equal   equalOutput
-	replay  edgeReplayer
+	setup               setupRunner
+	groups              map[string]*preparation
+	preparations, ahead []*preparation
+	history             *History
+	equal               equalOutput
+	replay              edgeReplayer
 	*dice.Evaluation[model.Label, Ending]
 	ctx     context.Context
 	actions []plan.Action
@@ -146,10 +149,10 @@ type attempt struct {
 
 	// A worker owns its action until it publishes its ending under mu.
 	// Only ready consumers can read that ending outside the lock.
-	mu                  sync.Mutex
-	workers             sync.WaitGroup
-	ready, whole, skips []int
-	free, large         int
+	mu                                 sync.Mutex
+	workers                            sync.WaitGroup
+	ready, whole, skips, setupFailures []int
+	free, large                        int
 }
 
 // All runs the actions used to compile g, with fresh state for each attempt.
@@ -170,6 +173,7 @@ func (g *Graph) RunRetained(ctx context.Context, actions []plan.Action, atOnce i
 		Evaluation: dice.NewEvaluation(g.Topology, successful),
 		free:       atOnce, large: min(atOnce, runtime.GOMAXPROCS(0))}
 	a.replay, _ = runner.(edgeReplayer)
+	a.setup, _ = runner.(setupRunner)
 	for offset, i := range verified {
 		if ctx.Err() != nil {
 			break
@@ -184,7 +188,8 @@ func (g *Graph) RunRetained(ctx context.Context, actions []plan.Action, atOnce i
 			endTask(task, end)
 		}
 	}
-	a.Start(a.enqueue)
+	a.declareSetup()
+	a.Start(a.readyAction)
 	a.mu.Lock()
 	a.dispatch()
 	a.mu.Unlock()
@@ -199,8 +204,10 @@ func (g *Graph) RunRetained(ctx context.Context, actions []plan.Action, atOnce i
 	return a.Snapshot()
 }
 
-func (a *attempt) enqueue(i int) {
-	if a.actions[i].Whole {
+func (a *attempt) readyAction(i int) {
+	if a.PrerequisiteError(i) != nil {
+		a.setupFailures = append(a.setupFailures, i)
+	} else if a.actions[i].Whole {
 		a.whole = append(a.whole, i)
 	} else {
 		a.ready = append(a.ready, i)
@@ -210,11 +217,17 @@ func (a *attempt) enqueue(i int) {
 // take reserves both permits together so large trees never tie up
 // workers waiting for a memory slot.
 func (a *attempt) take() (int, bool) {
-	if a.free == 0 || a.ctx.Err() != nil {
+	if a.free == 0 {
 		return 0, false
 	}
 	queue := &a.ready
-	if len(a.skips) > 0 {
+	// Cancellation stops execution but must still report setup attempts
+	// already returned by the provisioner.
+	if len(a.setupFailures) > 0 {
+		queue = &a.setupFailures
+	} else if a.ctx.Err() != nil {
+		return 0, false
+	} else if len(a.skips) > 0 {
 		queue = &a.skips
 	} else if a.large > 0 && len(a.whole) > 0 {
 		queue = &a.whole
@@ -230,6 +243,7 @@ func (a *attempt) take() (int, bool) {
 }
 
 func (a *attempt) dispatch() {
+	a.dispatchSetup()
 	for {
 		i, ok := a.take()
 		if !ok {
@@ -244,7 +258,7 @@ func (a *attempt) work(i int) {
 	for {
 		end := a.run(i)
 		a.mu.Lock()
-		if _, blocked := a.BlockedBy(i); a.actions[i].Whole && !blocked {
+		if _, blocked := a.BlockedBy(i); a.actions[i].Whole && !blocked && a.PrerequisiteError(i) == nil {
 			a.large++
 		}
 		pending = a.publish(i, end, pending)
@@ -259,11 +273,12 @@ func (a *attempt) work(i int) {
 			a.mu.Lock()
 			if hit {
 				pending = a.publish(j, a.Replay(j, replayed), pending)
-			} else {
-				a.enqueue(j)
+			} else if !a.requireSetup(j) {
+				a.readyAction(j)
 			}
 		}
 		a.free++
+		a.dispatchSetup()
 		next, ok := a.take()
 		if ok {
 			a.dispatch()
@@ -285,7 +300,7 @@ func (a *attempt) publish(i int, end dice.Resolution[Ending], pending []int) []i
 		} else if a.replay != nil && a.replay.Candidate(j) {
 			pending = append(pending, j)
 		} else {
-			a.enqueue(j)
+			a.readyAction(j)
 		}
 	})
 	return pending
@@ -325,6 +340,12 @@ func (a *attempt) run(i int) (result dice.Resolution[Ending]) {
 	if a.tasks != nil {
 		ctx = a.tasks[i]
 		defer func() { endTask(ctx, result.Value()) }()
+	}
+	if _, blocked := a.BlockedBy(i); !blocked {
+		if err := a.PrerequisiteError(i); err != nil {
+			a.setup.SetupFailed(ctx, a.actions[i], err)
+			return a.Result(i, Ending{Outcome: Errored, Err: err})
+		}
 	}
 	if ctx.Err() != nil {
 		return a.Result(i, end)

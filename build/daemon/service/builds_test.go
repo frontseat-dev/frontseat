@@ -185,7 +185,7 @@ func serveWith(t testing.TB, config configuration, plugins []*pluginhost.Plugin)
 	// The recording test executor supplies observed reads. A plain REAPI
 	// endpoint exposes only the platform selected by the integration test.
 	if _, remote := config.Executor.(*reapi.Grid); !remote {
-		config.Platform = execution.Recorded(config.Platform)
+		config.Platform = execution.Recorded(config.Platform, "")
 	}
 	if config.Builds == "" {
 		config.Builds = t.TempDir()

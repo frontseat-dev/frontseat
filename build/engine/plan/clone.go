@@ -64,6 +64,7 @@ func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
 	a.VersionProviders = maps.Clone(a.VersionProviders)
 	a.Unchangeable = slices.Clone(a.Unchangeable)
 	a.ReadBy = slices.Clone(a.ReadBy)
+	a.SharedReaders = slices.Clone(a.SharedReaders)
 	a.References = slices.Clone(a.References)
 	a.Reads = slices.Clone(a.Reads)
 	a.IdleWithout = slices.Clone(a.IdleWithout)

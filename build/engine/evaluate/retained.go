@@ -68,6 +68,10 @@ type retainedEngine struct {
 // projection it asked for (kind), of the evaluation of src. Only the
 // projections named here see what is kept.
 func (p *retainedEngine) operationSelected(ctx context.Context, src Source, profile typev1.Profile, targets, only []string, kind projectionKind, supplied []record.Located) (projectionResult, error) {
+	return p.operationFiltered(ctx, src, profile, targets, only, kind, supplied, nil)
+}
+
+func (p *retainedEngine) operationFiltered(ctx context.Context, src Source, profile typev1.Profile, targets, only []string, kind projectionKind, supplied []record.Located, filter selectionFilter) (projectionResult, error) {
 	release, err := p.admit(ctx)
 	if err != nil {
 		return projectionResult{}, err
@@ -78,6 +82,10 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	var selectionErr error
 	var own func(retainedResult, []plan.Action, *projectionResult)
 	switch kind {
+	case projectDiagnosis:
+		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
+			out.pointedAt = kept.evaluation.PointsAtUnplanned
+		}
 	case projectProjects:
 		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
 			out.projects = kept.evaluation.ProjectList()
@@ -126,6 +134,7 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	}
 	selects := kind == projectPlan || kind == projectUntested
 	mode := planningMode{
+		kind: kind, filter: filter,
 		build:    selects || kind == projectPlanned || kind == projectGenerating,
 		program:  kind == projectProgram,
 		selects:  selects,
@@ -139,7 +148,11 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	return out, err
 }
 
-type planningMode struct{ build, selects, targeted, program bool }
+type planningMode struct {
+	build, selects, targeted, program bool
+	kind                              projectionKind
+	filter                            selectionFilter
+}
 
 // projected is one admitted request: it holds what is kept to src, or
 // evaluates again, plans where the request is for a plan (planned), and

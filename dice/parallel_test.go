@@ -171,7 +171,7 @@ func TestValidationObserverExitDrainsJoin(t *testing.T) {
 		n.deps = []edge[int, int]{{key: 2}, {key: 3}}
 		n.joins = []joinSpan{{0, 2}}
 		n.last = 2
-		w.lookup = func(_ context.Context, k int) (*result[int, int], error) {
+		w.lookup = func(_ *worker[int, int], k int) (*result[int, int], error) {
 			if k == 2 {
 				return &result[int, int]{changed: 10}, nil
 			}

@@ -159,6 +159,7 @@ func TestTheWeakKeyIsTheCommandThePlatformTheInstanceAndTheRecorder(t *testing.T
 		"another argument":    func(a *Action) { a.Arguments = append(a.Arguments, "-c", "Release") },
 		"another environment": func(a *Action) { a.Environment = map[string]string{"DOTNET_NOLOGO": "0"} },
 		"another directory":   func(a *Action) { a.WorkingDirectory = "app" },
+		"a fixed root":        func(a *Action) { a.Platform[FixedRootProperty] = HeldRoot },
 		"another output":      func(a *Action) { a.Outputs = []string{"out/"} },
 		"another platform": func(a *Action) {
 			a.Platform = map[string]string{"OSFamily": "Windows", ObserveProperty: ObserveVersion}

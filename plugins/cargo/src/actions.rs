@@ -2,7 +2,7 @@ use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 
 use crate::lock::{Crate, Fetching};
-use crate::metadata::Target;
+use crate::metadata::{self, Dependencies, Target};
 
 /// The tool every action runs with: the Rust the repository pins, which
 /// brings cargo, clippy and rustfmt with it.
@@ -86,6 +86,9 @@ pub(super) const TARGET: &str = ".frontseat-cargo";
 fn cargo(arguments: &[&str]) -> Command {
     Command::new(["cargo"].iter().chain(arguments).copied())
         .env("CARGO_TARGET_DIR", TARGET)
+        // A separate build.build-dir can otherwise supply old fingerprints
+        // and compiled dependencies even when the target directory is empty.
+        .env("CARGO_BUILD_BUILD_DIR", TARGET)
         // A worker builds once; what incremental compilation keeps is
         // never read again.
         .env("CARGO_INCREMENTAL", "0")
@@ -114,6 +117,67 @@ pub(super) fn fetches(fetching: &Fetching) -> Vec<Action> {
     }
 }
 
+/// Ask Cargo to build the dependencies of this exact library invocation.
+/// Only the final rustc receives --version and exits before reading source.
+/// Building the providers directly would give them CARGO_PRIMARY_PACKAGE.
+/// Only the producer writes the snapshot. The consumer needs a writable
+/// build directory at the same absolute path as the producer.
+fn library_dependencies(
+    build: &mut Action,
+    target: &str,
+    dependencies: Dependencies,
+    triggers: &mut Vec<String>,
+) -> Action {
+    let name = format!("compile-dependencies/{target}");
+    let snapshot = format!(".frontseat-cargo-dependencies-{target}");
+    let command = build.command.as_mut().expect("a Cargo build command");
+    let mut prepare = command.clone();
+    prepare.arguments[1] = "rustc".into();
+    if !prepare.arguments.iter().any(|a| a == "--lib") {
+        prepare.arguments.push("--lib".into());
+    }
+    prepare.arguments.splice(
+        0..0,
+        [
+            "sh".into(),
+            "-ec".into(),
+            r#""$@" -- --version >/dev/null
+mkdir -p "$0"
+mv "$CARGO_TARGET_DIR" "$0/tree""#
+                .into(),
+            snapshot.clone(),
+        ],
+    );
+    // Make the producer directly targetable. Until Cargo confirms it is
+    // safe, no consumer is allowed to read its output.
+    if dependencies == Dependencies::Resolve {
+        triggers.extend([build.name.clone(), name.clone()]);
+    } else {
+        command.arguments.splice(
+            0..0,
+            [
+                "sh".into(),
+                "-ec".into(),
+                r#"mkdir -p "$CARGO_TARGET_DIR"
+cp -R "$0/tree/." "$CARGO_TARGET_DIR/"
+chmod -R u+w "$CARGO_TARGET_DIR"
+exec "$@""#
+                    .into(),
+                snapshot.clone(),
+            ],
+        );
+    }
+    let mut producer = Action::new(&name, prepare)
+        .inputs(build.inputs.clone())
+        .output(Output::required(format!("{snapshot}/")));
+    producer.resources.clone_from(&build.resources);
+    producer.tools.clone_from(&build.tools);
+    if dependencies == Dependencies::Separate {
+        build.inputs.push(Input::output(name));
+    }
+    producer
+}
+
 /// The actions of a package that build it, which its Plan declares from
 /// what cargo said its targets are: each waits for every fetch Analyze
 /// declared (`fetches`) and reads what it left from cargo's home.
@@ -129,7 +193,10 @@ pub(super) fn actions(
     targets: &[Target],
     fetching: &Fetching,
     in_place: bool,
+    dependencies: Dependencies,
 ) -> Result<Vec<Action>, Error> {
+    let separate_dependencies = dependencies != Dependencies::Together;
+    let mut triggers = Vec::new();
     let fetches = fetches(fetching);
     let replace: Vec<&str> = match fetching {
         Fetching::Crates(_) => Vec::new(),
@@ -261,7 +328,17 @@ pub(super) fn actions(
     // Run where the checkout is, it builds nothing: it is told nothing of
     // where cargo builds.
     .fix(Command::new(["cargo", "fmt"]), ["**/*.rs"]);
+    let library_only = targets.iter().any(|t| {
+        t.kind
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "cdylib"))
+    }) && !targets
+        .iter()
+        .any(|t| t.kind.iter().any(|kind| kind == "bin"));
+    let producer = (separate_dependencies && library_only)
+        .then(|| library_dependencies(&mut compile, "native", dependencies, &mut triggers));
     let mut actions = vec![compile, test, lint, format];
+    actions.extend(producer);
     if !binaries.is_empty() {
         let mut copy = Command::new([
             "sh",
@@ -281,9 +358,6 @@ pub(super) fn actions(
     // A library built as a C-style dynamic library is a wasm module, and
     // so are its examples so built, where the option says so: built in
     // release, as a module is shipped, the examples together.
-    if !wasm_enabled {
-        return Ok(actions);
-    }
     let wasm = |name: &str, more: &[&str]| {
         let arguments = [
             &[
@@ -301,7 +375,7 @@ pub(super) fn actions(
     };
     let lib = targets
         .iter()
-        .filter(|target| target.kind.iter().any(|kind| kind == "cdylib"))
+        .filter(|target| wasm_enabled && target.kind.iter().any(|kind| kind == "cdylib"))
         .find(cdylib);
     if lib.is_some() || !modules.is_empty() {
         repo.pinned(WASM_STD, manifest)?;
@@ -309,13 +383,20 @@ pub(super) fn actions(
     if let Some(lib) = lib {
         let name = &lib.name;
         // The module is what a crate that is a wasm module ships.
-        actions.push(
-            wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &["--lib"])
-                .output(Output::required(format!(
-                    "{TARGET}/{WASM_TARGET}/release/{name}.wasm"
-                )))
-                .package(),
-        );
+        let mut package = wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &["--lib"])
+            .output(Output::required(format!(
+                "{TARGET}/{WASM_TARGET}/release/{name}.wasm"
+            )))
+            .package();
+        if separate_dependencies {
+            actions.push(library_dependencies(
+                &mut package,
+                WASM_TARGET,
+                dependencies,
+                &mut triggers,
+            ));
+        }
+        actions.push(package);
     }
     if !modules.is_empty() {
         let mut examples = wasm(
@@ -343,6 +424,13 @@ pub(super) fn actions(
             })
             .collect();
         actions.push(examples);
+    }
+    if !triggers.is_empty() {
+        actions.push(
+            metadata::resolve()
+                .inputs(fetches.iter().map(|f| Input::output(&f.name)))
+                .when_selected(triggers),
+        );
     }
     Ok(actions)
 }

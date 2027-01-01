@@ -205,7 +205,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		fields []string
 	}{
 		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "refusedGenerators", "Projects", "Generated", "withheld", "producerReads", "said", "Found", "configurations", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
-		{plan.Action{}, []string{"Also", "Declared", "VersionProviders", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "ReadBy", "Unchangeable"}},
+		{plan.Action{}, []string{"Also", "Declared", "VersionProviders", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "Unexcluded", "Shadowed", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside", "ReadBy", "SharedReaders", "Unchangeable"}},
 		{pattern.Group{}, []string{"Patterns", "Generated", "Takings"}},
 		{pattern.Taking{}, []string{"Within", "Excerpted", "Placeholders"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},

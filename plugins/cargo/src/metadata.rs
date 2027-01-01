@@ -6,7 +6,7 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, plain, up_from, Evaluation};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::actions::RUST;
 use crate::plugin::CONFIGURATION;
@@ -21,17 +21,17 @@ pub(super) const EVALUATION: &str = frontseat_plugin::kinds::EVALUATE;
 /// It runs in the package's directory, so that cargo finds
 /// its workspace as it does for every action.
 pub(super) fn evaluate() -> Action {
-    asking(EVALUATION.into(), &[])
+    asking(EVALUATION.into(), "--no-deps", &[])
 }
 
 /// An evaluation by `cargo metadata` of the members of a workspace,
 /// with these arguments more.
-fn asking(name: String, more: &[&str]) -> Action {
+fn asking(name: String, mode: &str, more: &[&str]) -> Action {
     let arguments = [
         &[
             "cargo",
             "metadata",
-            "--no-deps",
+            mode,
             "--offline",
             "--format-version",
             "1",
@@ -75,6 +75,7 @@ fn asked_of(root: &str, name: &str, at: &str) -> Result<Action, Error> {
     let manifest = format!("{}{}", up_from(root)?, join(at, "Cargo.toml"));
     Ok(asking(
         format!("{EVALUATION}/path/{name}"),
+        "--no-deps",
         &["--manifest-path", &manifest],
     ))
 }
@@ -117,6 +118,7 @@ struct Artifact {
 /// A dependency as the manifest declares it.
 #[derive(Deserialize)]
 struct Dependency {
+    kind: Option<String>,
     /// The package's own name.
     name: String,
     /// The key the manifest writes it under, where that is not its name.
@@ -147,6 +149,7 @@ pub(super) struct ByPath {
 
 /// What cargo says of a package.
 pub(super) struct Said {
+    pub(super) dependencies: Dependencies,
     /// The directory of its workspace's root, in the repository.
     pub(super) workspace: String,
     /// Whether the workspace has members besides the package.
@@ -161,6 +164,182 @@ pub(super) struct Said {
     pub(super) further: Vec<Action>,
     /// Whether every further evaluation has run.
     pub(super) complete: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dependencies {
+    Together,
+    Separate,
+    Resolve,
+}
+
+pub(super) const RESOLVED: &str = "evaluate/resolved";
+
+pub(super) fn resolve() -> Action {
+    asking(RESOLVED.into(), "--locked", &[])
+}
+
+/// A snapshot contains only Cargo's build directory. A build script or
+/// procedural macro can also write into the checkout. Only split a build
+/// when metadata describes the entire normal dependency closure and no
+/// member runs such code. --no-deps omits external packages.
+fn dependencies_of(packages: &[Package], directory: &str) -> Dependencies {
+    let members: BTreeMap<_, _> = packages
+        .iter()
+        .filter_map(|p| Some((p.manifest_path.strip_suffix("/Cargo.toml")?, p)))
+        .collect();
+    snapshot_safe(directory, |path| {
+        let package = members.get(path)?;
+        let deps = package
+            .dependencies
+            .iter()
+            .filter(|dep| dep.kind.as_deref() != Some("dev"))
+            .map(|dep| dep.path.as_deref());
+        Some((package.targets.as_slice(), deps))
+    })
+}
+
+fn snapshot_safe<'a, I: Iterator<Item = Option<&'a str>>>(
+    root: &'a str,
+    lookup: impl Fn(&str) -> Option<(&'a [Target], I)>,
+) -> Dependencies {
+    let mut unresolved = false;
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(key) = pending.pop() {
+        if !seen.insert(key) {
+            continue;
+        }
+        let Some((targets, dependencies)) = lookup(key) else {
+            return Dependencies::Together;
+        };
+        if targets.is_empty()
+            || targets.iter().any(|t| {
+                t.kind.is_empty()
+                    || t.crate_types.is_empty()
+                    || t.kind
+                        .iter()
+                        .chain(&t.crate_types)
+                        .any(|k| matches!(k.as_str(), "custom-build" | "proc-macro"))
+            })
+        {
+            return Dependencies::Together;
+        }
+        for dep in dependencies {
+            let Some(dep) = dep else {
+                unresolved = true;
+                continue;
+            };
+            pending.push(dep);
+        }
+    }
+    if unresolved {
+        Dependencies::Resolve
+    } else if seen.len() > 1 {
+        Dependencies::Separate
+    } else {
+        Dependencies::Together
+    }
+}
+
+/// Cargo resolves the entire workspace. Follow package IDs from the selected
+/// manifest, never dependency names (which may be aliases) or other members.
+/// Registry packages' metadata belongs to them and need not follow our schema.
+pub(super) fn resolved_dependencies(content: &[u8], manifest: &str) -> Result<bool, Error> {
+    #[derive(Deserialize)]
+    struct Graph {
+        packages: Vec<ResolvedPackage>,
+        workspace_members: Vec<String>,
+        resolve: Resolve,
+    }
+    #[derive(Deserialize)]
+    struct ResolvedPackage {
+        id: String,
+        manifest_path: String,
+        targets: Vec<Target>,
+    }
+    #[derive(Deserialize)]
+    struct Resolve {
+        root: String,
+        nodes: Vec<Node>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        id: String,
+        dependencies: Vec<String>,
+        deps: Vec<Edge>,
+    }
+    #[derive(Deserialize)]
+    struct Edge {
+        pkg: String,
+        dep_kinds: Vec<Kind>,
+    }
+    #[derive(Deserialize)]
+    struct Kind {
+        kind: Option<String>,
+    }
+
+    let graph: Graph =
+        serde_json::from_slice(content).map_err(|error| unread(manifest, &error.to_string()))?;
+    let root = &graph.resolve.root;
+    let mut packages = BTreeMap::new();
+    for package in &graph.packages {
+        if package.id.is_empty() || packages.insert(&package.id, package).is_some() {
+            return Err(unread(manifest, "missing or repeated resolved package ID"));
+        }
+        if (&package.id == root) != (package.manifest_path == manifest) {
+            return Err(unread(
+                manifest,
+                "resolved root is not the selected manifest",
+            ));
+        }
+    }
+    let mut members = BTreeSet::new();
+    if graph
+        .workspace_members
+        .iter()
+        .any(|id| !packages.contains_key(id) || !members.insert(id))
+        || !members.contains(root)
+    {
+        return Err(unread(manifest, "inconsistent resolved workspace members"));
+    }
+    let mut nodes = BTreeMap::new();
+    for node in &graph.resolve.nodes {
+        let Some(package) = packages.get(&node.id) else {
+            return Err(unread(manifest, "resolved node has no package"));
+        };
+        if nodes.insert(node.id.as_str(), (*package, node)).is_some() {
+            return Err(unread(manifest, "repeated resolved node"));
+        }
+        // Cargo emits dependencies and deps from the same edge list. An
+        // omitted typed edge would silently omit its scripts from the check.
+        let mut ids = BTreeSet::new();
+        if node.dependencies.len() != node.deps.len()
+            || node.deps.iter().any(|d| {
+                !packages.contains_key(&d.pkg)
+                    || !ids.insert(&d.pkg)
+                    || d.dep_kinds.is_empty()
+                    || d.dep_kinds
+                        .iter()
+                        .any(|k| !matches!(k.kind.as_deref(), None | Some("dev" | "build")))
+            })
+            || !node.dependencies.iter().all(|id| ids.remove(id))
+        {
+            return Err(unread(manifest, "inconsistent resolved dependencies"));
+        }
+    }
+    if nodes.len() != packages.len() {
+        return Err(unread(manifest, "a resolved package has no node"));
+    }
+    Ok(snapshot_safe(root, |id| {
+        let (package, node) = nodes.get(id)?;
+        let deps = node
+            .deps
+            .iter()
+            .filter(|d| d.dep_kinds.iter().any(|k| k.kind.as_deref() != Some("dev")))
+            .map(|d| Some(d.pkg.as_str()));
+        Some((package.targets.as_slice(), deps))
+    }) == Dependencies::Separate)
 }
 
 /// An evaluation whose answer is not as cargo writes one.
@@ -242,6 +421,11 @@ pub(super) fn read(
         repo.root().trim_end_matches('/')
     };
     let workspace = within(at_root, &manifest, &printed.workspace_root)?;
+    let dependencies = if repo.root().is_empty() {
+        Dependencies::Together
+    } else {
+        dependencies_of(&printed.packages, &join(at_root, root))
+    };
     // The directory of every member, and the package's own.
     let mut members = BTreeSet::new();
     let mut remaining = BTreeSet::new();
@@ -400,6 +584,7 @@ pub(super) fn read(
         }
     }
     Ok(Some(Said {
+        dependencies,
         artifacts,
         workspace,
         others,
@@ -408,4 +593,77 @@ pub(super) fn read(
         further,
         complete,
     }))
+}
+
+#[test]
+fn only_the_resolved_build_closure_can_supply_a_dependency_snapshot() {
+    use frontseat_plugin_test::Written;
+    let fixture = Written::new("cargo-resolved-closure", &[
+        ("Cargo.toml", "[workspace]\nresolver='2'\nmembers=['app','lib','test-only']\n"),
+        (".cargo/config.toml", "[source.crates-io]\nreplace-with='vendored'\n[source.vendored]\ndirectory='vendor'\n"),
+        ("app/Cargo.toml", "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\nlib={path='../lib'}\n[dev-dependencies]\ntest-only={path='../test-only'}\n"),
+        ("app/src/lib.rs", ""),
+        ("test-only/Cargo.toml", "[package]\nname='test-only'\nversion='0.1.0'\n"),
+        ("test-only/build.rs", "fn main() {}"),
+        ("test-only/src/lib.rs", ""),
+        ("lib/Cargo.toml", "[package]\nname='lib'\nversion='0.1.0'\n[dependencies]\nrenamed={package='external',version='1'}\n"),
+        ("lib/src/lib.rs", ""),
+        ("vendor/external/.cargo-checksum.json", r#"{"files":{},"package":null}"#),
+        ("vendor/external/src/lib.rs", ""),
+    ]);
+    let repo = fixture.repository.canonicalize().unwrap();
+    let manifest = repo.join("app/Cargo.toml");
+    let manifest = manifest.to_str().unwrap();
+    let read_graph = |extra: &str| {
+        std::fs::write(
+            repo.join("vendor/external/Cargo.toml"),
+            format!("[package]\nname='external'\nversion='1.0.0'\n{extra}"),
+        )
+        .unwrap();
+        let output = std::process::Command::new("cargo")
+            .env("CARGO_HOME", &fixture.kept)
+            .current_dir(repo.join("app"))
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let graph = read_graph("");
+    assert!(resolved_dependencies(&graph, manifest).unwrap());
+    assert!(resolved_dependencies(&graph, "/somewhere/else/Cargo.toml").is_err());
+    assert!(!resolved_dependencies(&read_graph("[lib]\nproc-macro=true"), manifest).unwrap());
+    std::fs::write(repo.join("vendor/external/build.rs"), "fn main() {}").unwrap();
+    assert!(!resolved_dependencies(&read_graph(""), manifest).unwrap());
+    assert!(resolved_dependencies(&read_graph("build=false"), manifest).unwrap());
+
+    let original: serde_json::Value = serde_json::from_slice(&graph).unwrap();
+    for field in ["/packages", "/resolve/nodes", "/workspace_members"] {
+        for duplicate in [false, true] {
+            let mut broken = original.clone();
+            let entries = broken.pointer_mut(field).unwrap().as_array_mut().unwrap();
+            if duplicate {
+                entries.push(entries[0].clone());
+            } else if field == "/workspace_members" {
+                entries.clear();
+            } else {
+                entries.pop();
+            }
+            assert!(
+                resolved_dependencies(&serde_json::to_vec(&broken).unwrap(), manifest).is_err()
+            );
+        }
+    }
+    let mut broken = original;
+    let nodes = broken["resolve"]["nodes"].as_array_mut().unwrap();
+    let node = nodes
+        .iter_mut()
+        .find(|n| n["deps"][0]["name"] == "renamed")
+        .unwrap();
+    node["deps"] = serde_json::json!([]);
+    assert!(resolved_dependencies(&serde_json::to_vec(&broken).unwrap(), manifest).is_err());
 }

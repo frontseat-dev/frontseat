@@ -135,8 +135,59 @@ func TestFailedLaunchCannotReportNoTests(t *testing.T) {
 	}
 }
 
+func TestFixedRootRequiresMatchingWorkerAndSetup(t *testing.T) {
+	a := execution.Action{Arguments: []string{"true"}, Platform: map[string]string{"observe": execution.ObserveVersion}}
+	setup := confine.Action{Home: "home", Temporary: "tmp", Root: execution.HeldRoot}
+	for _, root := range []string{"", "/another/root", execution.HeldRoot} {
+		if root != "" {
+			a.Platform["fixedRoot"] = root
+		}
+		_, err := setupScript(a, setup)
+		if (err == nil) != (root == setup.Root) {
+			t.Errorf("worker %q, setup %q: %v", root, setup.Root, err)
+		}
+	}
+}
+
+func setupCommand(t *testing.T, root string, a execution.Action, setup confine.Action) *exec.Cmd {
+	t.Helper()
+	script, err := setupScript(a, setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := filepath.Join(root, setupFile)
+	if err := os.MkdirAll(filepath.Dir(at), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, script, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{at}, a.Arguments...)...)
+	cmd.Dir = root
+	return cmd
+}
+
+func TestRecordingWorkerChecksPhysicalRootBeforeSetup(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, promised := range []string{root + "-other", root} {
+		a := execution.Action{Arguments: []string{"/bin/pwd"}, Platform: execution.Recorded(nil, promised)}
+		cmd := setupCommand(t, root, a, confine.Action{Root: promised, Home: "home", Temporary: "tmp"})
+		out, err := cmd.CombinedOutput()
+		if promised == root {
+			if err != nil || string(out) != root+"\n" {
+				t.Fatalf("matching root: %v, %s", err, out)
+			}
+		} else if _, stat := os.Stat(filepath.Join(root, "home")); err == nil || !os.IsNotExist(stat) || string(out) != "unexpected fixed root\n" {
+			t.Fatalf("wrong root: %v, %s, home: %v", err, out, stat)
+		}
+	}
+}
+
 func TestLocalRecordingPlatformAllowsExactLookupOnly(t *testing.T) {
-	a := execution.Action{Arguments: []string{"./tool"}, Platform: execution.Recorded(nil)}
+	a := execution.Action{Arguments: []string{"./tool"}, Platform: execution.Recorded(nil, "")}
 	var d description
 	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err != nil {
 		t.Fatal(err)
@@ -148,7 +199,7 @@ func TestLocalRecordingPlatformAllowsExactLookupOnly(t *testing.T) {
 	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err == nil {
 		t.Fatal("allowed network access on recording platform")
 	}
-	a.Platform = execution.Recorded(nil)
+	a.Platform = execution.Recorded(nil, "")
 	a.Platform[execution.ObserveProperty] = "unknown"
 	if err := d.localAction(a, &repb.Action{}, &hostReads{}); err == nil {
 		t.Fatal("accepted unknown recording protocol")
@@ -164,7 +215,7 @@ func TestDarwinToolTreesArePartOfTheCommand(t *testing.T) {
 	tree := func(hash string) execution.Held {
 		return execution.Held{Directory: true, Digest: execution.Digest{Hash: hash, Size: 7}}
 	}
-	a := execution.Action{Told: setup, Arguments: []string{"/bin/sh", "-c", `test "$#" = 1 && test "$1" = "--cas-tree=literal"`, "test", "--cas-tree=literal"}, Observed: true, Platform: execution.Recorded(map[string]string{"OSFamily": "darwin"}), Held: map[string]execution.Held{install: tree("one")}}
+	a := execution.Action{Told: setup, Arguments: []string{"/bin/sh", "-c", `test "$#" = 1 && test "$1" = "--cas-tree=literal"`, "test", "--cas-tree=literal"}, Observed: true, Platform: execution.Recorded(map[string]string{"OSFamily": "darwin"}, ""), Held: map[string]execution.Held{install: tree("one")}}
 	g := new(Grid)
 	cmd := g.wireCommand(a)
 	a.Held["out"] = tree("other")
@@ -225,21 +276,9 @@ printf '%s|%s|%s' "${GOPROXY-unset}" "${MISE_URL_REPLACEMENTS-unset}" "${YARN_UN
 				a.Platform = execution.Reaching(nil)
 				want = test.want + "|" + replacement + "|mirror"
 			}
-			script, err := setupScript(a, confine.Action{Home: "home", Temporary: "tmp", Environment: []confine.Variable{
+			cmd := setupCommand(t, root, a, confine.Action{Home: "home", Temporary: "tmp", Environment: []confine.Variable{
 				{Name: "MAVEN_ARGS"}, {Name: "YARN_NPM_REGISTRY_SERVER", Parts: []string{"setup"}},
 			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			at := filepath.Join(root, setupFile)
-			if err := os.MkdirAll(filepath.Dir(at), 0755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(at, script, 0600); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{at}, a.Arguments...)...)
-			cmd.Dir = root
 			cmd.Env = append([]string{"UNRELATED=secret", "npm_config_registry=worker", "YARN_NPM_REGISTRY_SERVER=worker", "MAVEN_ARGS=worker", "MISE_URL_REPLACEMENTS=" + replacement, "YARN_UNSAFE_HTTP_WHITELIST=mirror"}, test.worker...)
 			out, err := cmd.CombinedOutput()
 			if err != nil || string(out) != want {

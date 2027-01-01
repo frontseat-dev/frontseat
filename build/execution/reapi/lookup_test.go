@@ -610,7 +610,7 @@ func TestACacheHitSkipsInputChecksWhenOutputsDoNotOverlapInputs(t *testing.T) {
 
 func TestResourceRequestsTravelOutsideTheActionDigest(t *testing.T) {
 	got := make(chan [2]string, 2)
-	k := &reapitest.Keeping{OnExecute: func(ctx context.Context) {
+	k := &reapitest.Keeping{OnExecute: func(ctx context.Context, _ *repb.ExecuteRequest) {
 		got <- [2]string{strings.Join(metadata.ValueFromIncomingContext(ctx, "frontseat-cpu"), ","), strings.Join(metadata.ValueFromIncomingContext(ctx, "frontseat-memory-bytes"), ",")}
 	}}
 	g := served(t, k)("")
@@ -625,5 +625,39 @@ func TestResourceRequestsTravelOutsideTheActionDigest(t *testing.T) {
 	close(got)
 	if before, after := <-got, <-got; before != [2]string{} || after != [2]string{"3", "8589934592"} {
 		t.Fatalf("resource headers: %q then %q", before, after)
+	}
+}
+
+func TestSharedSetupPriorityIsNegotiatedOutsideTheDigest(t *testing.T) {
+	type priorityRange = repb.PriorityCapabilities_PriorityRange
+	for _, tc := range []struct {
+		name   string
+		ranges []*priorityRange
+		want   int32
+	}{
+		{"unspecified", nil, 0},
+		{"default and lower", []*priorityRange{{MinPriority: 0, MaxPriority: 10}}, 0},
+		{"gap", []*priorityRange{{MinPriority: -10, MaxPriority: -2}, {MinPriority: 0, MaxPriority: 10}}, 0},
+		{"supported", []*priorityRange{{MinPriority: 0, MaxPriority: 10}, {MinPriority: -1, MaxPriority: -1}}, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := make(chan *repb.ExecutionPolicy, 2)
+			k := &reapitest.Keeping{OnExecute: func(_ context.Context, req *repb.ExecuteRequest) { got <- req.ExecutionPolicy }}
+			if tc.ranges != nil {
+				k.Priorities = &repb.PriorityCapabilities{Priorities: tc.ranges}
+			}
+			g := served(t, k)("")
+			a := anAction(t)
+			a.Fresh = true
+			first := executed(t, g, a)
+			a.SharedSetup = true
+			second := executed(t, g, a)
+			if first.Action != second.Action {
+				t.Fatal("scheduling changed the action digest")
+			}
+			if ordinary, setup := <-got, <-got; ordinary != nil || setup.GetPriority() != tc.want || (tc.want == 0 && setup != nil) {
+				t.Fatalf("ordinary policy %v, setup policy %v, want default and %d", ordinary, setup, tc.want)
+			}
+		})
 	}
 }

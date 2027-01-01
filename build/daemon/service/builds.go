@@ -583,6 +583,12 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	var selected evaluate.BuildPlan
 	if r.running != nil {
 		selected, err = bs.evaluation.Program(evaluating, snapshot, r.base, entities, r.state.GetTargets()[0])
+	} else if r.testsOnly || ruleOperation(r.operation) {
+		selected, err = bs.evaluation.Filtered(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only,
+			func(needed, asked []plan.Action) ([]plan.Action, error) {
+				actions, _, err := r.filteredActions(needed, asked)
+				return actions, err
+			})
 	} else {
 		// A build that generates is refused for a project that could not
 		// be planned only where a producer it keeps, or what one needs,
@@ -590,8 +596,6 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		plans := bs.evaluation.Untested
 		if r.generates {
 			plans = bs.evaluation.Generating
-		} else if r.testsOnly || ruleOperation(r.operation) {
-			plans = bs.evaluation.Build
 		}
 		selected, err = plans(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 	}
@@ -624,17 +628,8 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		// A build that generates keeps what generates source, and is
 		// refused where there is none.
 		switch {
-		case err == nil && ruleOperation(r.operation):
-			checks := selectedRules(asked, r.operation, r.filter)
-			if len(checks) == 0 && r.filter != nil {
-				err = &model.Mistake{Message: "no matching rules for the selected targets and filters", Help: "use fs query rules to list the available rules"}
-			}
-			if err == nil {
-				needed, err = plan.With(needed, checks)
-				asked = checks
-			}
-		case err == nil && r.testsOnly:
-			needed, asked, err = plan.Tests(needed, asked, r.state.GetTargets())
+		case err == nil && (ruleOperation(r.operation) || r.testsOnly):
+			needed, asked, err = r.filteredActions(needed, asked)
 		case err == nil && r.generates && selected.PointedAt != nil && selected.PointedAt(r.state.GetTargets()) != nil:
 			err = selected.PointedAt(r.state.GetTargets())
 		case err == nil && r.generates:
@@ -1361,7 +1356,7 @@ func pointedAtNothingBuilt(err error) bool {
 // nothing that is built, ends: where what it points at could not be
 // planned, why; otherwise why, as it was.
 func (bs *builds) pointedAtNothing(ctx context.Context, snapshot *source.Snapshot, r *build, entities []record.Located, why error) error {
-	whole, err := bs.evaluation.Generating(ctx, snapshot, r.base, entities, nil, nil)
+	whole, err := bs.evaluation.Diagnose(ctx, snapshot, r.base, entities)
 	if err != nil {
 		return why
 	}
@@ -1372,6 +1367,18 @@ func (bs *builds) pointedAtNothing(ctx context.Context, snapshot *source.Snapsho
 		}
 	}
 	return why
+}
+
+func (r *build) filteredActions(needed, asked []plan.Action) ([]plan.Action, []plan.Action, error) {
+	if r.testsOnly {
+		return plan.Tests(needed, asked, r.state.GetTargets())
+	}
+	checks := selectedRules(asked, r.operation, r.filter)
+	if len(checks) == 0 && r.filter != nil {
+		return nil, nil, &model.Mistake{Message: "no matching rules for the selected targets and filters", Help: "use fs query rules to list the available rules"}
+	}
+	actions, err := plan.With(needed, checks)
+	return actions, checks, err
 }
 
 // Both graph queries and executions select checks from the same planned actions.

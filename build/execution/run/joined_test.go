@@ -5,15 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/build/engine/plan"
-	"github.com/frontseat-dev/frontseat/build/engine/source"
-
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/plan"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
-	"github.com/frontseat-dev/frontseat/build/execution/cache"
 	"github.com/frontseat-dev/frontseat/build/execution/tools/toolstest"
-	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
-	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
@@ -39,14 +34,8 @@ func told(finished chan<- buildv1.Outcome) Events {
 // closes the grid after the run closes it under nothing. The control is
 // the same install before it is let, which had not ended.
 func TestARunHasEndedOnlyOnceTheInstallItStoppedHas(t *testing.T) {
-	root := t.TempDir()
-	testpins.Go(t, root)
-	snapshot, err := new(source.Keeper).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	grid := toolstest.NewUnwinding()
-	runner := Runner{Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform()}
+	runner, snapshot := goRunner(t, grid)
 	compile := plan.Action{
 		Label:    model.Label{Path: "module", Plugin: "go", Name: "compile"},
 		Declared: &pluginv1.Action{Name: "compile", Tools: []string{"go"}, Command: &pluginv1.Command{Arguments: []string{"go", "build", "./..."}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},

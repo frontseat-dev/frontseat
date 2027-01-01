@@ -45,6 +45,7 @@ import (
 	"github.com/frontseat-dev/frontseat/common/confine"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
+	"github.com/frontseat-dev/frontseat/dice"
 )
 
 // home is the directory of an action's root that holds what frontseat
@@ -287,6 +288,7 @@ func mustEncode(told confine.Action) []byte {
 // with it whenever the grid is found to have let something go: the run
 // that found it starts over, and asks the grid again.
 type Provisioner struct {
+	setup setupGraph
 	// Executor runs the action that fetches a tool.
 	Executor execution.Executor
 	// Answers is what the daemon keeps of what the grid answered, for
@@ -314,15 +316,6 @@ type Provisioner struct {
 	recorded     map[string]string
 	recordedOnce sync.Once
 
-	// installs are the trees of the tools installed for the run, or
-	// kept by the daemon (Answers), each installed once however many
-	// actions ask for it at once, and none holding up the install of
-	// another.
-	installs shared[execution.Digest]
-	// environs are the commands an action of some tools of a repository
-	// runs by, with what mise puts in their environment, asked of mise
-	// once for the run where the daemon did not keep them (Answers).
-	environs shared[*prepared]
 	// selections shares CAS directory lookups across independent module fetches.
 	selections shared[map[string]execution.Held]
 
@@ -337,11 +330,8 @@ type Provisioner struct {
 	on     map[string]*Provisioner
 	joined bool
 
-	// mu guards asked and on, and is held across nothing that waits.
+	// mu guards the transaction and the platform provisioners.
 	mu sync.Mutex
-	// asked is what the run was answered for each tool of each
-	// repository: its pins are read once, as the run's files are.
-	asked map[string]asked
 	// tools are what each tool of each repository is pinned as, and
 	// installed by, read of its pins once for the run, however many
 	// actions ask for it at once.
@@ -365,7 +355,7 @@ func (p *Provisioner) CanRecord() bool {
 // Recorded selects the recording platform. Action.Observed separately
 // controls whether cache lookup can reuse a different input root.
 func (p *Provisioner) Recorded() map[string]string {
-	p.recordedOnce.Do(func() { p.recorded = execution.Recorded(p.Platform) })
+	p.recordedOnce.Do(func() { p.recorded = execution.Recorded(p.Platform, p.Root) })
 	return p.recorded
 }
 
@@ -443,11 +433,9 @@ func (p *Provisioner) kept(key string) string {
 // run asks it. A provisioner that was joined asks the grid nothing more:
 // what it has not been answered already it refuses (ErrEnded).
 func (p *Provisioner) Join() {
-	p.installs.join()
-	p.environs.join()
-	p.selections.join()
 	p.mu.Lock()
 	p.joined = true
+	tx := p.setup.tx
 	on := make([]*Provisioner, 0, len(p.on))
 	for _, other := range p.on {
 		if other != p {
@@ -455,6 +443,10 @@ func (p *Provisioner) Join() {
 		}
 	}
 	p.mu.Unlock()
+	if tx != nil {
+		tx.Close()
+	}
+	p.selections.join()
 	for _, other := range on {
 		other.Join()
 	}
@@ -523,13 +515,6 @@ func (s *Shared) Join() {
 	}
 }
 
-// asked is a tool as a run was answered for it: its tree, and the name
-// of the directory mise keeps it in.
-type asked struct {
-	tree      execution.Digest
-	installed string
-}
-
 // Use makes an action run confined to its root, with the tools it names,
 // and with no network unless it is a fetch. Each tool's
 // tree is put in its root, the pins of those tools are written where the
@@ -579,18 +564,20 @@ func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action,
 	held := make(map[string]execution.Held, len(action.Held)+len(given.installs))
 	maps.Copy(held, action.Held)
 	maps.Copy(held, given.installs)
-	for _, tool := range slices.Sorted(maps.Keys(selected)) {
+	if len(selected) != 0 {
 		versions, err := given.versions()
 		if err != nil {
 			return execution.Action{}, err
 		}
-		if err := p.selectFiles(ctx, held, given.roots[tool], versions[tool], selected[tool]); err != nil {
-			return execution.Action{}, fmt.Errorf("%s selecting files of %s: %w", action.Label, tool, err)
+		for _, tool := range slices.Sorted(maps.Keys(selected)) {
+			if err := p.selectFiles(ctx, held, given.roots[tool], versions[tool], selected[tool]); err != nil {
+				return execution.Action{}, fmt.Errorf("%s selecting files of %s: %w", action.Label, tool, err)
+			}
 		}
 	}
 	action.Held = held
 	if len(given.installs) > 0 {
-		pinned := [2]string{path.Join(repository, pins.Files[0]), path.Join(repository, pins.Files[1])}
+		pinned := given.pinPaths
 		read := false
 		for _, at := range pinned {
 			// Nothing else written for the action stands in their place.
@@ -666,6 +653,7 @@ func (p *Provisioner) UseRecording(ctx context.Context, action execution.Action,
 // prepared belongs to one run and platform. Only commands are shared
 // across builds, under the content key computed by keptEnviron.
 type prepared struct {
+	pinPaths [2]string
 	commands
 	names    []string
 	installs map[string]execution.Held
@@ -674,7 +662,7 @@ type prepared struct {
 	pins     map[string]execution.Written
 }
 
-// environ returns the commands an action of a repository that names
+// Compute returns the commands an action of a repository that names
 // some tools runs by, with what mise puts in their environment, asked of
 // mise once (keptEnviron): by an action laid out as the action's root is,
 // the tools' trees where the action has them and the pins it is given
@@ -689,57 +677,61 @@ type prepared struct {
 // action's root is elsewhere, so a value is cut where it names that
 // root, and frontseat-confine joins it by the action's own. Each tool must be on the path mise gives, in its own tree,
 // as a fix's are (fix.toolsEnvironment).
-func (p *Provisioner) environ(ctx context.Context, root string, files execution.Files, repository string, tools []string, variables map[string]string) (*prepared, error) {
-	tools, err := p.Needed(root, files, repository, tools)
+func (k environmentKey) Compute(c *dice.Computations[*Provisioner]) (*prepared, error) {
+	p := c.Input
+	if p == nil {
+		return nil, ErrEnded
+	}
+	input := p.setup.environments.get(k)
+	r := input.request
+	ctx := input.trace.context(c.Context)
+	root, files, repository, tools := r.root, r.files, r.repository, r.tools
+	installs := make(map[string]execution.Held, len(tools))
+	roots := make(map[string]string, len(tools))
+	keys := make([]installationKey, len(tools))
+	for i, tool := range tools {
+		installation, installed, err := p.installation(ctx, root, files, repository, tool)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = installation
+		roots[tool] = path.Join(confine.MiseInstalls, installed)
+	}
+	trees, err := dice.ComputeJoin(c, keys)
 	if err != nil {
 		return nil, err
 	}
-	key := keyOf(root, repository, tools, variables)
-	if given, there := p.environs.known(key); there {
-		return given, nil
+	for i, tool := range tools {
+		installs[roots[tool]] = execution.Held{Digest: trees[i], Directory: true}
 	}
-	// Shared work can outlive a caller that stopped waiting.
-	tools = slices.Clone(tools)
-	variables = maps.Clone(variables)
-	return p.environs.do(ctx, key, func(asking context.Context) (*prepared, error) {
-		installs := make(map[string]execution.Held, len(tools))
-		roots := make(map[string]string, len(tools))
-		for _, tool := range tools {
-			tree, installed, err := p.Installed(asking, root, files, repository, tool)
-			if err != nil {
-				return nil, err
-			}
-			roots[tool] = path.Join(confine.MiseInstalls, installed)
-			installs[roots[tool]] = execution.Held{Digest: tree, Directory: true}
-		}
-		pinsGiven, err := p.pinsOf(root, files, repository, tools)
-		if len(tools) == 0 && errors.Is(err, fs.ErrNotExist) {
-			pinsGiven, err = pinned{}, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		var kept string
-		if p.Answers != nil && pinsGiven.config != nil {
-			kept = p.kept(keptEnviron(p.Root, key, pinsGiven, installs))
-		}
-		cmds, err := remembered(asking, p.Answers, kept, func(ctx context.Context) (commands, error) {
-			return p.ask(ctx, root, repository, tools, pinsGiven, installs, variables)
-		})
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, len(cmds.given))
-		for i, each := range cmds.given {
-			names[i] = each.name
-		}
-		return &prepared{
-			commands: cmds, names: names, installs: installs, roots: roots, pins: pinsGiven.inRepository,
-			versions: sync.OnceValues(func() (map[string]string, error) {
-				return pins.Resolved(pinsGiven.lock)
-			}),
-		}, nil
+	pinsGiven, err := p.pinsOf(root, files, repository, tools)
+	if len(tools) == 0 && errors.Is(err, fs.ErrNotExist) {
+		pinsGiven, err = pinned{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var kept string
+	if p.Answers != nil && pinsGiven.config != nil {
+		kept = p.kept(keptEnviron(p.Root, r.key, pinsGiven, installs))
+	}
+	cmds, err := remembered(ctx, p.Answers, kept, func(ctx context.Context) (commands, error) {
+		return p.ask(ctx, root, repository, tools, pinsGiven, installs, r.variables)
 	})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(cmds.given))
+	for i, each := range cmds.given {
+		names[i] = each.name
+	}
+	return &prepared{
+		pinPaths: [2]string{path.Join(repository, pins.Files[0]), path.Join(repository, pins.Files[1])},
+		commands: cmds, names: names, installs: installs, roots: roots, pins: pinsGiven.inRepository,
+		versions: sync.OnceValues(func() (map[string]string, error) {
+			return pins.Resolved(pinsGiven.lock)
+		}),
+	}, nil
 }
 
 // selectFiles replaces a whole tool in the private action root. Keep the
@@ -886,6 +878,7 @@ func (p *Provisioner) ask(ctx context.Context, root, repository string, tools []
 		}
 		ask := execution.Action{
 			Label:            strings.TrimSpace("mise env " + strings.Join(tools, " ")),
+			SharedSetup:      true,
 			Root:             root,
 			Written:          maps.Clone(pinsGiven.inRepository),
 			Held:             map[string]execution.Held{},
@@ -1126,32 +1119,16 @@ func Assignments(variables map[string]string) []string {
 // root, and a fix runs with it where the checkout is, the same tool the
 // check runs with on the grid.
 func (p *Provisioner) Installed(ctx context.Context, root string, files execution.Files, repository, tool string) (execution.Digest, string, error) {
-	key := keyOf(root, repository, []string{tool}, nil)
-	p.mu.Lock()
-	known, there := p.asked[key]
-	p.mu.Unlock()
-	if there {
-		return known.tree, known.installed, nil
-	}
-	tree, installed, err := p.pinned(ctx, root, files, repository, tool)
+	k, installed, err := p.installation(ctx, root, files, repository, tool)
 	if err != nil {
 		return execution.Digest{}, "", err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.asked == nil {
-		p.asked = map[string]asked{}
-	}
-	p.asked[key] = asked{tree: tree, installed: installed}
-	return tree, installed, nil
+	tree, err := setupValue(ctx, p, k)
+	return tree, installed, err
 }
 
-// pinned returns a tool's installation as a tree the grid holds, fetching
-// it where the grid has not kept it, and the name of the directory mise
-// keeps it in. A plugin names a tool; the repository's lock says what it
-// is pinned as, which is the tool's own name or that name with what
-// provides it, and mise is asked for it by that.
-func (p *Provisioner) pinned(ctx context.Context, root string, files execution.Files, repository, tool string) (tree execution.Digest, installed string, err error) {
+// Resolve the pin in its repository, then share the installation by content.
+func (p *Provisioner) installation(ctx context.Context, root string, files execution.Files, repository, tool string) (installationKey, string, error) {
 	pin, err := p.tools.do(keyOf(root, repository, []string{tool}, nil), func() (toolPin, error) {
 		given, err := p.pinsOf(root, files, repository, []string{tool})
 		if err != nil {
@@ -1170,16 +1147,12 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files execution.F
 		return toolPin{given: given, named: named, installed: installed, key: given.key(named)}, nil
 	})
 	if err != nil {
-		return execution.Digest{}, "", err
+		return 0, "", err
 	}
-	tree, err = p.installs.do(ctx, pin.key, func(fetching context.Context) (execution.Digest, error) {
-		// Kept from one run to the next by the action that installs it:
-		// pins changed are another install.
-		return remembered(fetching, p.Answers, p.kept("mise install\x00"+pin.key), func(fetching context.Context) (execution.Digest, error) {
-			return p.install(fetching, root, repository, tool, pin.named, pin.installed, pin.given)
-		})
+	k := p.setup.installations.intern(ctx, pin.key, func() installationRequest {
+		return installationRequest{root: root, repository: repository, tool: tool, pin: pin}
 	})
-	return tree, pin.installed, err
+	return k, pin.installed, nil
 }
 
 // toolPin is what a tool of a repository is pinned as (named), the

@@ -123,6 +123,8 @@ services:
     image: frontseat-toolchain-arm64:local
     pull_policy: never
     network_mode: none
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=4g
     volumes:
       - ../../target/grid-mounts/observe:/slot:rslave
       - observe-socket:/worker

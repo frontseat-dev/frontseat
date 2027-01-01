@@ -148,10 +148,14 @@ func (p *planner) planned(ctx context.Context) (map[model.ProjectRef]*askedPlan,
 type planner struct {
 	scopes map[string]*sharedScope
 	// nil requests the whole workspace. A scoped request can only grow.
-	demand  map[model.ProjectRef]bool
-	targets []string
-	// A later Plan cannot change a fetch an evaluation already read.
-	rootFetches map[model.Label]*pluginv1.Action
+	demand        map[model.ProjectRef]bool
+	targets, only []string
+	mode          planningMode
+	// A non-nil map marks a selection-dependent plan, even when no
+	// consumer was selected. Activation is monotone within this request.
+	active map[model.Label]bool
+	// A shared label has one declaration across planning rounds.
+	rootActions map[model.Label]*pluginv1.Action
 	fetches     map[model.Label][]model.Label
 	src         Source
 	plugins     []*pluginhost.Plugin
@@ -259,6 +263,12 @@ func (p *planner) covering(e *Evaluation) func(model.ProjectRef) []covers {
 	}
 	by := map[model.ProjectRef][]covers{}
 	for i, evaluation := range candidates {
+		if len(evaluation.Declared.GetEvaluate().GetWhenSelected()) != 0 && !p.active[evaluation.Label] {
+			if p.active == nil {
+				p.active = make(map[model.Label]bool)
+			}
+			continue
+		}
 		retired := i >= len(e.Evaluations)
 		own := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, evaluation.Label.Plugin)
 		by[own] = append(by[own], covers{retired: retired, evaluation: evaluation})
@@ -400,11 +410,16 @@ func (p *planner) run(ctx context.Context) error {
 				p.demand = nil
 				continue
 			}
-			err := p.finish(ctx)
-			if err != errDeferredTest {
+			if err := p.finish(ctx); err == errDeferredTest {
+				p.demand = nil
+				continue
+			} else if err != nil {
 				return err
 			}
-			p.demand = nil
+			again, err := p.activate()
+			if !again || err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -546,7 +561,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 	// with what analysis declared of it, and admitted again as its Plan
 	// says, in the planner's order: what is left of analysis keeps its
 	// order, and what each Plan says follows it, as if each were taken
-	// out and admitted in turn. Shared fetches survive removal of a
+	// out and admitted in turn. Shared actions survive removal of a
 	// project and are merged from the current answers below.
 	at := make(map[model.ProjectRef]int, len(e.Projects))
 	for i := len(e.Projects) - 1; i >= 0; i-- {
@@ -663,20 +678,20 @@ func (p *planner) fresh() (*Evaluation, error) {
 			return nil, err
 		}
 	}
-	// At the root a project fetch and shared fetch resolve to the
-	// same label. Changing between them must also invalidate the plan.
+	// Root projects share a label namespace with shared actions. Keep the
+	// earlier declaration even if an intermediate round omits it.
 	for _, a := range e.Actions {
-		if a.Label.Path != a.Repository || (a.Declared.GetSharedFetch() == nil && a.Declared.GetFetch() == nil) {
+		if a.Label.Path != a.Repository {
 			continue
 		}
-		if p.rootFetches == nil {
-			p.rootFetches = make(map[model.Label]*pluginv1.Action)
+		if p.rootActions == nil {
+			p.rootActions = make(map[model.Label]*pluginv1.Action)
 		}
-		first := p.rootFetches[a.Label]
-		if first != nil && (first.GetSharedFetch() != nil || a.Declared.GetSharedFetch() != nil) && !proto.Equal(first, a.Declared) {
+		first := p.rootActions[a.Label]
+		if first != nil && (pluginhost.IsShared(first) || a.IsShared()) && !proto.Equal(first, a.Declared) {
 			return nil, &model.Mistake{Message: fmt.Sprintf("%s is declared differently across planning rounds", a.Label)}
 		}
-		p.rootFetches[a.Label] = a.Declared
+		p.rootActions[a.Label] = a.Declared
 	}
 	if err := resolve(&e, func(ref plan.Reference) []string { return evaluatedAt(e.Evaluations, ref) }, nil); err != nil {
 		return nil, err

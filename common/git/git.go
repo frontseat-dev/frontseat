@@ -147,7 +147,11 @@ func In(ctx context.Context, directory string, options Options) Git {
 		g.settings = append(g.settings, told()...)
 	}
 	g.settings = append(g.settings, hardened(options.Offline)...)
-	out, err := g.Run(ctx, "config", "--show-scope", "-z", "--get-regexp", listed)
+	pattern := listed
+	if !options.Offline && options.Remote != "" {
+		pattern += `|^remote\.origin\.(url|pushurl)$`
+	}
+	out, err := g.Run(ctx, "config", "--show-scope", "-z", "--get-regexp", pattern)
 	// git config says it found nothing by its status of 1, and nothing
 	// else.
 	var exit *osexec.ExitError
@@ -155,6 +159,7 @@ func In(ctx context.Context, directory string, options Options) Git {
 		g.refused = fmt.Errorf("git: the settings of the directory are not listed, so what they name cannot be turned off: %w", err)
 		return g
 	}
+	savedOrigin := false
 	seen := map[string]bool{}
 	// Each setting is its scope, then its key and, after a newline, its
 	// value, each ended by a NUL.
@@ -162,6 +167,9 @@ func In(ctx context.Context, directory string, options Options) Git {
 	for i := 0; i+1 < len(fields); i += 2 {
 		scope := fields[i]
 		key, value, _ := strings.Cut(fields[i+1], "\n")
+		if scope != "command" && (key == "remote.origin.url" || key == "remote.origin.pushurl") {
+			savedOrigin = true
+		}
 		if !options.Offline && g.refused == nil {
 			g.refused = reaching(scope, key, value)
 		}
@@ -186,7 +194,29 @@ func In(ctx context.Context, directory string, options Options) Git {
 	if g.refused == nil {
 		g.refused = g.worktree(ctx)
 	}
+	if g.refused == nil && savedOrigin {
+		g.refused = g.checkOrigin(ctx)
+	}
 	return g
+}
+
+// Git only supports remote get-url on saved remotes. A clone in an
+// empty directory uses the URL passed directly to the clone command.
+func (g Git) checkOrigin(ctx context.Context) error {
+	// Older Git versions append an empty URL instead of resetting
+	// the list. Ask Git for its effective routes before any transport
+	// starts. Neither its output nor diagnostics may expose a URL.
+	for _, args := range [][]string{
+		{"remote", "get-url", "--all", "origin"},
+		{"remote", "get-url", "--push", "--all", "origin"},
+	} {
+		urls, err := g.Run(ctx, args...)
+		url := strings.TrimSuffix(urls, "\n")
+		if err != nil || url == "" || strings.ContainsAny(url, "\r\n") {
+			return errors.New("git: cannot verify a single destination for origin: check the remote settings and use Git with URL list reset support")
+		}
+	}
+	return nil
 }
 
 // listed is what In asks the configuration for, as git config matches a

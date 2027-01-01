@@ -105,6 +105,7 @@ func unpack[T any](v any, err error) (T, error) {
 
 // ComputeJoin requests independent dependencies in input order, sharing the
 // worker budget of ComputeMany. With one worker it reads them inline.
+// ComputeContext joins use the snapshot's shared request graph.
 func ComputeJoin[I, T any, K Key[I, T]](c *Computations[I], keys []K) ([]T, error) {
 	c.finishChild()
 	r := c.reads

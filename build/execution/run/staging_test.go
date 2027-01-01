@@ -42,15 +42,11 @@ func TestStagingNeverRetriesAnInstallOutsideTheRunner(t *testing.T) {
 			name = "retained"
 		}
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			testpins.Go(t, root)
-			s, err := new(source.Keeper).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
-			if err != nil {
-				t.Fatal(err)
-			}
 			grid := new(failedInstall)
+			r, s := goRunner(t, grid)
 			a := plan.Action{Label: model.Label{Name: "compile"}, Declared: &pluginv1.Action{Name: "compile", Tools: []string{"go"}, Command: &pluginv1.Command{Arguments: []string{"go", "build"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}}
-			r := Runner{Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform(), Staging: new(Staging), Selection: checkedSelection(t, []plan.Action{a})}
+			r.Staging = new(Staging)
+			r.Selection = checkedSelection(t, []plan.Action{a})
 			if warm {
 				_, before, err := r.prepare(t.Context(), s, []plan.Action{a})
 				if err != nil {
@@ -314,10 +310,7 @@ func TestOnlyGeneratedSourceProducersStayOutOfReplay(t *testing.T) {
 	}
 	r := Runner{Executor: grid, Answers: &cache.Remembering{Executor: grid}, Platform: testgrid.Platform(), Staging: new(Staging), Selection: checkedSelection(t, actions)}
 	for range 2 {
-		s, err := new(source.Keeper).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := sourcetest.Existing(t, new(source.Keeper), root)
 		if err := r.Run(t.Context(), s, actions, told(make(chan buildv1.Outcome, 2))); err != nil {
 			t.Fatal(err)
 		}
@@ -345,10 +338,7 @@ func TestNewSuccessJoinsReplayedSubgraph(t *testing.T) {
 	r.Selection = checkedSelection(t, actions)
 	run := func() int {
 		t.Helper()
-		s, err := new(source.Keeper).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"": "."}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := sourcetest.Existing(t, new(source.Keeper), root)
 		events := told(make(chan buildv1.Outcome, 2))
 		if err := r.Run(t.Context(), s, actions, events); err != nil {
 			t.Fatal(err)

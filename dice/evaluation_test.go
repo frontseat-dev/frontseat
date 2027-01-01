@@ -262,3 +262,36 @@ func TestDeclaredDependencyVerdictAtRelease(t *testing.T) {
 		t.Fatal(released)
 	}
 }
+
+func TestSharedPrerequisiteJoinsDeclaredInputs(t *testing.T) {
+	g := declaredTopology(t, [][]int{nil, {0}, nil})
+	for _, first := range []bool{true, false} {
+		e := NewEvaluation(g, func(v int) bool { return v > 0 })
+		var p Prerequisite[int, int]
+		e.Require(1, &p)
+		e.Require(2, &p)
+		var ready []int
+		release := func(i int) { ready = append(ready, i) }
+		e.Start(release)
+		if !slices.Equal(ready, []int{0}) {
+			t.Fatal(ready)
+		}
+		if first {
+			p.Publish(nil, release)
+			if !slices.Equal(ready, []int{0, 2}) {
+				t.Fatal(ready)
+			}
+		}
+		e.Publish(0, e.Result(0, 1), release)
+		if !first {
+			if !slices.Equal(ready, []int{0}) {
+				t.Fatal(ready)
+			}
+			p.Publish(nil, release)
+		}
+		slices.Sort(ready)
+		if !slices.Equal(ready, []int{0, 1, 2}) {
+			t.Fatal(ready)
+		}
+	}
+}

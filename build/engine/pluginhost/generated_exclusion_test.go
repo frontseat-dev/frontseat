@@ -19,17 +19,13 @@ func TestGeneratedNestedExclusionDoesNotLeakThroughSnapshotSibling(t *testing.T)
 	for name, set := range sets {
 		raw[name] = set.Inputs
 	}
-	final, err := pluginhost.ResolveInputs(inputs, raw)
+	final, generated, err := pluginhost.ResolveSelections(inputs, sets, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	patterns, _ := pluginhost.SplitInputs(final)
 	if !pattern.Select(patterns, "private.go") {
 		t.Fatal("snapshot-only sibling control did not select private.go")
-	}
-	generated, err := pluginhost.GeneratedInputs(inputs, sets)
-	if err != nil {
-		t.Fatal(err)
 	}
 	allows := func(file string) bool {
 		for _, selection := range generated {

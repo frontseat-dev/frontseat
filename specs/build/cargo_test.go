@@ -12,8 +12,112 @@ import (
 
 	. "github.com/onsi/gomega"
 
+	"github.com/frontseat-dev/frontseat/internal/testing/testgrid"
 	"github.com/frontseat-dev/frontseat/internal/testing/testorigin"
+	"github.com/frontseat-dev/frontseat/internal/testing/testpins"
+	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
+
+func TestCargoReusesOnlyTheDependenciesThatStillMatchTheirObservedInputs(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	dir := t.TempDir()
+	testpins.Own(t, dir)
+	w := &Workspace{scenario: spec, directory: dir}
+	w.write("frontseat.yaml", "plugins:\n  cargo: {}")
+	w.write("Cargo.toml", "[workspace]\nmembers=['app','dep']\nresolver='2'")
+	w.write("Cargo.lock", "version=4\n[[package]]\nname='app'\nversion='0.1.0'\ndependencies=['dep']\n[[package]]\nname='dep'\nversion='0.1.0'")
+	w.write("app/Cargo.toml", "[package]\nname='app'\nversion='0.1.0'\nedition='2021'\n[dependencies]\ndep={path='../dep'}")
+	w.write("dep/Cargo.toml", "[package]\nname='dep'\nversion='0.1.0'\nedition='2021'")
+	w.write("dep/src/lib.rs", "mod selected; pub use selected::VALUE; // "+nonce(spec))
+	w.write("dep/src/selected/mod.rs", "pub const VALUE: u8 = 1;")
+	w.write("app/src/lib.rs", "const _: () = assert!(dep::VALUE == 1); // a")
+	const compile = "//app:cargo.compile"
+	const deps = "//app:cargo.compile-dependencies/native"
+	w.mountOn(testgrid.Platform(), "cargo")
+	spec.Expect(w.build(of(compile)).succeeded().needsOf(compile)).To(BeEmpty())
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		return
+	}
+	platform := testgrid.Platform()
+	platform["observe"] = "v2"
+	w.mountOn(platform, "cargo")
+	spec.Expect(w.build(of(compile)).succeeded().needsOf(compile)).To(ConsistOf(deps))
+	w.write("app/src/lib.rs", "const _: () = assert!(dep::VALUE == 1); // b")
+	edited := w.build(of(compile)).succeeded()
+	spec.Expect(edited.cameFrom(deps)).To(Equal("grid_cache"))
+	spec.Expect(edited.cameFrom(compile)).To(Equal("executed"))
+	w.write("dep/src/selected/mod.rs", "pub const VALUE: u8 = 2;")
+	changed := w.build(of(compile))
+	spec.Expect(changed.cameFrom(deps)).To(Equal("executed"))
+	spec.Expect(changed.outcomeOf(compile)).To(Equal("failed"))
+	w.write("app/src/lib.rs", "const _: () = assert!(dep::VALUE == 2); // b")
+	w.build(of(compile)).succeeded()
+	w.write("dep/src/selected.rs", "pub const VALUE: u8 = 2;")
+	spec.Expect(w.build(of(compile)).outcomeOf(deps)).To(Equal("failed"))
+	w.remove("dep/src/selected.rs")
+	w.build(of(compile)).succeeded()
+
+	const wasm = "//app:cargo.package/wasm32-wasip1"
+	const wasmDeps = "//app:cargo.compile-dependencies/wasm32-wasip1"
+	w.write("frontseat.yaml", "plugins:\n  cargo:\n    wasm: true")
+	w.write("app/Cargo.toml", w.file("app/Cargo.toml")+"\n[lib]\ncrate-type=['cdylib']")
+	w.write("app/src/lib.rs", `#[no_mangle] pub extern "C" fn one() -> u8 { dep::VALUE }`)
+	first := w.build(of(wasm)).succeeded()
+	spec.Expect(first.needsOf(wasm)).To(ConsistOf(wasmDeps))
+	w.write("app/src/lib.rs", `#[no_mangle] pub extern "C" fn two() -> u8 { dep::VALUE }`)
+	reused := w.build(of(wasm)).succeeded()
+	spec.Expect(reused.cameFrom(wasmDeps)).To(Equal("grid_cache"))
+	module := reused.left(wasm, ".wasm")
+	spec.Expect(module).NotTo(Equal(first.left(wasm, ".wasm")))
+	// A configuration file keeps compilation together. An empty one
+	// leaves Cargo's flags alone, giving a clean build of the same source.
+	w.write("app/.cargo/config.toml", "")
+	clean := w.build(of(wasm)).succeeded()
+	spec.Expect(clean.needsOf(wasm)).To(BeEmpty())
+	spec.Expect(clean.left(wasm, ".wasm")).To(Equal(module))
+}
+
+func TestCargoReusesOnlyTheResolvedRegistryDependenciesAfterALibraryEdit(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("FRONTSEAT_TEST_COMPOSE") != "1" {
+		t.Skip("requires the fixed-root observing worker")
+	}
+	spec := newScenario(t)
+	platform := testgrid.Platform()
+	platform["observe"] = "v2"
+	w := spec.fixtureWorkspace("cargo", "plugins:\n  cargo: {}\n", platform)
+	const compile = "//greet:cargo.compile"
+	const deps = "//greet:cargo.compile-dependencies/native"
+	w.write("greet/Cargo.toml", w.file("greet/Cargo.toml")+"\n# "+nonce(spec))
+	spec.Expect(rootsOf(w.projects())).To(ConsistOf("greet", "hello"))
+	first := w.build(of(compile)).succeeded()
+	spec.Expect(first.needsOf(compile)).To(ContainElement(deps))
+	spec.Expect(first.needsOf(deps)).To(ContainElement(crateOf("itoa@1.0.18")))
+	spec.Expect(first.cameFrom(deps)).To(Equal("executed"))
+	const format = "//greet:cargo.format"
+	spec.Expect(w.build(of(format)).succeeded().actions()).To(Equal([]string{format}))
+	w.write("greet/src/lib.rs", strings.Replace(w.file("greet/src/lib.rs"), "hello, caller", "greet, caller", 1))
+	edited := w.build(of(compile)).succeeded()
+	spec.Expect(edited.cameFrom(deps)).To(Equal("grid_cache"))
+	spec.Expect(edited.cameFrom(compile)).To(Equal("executed"))
+	direct := w.build(of(deps)).succeeded()
+	spec.Expect(direct.cameFrom(deps)).To(Equal("grid_cache"))
+	spec.Expect(direct.actions()).NotTo(ContainElement(compile))
+
+	// The lock cannot satisfy this version. Only a consumer needs to
+	// resolve it, even when the daemon has already planned that consumer.
+	w.write("Cargo.toml", strings.Replace(w.file("Cargo.toml"), `itoa = "1"`, `itoa = "=999.0.0"`, 1))
+	for _, project := range w.projects() {
+		spec.Expect(project.GetFailure()).To(BeEmpty())
+	}
+	formatOnly := func(r *buildv1.CreateBuildRequest) { r.Operation = buildv1.BuildOperation_BUILD_OPERATION_FORMAT }
+	spec.Expect(w.build(of("greet/"), formatOnly).succeeded().actions()).To(Equal([]string{format}))
+	refused := w.build(of(compile))
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(refused.diagnostics()).To(ContainSubstring("itoa"))
+	spec.Expect(refused.actions()).NotTo(ContainElement(deps))
+}
 
 // A Cargo workspace is many packages sharing one lock. Each package is a
 // project of its own, requiring the packages it depends on by path; the

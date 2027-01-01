@@ -38,7 +38,7 @@ local runner(slot, properties=[]) = {
         },
         inputRootAccessRecording: { platformPropertyName: 'observe' },
       },
-      runners: [runner('observe') + {
+      runners: [runner('observe', [{ name: 'fixedRoot', value: root + '/build/action/root' }]) + {
         recordInputRootAccesses: true,
         maximumFilePoolFileCount: 1000000,
         maximumFilePoolSizeBytes: quota,

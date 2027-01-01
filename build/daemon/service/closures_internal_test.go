@@ -136,6 +136,42 @@ func TestASharedActionIsRequiredOfNoOne(t *testing.T) {
 	}
 }
 
+func TestReleaseInputsFollowSharedBuildsTransitively(t *testing.T) {
+	shared := func(name string, needs ...model.Label) plan.Action {
+		return plan.Action{
+			Label:      model.Label{Path: "services", Plugin: "go", Name: name},
+			Repository: "services", Needs: needs,
+			Declared: &pluginv1.Action{Name: name, Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}},
+		}
+	}
+	base := shared("compile/base")
+	base.Sources = []pattern.Group{{Patterns: []string{"sdk/lib.go"}, Committed: true}}
+	left, right := shared("compile/left", base.Label), shared("compile/right", base.Label)
+	produced := productionOf(evaluate.Evaluation{Actions: []plan.Action{
+		base, left, right,
+		declaredIn("one", "compile", nil, left.Label.String(), right.Label.String()),
+		declaredIn("two", "compile", nil, left.Label.String()),
+		declaredIn("other", "compile", nil),
+	}})
+	for at, count := range map[string]int{"services/one": 3, "services/two": 2, "services/other": 0} {
+		if got := len(produced.shared[at]); got != count {
+			t.Errorf("%s has %d shared inputs, want %d", at, got, count)
+		}
+		fingerprint := func(object string) string {
+			digest, err := produced.inputs(at, func(string) []vcs.File {
+				return []vcs.File{{Path: "sdk/lib.go", Mode: "100644", Object: object}}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return digest
+		}
+		if changed := fingerprint("a") != fingerprint("b"); changed != (count > 0) {
+			t.Errorf("%s fingerprint changed on sdk/lib.go edit = %t", at, changed)
+		}
+	}
+}
+
 // What differs is said by its cause: a requirement whose own inputs
 // differ is named, though the unit is handed them too; a requirement the
 // unit gained, as itself, is the unit's own change, and names none.

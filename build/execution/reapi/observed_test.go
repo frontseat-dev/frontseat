@@ -485,6 +485,7 @@ func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
 			daemon := served(t, grid)("frontseat/b")
 			recording(t, grid)
 			action := running(t, c.arguments...)
+			action.Platform[execution.FixedRootProperty] = execution.HeldRoot
 			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: c.record})
 			foundAs(t, grid, daemon, action, c.found)
 		})
@@ -498,6 +499,7 @@ func TestMacWorkerChecksTheProgramAtItsFixedRoot(t *testing.T) {
 		recording(t, grid)
 		action := running(t, "/private/tmp/frontseat-grid.noindex/build/action/root/app/tools/compile")
 		action.Platform["OSFamily"] = "darwin"
+		action.Platform[execution.FixedRootProperty] = execution.WorkerRoot(action.Platform)
 		seen := ranAs("app", "app/tools")
 		if found {
 			seen = ranAs("app", "app/tools", "app/tools/compile")
@@ -1235,5 +1237,26 @@ func TestMetadataRemainsDistinctFromFileReads(t *testing.T) {
 	seen, err = reapi.Observed(record)
 	if err != nil || seen.Holds(cone) {
 		t.Fatal("directory transfer allowed weak reuse", err)
+	}
+}
+
+func TestOutputConfinementComesFromTheSelectedResult(t *testing.T) {
+	for _, confined := range []bool{false, true} {
+		rejected := readAs("other")
+		rejected.BuildDirectoryOutputsConfined = !confined
+		match := readAs("read")
+		match.BuildDirectoryOutputsConfined = confined
+		grid := &reapitest.Keeping{}
+		daemon := served(t, grid)("frontseat/b")
+		recording(t, grid)
+		action := compiling(t, map[string]string{"read.txt": "read"})
+		kept := &seeing{grid: grid}
+		kept.kept(t, "frontseat/b", action, candidate{record: rejected})
+		kept.kept(t, "frontseat/b", action, candidate{record: match})
+		action.Observed = true
+		got := executed(t, daemon, action)
+		if !got.Cached || got.Observation == nil || got.Observation.BuildDirectoryOutputsConfined != confined {
+			t.Fatalf("expected confinement %v from matching record: %+v", confined, got.Observation)
+		}
 	}
 }

@@ -82,13 +82,13 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
             .iter()
             .map(|directory| format!("!{}/**", literal(directory)))
     };
-    let sources = || SOURCES.iter().map(|v| v.to_string()).chain(nested());
+    let sources = SOURCES.iter().map(|v| v.to_string()).chain(nested());
     // What a module that requires this one is built from: what it is
     // compiled from but its tests. What its packages embed, which may be
     // anything of it, its Plan hands by name, as its evaluations said
     // (KeepInterface.files): a change to anything else of it is nothing to
     // what requires it.
-    let module = sources().chain(std::iter::once("!**/*_test.go".to_string()));
+    let module = vec![Input::set(TESTED), Input::source("!**/*_test.go")];
     // What the go command is asked what a module is made of from: all of
     // it, beneath a directory whose name begins with a dot too, as an
     // embed pattern takes it ("all:static", ".c*/a.json"), since which of
@@ -105,7 +105,7 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
         },
         InputSet {
             name: IMPORTED.into(),
-            inputs: sources().map(Input::source).collect(),
+            inputs: vec![Input::set(TESTED)],
             accepts_generated: true,
             excerpted: excerpted(),
             ..Default::default()
@@ -113,13 +113,13 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
         // What a module is linted, compiled and tested from.
         InputSet {
             name: TESTED.into(),
-            inputs: sources().map(Input::source).collect(),
+            inputs: sources.map(Input::source).collect(),
             accepts_generated: true,
             ..Default::default()
         },
         InputSet {
             name: BUILT.into(),
-            inputs: module.map(Input::source).collect(),
+            inputs: module,
             accepts_generated: true,
             ..Default::default()
         },

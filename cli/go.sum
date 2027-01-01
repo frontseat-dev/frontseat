@@ -121,8 +121,8 @@ github.com/envoyproxy/protoc-gen-validate v1.3.3 h1:MVQghNeW+LZcmXe7SY1V36Z+WFMD
 github.com/envoyproxy/protoc-gen-validate v1.3.3/go.mod h1:TsndJ/ngyIdQRhMcVVGDDHINPLWB7C82oDArY51KfB0=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-github.com/frontseat-dev/bb-remote-execution v0.0.0-20261231001520-704323ef61b8 h1:1YHMcbLrl0FOFX3bZr9GOYPU3qJru2cOh9CjBfRYFKo=
-github.com/frontseat-dev/bb-remote-execution v0.0.0-20261231001520-704323ef61b8/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20270101142155-ce6d8735bee1 h1:JC/UqFOpn/eJ+PbaplJSbLnP/qze5MGZPI36/77ky/g=
+github.com/frontseat-dev/bb-remote-execution v0.0.0-20270101142155-ce6d8735bee1/go.mod h1:1pdx2XQwAbxs7Jl42BmMasxZCcfOeWugZXJH/ld/C1o=
 github.com/fxtlabs/primes v0.0.0-20150821004651-dad82d10a449 h1:HOYnhuVrhAVGKdg3rZapII640so7QfXQmkLkefUN/uM=
 github.com/fxtlabs/primes v0.0.0-20150821004651-dad82d10a449/go.mod h1:i+vbdOOivRRh2j+WwBkjZXloGN/+KAqfKDwNfUJeugc=
 github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 h1:+zs/tPmkDkHx3U66DAb0lQFJrpS6731Oaa12ikc+DiI=

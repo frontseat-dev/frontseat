@@ -202,8 +202,8 @@ func TestComposeRecordingSlots(t *testing.T) {
 	}
 	dir := root(t, map[string]string{"src/file": "one", "extra": "unused", "edit": "start"})
 	t.Run("exact setup on recording platform", func(t *testing.T) {
-		a := shell(dir, "test -d \"$HOME\" && test -d \"$TMPDIR\"")
-		a.Platform = execution.Recorded(a.Platform)
+		a := shell(dir, `test -d "$HOME" && test -d "$TMPDIR" && test "$TMPDIR" = "$PWD/.frontseat/tmp"`)
+		a.Platform = execution.Recorded(a.Platform, execution.HeldRoot)
 		var err error
 		a.Told, err = confine.Encode(confine.Action{Root: execution.HeldRoot, Home: ".frontseat/home", Temporary: ".frontseat/tmp", SayRoot: true})
 		if err != nil {
@@ -213,7 +213,13 @@ func TestComposeRecordingSlots(t *testing.T) {
 	})
 	for _, writable := range []bool{false, true} {
 		t.Run(fmt.Sprintf("writable=%t", writable), func(t *testing.T) {
-			script := `test "$PWD" = /slot/build/action/root && test "$HOME" = "$PWD/.frontseat/home" && test -d "$TMPDIR" || exit 71; `
+			script := `test "$PWD" = /slot/build/action/root && test "$HOME" = "$PWD/.frontseat/home" || exit 71
+test "$TMPDIR" = "` + confine.RootTemporary + `" && test "$(stat -c %a "$TMPDIR")" = 700 || exit 72
+test ! -e "$TMPDIR/previous" || exit 73
+umask 077
+echo private > "$TMPDIR/previous"
+test "$(stat -c %a "$TMPDIR/previous")" = 600 || exit 74
+`
 			if writable {
 				script += "mv src dst && printf X >> edit"
 			} else {
@@ -221,7 +227,7 @@ func TestComposeRecordingSlots(t *testing.T) {
 			}
 			a := shell(dir, script)
 			a.Arguments = append(a.Arguments, t.TempDir())
-			a.Platform = execution.Recorded(a.Platform)
+			a.Platform = execution.Recorded(a.Platform, execution.HeldRoot)
 			a.Observed = true
 			a.Changes = writable
 			if writable {
@@ -284,7 +290,7 @@ func TestComposeRecordedOutputChanges(t *testing.T) {
 			a.Inputs = nil
 			a.Arguments = append(a.Arguments, t.TempDir())
 			a.Observed = true
-			a.Platform = execution.Recorded(a.Platform)
+			a.Platform = execution.Recorded(a.Platform, execution.HeldRoot)
 			a.Written = map[string]execution.Written{"unused": {}}
 			if tc.name == "removed" {
 				a.Written["out/old"] = execution.Written{}
@@ -340,7 +346,7 @@ func exerciseWorkerBudget(t *testing.T, platform map[string]string) {
 				a.Platform = platform
 				a.CPU, a.MemoryBytes = tc.cpu, tc.memory
 				if observed {
-					a.Platform = execution.Recorded(a.Platform)
+					a.Platform = execution.Recorded(a.Platform, execution.HeldRoot)
 					a.CPU, a.MemoryBytes = 1, 1<<20
 				}
 				a.Observed = observed
@@ -387,7 +393,7 @@ func TestComposeMetadataReuse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := shell(t.TempDir(), tc.command)
 			a.Arguments = append(a.Arguments, t.TempDir())
-			a.Platform = execution.Recorded(a.Platform)
+			a.Platform = execution.Recorded(a.Platform, execution.HeldRoot)
 			a.Observed = true
 			a.Inputs = nil
 			a.Written = map[string]execution.Written{"other": {Content: []byte("one")}}

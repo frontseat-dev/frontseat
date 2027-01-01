@@ -1,6 +1,7 @@
 package stage
 
 import (
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
@@ -68,6 +69,10 @@ func TestASharedBuildReachesNoNetwork(t *testing.T) {
 	}
 	if len(staged.Inputs) != 0 {
 		t.Errorf("a shared build is given %v of its repository, and reads no source", staged.Inputs)
+	}
+	std.Sources = []pattern.Group{{Patterns: []string{"go.mod"}}}
+	if got := inputsOf(t, snapshot, std); len(got) != 1 || got[0] != "go.mod" {
+		t.Fatalf("staged %v", got)
 	}
 	fetch := plan.Action{Declared: &pluginv1.Action{Name: "fetch/m", Command: command, Outputs: outputs, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}}
 	_, staged = fetching(t, snapshot, fetch)

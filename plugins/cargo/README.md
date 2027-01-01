@@ -61,12 +61,11 @@ can skip matching that action’s source patterns again. Other files still
 follow the declared inputs because a report can omit reads by a macro or
 build script. Reports are never packaged.
 
-cargo keeps what it builds in `.frontseat-cargo` beneath the package
-(`CARGO_TARGET_DIR`), and never in a `target` directory: a directory
-whose name begins with a dot is in no listing of the repository, so
-nothing cargo built before that a checkout holds, in a `target` or
-there, is given to an action, where cargo would trust it as what it
-built.
+Frontseat sets both `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` to
+`.frontseat-cargo` beneath the package. Each action gets a fresh directory
+for final outputs, intermediate files and fingerprints, even when the
+project configures a separate `build.build-dir`. Repository listings
+exclude this hidden directory.
 
 Crates come from the lock alone. cargo cannot fetch one crate by itself,
 so each crate of crates.io the package depends on, as `Cargo.lock` lists
@@ -120,9 +119,38 @@ plugins:
     wasm: true
 ```
 
-`target/` is never handed on: build scripts and proc macros run code of
-what is built, so cargo's cache falls under the rule that such a cache
-is not shared. Warm builds come from the grid's action cache.
+## Reusing compiled dependencies
+
+On recording workers with a fixed root, Frontseat can prepare dependencies
+separately for a native library or a Wasm library. The native action is
+`compile-dependencies/native`. The Wasm action is
+`compile-dependencies/wasm32-wasip1`. Each belongs to one package and uses
+its consumer's toolchain, profile, configuration and input files.
+
+The producer runs `cargo rustc --lib` with the build flags and passes
+`--version` only to the final compiler invocation. Cargo compiles the
+dependencies in their normal role. The consumer copies the resulting
+immutable snapshot into its private build directory. The grid can reuse
+the snapshot while the producer's observed inputs still match. This
+includes missing paths and file sizes observed during target discovery.
+
+When workspace metadata leaves a registry dependency unresolved, a graph
+query shows the candidate producer. Selecting the library or that producer
+runs `cargo metadata --locked --offline --format-version 1` against the
+crates already fetched from the lock. The query and a format-only run
+need no registry fetch for this check. The metadata counts toward the
+16 MiB limit on a project's planning results.
+
+Frontseat follows Cargo's resolved package IDs from the selected package.
+A build script or procedural macro on a non-development dependency path
+keeps compilation together because its effects may extend beyond the
+build directory. The final plan then omits the candidate producer.
+A Cargo configuration in the package or its ancestors and workspace
+`[patch]` or `[replace]` tables can override dependency paths, so these
+builds also stay together. Dynamic roots, narrowed registry workspaces,
+dependencies requiring a whole-lock fetch, native builds
+with binaries, tests, lint and examples also keep their ordinary Cargo
+invocations. No action imports a checkout's `target/` directory.
 
 ## Catalog keys
 

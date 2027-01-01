@@ -359,3 +359,50 @@ func planRetainedApp(t *testing.T, engine *retainedEngine, root string) *source.
 	}
 	return files
 }
+
+// A graph query and an ordinary build can have identical roots. Checking
+// the old grid results before checking mode could start unwanted fetches.
+func TestFollowUpRetentionRequiresTheSameSelection(t *testing.T) {
+	build := planningMode{kind: projectUntested}
+	query := planningMode{kind: projectFacts}
+	filter := planningMode{kind: projectPlan, filter: func(_, _ []plan.Action) ([]plan.Action, error) { return nil, nil }}
+	app, format := []string{"app/"}, []string{"format"}
+	kept := &keptPlanning{conditional: true, kind: build.kind}
+	if !kept.matches(build, nil, nil) || kept.matches(query, nil, nil) || kept.matches(build, app, nil) || kept.matches(build, nil, format) {
+		t.Fatal("only the same build can validate its follow-up results")
+	}
+	kept.kind = query.kind
+	if !kept.matches(query, nil, nil) || kept.matches(build, nil, nil) {
+		t.Fatal("a query has no follow-up results for a build")
+	}
+	kept.kind, kept.filtered = projectPlan, true
+	if kept.matches(filter, nil, nil) || kept.matches(planningMode{kind: projectPlan}, nil, nil) {
+		t.Fatal("another rule filter can select other consumers")
+	}
+	kept.conditional = false
+	if !kept.matches(filter, app, format) || !kept.matches(query, nil, nil) {
+		t.Fatal("ordinary plans can still be selected again")
+	}
+}
+
+func TestDiagnosisExplainsTheUnplannedProjectWithoutSelectingAnyActions(t *testing.T) {
+	plugins, root := evaluatingRoot(t)
+	files := new(source.Keeper)
+	s := newSession(t, plugins, RetentionLimits{Records: 8192, WireBytes: 8 << 20}, 1, &Answers{}, takesTree(files, root))
+	defer s.Close()
+	grid := &printing{why: "initial evaluation failed"}
+	s.Evaluating(heldRoot, "", grid.run)
+	for _, fail := range []bool{true, false} {
+		if !fail {
+			grid.why, grid.said = "", "build first.txt\n"
+		}
+		result, err := s.Diagnose(t.Context(), retainedTake(t, files, root), typev1.Profile_PROFILE_DEVELOPMENT, nil)
+		if err != nil || result.PointedAt == nil || result.Selection != nil || len(result.Needed) != 0 {
+			t.Fatalf("diagnosis selected actions or could not explain a failure: %v", err)
+		}
+		err = result.PointedAt([]string{"app/"})
+		if fail != (err != nil) || (fail && !strings.Contains(err.Error(), grid.why)) {
+			t.Fatalf("failure %t: got %v", fail, err)
+		}
+	}
+}

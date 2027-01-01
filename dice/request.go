@@ -3,6 +3,7 @@ package dice
 import (
 	"context"
 	"fmt"
+	"runtime"
 )
 
 // Each active key has one worker. Roots and dependencies both count as
@@ -121,13 +122,13 @@ func (s *snapshot[I]) request(ctx context.Context, tx *Transaction[I], parent *w
 		r := s.requests[key]
 		start := r == nil
 		if start {
-			work, cancel := context.WithCancel(s.base)
-			rev := &revision[dependency[I], any]{ctx: work, graph: g, number: g.revision + 1, compute: s.compute}
-			w := &worker[dependency[I], any]{revision: rev}
-			rev.lookup = func(ctx context.Context, dep dependency[I]) (*result[dependency[I], any], error) {
-				return s.request(ctx, nil, w, dep)
+			work, cancel := context.WithCancelCause(s.base)
+			rev := &revision[dependency[I], any]{ctx: work, cancel: cancel, graph: g, number: g.revision + 1, compute: s.compute}
+			w := &worker[dependency[I], any]{revision: rev, requestMu: &s.mu, limit: max(2, runtime.GOMAXPROCS(0))}
+			rev.lookup = func(branch *worker[dependency[I], any], dep dependency[I]) (*result[dependency[I], any], error) {
+				return s.request(branch.ctx, nil, branch, dep)
 			}
-			r = &request[I]{cancel: cancel}
+			r = &request[I]{cancel: func() { cancel(nil) }}
 			r.owner, r.done = w, make(chan struct{})
 			if s.requests == nil {
 				s.requests = make(map[dependency[I]]*request[I])

@@ -9,6 +9,7 @@ local base = [
   { name: 'ISA', value: 'aarch64' },
   { name: 'OSFamily', value: 'linux' },
 ];
+local fixedRoot = { name: 'fixedRoot', value: '/slot/build/action/root' };
 {
   // Both worker processes advertise one shared capacity for the host.
   workerId(name, slot, host):: {
@@ -37,11 +38,11 @@ local base = [
     }, newBlocks) + {
       persistent: { stateDirectoryPath: root + '/persistent_state', minimumEpochInterval: '300s' },
     },
-  offline: { properties: base },
+  recording: { properties: base + [fixedRoot] },
   recordingPlatforms: [
     { properties: base +
       (if writable then [{ name: 'changes', value: 'v1' }] else []) +
-      [{ name: 'observe', value: 'v2' }] }
+      [fixedRoot, { name: 'observe', value: 'v2' }] }
     for writable in [false, true]
   ],
   queues: [

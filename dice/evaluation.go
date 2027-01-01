@@ -5,6 +5,7 @@ package dice
 // computation can read its completed prerequisites outside that lock.
 // Values belong to this evaluation alone, including failure diagnostics.
 type Evaluation[K comparable, V any] struct {
+	requirements []*Prerequisite[K, V]
 	*Topology[K]
 	valid  func(V) bool
 	values []V
@@ -28,7 +29,7 @@ const (
 // NewEvaluation takes a validity predicate that may run concurrently on workers.
 func NewEvaluation[K comparable, V any](g *Topology[K], valid func(V) bool) *Evaluation[K, V] {
 	n := len(g.needs)
-	return &Evaluation[K, V]{Topology: g, valid: valid, values: make([]V, n), next: make([]int, n), state: make([]phase, n)}
+	return &Evaluation[K, V]{Topology: g, requirements: make([]*Prerequisite[K, V], n), valid: valid, values: make([]V, n), next: make([]int, n), state: make([]phase, n)}
 }
 
 // Seed installs a member of a prevalidated dependency-closed selection
@@ -138,6 +139,12 @@ func (e *Evaluation[K, V]) advance(i int, release func(int)) {
 			changed = true
 		case failed:
 			e.state[i] = blocked
+			if p := e.requirements[i]; p != nil && !p.done {
+				p.blocked++
+				if p.blocked == len(p.users) && p.unused != nil {
+					p.unused()
+				}
+			}
 			release(i)
 			return
 		default:
@@ -147,6 +154,13 @@ func (e *Evaluation[K, V]) advance(i int, release func(int)) {
 			return
 		}
 		e.next[i]++
+	}
+	if p := e.requirements[i]; p != nil && !p.done {
+		p.demand()
+		if changed {
+			e.state[i] = waitingChanged
+		}
+		return
 	}
 	if changed {
 		e.state[i] = readyChanged

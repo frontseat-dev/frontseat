@@ -32,7 +32,8 @@ import (
 // notes each instance its cache was asked of, and each action it was
 // sent to run.
 type Keeping struct {
-	OnExecute func(context.Context)
+	Priorities *repb.PriorityCapabilities
+	OnExecute  func(context.Context, *repb.ExecuteRequest)
 	repb.UnimplementedActionCacheServer
 	repb.UnimplementedExecutionServer
 
@@ -115,7 +116,7 @@ func (k *Keeping) GetActionResult(_ context.Context, request *repb.GetActionResu
 // saying when each part of the run was, as a worker says it.
 func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_ExecuteServer) error {
 	if k.OnExecute != nil {
-		k.OnExecute(stream.Context())
+		k.OnExecute(stream.Context(), request)
 	}
 	now := time.Now()
 	stamp := func(at time.Duration) *timestamppb.Timestamp { return timestamppb.New(now.Add(at * time.Millisecond)) }
@@ -375,7 +376,7 @@ func (k *Keeping) Asked() (looked []string, ran []string, skipped []bool) {
 func (k *Keeping) Serve(t testing.TB) string {
 	t.Helper()
 	k.storage = fakes.NewCAS()
-	return (&Answering{BatchLimit: k.BatchLimit, Also: func(server *grpc.Server) {
+	return (&Answering{Priorities: k.Priorities, BatchLimit: k.BatchLimit, Also: func(server *grpc.Server) {
 		repb.RegisterContentAddressableStorageServer(server, byDigest{k.storage, k})
 		bspb.RegisterByteStreamServer(server, byDigest{k.storage, k})
 		repb.RegisterActionCacheServer(server, k)

@@ -22,6 +22,8 @@ class GridPins(unittest.TestCase):
             runner = self.runners["runner-arm64-" + slot]
             self.assertEqual(runner["network_mode"], "none")
             volumes = {v["target"]: v for v in runner["volumes"]}
+            self.assertNotIn("/tmp", volumes)
+            self.assertEqual(runner.get("tmpfs"), ["/tmp:rw,exec,nosuid,nodev,mode=1777,size=4g"])
             self.assertEqual(volumes["/slot"]["bind"]["propagation"], "rslave")
             self.assertEqual(volumes["/slot"]["source"], recorder["/slots/" + slot])
             self.assertEqual(volumes["/worker"]["source"], recorder["/sockets/" + slot])

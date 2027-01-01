@@ -259,12 +259,14 @@ impl Written {
         let project =
             plugin.analyze(&host, &context, &[root]).answered().analyses[0].projects[0].clone();
         let mut evaluations: Vec<Evaluation> = Vec::new();
+        // No build is selected when asking for the project graph.
+        let due = |a: &Action| {
+            a.as_evaluation()
+                .is_some_and(|e| e.when_selected.is_empty())
+        };
         let mut asked: Vec<Action> = project.actions.clone();
         for _round in 0..4 {
-            for action in asked
-                .iter()
-                .filter(|action| action.as_evaluation().is_some())
-            {
+            for action in asked.iter().filter(|action| due(action)) {
                 if evaluations
                     .iter()
                     .any(|evaluation| evaluation.action == action.name)
@@ -323,7 +325,7 @@ impl Written {
                 return Ok((project, answer));
             };
             let further = answered.actions.iter().any(|action| {
-                action.as_evaluation().is_some()
+                due(action)
                     && !evaluations
                         .iter()
                         .any(|evaluation| evaluation.action == action.name)

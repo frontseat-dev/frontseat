@@ -63,7 +63,7 @@ func TestTheInstallOfAToolIsSentWhereTheNetworkIsReached(t *testing.T) {
 			}
 		} else if grid.formats[label] != repb.Command_TREE_ONLY {
 			t.Errorf("%s requested %s", label, grid.formats[label])
-		} else if !maps.Equal(platform, execution.Recorded(p.Platform)) {
+		} else if !maps.Equal(platform, execution.Recorded(p.Platform, p.Root)) {
 			// The control: what does not fetch is not sent there.
 			t.Errorf("%s, which fetches nothing, was sent with %v, want the platform of the root, recorded", label, platform)
 		}

@@ -763,8 +763,8 @@ func fixturePluginArguments(c *ast.CallExpr) []ast.Expr {
 		case "plugins", "Plugin":
 			return c.Args
 		case "fixtureWorkspace":
-			return append(slices.Clone(c.Args[:1]), c.Args[2:]...)
-		case "npmWorkspace", "mountedWith", "loading", "mavenWorkspace":
+			return append(slices.Clone(c.Args[:1]), c.Args[3:]...)
+		case "mountOn", "npmWorkspace", "mountedWith", "loading", "mavenWorkspace":
 			return c.Args[1:]
 		case "npmFixture", "pnpmWorkspace", "uvWorkspace":
 			return c.Args[2:]

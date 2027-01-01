@@ -213,6 +213,7 @@ type callKey struct{}
 // is given an exchange and a frontseat_alloc of its own, so that nothing
 // the outer one is answering is written over (inImport counts them).
 type callState struct {
+	stderr         printed
 	metadataPlugin *Plugin
 	inherited      map[Read]bool
 	plugin         *Plugin

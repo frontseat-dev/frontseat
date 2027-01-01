@@ -1,14 +1,55 @@
 package evaluate
 
 import (
-	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/build/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/plan/plantest"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/internal/testing/testforge"
 )
+
+func TestOnlySelectedSharedReadersHoldAnInPlaceGenerator(t *testing.T) {
+	generator := plan.Action{
+		Label: model.Label{Path: "api", Plugin: "buf", Name: "generate"}, ProjectRoot: "api",
+		Declared: &pluginv1.Action{Changes: &pluginv1.Changes{Patterns: []string{"generated.rs"}}},
+	}
+	shared := func(name, file string) plan.Action {
+		return plan.Action{
+			Label:    model.Label{Plugin: "cargo", Name: name},
+			Declared: &pluginv1.Action{Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}},
+			Sources:  []pattern.Group{{Patterns: []string{file}}},
+		}
+	}
+	reader := shared("compile/reader", "api/generated.rs")
+	other := shared("compile/other", "api/other.rs")
+	indirect := shared("compile/indirect", "sdk/lib.rs")
+	indirect.Needs = []model.Label{reader.Label}
+	consumer := plan.Action{Label: model.Label{Path: "app", Plugin: "cargo", Name: "compile"}, ProjectRoot: "app", Needs: []model.Label{indirect.Label}}
+	root := plan.Action{Label: model.Label{Plugin: "cargo", Name: "compile"}, Needs: []model.Label{other.Label}}
+	out := Evaluation{Actions: []plan.Action{generator, reader, other, indirect, consumer, root}}
+	if err := out.readersOfInPlace(t.Context(), &counted{files: map[string]string{"api/generated.rs": "generated"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, selected := range []plan.Action{consumer, root} {
+		runs, err := plan.With(out.Actions, []plan.Action{selected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := plan.Verifying(out.Actions, runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := slices.ContainsFunc(verified, func(a plan.Action) bool { return a.Label == generator.Label })
+		if got != (selected.Label == consumer.Label) {
+			t.Errorf("building %s verified generator = %v", selected.Label, got)
+		}
+	}
+}
 
 // inPlaceAction is an action of a Component's own that generates
 // source in place, changing what changes selects.

@@ -73,7 +73,7 @@ func TestAnActionsToolsAreInstalledForThePlatformItRunsOn(t *testing.T) {
 			}
 		case platform["pool"] == "emulated":
 			installs["asked on linux/amd64"]++
-			if !maps.Equal(platform, execution.Recorded(amd64)) {
+			if !maps.Equal(platform, execution.Recorded(amd64, p.Root)) {
 				t.Errorf("%s was sent with %v, want linux/amd64's, at the root, recorded", label, platform)
 			}
 		case strings.HasPrefix(label, "mise install "):

@@ -18,10 +18,12 @@ func TestExecutionPlatformIsIndependentOfShippingTargets(t *testing.T) {
 func TestObservationIsSeparateFromWorkerRouting(t *testing.T) {
 	for _, cfg := range []configuration{
 		{Platform: map[string]string{"observe": ""}},
+		{Platform: map[string]string{"fixedRoot": "/claimed"}},
+		{Platforms: map[string]map[string]string{"linux/arm64": {"fixedRoot": "/claimed"}}},
 		{Platforms: map[string]map[string]string{"linux/amd64": {"observe": ""}}},
 	} {
 		if _, err := cfg.workerPlatforms(); err == nil {
-			t.Fatal("accepted empty observation setting")
+			t.Fatalf("accepted invalid platform settings %v %v", cfg.Platform, cfg.Platforms)
 		}
 	}
 	for _, observed := range []bool{false, true} {
@@ -52,13 +54,13 @@ func TestObservationIsSeparateFromWorkerRouting(t *testing.T) {
 }
 
 func TestObservedMacWorkerRoot(t *testing.T) {
-	mac := execution.Recorded(map[string]string{"OSFamily": "darwin", "ISA": "aarch64"})
+	mac := execution.Recorded(map[string]string{"OSFamily": "darwin", "ISA": "aarch64"}, "")
 	cfg := configuration{Platform: mac, Platforms: map[string]map[string]string{"darwin/arm64": mac}}
 	root, err := cfg.workerPlatforms()
 	if err != nil || root != "/private/tmp/frontseat-grid.noindex/build/action/root" {
 		t.Fatalf("Mac worker root %q, error %v", root, err)
 	}
-	cfg = configuration{Platform: mac, Platforms: map[string]map[string]string{"linux/arm64": execution.Recorded(map[string]string{"OSFamily": "linux"})}}
+	cfg = configuration{Platform: mac, Platforms: map[string]map[string]string{"linux/arm64": execution.Recorded(map[string]string{"OSFamily": "linux"}, "")}}
 	if _, err := cfg.workerPlatforms(); err == nil {
 		t.Fatal("accepted two different fixed roots for one evaluation")
 	}

@@ -207,3 +207,33 @@ func TestACatalogsReferenceByPlaceWaitsForAPlanThoughASharedBuildLeavesThere(t *
 		t.Error("the control: a reference by the place a project's action leaves waits for the Plan")
 	}
 }
+
+func TestSharedBuildResolvesRepositoryInputsOnce(t *testing.T) {
+	var out Evaluation
+	for _, root := range []string{"a", "b", "conflict"} {
+		file := "sdk/lib.rs"
+		if root == "conflict" {
+			file = "sdk/other.rs"
+		}
+		build := &pluginv1.Action{Name: "compile/sdk", Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: file}}, {Kind: &pluginv1.Input_Output{Output: "fetch/sdk"}}}}
+		err := out.share("lab", "cargo", root, build)
+		if root == "conflict" {
+			if err == nil {
+				t.Fatal("shared different inputs")
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch := &pluginv1.Action{Name: "fetch/sdk", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}, Outputs: []*pluginv1.Output{{Path: "~/sdk/"}}}
+	if err := out.share("lab", "cargo", "a", fetch); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Resolve(out.Actions); err != nil {
+		t.Fatal(err)
+	}
+	a := out.Actions[0]
+	if len(out.Actions) != 2 || len(a.Sources) != 1 || a.Sources[0].Directory != "" || !slices.Equal(a.Sources[0].Patterns, []string{"sdk/lib.rs"}) || len(a.Reads) != 1 || a.Reads[0].From != out.Actions[1].Label {
+		t.Fatalf("sources %v, reads %v", a.Sources, a.Reads)
+	}
+}

@@ -24,6 +24,23 @@ Four slots share the `observe=v2` queue and record reads, missing paths,
 links and directory listings. The `changes=v1` slot also records edits
 to private copies of inputs. Writable actions use exact cache keys.
 
+Each Linux recording runner has a private `/tmp` on tmpfs, capped at 4 GiB.
+Its memory use is separate from the worker's 4 GiB FUSE file pool per slot.
+Never bind a host or shared directory there. Buildbarn clears that directory
+between actions. Frontseat creates `/tmp/frontseat-confine-root` with mode
+`0700` for each command and refuses to reuse an existing entry. This keeps
+temporary projects outside the checkout and preserves file permissions
+that the input mount cannot represent. The `mise env` query keeps its
+temporary path under the root it reports so exported paths can be relocated.
+
+Recording workers advertise their absolute input path in the REAPI
+`fixedRoot` property. The Linux slots use `/slot/build/action/root`.
+The native macOS recording worker uses
+`/private/tmp/frontseat-grid.noindex/build/action/root`. Frontseat checks
+the physical path before running the command. Upgrade the scheduler,
+recording workers and client together. A queue without the matching path
+cannot serve a fixed-root request. Plain and egress queues stay unchanged.
+
 On Linux FUSE, a lookup of an immutable data file can be reused when
 the file stays regular and its size and executable bit stay the same.
 Opening, reading, hard-linking or moving the file requires matching

@@ -32,3 +32,17 @@ func TestAnOutputSitsInItsProjectOrInTheActionsHome(t *testing.T) {
 		}
 	}
 }
+
+func TestAskedOutputMatchesPlacement(t *testing.T) {
+	for _, project := range []string{"", "app/sub"} {
+		for _, dir := range []string{"", "cmd/bin"} {
+			for _, out := range []string{"bin", "bin/", "bin/sub", "./bin", "bin/../src", "~/go/pkg/", "~/go", "~/", "../above", "."} {
+				_, want, err := Sits(own, project, dir, out)
+				got, gotErr := askedOutput(project, dir, out)
+				if err != nil || gotErr != nil || got != want {
+					t.Fatalf("project %q directory %q output %q: got %q %v want %q %v", project, dir, out, got, gotErr, want, err)
+				}
+			}
+		}
+	}
+}

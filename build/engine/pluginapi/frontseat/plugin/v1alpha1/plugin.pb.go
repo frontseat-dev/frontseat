@@ -3561,18 +3561,18 @@ func (x *ToolFiles) GetPaths() []string {
 // SharedBuild is the kind of a step of a build that belongs to no
 // project: one whose work is the same whichever project of the
 // repository asks for it, as the standard library a compiler is given
-// is the same for every module built with the same flags. It reads no
-// source, is handed nothing and needs nothing; it runs its command, with
-// its tools alone, in a directory of its own, and reaches no network, as
-// any step of a build does. So it is the same action, by the same key,
+// is the same for every module built with the same flags. Its inputs may
+// name individual repository files (Input.source, literal paths from the
+// repository root) and shared actions of the same plugin declared by the
+// project (Input.output, by action name). It runs at the repository root
+// without network access. It is the same action, by the same key,
 // whichever project declared it: a run of the repository runs it once,
 // and its label is the repository's, not the project's. It runs only
 // where an action the run asked for reads what it leaves: it is never
 // asked for by itself, by a directory, an entity or a kind.
 //
-// Its command says, in its arguments and its environment, everything
-// that makes what it leaves differ: two projects that declare a shared
-// build of one name differently are refused, naming both. What it
+// Two projects that declare a shared build of one name differently,
+// including its inputs, are refused, naming both. What it
 // leaves is in its home ("~/..."), where the actions that read it by its
 // name (an output input of its name) are given it; it is read by its
 // name alone, never by a place it leaves, which a project's own action
@@ -3950,7 +3950,12 @@ type Evaluate struct {
 	// decides. Whatever else the tool left there, as the records of when
 	// it wrote what it keeps, is neither given nor counted. Required where
 	// directory is set, and refused where it is not.
-	Files         []string `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
+	Files []string `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
+	// When_selected defers this follow-up evaluation declared by Plan until
+	// the build selects any named build or package action of this project,
+	// directly or as a prerequisite. Queries use the initial plan. An empty
+	// list keeps ordinary evaluation behavior.
+	WhenSelected  []string `protobuf:"bytes,5,rep,name=when_selected,json=whenSelected,proto3" json:"when_selected,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4009,6 +4014,13 @@ func (x *Evaluate) GetDirectory() string {
 func (x *Evaluate) GetFiles() []string {
 	if x != nil {
 		return x.Files
+	}
+	return nil
+}
+
+func (x *Evaluate) GetWhenSelected() []string {
+	if x != nil {
+		return x.WhenSelected
 	}
 	return nil
 }
@@ -4332,7 +4344,8 @@ type isInput_Kind interface {
 }
 
 type Input_Source struct {
-	// Source is a pattern relative to the project, in the pattern language
+	// Source is a repository file for SharedBuild. Otherwise it is a
+	// pattern relative to the project, in the pattern language
 	// host.proto says, with an optional ! exclusion. Its contents are
 	// always a pattern, including a leading : or = character.
 	Source string `protobuf:"bytes,1,opt,name=source,proto3,oneof"`
@@ -5029,13 +5042,13 @@ type PlanResponse struct {
 	// name the project's input sets and its other actions, as Analyze's
 	// may. Each that reaches no network is observed (Action), so one whose
 	// tool reads what only it knows is given the whole repository. One of a
-	// name the project has already and a shared build are refused. Shared
+	// name the project has already is refused. Shared builds and shared
 	// fetches are admitted as in Analyze, once per repository and plugin,
 	// and declarations with the same name must agree. Each Plan states
 	// the complete set it adds, including any retained from earlier rounds.
 	// As in Analyze, what publishes is held as Analyze's is (Publish). A further evaluation is run, and Plan asked again (see Plan).
 	//
-	// An input or an output is a path relative to the project, as for any
+	// Except for SharedBuild, an input or output is relative to the project, as for any
 	// action: one that is absolute, as a path of the root an evaluation
 	// left, is refused.
 	Actions []*Action `protobuf:"bytes,1,rep,name=actions,proto3" json:"actions,omitempty"`
@@ -6701,12 +6714,13 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aProgram\"\t\n" +
 	"\aPackage\"+\n" +
 	"\aPublish\x12 \n" +
-	"\venvironment\x18\x01 \x03(\tR\venvironment\"\xbc\x01\n" +
+	"\venvironment\x18\x01 \x03(\tR\venvironment\"\xe1\x01\n" +
 	"\bEvaluate\x12;\n" +
 	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\x12?\n" +
 	"\x06result\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06result\x12\x1c\n" +
 	"\tdirectory\x18\x03 \x01(\tR\tdirectory\x12\x14\n" +
-	"\x05files\x18\x04 \x03(\tR\x05files\"6\n" +
+	"\x05files\x18\x04 \x03(\tR\x05files\x12#\n" +
+	"\rwhen_selected\x18\x05 \x03(\tR\fwhenSelected\"6\n" +
 	"\bCoverage\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"s\n" +
